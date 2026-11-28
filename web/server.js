@@ -21,6 +21,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const { Transform } = require('node:stream');
+const { pipeline: streamPipeline } = require('node:stream/promises');
 const { EventEmitter } = require('node:events');
 const { StringDecoder } = require('node:string_decoder');
 
@@ -274,23 +276,38 @@ const PROVIDERS = [
 ];
 
 const apiKeys = new Map(); // provider key -> secret
+// Keys in the file for providers this console does not list (the CLI knows
+// more of them). Kept verbatim so saving one key never drops another.
+const extraKeys = new Map();
+const baseUrls = new Map(); // provider key -> custom OpenAI-compatible base URL
 const KEYS_FILE = path.join(CONFIG_DIR, 'keys.json');
+const BASE_URLS_FILE = path.join(CONFIG_DIR, 'base_urls.json');
 
 async function loadKeys() {
   try {
     const raw = await fsp.readFile(KEYS_FILE, 'utf8');
     const obj = JSON.parse(raw);
     for (const [k, v] of Object.entries(obj)) {
-      if (v && PROVIDERS.some(p => p.key === k)) apiKeys.set(k, v);
+      if (!v) continue;
+      if (PROVIDERS.some(p => p.key === k)) apiKeys.set(k, v);
+      else extraKeys.set(k, v);
     }
   } catch { /* first run or corrupted — start empty */ }
+  try {
+    const obj = JSON.parse(await fsp.readFile(BASE_URLS_FILE, 'utf8'));
+    for (const [k, v] of Object.entries(obj)) if (v) baseUrls.set(k, String(v));
+  } catch { /* none saved */ }
 }
 
 async function persistKeys() {
   await ensureConfigDir();
   const obj = {};
+  for (const [k, v] of extraKeys) obj[k] = v;
   for (const [k, v] of apiKeys) obj[k] = v;
   await fsp.writeFile(KEYS_FILE, JSON.stringify(obj, null, 2), { mode: 0o600 });
+  const urls = {};
+  for (const [k, v] of baseUrls) urls[k] = v;
+  await fsp.writeFile(BASE_URLS_FILE, JSON.stringify(urls, null, 2), { mode: 0o600 });
 }
 
 // A cheap authenticated endpoint per provider, to confirm a key works. GET a
@@ -339,6 +356,9 @@ function envOverrides() {
     const p = PROVIDERS.find((x) => x.key === key);
     if (p && secret) env[p.envKey] = secret;
   }
+  // Custom OpenAI-compatible endpoint (generic `litellm` provider) and local servers.
+  const urlEnv = { litellm: 'LITELLM_BASE_URL', ollama: 'OLLAMA_BASE_URL', llamacpp: 'LLAMACPP_BASE_URL' };
+  for (const [prov, url] of baseUrls) if (urlEnv[prov] && url) env[urlEnv[prov]] = url;
   // TypeSafe agent pruning is too aggressive — disable by default.
   // Re-enable per-run via the UI's typesafe toggle.
   if (!env.NEUROSPLOIT_TYPESAFE) env.NEUROSPLOIT_TYPESAFE = 'off';
@@ -1413,14 +1433,32 @@ function ingestLine(job, rawLine) {
   }
 }
 
+const CLOUD_PROVIDERS = ['aws', 'azure', 'gcp'];
+function normCloudProvider(v) {
+  const s = String(v || 'aws').trim().toLowerCase();
+  const alias = { google: 'gcp', 'google-cloud': 'gcp', gcloud: 'gcp', entra: 'azure', amazon: 'aws' };
+  const c = alias[s] || s;
+  if (!CLOUD_PROVIDERS.includes(c)) {
+    throw Object.assign(new Error(`unsupported cloud provider '${v}' — use aws, azure or gcp`), { status: 400 });
+  }
+  return c;
+}
+// Modes whose CLI subcommand takes the same flag set as `host` (session-scoped
+// engagements: they reject several run-only flags).
+const HOST_LIKE_MODES = ['host', 'network', 'ad', 'cloud', 'aitest', 'internal'];
+
 function buildArgs(body) {
-  const rawMode = body.mode || 'run';
-  const mode = rawMode === 'cloud' ? 'host' : rawMode;
+  const mode = body.mode || 'run';
   const args = [mode];
-  if (rawMode === 'cloud') {
-    args.push(body.target || 'localhost');
-    args.push('--cloud', body.target || 'aws');
-  } else if (mode === 'run' || mode === 'host' || mode === 'aitest') {
+  if (mode === 'cloud') {
+    args.push(normCloudProvider(body.cloudProvider || body.target));
+    for (const [flag, key] of [['--label', 'cloudLabel'], ['--aws-profile', 'cloudProfile'], ['--region', 'cloudRegion'],
+      ['--subscription-id', 'cloudSubscription'], ['--tenant', 'cloudTenant'], ['--project', 'cloudProject']]) {
+      if (body[key]) args.push(flag, String(body[key]));
+    }
+  } else if (mode === 'mobile') {
+    args.push(body.artifactPath);
+  } else if (mode === 'run' || mode === 'host' || mode === 'network' || mode === 'ad' || mode === 'aitest') {
     args.push(body.target);
   } else if (mode === 'whitebox' || mode === 'skills') {
     args.push(body.repo || body.target);
@@ -1428,9 +1466,22 @@ function buildArgs(body) {
     args.push(body.repo);
     args.push('--url', body.target);
   }
-  // host/aitest/internal are session-style engagements and reject several
-  // run-only flags; gate those so a console-launched host run doesn't crash.
-  const runOnly = !['host', 'aitest', 'internal'].includes(mode);
+  // Mobile/binary analysis takes a small flag set of its own.
+  if (mode === 'mobile') {
+    if (body.platform) args.push('--platform', String(body.platform));
+    for (const m of body.models || []) args.push('--model', m);
+    if (body.votes) args.push('--vote-n', String(body.votes));
+    if (body.maxAgents) args.push('--max-agents', String(body.maxAgents));
+    if (body.offline) args.push('--offline');
+    if (body.subscription) args.push('--subscription');
+    if (body.focus) args.push('--focus', body.focus);
+    args.push('--agent-tools', '--verbose');
+    return args;
+  }
+  // host/network/ad/cloud/aitest/internal are session-style engagements and
+  // reject several run-only flags; gate those so a console-launched run
+  // doesn't crash.
+  const runOnly = !HOST_LIKE_MODES.includes(mode);
   for (const m of body.models || []) args.push('--model', m);
   if (body.votes) args.push('--vote-n', String(body.votes));
   if (body.chainDepth !== undefined) args.push('--chain-depth', String(body.chainDepth));
@@ -1441,6 +1492,7 @@ function buildArgs(body) {
   if (body.research && (mode === 'whitebox' || mode === 'greybox')) args.push('--research');
   if (body.offline) args.push('--offline');
   if (body.subscription) args.push('--subscription');
+  if (mode === 'run' && body.allAgents) args.push('--all-agents');
   if (runOnly && body.mcp) args.push('--mcp');
   if (body.creds) args.push('--creds', body.creds);
   if (body.collectionPath) args.push('--collection', body.collectionPath);
@@ -1469,7 +1521,7 @@ function buildArgs(body) {
   // can only narrow within it, and the environment scales every risk score.
   // host/aitest/internal expose these as --session-* (set before the first
   // command of an interactive/one-shot session); run/cloud use the plain flags.
-  const sessionScoped = ['host', 'aitest', 'internal'].includes(mode);
+  const sessionScoped = HOST_LIKE_MODES.includes(mode);
   for (const entry of body.inScope || []) args.push(sessionScoped ? '--session-in-scope' : '--in-scope', entry);
   if (body.scopePath && !sessionScoped) args.push('--scope-file', body.scopePath);
   if (body.capability) args.push('--capability-token', body.capability);
@@ -1497,13 +1549,20 @@ async function startJob(body) {
   const credsPath = await materializeCreds(body, id);
   const scopePath = await materializeScope(body, id);
   const collectionPath = await materializeCollection(body, id);
-  const args = buildArgs({ ...body, creds: credsPath, scopePath, collectionPath });
-  const job = new Job(id, BIN, args, body.repo || body.target || '', body.name || '');
+  // Mobile/binary: only a file this console received is analysed, never an
+  // arbitrary path on the server.
+  const artifactPath = body.mode === 'mobile' ? await resolveUploadedArtifact(body.artifactPath) : undefined;
+  const cloudProv = body.mode === 'cloud' ? normCloudProvider(body.cloudProvider || body.target) : body.cloudProvider;
+  const args = buildArgs({ ...body, creds: credsPath, scopePath, collectionPath, artifactPath, cloudProvider: cloudProv });
+  const jobTarget = body.mode === 'mobile' ? path.basename(artifactPath)
+    : body.mode === 'cloud' ? `cloud:${cloudProv}`
+    : (body.repo || body.target || '');
+  const job = new Job(id, BIN, args, jobTarget, body.name || '');
   job.pinnedAgents = body.agents || [];
   job.projectId = body.projectId || null;
   jobs.set(id, job);
 
-  const cloudEnv = body.cloudProvider ? await cloudEnvOverrides(body.cloudProvider) : {};
+  const cloudEnv = cloudProv ? await cloudEnvOverrides(cloudProv) : {};
   const child = spawn(BIN, args, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...cloudEnv } });
   job.child = child;
   let buf = '';
@@ -1597,6 +1656,7 @@ function sanitizeLaunch(body) {
     typesafe: body.typesafe,
     quick: !!body.quick,
     research: !!body.research,
+    allAgents: !!body.allAgents,
     maxAgents: body.maxAgents || undefined,
     c2: !!body.c2,
     c2Authorization: body.c2Authorization || undefined,
@@ -1671,7 +1731,7 @@ async function startJobViaRepl(body) {
 
   // The REPL session inherits the engagement's authorization from argv, so the
   // ceiling is set before the first command is scripted into it.
-  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides() } });
+  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(body.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}) } });
   job.child = child;
   let buf = '';
   const onData = (chunk) => {
@@ -1716,7 +1776,7 @@ function relaunchJobViaRepl(job) {
   job.phase = 'resuming';
   job.push({ type: 'log', line: '[web] resuming — recovering the on-disk checkpoint and continuing…' });
 
-  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides(), NEUROSPLOIT_AUTO_RESUME: '1' } });
+  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(launch.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}), NEUROSPLOIT_AUTO_RESUME: '1' } });
   job.child = child;
   let buf = '';
   const onData = (chunk) => {
@@ -1867,6 +1927,133 @@ function sendJson(res, code, obj) {
     'Cache-Control': 'no-store',
   });
   res.end(body);
+}
+
+// ---------------------------------------------------------------------------
+// Artifact uploads (APK/IPA/binaries) for mobile/binary analysis
+// ---------------------------------------------------------------------------
+
+const UPLOADS_DIR = path.join(ROOT, 'uploads');
+const UPLOAD_KINDS = {
+  apk: 'Android APK', aab: 'Android App Bundle', xapk: 'Android XAPK', apks: 'Android APK set', ipa: 'iOS IPA',
+  jar: 'Java archive', war: 'Java web archive', dex: 'Dalvik executable', so: 'Shared object (ELF)',
+  elf: 'ELF binary', exe: 'Windows executable (PE)', dll: 'Windows library (PE)', bin: 'Raw binary',
+  zip: 'ZIP archive', macho: 'Mach-O binary', dylib: 'macOS library (Mach-O)',
+};
+const ZIP_LIKE = new Set(['apk', 'aab', 'xapk', 'apks', 'ipa', 'jar', 'war', 'zip']);
+
+function safeUploadName(raw) {
+  let n = String(raw || '').split(/[\\/]/).pop();
+  n = n.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\.{2,}/g, '.').replace(/[^\w.\-+@ ()]/g, '_').trim().replace(/^\.+/, '');
+  if (n.length > 120) {
+    const ext = path.extname(n);
+    n = n.slice(0, 120 - ext.length) + ext;
+  }
+  return n;
+}
+
+function uploadMagicWarning(ext, head) {
+  const hex = head.toString('hex');
+  const ok = ZIP_LIKE.has(ext) ? hex.startsWith('504b0304') || hex.startsWith('504b0506')
+    : ext === 'dex' ? head.toString('latin1').startsWith('dex\n')
+    : (ext === 'so' || ext === 'elf') ? hex.startsWith('7f454c46')
+    : (ext === 'exe' || ext === 'dll') ? hex.startsWith('4d5a')
+    : (ext === 'macho' || ext === 'dylib') ? ['feedface', 'feedfacf', 'cefaedfe', 'cffaedfe', 'cafebabe'].some((m) => hex.startsWith(m))
+    : true;
+  return ok ? undefined : `the content does not look like a ${UPLOAD_KINDS[ext]} — analysing it anyway`;
+}
+
+/// A browser always sends Origin on a cross-site POST; refuse when it names another host.
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // curl / CLI clients send none
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+
+async function handleUpload(req, res, u) {
+  if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin upload refused' });
+  const name = safeUploadName(u.searchParams.get('name'));
+  const ext = path.extname(name).slice(1).toLowerCase();
+  if (!name || !UPLOAD_KINDS[ext]) {
+    return sendJson(res, 400, { error: `unsupported file type — allowed: ${Object.keys(UPLOAD_KINDS).map((e) => '.' + e).join(' ')}` });
+  }
+  const capMb = Number(process.env.NEUROSPLOIT_MAX_UPLOAD_MB) || 1024;
+  const cap = capMb * 1024 * 1024;
+  const tooLarge = () => {
+    res.once('finish', () => req.destroy());
+    sendJson(res, 413, { error: `file exceeds the ${capMb} MB upload limit (NEUROSPLOIT_MAX_UPLOAD_MB)` });
+  };
+  if (Number(req.headers['content-length'] || 0) > cap) return tooLarge();
+
+  const id = crypto.randomBytes(8).toString('hex');
+  const dir = path.join(UPLOADS_DIR, id);
+  const file = path.join(dir, name);
+  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  const hash = crypto.createHash('sha256');
+  let size = 0;
+  const meter = new Transform({
+    transform(chunk, _enc, cb) {
+      size += chunk.length;
+      if (size > cap) return cb(Object.assign(new Error('too large'), { code: 'E2BIG' }));
+      hash.update(chunk);
+      cb(null, chunk);
+    },
+  });
+  try {
+    await streamPipeline(req, meter, fs.createWriteStream(file, { flags: 'wx', mode: 0o600 }));
+  } catch (e) {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (e.code === 'E2BIG') return tooLarge();
+    return sendJson(res, 400, { error: 'upload interrupted' });
+  }
+  if (size === 0) {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    return sendJson(res, 400, { error: 'empty file' });
+  }
+  const fh = await fsp.open(file, 'r');
+  const head = Buffer.alloc(8);
+  await fh.read(head, 0, 8, 0).catch(() => {});
+  await fh.close();
+  const warning = uploadMagicWarning(ext, head);
+  return sendJson(res, 200, { path: file, name, size, sha256: hash.digest('hex'), kind: UPLOAD_KINDS[ext], ext, ...(warning ? { warning } : {}) });
+}
+
+/// Mobile/binary runs analyse only a file this console received.
+async function resolveUploadedArtifact(p) {
+  const bad = (m) => Object.assign(new Error(m), { status: 400 });
+  if (!p || typeof p !== 'string') throw bad('upload the artifact first — no file path was given');
+  let real; let root;
+  try {
+    real = await fsp.realpath(path.resolve(p));
+    root = await fsp.realpath(UPLOADS_DIR);
+  } catch { throw bad('artifact not found in the uploads directory'); }
+  if (!real.startsWith(root + path.sep)) throw bad('the artifact must be a file uploaded through the console');
+  const st = await fsp.stat(real);
+  if (!st.isFile()) throw bad('the artifact path is not a file');
+  return real;
+}
+
+/// Run `neurosploit key detect` with the key on STDIN — never in argv or logs.
+function detectKeyViaCli({ key, provider, baseUrl, probeAll }) {
+  return new Promise((resolve, reject) => {
+    const args = ['key', 'detect'];
+    if (provider) args.push('--provider', provider);
+    if (baseUrl) args.push('--base-url', baseUrl);
+    if (probeAll) args.push('--probe-all');
+    const child = spawn(BIN, args, { cwd: ROOT, env: { ...process.env } });
+    let out = '';
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('key detection timed out')); }, 45000);
+    child.stdout.on('data', (c) => { if (out.length < 2_000_000) out += c; });
+    child.stderr.on('data', () => {}); // discarded: never surfaced, never logged
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      const line = out.trim().split('\n').filter(Boolean).pop() || '';
+      try { resolve(JSON.parse(line)); } catch { reject(new Error('the neurosploit binary returned no detection result')); }
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(key + '\n');
+  });
 }
 
 function readBody(req) {
@@ -2664,7 +2851,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, PROVIDERS.map(({ key, label, kind, models }) => ({ key, label, kind, models })));
     }
     if (req.method === 'GET' && p === '/api/keys') {
-      return sendJson(res, 200, PROVIDERS.map((pr) => ({ provider: pr.key, set: apiKeys.has(pr.key) && !!apiKeys.get(pr.key) })));
+      return sendJson(res, 200, PROVIDERS.map((pr) => ({ provider: pr.key, set: apiKeys.has(pr.key) && !!apiKeys.get(pr.key), ...(baseUrls.has(pr.key) ? { baseUrl: baseUrls.get(pr.key) } : {}) })));
     }
     if (req.method === 'POST' && p === '/api/keys') {
       const body = await readBody(req);
@@ -2673,10 +2860,35 @@ const server = http.createServer(async (req, res) => {
       }
       if (body.key) apiKeys.set(body.provider, body.key);
       else apiKeys.delete(body.provider);
+      if (body.baseUrl !== undefined) {
+        const url = String(body.baseUrl || '').trim().replace(/\/+$/, '');
+        if (!url) baseUrls.delete(body.provider);
+        else if (!/^https?:\/\//i.test(url)) return sendJson(res, 400, { error: 'baseUrl must start with http:// or https://' });
+        else baseUrls.set(body.provider, url);
+      }
       await persistKeys();
       let verify = { ok: null, message: 'saved' };
       if (body.key && body.verify !== false) verify = await verifyKey(body.provider, body.key);
       return sendJson(res, 200, { ok: true, verify });
+    }
+    if (req.method === 'POST' && p === '/api/upload') {
+      return handleUpload(req, res, u);
+    }
+    if (req.method === 'POST' && p === '/api/keys/detect') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+      if (!BIN) return sendJson(res, 500, { error: 'neurosploit binary not found — run `cargo build --release` in neurosploit-rs/' });
+      const body = await readBody(req);
+      const key = String(body.key || '').trim();
+      if (!key || /[\r\n]/.test(key)) return sendJson(res, 400, { error: 'paste a single API key' });
+      const provider = body.provider ? String(body.provider).trim() : '';
+      if (provider && !/^[a-z0-9_]{1,32}$/.test(provider)) return sendJson(res, 400, { error: 'invalid provider' });
+      const baseUrl = body.baseUrl ? String(body.baseUrl).trim() : '';
+      if (baseUrl && !/^https?:\/\/\S+$/i.test(baseUrl)) return sendJson(res, 400, { error: 'baseUrl must start with http:// or https://' });
+      try {
+        return sendJson(res, 200, await detectKeyViaCli({ key, provider, baseUrl, probeAll: body.probeAll === true }));
+      } catch (e) {
+        return sendJson(res, 502, { error: e.message });
+      }
     }
     if (req.method === 'POST' && p === '/api/keys/verify') {
       const body = await readBody(req);
@@ -2860,7 +3072,7 @@ const server = http.createServer(async (req, res) => {
 
     sendJson(res, 404, { error: 'not found' });
   } catch (err) {
-    sendJson(res, 500, { error: err.message });
+    sendJson(res, err.status || 500, { error: err.message });
   }
 });
 

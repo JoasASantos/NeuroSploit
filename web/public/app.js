@@ -8,7 +8,10 @@ const MODE_LABELS = {
   run: { target: 'Target URL', help: 'The application to test.', showRepo: false, placeholder: 'https://target.example.com' },
   whitebox: { target: 'Source repo / path', help: "A GitHub URL, owner/repo shorthand, or a local path — cloned automatically if it's remote.", showRepo: false, placeholder: 'owner/repo' },
   greybox: { target: 'Target URL', help: 'The running application to exploit, alongside the source repo below.', showRepo: true, placeholder: 'https://target.example.com' },
-  host: { target: 'Target host / IP', help: 'Runs Linux / Windows / Active Directory agents.', showRepo: false, placeholder: '10.0.0.10' },
+  host: { target: 'Target host / IP', help: 'Generic Linux/Windows host — no network/AD profile filtering.', showRepo: false, placeholder: '10.0.0.10' },
+  network: { target: 'Target host / IP', help: 'Internal network agents only — this profile assumes no Active Directory on the network.', showRepo: false, placeholder: '10.0.0.10' },
+  ad: { target: 'Domain host / DC', help: 'Active Directory-specific agents (and Windows/Linux domain members).', showRepo: false, placeholder: 'dc01.corp.local' },
+  mobile: { target: 'Artifact', help: 'Upload the APK, IPA, or native binary below — it is analysed only inside this engagement.', showRepo: false, placeholder: '', showUpload: true },
   aitest: { target: 'AI endpoint URL', help: 'A live AI agent, LLM chat, or MCP endpoint (OWASP LLM Top 10).', showRepo: false, placeholder: 'https://target.example.com/chat' },
   cloud: { target: 'Cloud account / project', help: 'Test a connected cloud environment — select from configured AWS, GCP, or Azure integrations.', showRepo: false, placeholder: 'aws / gcp / azure', showCloudPicker: true },
 };
@@ -31,6 +34,8 @@ const state = {
   credsPath: '',
   collectionPath: '',
   collectionData: '',
+  artifactPath: '',
+  artifactMeta: null,
   // Engagement authorization: the grant, plus settings that may only narrow it.
   authz: { capability: '', inScope: '', environment: 'production', policyProfile: 'web', transport: '', oobDomain: '', oobHttp: '', oobDns: '', sms: '' },
   keys: [],
@@ -230,7 +235,13 @@ function validateStep(n) {
     fieldError('#errName', 'Name the engagement — this is how it is labelled in the sidebar and run history.');
     firstBad = firstBad || '#fieldName';
   }
-  if (!$('#fieldTarget').value.trim()) {
+  if (state.mode === 'mobile') {
+    if (!state.artifactPath) {
+      fieldError('#errUpload', 'Upload an artifact first.');
+      show($('#errUpload'), true);
+      firstBad = firstBad || '#fieldUploadFile';
+    }
+  } else if (!$('#fieldTarget').value.trim()) {
     fieldError('#errTarget', `${MODE_LABELS[state.mode].target} is required.`);
     firstBad = firstBad || '#fieldTarget';
   }
@@ -268,11 +279,41 @@ function selectMode(mode) {
   $('#fieldTarget').placeholder = cfg.placeholder;
   show($('#fieldRepoGroup'), cfg.showRepo);
   show($('#fieldCloudGroup'), !!cfg.showCloudPicker);
+  show($('#fieldUploadGroup'), !!cfg.showUpload);
+  show($('#fieldTargetGroup'), !cfg.showUpload);
   if (cfg.showCloudPicker) populateCloudPicker();
   updateWizardSummary();
 }
 $$('.mode-tile').forEach((tile) => tile.addEventListener('click', () => selectMode(tile.dataset.mode)));
 $('#fieldTarget').addEventListener('input', updateWizardSummary);
+
+// ---------------------------------------------------------------------------
+// artifact upload (mobile / binary mode)
+// ---------------------------------------------------------------------------
+
+$('#fieldUploadFile')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  const status = $('#uploadStatus');
+  const err = $('#errUpload');
+  show(err, false);
+  if (!file) return;
+  state.artifactPath = '';
+  state.artifactMeta = null;
+  status.textContent = `Uploading ${file.name}…`;
+  try {
+    const res = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'upload failed');
+    state.artifactPath = data.path;
+    state.artifactMeta = data;
+    status.textContent = `${data.name} — ${data.kind}, ${(data.size / 1024 / 1024).toFixed(2)} MB, sha256 ${data.sha256.slice(0, 16)}…${data.warning ? ` — ⚠ ${data.warning}` : ''}`;
+  } catch (ex) {
+    status.textContent = '';
+    err.textContent = ex.message;
+    show(err, true);
+  }
+  updateWizardSummary();
+});
 
 async function populateCloudPicker() {
   const sel = $('#fieldCloudProvider');
@@ -851,6 +892,8 @@ async function startExploitation() {
     collectionPath: state.collectionPath || undefined,
     collectionData: state.collectionData || undefined,
     cloudProvider: mode === 'cloud' ? ($('#fieldCloudProvider')?.value || target) : undefined,
+    artifactPath: mode === 'mobile' ? state.artifactPath : undefined,
+    platform: mode === 'mobile' ? ($('#fieldPlatform')?.value || undefined) : undefined,
     capability: state.authz.capability || undefined,
     inScope: state.authz.inScope.split(/[,;\s]+/).filter(Boolean),
     environment: state.authz.environment,
