@@ -137,6 +137,10 @@ pub struct Finding {
     /// "SameSite=Lax (checked), no CSRF middleware (checked), CORS permissive (not checked)".
     #[serde(default)]
     pub preconditions_checked: String,
+    /// Quality-gate flags on the PoC script this finding cites, e.g.
+    /// `unconditional-success:flag (poc.py:12)`. See `poc_gate`.
+    #[serde(default)]
+    pub poc_flags: Vec<String>,
 }
 
 impl Default for Finding {
@@ -180,6 +184,7 @@ impl Default for Finding {
             affected_endpoint: String::new(),
             evidence_type: String::new(),
             preconditions_checked: String::new(),
+            poc_flags: Vec::new(),
         }
     }
 }
@@ -238,10 +243,20 @@ pub struct RunConfig {
     /// Greybox: a source repository to review alongside the live `target` URL.
     #[serde(default)]
     pub repo: Option<String>,
+    /// Path to the `--creds` YAML, kept alongside the free-text summary folded
+    /// into `instructions` so deterministic code (kernel recon over SSH, a
+    /// Windows binary harvest) can load the structured credential instead of
+    /// re-parsing it out of prompt text.
+    #[serde(default)]
+    pub creds_path: Option<String>,
     /// Explicit agent allowlist. When non-empty, the pipeline runs exactly these
     /// agents (skipping recon-based selection) — used by the category picker.
     #[serde(default)]
     pub pinned: Vec<String>,
+    /// Engagement profile (`network` · `ad` · `web` · `cloud:<provider>`): which
+    /// agents belong to this kind of test. Empty = no restriction. See `profile`.
+    #[serde(default)]
+    pub profile: Option<String>,
     /// Attack-chaining depth: how many post-exploitation pivot rounds to run
     /// from confirmed findings (0 disables chaining). Each round expands the
     /// newest footholds in new directions, carrying discovered loot forward.
@@ -441,7 +456,9 @@ impl RunConfig {
             out_of_scope: None,
             auth: None,
             repo: None,
+            creds_path: None,
             pinned: Vec::new(),
+            profile: None,
             chain_depth: 2,
             research: false,
             authorization: None,

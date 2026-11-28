@@ -2,6 +2,7 @@
 
 mod c2cli;
 mod toolscli;
+mod keycli;
 mod rectify;
 mod repl;
 mod tui;
@@ -167,6 +168,34 @@ struct Cli {
     engagement: Option<String>,
 }
 
+/// Flags shared by the infrastructure-style engagements (network · ad · cloud).
+#[derive(clap::Args, Clone)]
+struct InfraArgs {
+    #[arg(long = "model")]
+    models: Vec<String>,
+    /// Credentials YAML (ssh / windows / ad / cloud blocks).
+    #[arg(long)]
+    creds: Option<String>,
+    #[arg(long)]
+    focus: Option<String>,
+    #[arg(long, default_value_t = 0)]
+    max_agents: usize,
+    #[arg(long, default_value_t = 3)]
+    vote_n: usize,
+    /// Attack-chaining rounds (post-exploitation pivots; 0 disables).
+    #[arg(long, default_value_t = 2)]
+    chain_depth: usize,
+    /// Recon intensity 1-4 (1 quick .. 4 exhaustive; installs tools).
+    #[arg(long, default_value_t = 3)]
+    recon: usize,
+    #[arg(long)]
+    offline: bool,
+    #[arg(long)]
+    subscription: bool,
+    #[arg(short, long)]
+    verbose: bool,
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Black-box: recon → intelligent agent selection → exploit → vote → report.
@@ -270,6 +299,11 @@ enum Cmd {
         /// Run `neurosploit agents` for the names.
         #[arg(long = "only")]
         only: Vec<String>,
+        /// A black-box run uses web-application agents only. This lifts that
+        /// restriction so agents that need a direct DB / container / cluster
+        /// foothold can be selected too.
+        #[arg(long = "all-agents")]
+        all_agents: bool,
         /// Verbose: log each agent as it launches, recon, and votes.
         #[arg(short, long)]
         verbose: bool,
@@ -281,6 +315,46 @@ enum Cmd {
         /// shared intent queue. Experimental opt-in.
         #[arg(long)]
         reactive: bool,
+    },
+    /// Internal network: hosts, services, Linux/Windows — does NOT assume Active Directory.
+    Network {
+        /// Host, IP or CIDR-derived target.
+        target: String,
+        #[command(flatten)]
+        a: InfraArgs,
+    },
+    /// Active Directory: domain controllers, Kerberos, ADCS, delegation, ACLs, trusts.
+    Ad {
+        /// A domain controller (host/IP) or the domain name.
+        target: String,
+        #[command(flatten)]
+        a: InfraArgs,
+    },
+    /// Cloud audit of one provider (aws · azure · gcp), using credentials from
+    /// `--creds`, the environment, or your logged-in provider CLI.
+    Cloud {
+        /// aws · azure · gcp
+        provider: String,
+        /// Name for this account/subscription/project in the report.
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long = "aws-profile")]
+        aws_profile: Option<String>,
+        #[arg(long)]
+        region: Option<String>,
+        #[arg(long = "subscription-id")]
+        subscription_id: Option<String>,
+        #[arg(long)]
+        tenant: Option<String>,
+        #[arg(long)]
+        project: Option<String>,
+        #[command(flatten)]
+        a: InfraArgs,
+    },
+    /// LLM API keys: paste a key, the provider is identified, you pick the model.
+    Key {
+        #[command(subcommand)]
+        cmd: keycli::KeyCmd,
     },
     /// Toolbox: list/check/run 200+ pentest tools and manage MCP tool servers.
     Tools {
@@ -647,8 +721,14 @@ enum Cmd {
     /// Mobile / binary: analyse a LOCAL artifact (a binary, APK or IPA) with the
     /// mobile RE agents (Ghidra headless, MobSF, Frida, apktool/jadx).
     Mobile {
-        /// Path to the artifact on disk (.apk / .ipa / a binary).
+        /// The artifact: a local path, or an http(s) URL to download first
+        /// (.apk .aab .xapk .ipa .jar .dex .so .elf .exe .dll .bin .zip). A
+        /// downloaded file is kept under <base>/uploads/.
         path: String,
+        /// Force the platform when the file name or content does not say:
+        /// android · ios · binary.
+        #[arg(long)]
+        platform: Option<String>,
         #[arg(long = "model")]
         models: Vec<String>,
         #[arg(long, default_value_t = 0)]
@@ -999,6 +1079,14 @@ async fn fetch_agents(url: &str, cache: &Path) -> anyhow::Result<()> {
 async fn main() -> anyhow::Result<()> {
     let mut cli = Cli::parse();
     let base = ensure_agents(&find_base()).await;
+    // Deep harness code (model routing, custom-provider lookup) has no access
+    // to this `base` directly; export it once so it can find the same install.
+    if std::env::var("NEUROSPLOIT_BASE").map(|v| v.trim().is_empty()).unwrap_or(true) {
+        std::env::set_var("NEUROSPLOIT_BASE", base.display().to_string());
+    }
+    // Keys saved by `neurosploit key add` or the web console; an exported
+    // variable still wins.
+    harness::keystore::apply_to_env(&base);
 
     // Resolve the TypeSafe mode into the env var the pipeline reads, so every
     // run type (and the REPL) honours one control. `off` disables it entirely;
@@ -1202,6 +1290,40 @@ async fn main() -> anyhow::Result<()> {
 
             println!("\n  Summary: {ok} ok, {warn} warnings, {fail} failures\n");
         }
+        Cmd::Network { target, a } => {
+            let cfg = build_infra_cfg(&cli, &target, a, "network").await?;
+            let out = run_mode(&base, cfg, false, Mode::Host).await?;
+            print_findings(&out);
+        }
+        Cmd::Ad { target, a } => {
+            let cfg = build_infra_cfg(&cli, &target, a, "ad").await?;
+            let out = run_mode(&base, cfg, false, Mode::Host).await?;
+            print_findings(&out);
+        }
+        Cmd::Cloud { provider, label, aws_profile, region, subscription_id, tenant, project, a } => {
+            let prov = harness::profile::normalize_provider(&provider)
+                .ok_or_else(|| anyhow::anyhow!("unknown cloud provider '{provider}' — use aws, azure or gcp"))?;
+            let set = |k: &str, v: &Option<String>| { if let Some(v) = v.as_deref().filter(|v| !v.trim().is_empty()) { std::env::set_var(k, v.trim()); } };
+            match prov {
+                "aws" => { set("AWS_PROFILE", &aws_profile); set("AWS_DEFAULT_REGION", &region); set("AWS_REGION", &region); }
+                "azure" => { set("AZURE_SUBSCRIPTION_ID", &subscription_id); set("AZURE_TENANT_ID", &tenant); }
+                _ => { set("GCP_PROJECT", &project); set("CLOUDSDK_CORE_PROJECT", &project); set("CLOUDSDK_COMPUTE_REGION", &region); }
+            }
+            let offline = a.offline;
+            let target = match label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+                Some(l) => format!("{prov}-{l}"),
+                None => prov.to_string(),
+            };
+            let cfg = build_infra_cfg(&cli, &target, a, &format!("cloud:{prov}")).await?;
+            if !offline {
+                if let Some(missing) = cloud_credentials_missing(prov) {
+                    anyhow::bail!("{missing}");
+                }
+            }
+            let out = run_mode(&base, cfg, false, Mode::Host).await?;
+            print_findings(&out);
+        }
+        Cmd::Key { cmd } => { keycli::handle(&base, cmd).await?; }
         Cmd::Tools { cmd } => { toolscli::handle(cmd).await?; }
         Cmd::Logs { cmd } => { handle_logs(&base, cmd).await?; }
         Cmd::Tunnel { port, authtoken, region, domain, bind, no_serve } => {
@@ -1251,7 +1373,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Internal { graph, scaffold, from, expand, mermaid, save } => {
             handle_internal(graph.as_deref(), scaffold.as_deref(), &from, expand, mermaid, save.as_deref())?
         }
-        Cmd::Run { url, models, max_agents, vote_n, chain_depth, recon, quick, offline, subscription, mcp, mcp_profile, creds, focus, objective, out_of_scope, in_scope, scope_file, environment, policy, budget, token_limit, deep_test_limit, coverage_first, depth_first, sample_per_route, revalidate_poc, compliance, jira, only, verbose, autonomy, reactive } => {
+        Cmd::Run { url, models, max_agents, vote_n, chain_depth, recon, quick, offline, subscription, mcp, mcp_profile, creds, focus, objective, out_of_scope, in_scope, scope_file, environment, policy, budget, token_limit, deep_test_limit, coverage_first, depth_first, sample_per_route, revalidate_poc, compliance, jira, only, all_agents, verbose, autonomy, reactive } => {
             let url = if url.starts_with("http") { url } else { format!("https://{url}") };
             // A wildcard target (`*.zoom.us`) is domain-wide: seed recon with the
             // apex (a literal `*.zoom.us` has no DNS record to probe) and widen
@@ -1277,6 +1399,7 @@ async fn main() -> anyhow::Result<()> {
             cfg.objective = objective;
             cfg.out_of_scope = out_of_scope;
             cfg.pinned = parse_only(&only);
+            if !all_agents { cfg.profile = Some("web".into()); }
             if let Some(path) = scope_file.as_deref() {
                 let sp = harness::scope::ScopePolicy::from_file(std::path::Path::new(path))
                     .map_err(|e| anyhow::anyhow!("scope-file {path}: {e}"))?;
@@ -1354,6 +1477,9 @@ async fn main() -> anyhow::Result<()> {
             cfg.instructions = focus;
             cfg.pinned = parse_only(&only);
             cfg.research = research;
+            cfg.sandbox = cli.sandbox.clone();
+            cfg.neo4j = cli.neo4j.clone();
+            cfg.stealth = cli.stealth;
             apply_collection(&mut cfg, cli.collection.as_deref())?;
             if quick { apply_quick(&mut cfg); }
             if !models.is_empty() {
@@ -1374,6 +1500,7 @@ async fn main() -> anyhow::Result<()> {
             cfg.subscription = subscription;
             cfg.instructions = focus;
             cfg.repo = repo.clone();
+            cfg.sandbox = cli.sandbox.clone();
             if !models.is_empty() {
                 cfg.models = models;
             }
@@ -1381,14 +1508,34 @@ async fn main() -> anyhow::Result<()> {
             let mode = if repo.is_some() { Mode::Grey } else { Mode::Black };
             tui::run(&base, cfg, mcp, mode).await?;
         }
-        Cmd::Mobile { path, models, max_agents, vote_n, offline, subscription, focus, verbose } => {
-            let mut cfg = RunConfig::new(&path);
+        Cmd::Mobile { path, platform, models, max_agents, vote_n, offline, subscription, focus, verbose } => {
+            let local = harness::artifact::resolve(&base, &path).await.map_err(|e| anyhow::anyhow!(e))?;
+            let info = harness::artifact::inspect(&local).map_err(|e| anyhow::anyhow!(e))?;
+            let plat = match platform.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+                Some(p) => match p.to_ascii_lowercase().as_str() {
+                    "android" | "ios" | "binary" => p.to_ascii_lowercase(),
+                    other => anyhow::bail!("unknown platform '{other}' — use android, ios or binary"),
+                },
+                None => info.platform.as_str().to_string(),
+            };
+            println!("  artifact: {} — {} ({}), {} bytes", info.name, plat, info.kind, info.size);
+            println!("  sha256:   {}", info.sha256);
+            if let Some(w) = &info.warning { println!("  \x1b[33m⚠ {w}\x1b[0m"); }
+            let mut cfg = RunConfig::new(&info.path);
+            cfg.profile = Some(plat);
             cfg.max_agents = max_agents;
             cfg.vote_n = vote_n;
             cfg.offline = offline;
             cfg.subscription = subscription;
             cfg.verbose = verbose;
             cfg.instructions = focus;
+            cfg.sandbox = cli.sandbox.clone();
+            cfg.neo4j = cli.neo4j.clone();
+            cfg.stealth = cli.stealth;
+            cfg.engagement = cli.engagement.clone();
+            if cfg.sandbox.is_none() {
+                println!("  \x1b[2m(no --sandbox: static analysis only — dynamic/runtime checks will report \"requires --sandbox\")\x1b[0m");
+            }
             if !models.is_empty() { cfg.models = models; }
             let out = run_mode(&base, cfg, false, Mode::Mobile).await?;
             print_findings(&out);
@@ -1400,6 +1547,8 @@ async fn main() -> anyhow::Result<()> {
             cfg.offline = offline;
             cfg.subscription = subscription;
             cfg.verbose = verbose;
+            cfg.sandbox = cli.sandbox.clone();
+            cfg.neo4j = cli.neo4j.clone();
             cfg.instructions = focus;
             if !models.is_empty() { cfg.models = models; }
             let out = run_mode(&base, cfg, false, Mode::Container).await?;
@@ -1432,6 +1581,7 @@ async fn main() -> anyhow::Result<()> {
             )?;
             cfg.neo4j = cli.neo4j.clone();
             cfg.stealth = cli.stealth;
+            cfg.sandbox = cli.sandbox.clone();
             cfg.no_validate = cli.no_validate;
             cfg.planner_model = cli.planner_model.clone();
             cfg.engagement = cli.engagement.clone();
@@ -1458,6 +1608,9 @@ async fn main() -> anyhow::Result<()> {
             cfg.verbose = verbose;
             cfg.instructions = focus;
             cfg.auth = auth;
+            cfg.sandbox = cli.sandbox.clone();
+            cfg.neo4j = cli.neo4j.clone();
+            cfg.stealth = cli.stealth;
             apply_collection(&mut cfg, cli.collection.as_deref())?;
             if !models.is_empty() { cfg.models = models; }
             let out = run_mode(&base, cfg, false, Mode::Ai).await?;
@@ -1569,6 +1722,68 @@ pub(crate) fn write_status_pub(workdir: &Path, state: &str, extra: &str) { write
 /// used as-is; a `login:` flow is EXECUTED now (real HTTP) to capture a live
 /// session cookie/token. If the auto-login fails, fall back to instructing the
 /// agents to authenticate themselves.
+/// The engagement config shared by `network`, `ad` and `cloud`: same wiring as
+/// `host`, plus the profile that decides which agents apply.
+async fn build_infra_cfg(cli: &Cli, target: &str, a: InfraArgs, profile: &str) -> anyhow::Result<RunConfig> {
+    let mut cfg = RunConfig::new(target);
+    cfg.max_agents = a.max_agents;
+    cfg.vote_n = a.vote_n;
+    cfg.chain_depth = a.chain_depth;
+    cfg.recon_intensity = a.recon;
+    cfg.offline = a.offline;
+    cfg.subscription = a.subscription;
+    cfg.verbose = a.verbose;
+    cfg.instructions = a.focus;
+    cfg.profile = Some(profile.to_string());
+    if !a.models.is_empty() {
+        cfg.models = a.models;
+    }
+    apply_creds(&mut cfg, a.creds.as_deref()).await;
+    apply_authorization(
+        &mut cfg,
+        &cli.session_in_scope,
+        cli.capability_token.clone(),
+        cli.session_environment.as_deref().unwrap_or("lab"),
+        cli.session_policy.as_deref().unwrap_or("web"),
+    )?;
+    cfg.neo4j = cli.neo4j.clone();
+    cfg.stealth = cli.stealth;
+    cfg.sandbox = cli.sandbox.clone();
+    cfg.no_validate = cli.no_validate;
+    cfg.planner_model = cli.planner_model.clone();
+    cfg.engagement = cli.engagement.clone();
+    if let Some(pm) = cfg.planner_model.clone() {
+        if !pm.trim().is_empty() && !cfg.models.iter().any(|m| m == &pm) {
+            cfg.models.push(pm);
+        }
+    }
+    if cfg.no_validate { std::env::set_var("NEUROSPLOIT_NO_VALIDATE", "1"); }
+    if cfg.stealth && cfg.recon_intensity > 2 { cfg.recon_intensity = 2; }
+    Ok(cfg)
+}
+
+/// A cloud run with no credentials would burn model calls on commands that all
+/// fail. Returns a how-to-fix message when none are found for the provider.
+fn cloud_credentials_missing(provider: &str) -> Option<String> {
+    let env = |k: &str| std::env::var(k).map(|v| !v.trim().is_empty()).unwrap_or(false);
+    let home = std::env::var("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let (ok, hint) = match provider {
+        "aws" => (
+            env("AWS_ACCESS_KEY_ID") || env("AWS_PROFILE") || env("AWS_WEB_IDENTITY_TOKEN_FILE") || home.join(".aws/credentials").exists(),
+            "AWS: run `aws configure` / `aws sso login`, export AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY, pass --aws-profile, or use --creds with a cloud: block",
+        ),
+        "azure" => (
+            env("AZURE_CLIENT_ID") || home.join(".azure").exists(),
+            "Azure: run `az login`, export AZURE_CLIENT_ID/AZURE_CLIENT_SECRET/AZURE_TENANT_ID, or use --creds with a cloud: block",
+        ),
+        _ => (
+            env("GOOGLE_APPLICATION_CREDENTIALS") || home.join(".config/gcloud").exists(),
+            "GCP: run `gcloud auth login` / `gcloud auth application-default login`, export GOOGLE_APPLICATION_CREDENTIALS, or use --creds with a cloud: block",
+        ),
+    };
+    if ok { None } else { Some(format!("no {provider} credentials found. {hint}")) }
+}
+
 pub(crate) async fn apply_creds(cfg: &mut RunConfig, path: Option<&str>) {
     let Some(p) = path else { return };
     let Some(c) = harness::creds::Creds::load(Path::new(p)) else {
@@ -1576,6 +1791,7 @@ pub(crate) async fn apply_creds(cfg: &mut RunConfig, path: Option<&str>) {
         return;
     };
     println!("  [*] loaded credentials from {p}");
+    cfg.creds_path = Some(p.to_string());
     if cfg.auth.is_none() {
         cfg.auth = c.auth_header();
     }

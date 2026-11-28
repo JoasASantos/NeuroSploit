@@ -1,0 +1,182 @@
+//! Iterative tool-calling: an agent that actually runs a tool, reads the
+//! result, and decides what to do next — not a one-shot "pick up to 6 tools"
+//! batch.
+//!
+//! `toolbox::agent_catalog` + a single model call (`pipeline::agent_tool_round`)
+//! already let a model choose real tools once, from recon text, before the
+//! exploit agents run. That is a plan, not agentic tool use: the model never
+//! sees what a tool actually returned before the next decision. This module is
+//! the missing loop — call a tool, observe its real output, decide the next
+//! call or stop — reusing the exact same `toolbox::run` that already enforces
+//! scope, operator constraints, sandboxing and the audit trail. It generalises
+//! to any agent (exploit, chain, mobile/binary, infra), not only recon.
+//!
+//! OPSEC/stealth: when the engagement is in stealth mode, every call is paced
+//! through [`crate::noise_governor`] (shared across the whole engagement, not
+//! per-agent, so concurrent agents hitting the same host are coordinated), the
+//! model is told to prefer quiet tool choices, and the round cap is lower.
+
+use crate::pool::{ModelPool, Task};
+use crate::toolbox::{self, ToolRun, ToolRunConfig};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use tokio::sync::mpsc::Sender;
+
+#[derive(Debug, Clone)]
+pub struct AgenticConfig {
+    pub max_rounds: usize,
+    pub stealth: bool,
+    pub timeout_secs: u64,
+}
+
+impl AgenticConfig {
+    pub fn new(stealth: bool) -> Self {
+        Self { max_rounds: if stealth { 6 } else { 10 }, stealth, timeout_secs: if stealth { 240 } else { 120 } }
+    }
+}
+
+/// One completed loop: the transcript (fed back into the pipeline the same way
+/// a plain model reply is) and every tool actually run, for the audit trail.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AgenticResult {
+    pub final_text: String,
+    pub runs: Vec<ToolRun>,
+    pub rounds_used: usize,
+    pub stopped_reason: String,
+}
+
+const TOOLCALL_SYS_SUFFIX: &str = "\n\nTOOL-CALLING PROTOCOL: on EVERY turn, reply with exactly ONE JSON object, nothing else:\n\
+  - to run a real tool: {\"tool\":\"<catalog id>\",\"args\":\"<flags/arguments, or omit for the catalog default>\",\"why\":\"<one line>\"}\n\
+  - when you are done (found what you can, or no further tool helps): {\"action\":\"done\",\"reply\":\"<your final answer — findings JSON, a recon summary, whatever this task asked for>\"}\n\
+  You will be shown the REAL output of each tool you run before your next turn — decide your next call from what it actually returned, not from what you expect it to return. Never repeat the exact same tool+args that already ran; if it is not helping, stop.";
+
+const STEALTH_HINT: &str = "\nSTEALTH POSTURE: this engagement is running quiet. Prefer passive and low-noise tools and flags (single targeted requests over broad scans, timing/rate flags where the tool supports them, DNS/OSINT/passive recon before anything that touches the target directly) and avoid loud options (full port range scans, high-thread brute force, aggressive crawling) unless nothing quieter answers the question. A tool call still goes through — this only shapes the CHOICE.";
+
+fn action_key(tool: &str, args: &str) -> String {
+    format!("{tool}\u{1}{args}")
+}
+
+/// Run the iterative loop. `system`/`user` seed the first turn exactly like a
+/// normal `pool.complete_routed` call would; `target` is what tool args
+/// substitute `{target}`/`{host}` with and what stealth pacing keys on.
+pub async fn run(
+    pool: &ModelPool,
+    label: &str,
+    system: &str,
+    user: &str,
+    target: &str,
+    run_cfg: ToolRunConfig,
+    cfg: AgenticConfig,
+    tx: &Sender<String>,
+) -> AgenticResult {
+    let sys = format!("{system}{}{}", TOOLCALL_SYS_SUFFIX, if cfg.stealth { STEALTH_HINT } else { "" });
+    let mut transcript = String::new();
+    let mut turn_user = user.to_string();
+    let mut runs: Vec<ToolRun> = Vec::new();
+    let mut seen_actions: BTreeSet<String> = BTreeSet::new();
+    let host = crate::scope::host_of(target);
+
+    for round in 1..=cfg.max_rounds {
+        if pool.stop_exploiting() {
+            return AgenticResult { final_text: transcript, runs, rounds_used: round - 1, stopped_reason: "budget exhausted".into() };
+        }
+        let reply = match pool.complete_routed(Task::Exploit, label, &sys, &turn_user).await {
+            Ok((_, text)) => text,
+            Err(e) => {
+                let _ = tx.send(format!("agentic[{label}] round {round} failed: {e}")).await;
+                return AgenticResult { final_text: transcript, runs, rounds_used: round - 1, stopped_reason: format!("model call failed: {e}") };
+            }
+        };
+        let Some(value) = crate::json_extract::parse_reply(&reply) else {
+            // A reply with no parseable action is treated as the final answer —
+            // the same tolerance `extract_findings` already gives a plain
+            // findings-JSON reply, so a model that "finishes" without the
+            // done-action wrapper still produces usable output.
+            transcript.push_str(&reply);
+            return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: "reply had no tool-call JSON — treated as final".into() };
+        };
+        let obj = match value.as_object() {
+            Some(o) => o.clone(),
+            None => {
+                transcript.push_str(&reply);
+                return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: "reply was JSON but not an action object — treated as final".into() };
+            }
+        };
+        if obj.get("action").and_then(|v| v.as_str()) == Some("done") {
+            let final_reply = obj.get("reply").and_then(|v| v.as_str()).map(str::to_string).unwrap_or(reply);
+            transcript.push_str(&final_reply);
+            return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: "model signalled done".into() };
+        }
+        let Some(tool) = obj.get("tool").and_then(|v| v.as_str()).map(str::trim) else {
+            transcript.push_str(&reply);
+            return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: "reply named no tool and no done action — treated as final".into() };
+        };
+        let args = obj.get("args").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+
+        let key = action_key(tool, &args);
+        if !seen_actions.insert(key) {
+            let _ = tx.send(format!("agentic[{label}] round {round}: repeated {tool} {args} — stopping the loop")).await;
+            return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: "repeated action — loop detected".into() };
+        }
+
+        // Stealth pacing: shared across the whole engagement via the global
+        // governor, so two agentic agents hitting the same host are actually
+        // coordinated rather than racing each other's rate limit.
+        if cfg.stealth && !host.is_empty() {
+            let allowed = crate::noise_governor::pace(true, &host, round as u64).await;
+            if !allowed {
+                let _ = tx.send(format!("agentic[{label}]: {host} paced out (blocked) — stopping")).await;
+                return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: format!("{host} blocked by stealth governor") };
+            }
+        }
+        let mut rc = run_cfg.clone();
+        rc.timeout_secs = rc.timeout_secs.or(Some(cfg.timeout_secs));
+        let outcome = toolbox::run(tool, Some(&args), target, &rc).await;
+        if cfg.stealth && !host.is_empty() {
+            crate::noise_governor::release(true);
+        }
+
+        let (obs, ok) = match outcome {
+            Ok(r) => {
+                let o = format!(
+                    "tool={} args={:?} exit={} timed_out={}\nstdout:\n{}\nstderr:\n{}",
+                    r.tool, r.command, r.code, r.timed_out,
+                    r.stdout.chars().take(4000).collect::<String>(),
+                    r.stderr.chars().take(1000).collect::<String>(),
+                );
+                let _ = tx.send(format!("agentic[{label}] round {round}: {} → exit {} ({} byte(s) stdout)", r.tool, r.code, r.stdout.len())).await;
+                runs.push(r);
+                (o, true)
+            }
+            Err(e) => {
+                let _ = tx.send(format!("agentic[{label}] round {round}: {tool} failed: {e}")).await;
+                (format!("tool={tool} FAILED: {e}"), false)
+            }
+        };
+        transcript.push_str(&format!("\n--- round {round}: {tool} {args} ---\n{obs}\n"));
+        turn_user = format!(
+            "Previous action: {tool} {args}\n{}RESULT:\n{obs}\n\nWhat's your next action? Reply with the SAME JSON protocol (one tool call, or {{\"action\":\"done\",...}}).",
+            if ok { "" } else { "(it failed — try a different tool or args, or stop)\n" }
+        );
+    }
+    AgenticResult { final_text: transcript, runs, rounds_used: cfg.max_rounds, stopped_reason: "round limit reached".into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_keys_distinguish_tool_and_args() {
+        assert_ne!(action_key("nmap", "-Pn"), action_key("nmap", "-sV"));
+        assert_eq!(action_key("nmap", "-Pn"), action_key("nmap", "-Pn"));
+    }
+
+    #[test]
+    fn stealth_default_config_is_quieter_and_shorter() {
+        let s = AgenticConfig::new(true);
+        let n = AgenticConfig::new(false);
+        assert!(s.max_rounds < n.max_rounds);
+        assert!(s.timeout_secs > n.timeout_secs); // slower pacing needs more wall-clock room per call
+    }
+}

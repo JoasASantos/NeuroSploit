@@ -1776,8 +1776,10 @@ fn key_cmd(s: &mut Session, arg: &str, reader: &mut Reader) {
         let mut kp = arg.splitn(2, char::is_whitespace);
         if let (Some(prov), Some(key)) = (kp.next(), kp.next()) {
             set_key(prov, key.trim(), s);
+        } else if arg.trim().len() >= 16 {
+            detect_key_cmd(s, arg.trim());
         } else {
-            println!("  usage: /key <provider> <api-key>   e.g. /key anthropic sk-ant-...");
+            println!("  usage: /key <provider> <api-key>   or just /key <api-key> to identify the provider");
         }
         return;
     }
@@ -1807,6 +1809,39 @@ fn key_cmd(s: &mut Session, arg: &str, reader: &mut Reader) {
         }
     } else {
         println!("  (set with /key <provider> <key> or export {{ENV}} before launch)");
+    }
+}
+
+/// `/key <api-key>`: identify the provider, save the key, pick a model.
+fn detect_key_cmd(s: &mut Session, key: &str) {
+    let o = tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(harness::provider_detect::detect(key, false))
+    });
+    if o.detected.is_empty() {
+        if !o.candidates.is_empty() {
+            println!("  this key does not name its provider — name it: /key <provider> <api-key>");
+            println!("  (or run `neurosploit key add` outside the REPL to try the candidates with your consent)");
+        } else {
+            println!("  {}", if o.note.is_empty() { "no provider accepted the key" } else { &o.note });
+        }
+        return;
+    }
+    let d = &o.detected[0];
+    if let Some(p) = harness::provider_for(&d.provider) {
+        std::env::set_var(p.env_key, key);
+        s.subscription = false;
+    }
+    let base = std::env::var("NEUROSPLOIT_BASE").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let saved = harness::keystore::save_key(&base, &d.provider, key).is_ok();
+    println!("  ✓ {} ({}) — {} model(s){}", d.label, d.provider, d.models.len(), if saved { ", key saved" } else { "" });
+    match d.recommended.clone().or_else(|| d.models.first().cloned()) {
+        Some(m) => {
+            s.models = vec![format!("{}:{m}", d.provider)];
+            println!("  model set to {}:{m} — change with /model <provider:model>", d.provider);
+            for x in d.models.iter().take(12) { println!("    {x}"); }
+            if d.models.len() > 12 { println!("    … {} more", d.models.len() - 12); }
+        }
+        None => println!("  the provider listed no models — set one with /model {}:<id>", d.provider),
     }
 }
 

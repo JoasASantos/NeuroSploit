@@ -33,7 +33,7 @@ pub fn providers() -> Vec<Provider> {
         Provider { key: "nvidia_nim", label: "NVIDIA NIM", base_url: "https://integrate.api.nvidia.com/v1", env_key: "NVIDIA_NIM_API_KEY", kind: "api",
             models: vec!["nvidia/llama-3.3-nemotron-super-49b-v1", "deepseek-ai/deepseek-r1", "qwen/qwen2.5-coder-32b-instruct"] },
         Provider { key: "deepseek", label: "DeepSeek", base_url: "https://api.deepseek.com/v1", env_key: "DEEPSEEK_API_KEY", kind: "api",
-            models: vec!["deepseek-v4-pro", "deepseek-flash", "deepseek-reasoner", "deepseek-chat"] },
+            models: vec!["deepseek-v4-pro", "deepseek-v4-1-flash-1017", "deepseek-flash", "deepseek-reasoner", "deepseek-chat"] },
         Provider { key: "mistral", label: "Mistral", base_url: "https://api.mistral.ai/v1", env_key: "MISTRAL_API_KEY", kind: "api",
             models: vec!["mistral-large-latest", "mistral-small-latest", "codestral-latest", "ministral-8b-latest", "ministral-3b-latest", "mistral-medium-latest"] },
         Provider { key: "qwen", label: "Qwen (DashScope)", base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", env_key: "DASHSCOPE_API_KEY", kind: "api",
@@ -84,6 +84,12 @@ pub fn providers() -> Vec<Provider> {
         // base_url is resolved from the endpoint at call time; auth uses an api-key header.
         Provider { key: "azure", label: "Azure OpenAI", base_url: "", env_key: "AZURE_OPENAI_API_KEY", kind: "api",
             models: vec!["gpt-4o", "gpt-4o-mini", "gpt-5.1", "o4-mini"] },
+        // Venice AI — OpenAI-compatible broker that serves open-weight and
+        // uncensored model variants the vendor's own API does not (e.g.
+        // deepseek-v4-1-flash-1017-uncensored). Use `venice:<model>` with any
+        // model Venice routes; the defaults below are what it has listed.
+        Provider { key: "venice", label: "Venice AI", base_url: "https://api.venice.ai/api/v1", env_key: "VENICE_API_KEY", kind: "api",
+            models: vec!["deepseek-v4-1-flash-1017-uncensored", "venice-uncensored", "llama-3.3-70b", "qwen3-235b", "dolphin-mistral-24b-venice-edition"] },
         Provider { key: "ollama", label: "Ollama (local)", base_url: "http://localhost:11434/v1", env_key: "OLLAMA_API_KEY", kind: "api",
             models: vec!["qwen2.5-coder:32b", "qwq:32b", "deepseek-r1:32b", "llama3.3:70b"] },
         // llama.cpp server (`llama-server`, OpenAI-compatible). Runs CPU-only or
@@ -92,11 +98,23 @@ pub fn providers() -> Vec<Provider> {
         // `model` name is whatever gguf you loaded (pass-through).
         Provider { key: "llamacpp", label: "llama.cpp (local)", base_url: "http://localhost:8080/v1", env_key: "LLAMACPP_API_KEY", kind: "api",
             models: vec!["qwen2.5-coder-32b-instruct", "dolphin-2.9-llama3-70b", "deepseek-r1-distill-qwen-32b", "llama-3.3-70b-instruct"] },
+        // vLLM's own OpenAI-compatible server (`vllm serve ...`). Local, GPU-backed,
+        // no API key by default. Point at your server with VLLM_BASE_URL (default
+        // http://localhost:8000/v1); `model` is whatever you served (pass-through).
+        Provider { key: "vllm", label: "vLLM (local)", base_url: "http://localhost:8000/v1", env_key: "VLLM_API_KEY", kind: "api",
+            models: vec!["deepseek-v4-1-flash-1017", "qwen2.5-coder-32b-instruct", "llama-3.3-70b-instruct"] },
+        // LM Studio's local server (OpenAI-compatible, GUI model manager). Point at
+        // your instance with LMSTUDIO_BASE_URL (default http://localhost:1234/v1).
+        Provider { key: "lmstudio", label: "LM Studio (local)", base_url: "http://localhost:1234/v1", env_key: "LMSTUDIO_API_KEY", kind: "api",
+            models: vec!["qwen2.5-coder-32b-instruct", "deepseek-r1-distill-qwen-32b", "llama-3.3-70b-instruct"] },
     ]
 }
 
 pub fn provider_for(key: &str) -> Option<Provider> {
-    providers().into_iter().find(|p| p.key == key)
+    providers()
+        .into_iter()
+        .find(|p| p.key == key)
+        .or_else(|| crate::custom_providers::cached_provider_for(key))
 }
 
 /// Resolve a provider's API key from the environment, honoring common aliases.
@@ -197,7 +215,7 @@ impl ChatClient {
         let p = provider_for(&m.provider)
             .ok_or_else(|| anyhow!("unknown provider '{}'", m.provider))?;
         let key = resolve_key(&p);
-        if key.is_empty() && p.key != "ollama" && p.key != "litellm" && p.key != "llamacpp" {
+        if key.is_empty() && p.key != "ollama" && p.key != "litellm" && p.key != "llamacpp" && p.key != "vllm" && p.key != "lmstudio" {
             let hint = if p.key == "gemini" { format!("{} (or GOOGLE_API_KEY)", p.env_key) } else { p.env_key.to_string() };
             return Err(anyhow!("no API key ({}) for provider '{}'", hint, p.key));
         }
@@ -223,6 +241,8 @@ impl ChatClient {
                     if trimmed.ends_with("/v1") { raw } else { format!("{trimmed}/v1") }
                 }
                 "llamacpp" => std::env::var("LLAMACPP_BASE_URL").unwrap_or_else(|_| p.base_url.to_string()),
+                "vllm" => std::env::var("VLLM_BASE_URL").unwrap_or_else(|_| p.base_url.to_string()),
+                "lmstudio" => std::env::var("LMSTUDIO_BASE_URL").unwrap_or_else(|_| p.base_url.to_string()),
                 _ => p.base_url.to_string(),
             };
             format!("{}/chat/completions", base.trim_end_matches('/'))

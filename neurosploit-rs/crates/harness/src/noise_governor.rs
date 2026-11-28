@@ -159,6 +159,52 @@ pub struct ResponseSignal {
     pub body_hash: u64,
 }
 
+static GLOBAL: std::sync::OnceLock<std::sync::Mutex<NoiseGovernor>> = std::sync::OnceLock::new();
+
+/// A process-wide governor, shared by every agent in the engagement so pacing
+/// against the same host is actually shared rather than per-agent (the whole
+/// point of rate pacing is coordinating *concurrent* callers). `stealth` only
+/// takes effect on the FIRST call in a process's life — later calls reuse
+/// whatever config that call picked, since an engagement sets its stealth
+/// posture once at startup and every agent in it shares one target.
+pub fn global(stealth: bool) -> &'static std::sync::Mutex<NoiseGovernor> {
+    GLOBAL.get_or_init(|| std::sync::Mutex::new(NoiseGovernor::new(if stealth { GovernorConfig::stealth() } else { GovernorConfig::default() })))
+}
+
+/// Release the concurrency slot a prior `pace()` call reserved on `Allow`.
+/// Must be called once per `pace()` that returned `true`, after the action it
+/// gated has finished — otherwise `active_requests` only grows and every later
+/// call eventually stalls on the concurrency cap forever.
+pub fn release(stealth: bool) {
+    if let Ok(mut g) = global(stealth).lock() {
+        g.global_stats.active_requests = g.global_stats.active_requests.saturating_sub(1);
+    }
+}
+
+/// Ask the shared governor for a host, and actually wait out any delay it
+/// returns. Returns `false` only on [`RequestDecision::Block`] (the caller
+/// should skip this action entirely); every other outcome ends with the caller
+/// clear to proceed.
+pub async fn pace(stealth: bool, host: &str, request_hash: u64) -> bool {
+    loop {
+        let decision = {
+            let Ok(mut g) = global(stealth).lock() else { return true };
+            g.check(host, request_hash)
+        };
+        match decision {
+            RequestDecision::Allow => return true,
+            RequestDecision::UseCached { .. } => return true,
+            RequestDecision::Block { .. } => return false,
+            RequestDecision::Delay(ms) => {
+                tokio::time::sleep(Duration::from_millis(ms.min(120_000))).await;
+                // Loop back: check() already advanced its own bookkeeping each
+                // call, so re-checking after the wait confirms we're clear now
+                // rather than trusting a single stale delay estimate.
+            }
+        }
+    }
+}
+
 impl NoiseGovernor {
     pub fn new(config: GovernorConfig) -> Self {
         Self {
@@ -481,5 +527,23 @@ mod tests {
         assert!(cfg.base_delay_ms >= 1000);
         assert!(cfg.max_rpm <= 20);
         assert!(cfg.stealth);
+    }
+
+    #[tokio::test]
+    async fn pace_and_release_round_trip_without_leaking_the_concurrency_slot() {
+        // A host unique to this test: the governor is a process-wide singleton
+        // shared with every other test, so per-host state must not collide.
+        let host = "pace-release-test-host.invalid";
+        for _ in 0..5 {
+            assert!(pace(false, host, 1).await);
+            release(false);
+        }
+        // If release() were a no-op, active_requests would have grown to 5 and
+        // this 6th call would still succeed (max_concurrent default is 10) —
+        // so also check it never goes negative / underflows across many calls.
+        for _ in 0..20 {
+            assert!(pace(false, host, 2).await);
+            release(false);
+        }
     }
 }
