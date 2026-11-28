@@ -3458,6 +3458,36 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
                 }
             }
         }
+        // Deterministic JWT testing: any JWT this round's loot carries
+        // (pasted from a sourcemap, a login response, an intercepted
+        // header) is actually decoded and attacked now — alg:none, kid
+        // path-traversal, weak-secret crack, RS256->HS256 confusion —
+        // instead of being a lead the model might remember to try.
+        {
+            let tokens = crate::jwt_probe::find_jwts(&loot);
+            if !tokens.is_empty() {
+                let mut hosts_hint = crate::credtest::known_hosts(recon, &loot);
+                let own_host = crate::scope::host_of(&cfg.target);
+                if !own_host.is_empty() && !hosts_hint.contains(&own_host) { hosts_hint.push(own_host); }
+                let mut jwt_lines: Vec<String> = Vec::new();
+                for t in &tokens {
+                    for h in hosts_hint.iter().take(3) {
+                        let secs = 15u64;
+                        if let Some(f) = crate::jwt_probe::probe_all(t, h, secs, |cmd| async move {
+                            recon_tool_timed(cfg, "sh", &cmd, secs + 5).await
+                        }).await {
+                            if f.loot.iter().any(|l| l.contains("VERIFIED")) {
+                                let _ = tx.send(format!("🪪 JWT attack on {h}: {}", f.loot.iter().filter(|l| l.contains("VERIFIED")).cloned().collect::<Vec<_>>().join("; "))).await;
+                            }
+                            jwt_lines.extend(f.loot);
+                        }
+                    }
+                }
+                for l in jwt_lines {
+                    if !loot.iter().any(|x| x.eq_ignore_ascii_case(&l)) { loot.push(l); }
+                }
+            }
+        }
         // JEV / System One progress checkpoint (the jev-skill agent-checkpoint
         // pattern): from the 2nd round on, ask a calibrated backend — TypeSafe
         // or the local Laya shim — whether recent rounds are still productive,

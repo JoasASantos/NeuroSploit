@@ -95,6 +95,7 @@ pub mod winbin_harvest;
 pub mod agentic_tools;
 pub mod privesc;
 pub mod svc_probe;
+pub mod jwt_probe;
 pub mod keystore;
 pub mod threat_actors;
 pub mod toolbox;
