@@ -3400,7 +3400,13 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
         {
             let creds = crate::credtest::parse_loot(&loot);
             if !creds.is_empty() {
-                let hosts_hint = crate::credtest::known_hosts(recon, &loot);
+                let mut hosts_hint = crate::credtest::known_hosts(recon, &loot);
+                // A credential with no host named in its loot line still has
+                // one obvious candidate on a web engagement: the engagement's
+                // own target — `known_hosts` only finds bare IPs, so a domain
+                // target is otherwise never tried.
+                let own_host = crate::scope::host_of(&cfg.target);
+                if !own_host.is_empty() && !hosts_hint.contains(&own_host) { hosts_hint.push(own_host); }
                 let mut results = Vec::new();
                 for c in &creds {
                     let targets: Vec<String> = if c.host.is_empty() { hosts_hint.clone() } else { vec![c.host.clone()] };
@@ -3422,6 +3428,32 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
                     let _ = tx.send(format!("🔑 VERIFIED: {}@{} via {} — continuing from this foothold", r.credential.user, r.host, r.service)).await;
                 }
                 for l in crate::credtest::verified_loot(&results) {
+                    if !loot.iter().any(|x| x.eq_ignore_ascii_case(&l)) { loot.push(l); }
+                }
+                // A verified SSH/WinRM session is a foothold, not an
+                // endpoint: run the standard privesc enumeration over it now,
+                // deterministically, instead of leaving "you have a shell" as
+                // a lead the next round might not act on.
+                let mut privesc_lines: Vec<String> = Vec::new();
+                for r in results.iter().filter(|r| r.verified && (r.service == "ssh" || r.service == "winrm")) {
+                    let secs = 20u64;
+                    let facts = if r.service == "ssh" {
+                        crate::privesc::linux_privesc(&r.credential, &r.host, secs, |cmd| async move {
+                            recon_tool_timed(cfg, "sh", &cmd, secs + 5).await
+                        }).await
+                    } else {
+                        crate::privesc::windows_privesc(&r.credential, &r.host, secs, |cmd| async move {
+                            recon_tool_timed(cfg, "sh", &cmd, secs + 5).await
+                        }).await
+                    };
+                    if let Some(f) = facts {
+                        if !f.loot.is_empty() {
+                            let _ = tx.send(format!("🔺 privesc on {}: {}", r.host, f.loot.join("; "))).await;
+                        }
+                        privesc_lines.extend(f.loot);
+                    }
+                }
+                for l in privesc_lines {
                     if !loot.iter().any(|x| x.eq_ignore_ascii_case(&l)) { loot.push(l); }
                 }
             }
@@ -6502,6 +6534,17 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
             Ok((m, t)) => { let _ = tx.send(format!("recon complete via {}", m.label())).await; t }
             Err(e) => { let _ = tx.send(format!("recon failed ({e})")).await; "{}".to_string() }
         };
+        // Found a port → validate it → pull the version → check for a known
+        // CVE/exploit, deterministically, before the agents even start — not
+        // left to whether the model remembers to ask for an nmap scan. Skipped
+        // for a web target (the web pipeline's own tool-recon already covers
+        // it) and for `--offline`.
+        if !cfg.target.starts_with("http://") && !cfg.target.starts_with("https://") {
+            let host = crate::scope::host_of(&cfg.target);
+            if !host.is_empty() {
+                r.push_str(&crate::svc_probe::scan_enrich_and_lookup(&cfg, &host, &tx).await);
+            }
+        }
         // Network/AD profiles with an authorized SSH/Windows credential get a
         // deterministic pass before the agents run: real kernel facts over SSH,
         // and any reachable third-party driver/service binary pulled and put

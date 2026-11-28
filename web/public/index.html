@@ -550,7 +550,10 @@
             <button class="mode-tile" data-mode="run"><span class="t">Black-box</span><span class="d">URL only — recon-driven</span></button>
             <button class="mode-tile" data-mode="whitebox"><span class="t">White-box</span><span class="d">Source repo — SAST agents</span></button>
             <button class="mode-tile" data-mode="greybox"><span class="t">Grey-box</span><span class="d">URL + source together</span></button>
-            <button class="mode-tile" data-mode="host"><span class="t">Host / Infra</span><span class="d">IP — Linux/Windows/AD</span></button>
+            <button class="mode-tile" data-mode="host"><span class="t">Host / Infra</span><span class="d">IP — generic Linux/Windows</span></button>
+            <button class="mode-tile" data-mode="network"><span class="t">Internal Network</span><span class="d">IP — no AD on this network</span></button>
+            <button class="mode-tile" data-mode="ad"><span class="t">Active Directory</span><span class="d">Domain host/DC — AD-specific agents</span></button>
+            <button class="mode-tile" data-mode="mobile"><span class="t">Mobile / Binary</span><span class="d">Upload an APK, IPA, or native binary</span></button>
             <button class="mode-tile" data-mode="aitest"><span class="t">AI / LLM</span><span class="d">Live AI agent or MCP endpoint</span></button>
             <button class="mode-tile" data-mode="cloud"><span class="t">Cloud</span><span class="d">AWS / GCP / Azure audit</span></button>
           </div>
@@ -573,6 +576,18 @@
               <option value="">Select a cloud provider…</option>
             </select>
             <div class="field-help">Pick a connected cloud integration from the Integrations page. Configure credentials there first.</div>
+          </div>
+          <div class="field-group" id="fieldUploadGroup" hidden>
+            <label class="field-label">Artifact</label>
+            <select id="fieldPlatform" class="narrow">
+              <option value="">Auto-detect</option>
+              <option value="android">Android</option>
+              <option value="ios">iOS</option>
+              <option value="binary">Native binary</option>
+            </select>
+            <input id="fieldUploadFile" type="file" accept=".apk,.aab,.xapk,.apks,.ipa,.jar,.war,.dex,.so,.elf,.exe,.dll,.bin,.zip,.dylib" />
+            <div class="field-error" id="errUpload" hidden></div>
+            <div class="field-help" id="uploadStatus">Upload an APK, IPA, or native binary — analysed only inside this engagement, never a server path.</div>
           </div>
         </div>
 
