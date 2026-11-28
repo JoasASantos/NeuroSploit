@@ -2605,6 +2605,19 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
             "indexed {} file(s), {} line(s) read in full ({} oversized skipped): {} function(s), {} risky operation(s), {} flow(s) of which {} reach an entry point",
             idx.files.len(), idx.total_lines, idx.skipped_large, idx.defs.len(), idx.sinks.len(), wb_flows.len(), reach)).await;
     }
+    // Deep SAST: deterministic pattern scan for 0day-class vulnerabilities.
+    // Runs BEFORE agents — findings become FACTS for the LLM doctrine round.
+    let sast_report = crate::deep_sast::scan_directory(&cfg.target);
+    let sast_facts = crate::deep_sast::findings_to_facts(&sast_report);
+    if !sast_report.findings.is_empty() {
+        let crit = sast_report.findings.iter().filter(|f| f.severity == crate::deep_sast::SastSeverity::Critical).count();
+        let high = sast_report.findings.iter().filter(|f| f.severity == crate::deep_sast::SastSeverity::High).count();
+        let _ = tx.send(format!(
+            "🔬 deep SAST: {} finding(s) ({} critical, {} high) across {} file(s), {} line(s)",
+            sast_report.findings.len(), crit, high, sast_report.files_scanned, sast_report.lines_scanned
+        )).await;
+    }
+
     if research {
         let _ = tx.send("notify: 🔬 research mode — hunting a NOVEL, CVE-reportable issue (known-CVE dedup + patch-diff variant analysis)".into()).await;
     }
@@ -2640,11 +2653,13 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
     }
 
     let wb_workdir = cfg.workdir.clone();
+    let sast_facts_shared = std::sync::Arc::new(sast_facts);
     let raw: Vec<(String, String, Vec<Finding>)> = stream::iter(selected.iter().cloned())
         .map(|ag| {
             let idx = idx.clone();
             let flows = wb_flows.clone();
             let raw_fallback = raw_fallback.clone();
+            let sast_facts = sast_facts_shared.clone();
             let txc = tx.clone();
             let wd = wb_workdir.clone();
             async move {
@@ -2662,6 +2677,9 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
                     if pass > 0 && taken == 0 { break; }
                     if taken == 0 && !raw_fallback.is_empty() {
                         ctx.push_str(&raw_fallback);
+                    }
+                    if pass == 0 && !sast_facts.is_empty() {
+                        ctx.push_str(&sast_facts);
                     }
                     let user = whitebox_user_prompt(&ag, &ctx);
                     match pool.complete_routed(Task::Exploit, &ag.name, &sys, &user).await {
@@ -3485,6 +3503,37 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
                 }
                 for l in jwt_lines {
                     if !loot.iter().any(|x| x.eq_ignore_ascii_case(&l)) { loot.push(l); }
+                }
+            }
+        }
+        // Nday restore in attack chain: when loot or recon carries
+        // searchsploit output, verify CVE candidates deterministically.
+        {
+            let combined = format!("{recon}\n{}", loot.join("\n"));
+            let searchsploit_start = combined.find("Exploit Title");
+            if let Some(start) = searchsploit_start {
+                let block = &combined[start..];
+                let host = crate::scope::host_of(&cfg.target);
+                if !host.is_empty() {
+                    let svc_facts = crate::svc_probe::parse_nmap(&combined);
+                    let cfg_ref = &cfg;
+                    let nday = crate::nday_restore::probe_nday(&svc_facts, block, &host, 15, |cmd| {
+                        let cmd = cmd.clone();
+                        async move {
+                            recon_tool_timed(cfg_ref, "sh", &cmd, 20).await
+                        }
+                    }).await;
+                    for l in &nday.loot {
+                        if !loot.iter().any(|x| x.eq_ignore_ascii_case(l)) {
+                            if l.contains("VERIFIED") {
+                                let _ = tx.send(format!("💥 nday chain: {l}")).await;
+                            }
+                            loot.push(l.clone());
+                        }
+                    }
+                    for h in &nday.hypotheses {
+                        if !loot.iter().any(|x| x.eq_ignore_ascii_case(h)) { loot.push(h.clone()); }
+                    }
                 }
             }
         }
@@ -6572,7 +6621,33 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
         if !cfg.target.starts_with("http://") && !cfg.target.starts_with("https://") {
             let host = crate::scope::host_of(&cfg.target);
             if !host.is_empty() {
-                r.push_str(&crate::svc_probe::scan_enrich_and_lookup(&cfg, &host, &tx).await);
+                let svc_output = crate::svc_probe::scan_enrich_and_lookup(&cfg, &host, &tx).await;
+                // Nday restore: attempt to verify CVE candidates from searchsploit
+                if !svc_output.is_empty() && !cfg.offline {
+                    let svc_facts = crate::svc_probe::parse_nmap(&svc_output);
+                    let cfg_ref = &cfg;
+                    let nday = crate::nday_restore::probe_nday(&svc_facts, &svc_output, &host, 15, |cmd| {
+                        let cmd = cmd.clone();
+                        async move {
+                            recon_tool_timed(cfg_ref, "sh", &cmd, 20).await
+                        }
+                    }).await;
+                    if !nday.loot.is_empty() || !nday.hypotheses.is_empty() {
+                        let verified = nday.loot.iter().filter(|l| l.contains("VERIFIED")).count();
+                        let candidates = nday.hypotheses.len() + nday.loot.iter().filter(|l| l.contains("candidate")).count();
+                        let _ = tx.send(format!("💥 nday restore: {verified} verified, {candidates} candidate(s)")).await;
+                    }
+                    for l in &nday.loot {
+                        r.push_str(&format!("\nNDAY: {l}\n"));
+                    }
+                    for h in &nday.hypotheses {
+                        r.push_str(&format!("\nNDAY: {h}\n"));
+                    }
+                    if !nday.evidence.is_empty() {
+                        r.push_str(&format!("\nNDAY EVIDENCE:\n{}\n", nday.evidence.chars().take(4000).collect::<String>()));
+                    }
+                }
+                r.push_str(&svc_output);
             }
         }
         // Network/AD profiles with an authorized SSH/Windows credential get a
