@@ -1387,6 +1387,12 @@ RULES:\n\
 /// not on the wire. Prevents whitebox runs from hallucinating black-box network
 /// actions (curl/nuclei/live requests) they cannot perform here, and pushes for
 /// a symbolic `file:line` receipt plus a runnable repro PoC where it adds value.
+/// Added to every white-box agent: a specialty says where to START, not where to
+/// stop, and every class has variants a single pattern search misses.
+const WHITEBOX_VARIANT_DOCTRINE: &str = "SCOPE OF ATTENTION: your specialty tells you where to start reading, not where to stop. The code below comes as FLOWS — a sink, and the chain of callers back to an entry point, across files, found by a static call graph (name-based and approximate: confirm each hop by reading it). Follow each flow end to end. If on the way you see a different class of flaw (an auth check missing on the route, a second sink, a secret, a weak primitive), report it too. Report the whole path for a finding: the entry point, each function it passes through, and the sink, each with file:line, and say whether input is attacker-controlled at the entry and still unchanged at the sink.\n\
+VARIANTS: for every class check the variants, not only the textbook pattern — injection through every sink family of that class (query builders, ORM raw escapes, string formatting and concatenation, stored procedures, second-order data read back from the database or a file, data arriving through headers, cookies, JSON/XML bodies, file names and environment); the same flaw in the write path and the read path, the encode path and the decode path; the check present on one route and missing on its sibling; the framework default overridden somewhere. Look at what the code does with a value AFTER validation too: decoding, normalising or re-parsing it after the check undoes the check.\n\
+CIRCUMVENTION REVIEW: when the path contains a sanitizer, validator, allowlist, escape or authorisation check, do not stop at \"there is a check\". Decide whether it can be circumvented and say how, from the code: an incomplete denylist; a check on the wrong variable or before a transformation; validation of one representation and use of another (URL-decoding, Unicode normalisation, case folding, path canonicalisation, type juggling, array vs scalar, duplicate parameters); a regex that is unanchored or matches a prefix; an exception or early return that skips the check; a check that runs on some HTTP methods or content types only; a TOCTOU gap between check and use. A check that holds is worth stating too, so the reviewer can drop the lead.\n\n";
+
 const WHITEBOX_DOCTRINE: &str = "MODE: WHITE-BOX STATIC SOURCE REVIEW. You are reading source code, NOT a live target.\n\
 - Source-only: reason strictly about the provided code. Do NOT curl, run nuclei, browse, or claim any live/HTTP/network result — there is no running app here. Any \"I sent a request / got a response\" claim is a hallucination and will be rejected.\n\
 - Symbolic receipt: EVERY finding's evidence is a `file:line` citation plus the exact vulnerable code quoted verbatim. The code citation IS the proof. No `file:line` + code quote ⇒ do not report it.\n\
@@ -1946,13 +1952,16 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
         if let Some(sb) = engagement_sandbox(&cfg) {
             kali_provision_recon_tools(&sb, &tx).await;
         }
+        // Budget scales with the host count (one per-host budget per wave of
+        // parallel hosts); a fixed 90 s cut off every wildcard run.
+        let budget = tool_recon_budget_secs(live_hosts.len(), cfg.stealth);
         match tokio::time::timeout(
-            std::time::Duration::from_secs(90),
+            std::time::Duration::from_secs(budget),
             kali_tool_recon(&cfg, &live_hosts, &tx),
         ).await {
             Ok(result) => result,
             Err(_) => {
-                let _ = tx.send("⚠ tool-recon timed out (90s) — continuing with probe data".into()).await;
+                let _ = tx.send(format!("⚠ tool-recon timed out ({budget}s) — continuing with probe data")).await;
                 String::new()
             }
         }
@@ -2122,6 +2131,18 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
         let mut seen = std::collections::HashSet::new();
         selected.into_iter().filter(|a| seen.insert(a.name.clone())).collect()
     };
+    // Web-only: a black-box web test runs web-application agents, not the ones
+    // that need a direct DB / container / cluster foothold. An explicit --only
+    // (pinned) keeps exactly what the operator named.
+    if cfg.pinned.is_empty() {
+        if let Some(p) = cfg.profile.as_deref().and_then(crate::profile::Profile::parse) {
+            let before = selected.len();
+            p.retain(&mut selected);
+            if selected.len() != before {
+                let _ = tx.send(format!("profile {}: dropped {} agent(s) that do not apply", p.as_string(), before - selected.len())).await;
+            }
+        }
+    }
     // No creds given → always run the registration/form agent FIRST so the run
     // reaches the authenticated surface (and the operator sees it happen). It
     // self-registers one test account under the anti-flood guardrail.
@@ -2145,6 +2166,12 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                 selected.push(a.clone());
             }
         }
+    }
+    // Agents whose output others consume (exposed config, credentials, auth) go
+    // first so the team board has intel early in the wave. Never reorders a
+    // pinned set; stable, so the registration agent stays at the front.
+    if cfg.pinned.is_empty() && crate::teamboard::enabled() {
+        crate::teamboard::discovery_first(&mut selected);
     }
     let _ = tx
         .send(format!("intelligently selected {} agent(s) matching recon: {}", selected.len(),
@@ -2173,9 +2200,9 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     // Each agent gets a capped recon context. When CAG evidence is available,
     // append pre-collected HTTP responses so agents analyze real data.
     let recon_ctx: String = if cag_context.is_empty() {
-        recon.chars().take(8000).collect()
+        crate::recon_compact::compact_to(&recon, 8000)
     } else {
-        let base: String = recon.chars().take(6000).collect();
+        let base: String = crate::recon_compact::compact_to(&recon, 6000);
         format!("{base}{cag_context}")
     };
 
@@ -2213,8 +2240,11 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     let cb_errors = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let cb_done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let total_agents = selected.len();
+    let team_on = crate::teamboard::enabled();
+    let board = std::sync::Arc::new(crate::teamboard::TeamBoard::new());
     let raw: Vec<(String, String, Vec<Finding>)> = stream::iter(selected.iter().cloned())
         .map(|ag| {
+            let board = board.clone();
             let shared_block = shared_block.clone();
             let target = target.clone();
             let recon = recon_ctx.clone();
@@ -2264,12 +2294,16 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                 } else {
                     (ag.system.clone(), shared_block.clone())
                 };
+                // Read at launch, not before the wave: agents that start later
+                // see what the earlier ones have already reported.
+                let team = if team_on { board.render(&ag.name) } else { String::new() };
                 let user = format!(
                     "AUTHORIZED engagement — you have explicit permission to test {target}. \
                      Do not ask for confirmation — proceed and PROVE each issue.\n\n\
-                     {shared_in_user}{body}\n\nWhen done, reply with ONLY a JSON array of confirmed findings (may be empty []). \
-                     Each item: {{id,title,severity,cwe,endpoint,location,payload,evidence,repro_steps,impact,remediation,confidence,auth_context,account,secret,screenshots}}. \
+                     {shared_in_user}{team}{body}\n\nWhen done, reply with ONLY a JSON array of confirmed findings (may be empty []). \
+                     Each item: {{id,title,severity,cwe,endpoint,location,payload,evidence,repro_steps,impact,remediation,confidence,auth_context,account,secret,screenshots,chains_from}}. \
                      Write for a developer who has never seen this app and has to fix it today:\n\
+                     - `chains_from`: ONLY when your finding was reached by building on a TEAM INTEL lead above (its credential, session, internal URL or foothold), list that lead's id, e.g. [\"sqli_error-login\"]; otherwise omit it. Never list an id you were not shown.\n\
                      - `location`: EXACTLY where it is — the parameter, form field, header, JSON key, or flow step (e.g. \"POST /api/orders, JSON field `role`\"). An endpoint alone sends them hunting.\n\
                      - `impact`: what an attacker gets, stated as what you MEASURED — not what the class usually enables. If you proved 25 unthrottled requests, say that; do not claim inbox flooding unless you observed mail being sent. An inflated impact gets the whole finding rejected, and the real measurement is lost with it.\n\
                      - `remediation`: the concrete change, naming the control (parameterised query, server-side authorisation check, allowlist), not \"sanitise input\".\n\
@@ -2292,8 +2326,19 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                 );
                 match pool.complete_routed(Task::Exploit, &ag.name, &system_eff, &user).await {
                     Ok((m, text)) => {
-                        let f = extract_findings(&text, &ag.name);
+                        let mut f = extract_findings(&text, &ag.name);
+                        // Agents pick their own ids ("F1"), which collide across
+                        // agents; a chain reference must name exactly one finding.
+                        for c in f.iter_mut() {
+                            if !c.id.starts_with(&format!("{}-", ag.name)) {
+                                c.id = format!("{}-{}", ag.name, c.id);
+                            }
+                        }
                         let _ = txc.send(format!("exploit {} via {} → {} candidate(s)", ag.name, m.label(), f.len())).await;
+                        if team_on && !f.is_empty() {
+                            board.post(&ag.name, &f);
+                            let _ = txc.send(format!("🤝 team board: {} lead(s) shared by {} ({} total)", f.len(), ag.name, board.len())).await;
+                        }
                         // Detect output truncation: if text length in chars is
                         // near the max_tokens limit (tokens ≈ 3-4 chars), the
                         // JSON findings block was likely cut off mid-stream.
@@ -2542,13 +2587,27 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
     let _ = tx.send(format!("WHITEBOX · repo: {} · {} code agents · models: {}", cfg.target, lib.code.len(),
         pool.candidates.iter().map(|m| m.label()).collect::<Vec<_>>().join(", "))).await;
 
-    let context = collect_repo_context(Path::new(&cfg.target), 200, 120_000);
+    // The whole repository is read and indexed (functions, routes, sources, sinks,
+    // sanitizers, call graph); each agent then gets the cross-file flows relevant to
+    // its class, not the same first-200-files slice. See `codeindex`.
+    let wb_root = PathBuf::from(&cfg.target);
+    let idx = std::sync::Arc::new(crate::codeindex::CodeIndex::build(&wb_root));
+    let wb_flows = std::sync::Arc::new(idx.flows(env_usize("NEUROSPLOIT_WB_DEPTH", 5, 10)));
+    let wb_budget = env_usize("NEUROSPLOIT_WB_CONTEXT_KB", 96, 400) * 1024;
+    let wb_passes = env_usize("NEUROSPLOIT_WB_PASSES", 2, 5);
+    let raw_fallback = if idx.sinks.is_empty() { collect_repo_context(&wb_root, 200, wb_budget) } else { String::new() };
+    let context = if idx.files.is_empty() { String::new() } else { idx.grounding_text() };
     let bytes = context.len();
     let research = is_research_intent(&cfg);
+    if !idx.files.is_empty() {
+        let reach = wb_flows.iter().filter(|f| f.reaches_entry).count();
+        let _ = tx.send(format!(
+            "indexed {} file(s), {} line(s) read in full ({} oversized skipped): {} function(s), {} risky operation(s), {} flow(s) of which {} reach an entry point",
+            idx.files.len(), idx.total_lines, idx.skipped_large, idx.defs.len(), idx.sinks.len(), wb_flows.len(), reach)).await;
+    }
     if research {
         let _ = tx.send("notify: 🔬 research mode — hunting a NOVEL, CVE-reportable issue (known-CVE dedup + patch-diff variant analysis)".into()).await;
     }
-    let _ = tx.send(format!("collected {} bytes of source context", bytes)).await;
     if bytes == 0 {
         let _ = tx.send("no readable source found at the given path".into()).await;
     }
@@ -2583,54 +2642,51 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
     let wb_workdir = cfg.workdir.clone();
     let raw: Vec<(String, String, Vec<Finding>)> = stream::iter(selected.iter().cloned())
         .map(|ag| {
-            let ctx = context.clone();
+            let idx = idx.clone();
+            let flows = wb_flows.clone();
+            let raw_fallback = raw_fallback.clone();
             let txc = tx.clone();
             let wd = wb_workdir.clone();
             async move {
-                let user = format!(
-                    "{}\n\nSOURCE CODE TO REVIEW:\n```\n{}\n```\n\nReply ONLY with a JSON array of findings (may be empty []). \
-                     Each item MUST have: {{id, title, severity, cwe, cvss, source_file, affected_endpoint, payload, evidence, \
-                     evidence_type, impact, remediation, confidence, finding_type, detection_method, preconditions_checked}}.\n\
-                     FIELD RULES:\n\
-                     - `title`: a proper vulnerability name (e.g. \"Cross-Site Request Forgery in User Settings Endpoint\"), \
-                       NEVER include agent names, reviewer names, or file paths in the title.\n\
-                     - `source_file`: the file:line where vulnerable code lives (e.g. \"ajenti/plugins/core/api/endpoint.py:142\").\n\
-                     - `affected_endpoint`: the HTTP endpoint this vulnerability affects at runtime (e.g. \"POST /api/settings/apply\"). \
-                       If unknown from static analysis, write \"requires runtime verification\".\n\
-                     - `evidence`: quote the EXACT vulnerable code verbatim. This is SOURCE CODE evidence, not attack evidence.\n\
-                     - `evidence_type`: \"source-code\" for SAST.\n\
-                     - `finding_type`: \"sast\".\n\
-                     - `detection_method`: \"static-analysis\" | \"dataflow-trace\" | \"pattern-match\" | \"dependency-scan\".\n\
-                     - `confidence`: 0.0-1.0, how confident YOU are. 0.9+ only if the vulnerable path is fully traced source-to-sink.\n\
-                     - `preconditions_checked`: for CSRF findings you MUST check and report: (1) SameSite cookie attribute, \
-                       (2) CORS configuration, (3) Content-Type enforcement, (4) Origin/Referer validation in middleware, \
-                       (5) framework CSRF middleware/decorators. For auth findings: session management, token validation. \
-                       Format as \"checked: X=value, Y=value | not checked: Z\".\n\
-                     When a finding warrants a runnable proof, write a repro script to $NEUROSPLOIT_POCS and put its path in `payload`.",
-                    ag.user.replace("{target}", "the provided repository").replace("{recon_json}", "{}"),
-                    ctx
-                );
+                let classes = crate::codeindex::classes_for_agent(&ag.name, &ag.cwe);
                 let sys = if research {
-                    format!("{}{}{}", WHITEBOX_DOCTRINE, WHITEBOX_RESEARCH_DOCTRINE, ag.system)
+                    format!("{}{}{}{}", WHITEBOX_DOCTRINE, WHITEBOX_VARIANT_DOCTRINE, WHITEBOX_RESEARCH_DOCTRINE, ag.system)
                 } else {
-                    format!("{}{}", WHITEBOX_DOCTRINE, ag.system)
+                    format!("{}{}{}", WHITEBOX_DOCTRINE, WHITEBOX_VARIANT_DOCTRINE, ag.system)
                 };
-                match pool.complete_routed(Task::Exploit, &ag.name, &sys, &user).await {
-                    Ok((m, text)) => {
-                        let f = extract_findings(&text, &ag.name);
-                        let _ = txc.send(format!("analyze {} via {} → {} candidate(s)", ag.name, m.label(), f.len())).await;
-                        (ag.name.clone(), text, f)
+                let mut all_text = String::new();
+                let mut all_f: Vec<Finding> = Vec::new();
+                let mut skip = 0usize;
+                for pass in 0..wb_passes {
+                    let (mut ctx, taken, left) = idx.context_for(&classes, &flows, skip, wb_budget);
+                    if pass > 0 && taken == 0 { break; }
+                    if taken == 0 && !raw_fallback.is_empty() {
+                        ctx.push_str(&raw_fallback);
                     }
-                    Err(e) => {
-                        let _ = txc.send(format!("analyze {} failed: {e}", ag.name)).await;
-                        let error_text = format!("ERROR: {e}");
-                        let salvaged = crate::resilience::salvage_findings(&ag.name, &error_text, wd.as_deref());
-                        if !salvaged.is_empty() {
-                            let _ = txc.send(format!("🔧 salvaged {} finding(s) from crashed agent {}", salvaged.len(), ag.name)).await;
+                    let user = whitebox_user_prompt(&ag, &ctx);
+                    match pool.complete_routed(Task::Exploit, &ag.name, &sys, &user).await {
+                        Ok((m, text)) => {
+                            let f = extract_findings(&text, &ag.name);
+                            let _ = txc.send(format!("analyze {} via {} pass {}/{} ({} flow(s) shown, {} more) → {} candidate(s)", ag.name, m.label(), pass + 1, wb_passes, taken, left, f.len())).await;
+                            all_text.push_str(&text);
+                            all_f.extend(f);
                         }
-                        (ag.name.clone(), error_text, salvaged)
+                        Err(e) => {
+                            let _ = txc.send(format!("analyze {} failed: {e}", ag.name)).await;
+                            let error_text = format!("ERROR: {e}");
+                            let salvaged = crate::resilience::salvage_findings(&ag.name, &error_text, wd.as_deref());
+                            if !salvaged.is_empty() {
+                                let _ = txc.send(format!("🔧 salvaged {} finding(s) from crashed agent {}", salvaged.len(), ag.name)).await;
+                            }
+                            if all_f.is_empty() && salvaged.is_empty() { all_text.push_str(&error_text); }
+                            all_f.extend(salvaged);
+                            break;
+                        }
                     }
+                    if left == 0 || taken == 0 { break; }
+                    skip += taken;
                 }
+                (ag.name.clone(), all_text, all_f)
             }
         })
         .buffer_unordered(cfg.concurrency)
@@ -2655,6 +2711,34 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
     let findings = validate(candidates, pool, CODE_VOTE_SYS, effective_vote_n(&cfg), &tx).await;
     let findings = refute_pass(findings, pool, effective_vote_n(&cfg), &tx).await;
     finish(cfg, lib, pool, "{}".into(), transcript, findings, selected, &mut rl, crate::grounding::GroundMode::Symbolic, context, tx).await
+}
+
+/// The user prompt for one white-box pass: the agent's task, the code slice
+/// (repository map plus cross-file flows), and the finding field rules.
+fn whitebox_user_prompt(ag: &Agent, ctx: &str) -> String {
+    format!(
+                    "{}\n\nSOURCE CODE TO REVIEW:\n```\n{}\n```\n\nReply ONLY with a JSON array of findings (may be empty []). \
+                     Each item MUST have: {{id, title, severity, cwe, cvss, source_file, affected_endpoint, payload, evidence, \
+                     evidence_type, impact, remediation, confidence, finding_type, detection_method, preconditions_checked}}.\n\
+                     FIELD RULES:\n\
+                     - `title`: a proper vulnerability name (e.g. \"Cross-Site Request Forgery in User Settings Endpoint\"), \
+                       NEVER include agent names, reviewer names, or file paths in the title.\n\
+                     - `source_file`: the file:line where vulnerable code lives (e.g. \"ajenti/plugins/core/api/endpoint.py:142\").\n\
+                     - `affected_endpoint`: the HTTP endpoint this vulnerability affects at runtime (e.g. \"POST /api/settings/apply\"). \
+                       If unknown from static analysis, write \"requires runtime verification\".\n\
+                     - `evidence`: quote the EXACT vulnerable code verbatim. This is SOURCE CODE evidence, not attack evidence.\n\
+                     - `evidence_type`: \"source-code\" for SAST.\n\
+                     - `finding_type`: \"sast\".\n\
+                     - `detection_method`: \"static-analysis\" | \"dataflow-trace\" | \"pattern-match\" | \"dependency-scan\".\n\
+                     - `confidence`: 0.0-1.0, how confident YOU are. 0.9+ only if the vulnerable path is fully traced source-to-sink.\n\
+                     - `preconditions_checked`: for CSRF findings you MUST check and report: (1) SameSite cookie attribute, \
+                       (2) CORS configuration, (3) Content-Type enforcement, (4) Origin/Referer validation in middleware, \
+                       (5) framework CSRF middleware/decorators. For auth findings: session management, token validation. \
+                       Format as \"checked: X=value, Y=value | not checked: Z\".\n\
+                     When a finding warrants a runnable proof, write a repro script to $NEUROSPLOIT_POCS and put its path in `payload`.",
+                    ag.user.replace("{target}", "the provided repository").replace("{recon_json}", "{}"),
+                    ctx
+                )
 }
 
 /// Greybox engagement: review the source code AND exploit the running app in one
@@ -2772,9 +2856,9 @@ pub async fn run_greybox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Se
     let directives = operator_directives(&cfg);
     let ops = engagement_ops(&cfg);
     let recon_ctx: String = if gb_cag_context.is_empty() {
-        recon.chars().take(3000).collect()
+        crate::recon_compact::compact_to(&recon, 3000)
     } else {
-        let base: String = recon.chars().take(2000).collect();
+        let base: String = crate::recon_compact::compact_to(&recon, 2000);
         format!("{base}{gb_cag_context}")
     };
     let leads_ctx = code_leads.clone();
@@ -3068,7 +3152,7 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
     }
     let recipes: String = chains.iter().map(|a| format!("- {}", a.title.replace(" Agent", ""))).collect::<Vec<_>>().join("\n");
     let recipe_block = if recipes.is_empty() { String::new() } else { format!("KNOWN CHAIN RECIPES (apply any that fit):\n{recipes}\n\n") };
-    let recon_ctx: String = recon.chars().take(2000).collect();
+    let recon_ctx: String = crate::recon_compact::compact_to(&recon, 2000);
 
     // --- Pivot proxy: set up PivotManager for multi-hop subnet routing ---
     let pivot_enabled = cfg.pivot_proxy.as_deref()
@@ -3308,6 +3392,40 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
         }
         all_new.extend(validated.clone());
         round_summaries.push(format!("round {round}: +{} validated finding(s), {} loot item(s) total", validated.len(), loot.len()));
+        // Deterministic credential testing: a credential in this round's loot is
+        // ACTUALLY tried against SSH/SMB/WinRM/HTTP-basic now, instead of being
+        // handed to the next round as a lead the model might or might not use.
+        // A verified one becomes a confirmed-access loot line, so the next round
+        // starts from "you are authenticated here" rather than "try this maybe".
+        {
+            let creds = crate::credtest::parse_loot(&loot);
+            if !creds.is_empty() {
+                let hosts_hint = crate::credtest::known_hosts(recon, &loot);
+                let mut results = Vec::new();
+                for c in &creds {
+                    let targets: Vec<String> = if c.host.is_empty() { hosts_hint.clone() } else { vec![c.host.clone()] };
+                    for h in targets.iter().take(5) {
+                        for svc in crate::credtest::services_for(c) {
+                            let secs = 15u64;
+                            let r = crate::credtest::probe(c, h, svc, secs, |cmd| async move {
+                                recon_tool_timed(cfg, "sh", &cmd, secs + 5).await
+                            }).await;
+                            if let Some(r) = r { results.push(r); }
+                        }
+                    }
+                }
+                let verified = results.iter().filter(|r| r.verified).count();
+                if !results.is_empty() {
+                    let _ = tx.send(format!("🔑 credential test: {verified}/{} probe(s) authenticated ({} credential(s) from loot)", results.len(), creds.len())).await;
+                }
+                for r in results.iter().filter(|r| r.verified) {
+                    let _ = tx.send(format!("🔑 VERIFIED: {}@{} via {} — continuing from this foothold", r.credential.user, r.host, r.service)).await;
+                }
+                for l in crate::credtest::verified_loot(&results) {
+                    if !loot.iter().any(|x| x.eq_ignore_ascii_case(&l)) { loot.push(l); }
+                }
+            }
+        }
         // JEV / System One progress checkpoint (the jev-skill agent-checkpoint
         // pattern): from the 2nd round on, ask a calibrated backend — TypeSafe
         // or the local Laya shim — whether recent rounds are still productive,
@@ -3439,7 +3557,7 @@ async fn select_agents(pool: &ModelPool, recon: &str, focus: &str, catalog: &[Ag
         .collect::<Vec<_>>()
         .join("\n");
     // Feed more recon context so the selector sees endpoints, forms, tech stack.
-    let recon_trim: String = recon.chars().take(10000).collect();
+    let recon_trim: String = crate::recon_compact::compact_to(&recon, 10000);
     let focus_line = if focus.trim().is_empty() {
         String::new()
     } else {
@@ -3500,7 +3618,7 @@ async fn typesafe_prune_agents(recon: &str, catalog: &[Agent], chosen: Vec<Strin
         return chosen;
     }
     let fallback = chosen.clone(); // the LLM's selection stands on any failure
-    let state = serde_json::json!({ "recon": recon.chars().take(4000).collect::<String>() });
+    let state = serde_json::json!({ "recon": crate::recon_compact::compact_to(&recon, 4000) });
     match ts.evaluate(state, qs).await {
         Ok(answers) => {
             let before = chosen.len();
@@ -4446,9 +4564,25 @@ async fn finish(cfg: RunConfig, _lib: &Library, pool: &ModelPool, recon: String,
     stamp_attribution(&mut findings);
     // Map findings to OWASP / MITRE / kill-chain stage for the attack graph.
     crate::attack_graph::enrich(&mut findings);
+    // PoC quality gate: lint the scripts the findings cite, so a "proof" that
+    // prints success unconditionally or reimplements the bug does not pass as one.
+    if let Some(wd) = cfg.workdir.as_deref() {
+        let flagged = crate::poc_gate::lint_dir(&Path::new(wd).join("pocs"));
+        if !flagged.is_empty() {
+            let touched = crate::poc_gate::apply(&mut findings, &flagged);
+            let total: usize = flagged.values().map(|v| v.len()).sum();
+            let _ = tx.send(format!("notify: 🧪 PoC gate: {total} issue(s) in {} script(s); {touched} finding(s) lost confidence", flagged.len())).await;
+        }
+    }
     // Chain them to each other. An agent sees one vulnerability and cannot link
     // to findings it never saw, which is why `chains_from` came back empty on
     // every finding of a real engagement; here the whole set is visible at once.
+    // Asserted links first get the same invariants a rebuild applies (dangling
+    // id, self-reference, same class), so a bad one cannot block a derived link.
+    let repaired = crate::chain::repair(&mut findings);
+    if repaired > 0 {
+        let _ = tx.send(format!("attack paths: dropped {repaired} invalid chain reference(s)")).await;
+    }
     let chained = crate::chain::apply_links(&mut findings);
     if chained > 0 {
         let _ = tx.send(format!("attack paths: {chained} finding(s) linked to what enables them")).await;
@@ -5476,6 +5610,13 @@ pub(crate) fn extract_findings(text: &str, agent: &str) -> Vec<Finding> {
                 validated: false,
                 votes: String::new(),
                 screenshots: screenshot_refs(o),
+                chains_from: match o.get("chains_from") {
+                    Some(serde_json::Value::Array(a)) => a.iter()
+                        .filter_map(|x| x.as_str().map(|t| t.trim().to_string()))
+                        .filter(|t| !t.is_empty()).collect(),
+                    Some(serde_json::Value::String(t)) if !t.trim().is_empty() => vec![t.trim().to_string()],
+                    _ => Vec::new(),
+                },
                 finding_type: s(o, "finding_type"),
                 validation_level: s(o, "validation_level"),
                 detection_method: s(o, "detection_method"),
@@ -5947,13 +6088,22 @@ fn title_overlap(a: &str, b: &str) -> f64 {
 /// vulnerability name, not an internal log line.
 fn clean_finding_title(raw: &str, agent: &str) -> String {
     let mut t = raw.to_string();
-    // Remove agent name prefix/suffix (e.g. "Source CSRF-Disabled Reviewer at ...")
-    if !agent.is_empty() {
+    // Internal agent ids are snake_case (`code_csrf_disabled`). Strip those when
+    // they leak into a title; a short plain name like `a` or `xss` would also
+    // match inside ordinary words ("final", "Reflected xss").
+    if agent.contains('_') {
         t = t.replace(agent, "");
+    }
+    // The SAST agent label is "Source <class> Reviewer at <file>"; a title that
+    // merely starts with "Source" ("Source map exposed") is a real name.
+    if t.contains("Reviewer") {
+        if let Some(rest) = t.strip_prefix("Source ") {
+            t = rest.to_string();
+        }
     }
     // Strip common noise patterns from SAST agent titles
     let noise = [
-        "Source ", "Reviewer at ", "Reviewer in ", " Reviewer",
+        "Reviewer at ", "Reviewer in ", " Reviewer",
         " at /opt/", " at /tmp/", " at /home/", " at /var/",
         " in /opt/", " in /tmp/", " in /home/", " in /var/",
     ];
@@ -6065,7 +6215,7 @@ pub async fn run_container(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: 
     let target = cfg.target.clone();
     let verbose = cfg.verbose;
     let directives = operator_directives(&cfg);
-    let recon_ctx: String = recon.chars().take(3000).collect();
+    let recon_ctx: String = crate::recon_compact::compact_to(&recon, 3000);
     let ct_workdir = cfg.workdir.clone();
     let raw: Vec<(String, String, Vec<Finding>)> = stream::iter(selected.iter().cloned())
         .map(|ag| {
@@ -6114,6 +6264,89 @@ pub async fn run_container(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: 
 
 const MOBILE_RECON_SYS: &str = "You are a mobile/binary reverse-engineering recon specialist on an AUTHORIZED assessment of a LOCAL artifact (a binary, APK or IPA on disk). Identify format/arch, package metadata, entry points, protection layers (RASP/anti-tamper, root/JB and anti-debug detection, TLS pinning, obfuscation/packing), the attack surface (exported components, URL schemes, entitlements, linked frameworks) and hardcoded secrets/endpoints. Run everything HEADLESS (MobSF REST/Docker, Ghidra analyzeHeadless, apktool, jadx, otool/nm, r2). Do not ask permission; proceed. Reply with a compact JSON object (format, arch, package, protections, surface, secrets). No prose.";
 
+fn shq(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Deterministic static pass over a mobile/native artifact: the same fixed set
+/// of tools, in the same order, every time, before any model reasons about it.
+/// The output is bounded facts (manifest flags, permissions, exported entry
+/// points, signing, hosts, secret-shaped strings) that the specialist agents
+/// then verify. A tool that is not installed is skipped and said so.
+async fn mobile_static_recon(cfg: &RunConfig, info: &crate::artifact::Info, tx: &Sender<String>) -> String {
+    use crate::artifact::Platform;
+    let wd = cfg.workdir.clone().unwrap_or_else(|| std::env::temp_dir().display().to_string());
+    let work = format!("{}/mobile_work", wd.trim_end_matches('/'));
+    let f = shq(&info.path);
+    let w = shq(&work);
+    let secrets = "(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|sk_live_[0-9a-zA-Z]{24,}|xox[baprs]-[0-9A-Za-z-]{10,}|-----BEGIN (RSA |EC )?PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.)";
+    let urls = "https?://[A-Za-z0-9._~:/?#@!$&()*+,;=%-]+";
+    let mut steps: Vec<(&str, &str, String)> = Vec::new();
+    match info.platform {
+        Platform::Android => {
+            steps.push(("aapt2", "package, SDK levels, permissions, launcher activity", format!("aapt2 dump badging {f} 2>/dev/null | head -80")));
+            steps.push(("apksigner", "signing scheme and certificate", format!("apksigner verify --verbose --print-certs {f} 2>&1 | head -25")));
+            steps.push(("apktool", "decoded manifest flags and exported components", format!(
+                "mkdir -p {w} && apktool d -f -o {w}/apktool {f} >/dev/null 2>&1; grep -E 'debuggable|allowBackup|usesCleartextTraffic|testOnly|networkSecurityConfig|exported=\"true\"|<(activity|service|receiver|provider)' {w}/apktool/AndroidManifest.xml 2>/dev/null | head -120")));
+            steps.push(("unzip", "native libraries, dex files, assets", format!("unzip -l {f} 2>/dev/null | awk '{{print $4}}' | grep -E '^(lib/|assets/|classes[0-9]*\\.dex|res/xml/|res/raw/)' | head -100")));
+            steps.push(("grep", "hosts and URLs in decoded code and resources", format!("grep -RIhoE '{urls}' {w}/apktool 2>/dev/null | sort -u | head -150")));
+            steps.push(("grep", "secret-shaped strings in decoded resources", format!("grep -RInE '{secrets}' {w}/apktool/res {w}/apktool/assets 2>/dev/null | head -40")));
+        }
+        Platform::Ios => {
+            steps.push(("unzip", "bundle contents", format!("mkdir -p {w}/ipa && unzip -o -q {f} -d {w}/ipa 2>&1; ls {w}/ipa/Payload/*.app 2>/dev/null | head -60")));
+            steps.push(("plutil", "Info.plist: ATS, URL schemes, permission strings, background modes", format!(
+                "P=$(ls -d {w}/ipa/Payload/*.app 2>/dev/null | head -1); (plutil -p \"$P/Info.plist\" 2>/dev/null || python3 -I -c \"import plistlib,sys,pprint;pprint.pprint(plistlib.load(open(sys.argv[1],'rb')))\" \"$P/Info.plist\" 2>/dev/null) | head -150")));
+            steps.push(("codesign", "entitlements and signing", format!(
+                "P=$(ls -d {w}/ipa/Payload/*.app 2>/dev/null | head -1); (codesign -d --entitlements :- \"$P\" 2>/dev/null || ldid -e \"$P/$(basename \"$P\" .app)\" 2>/dev/null) | head -60")));
+            steps.push(("rabin2", "binary protections (PIE, canary, encryption)", format!(
+                "P=$(ls -d {w}/ipa/Payload/*.app 2>/dev/null | head -1); E=\"$P/$(basename \"$P\" .app)\"; (rabin2 -I \"$E\" 2>/dev/null || otool -hv \"$E\" 2>/dev/null) | head -40")));
+            steps.push(("grep", "hosts and URLs in the bundle", format!("grep -RIhoaE '{urls}' {w}/ipa/Payload 2>/dev/null | sort -u | head -150")));
+            steps.push(("grep", "secret-shaped strings in plists, json and configs", format!("grep -RIlaE '{secrets}' {w}/ipa/Payload 2>/dev/null | head -30")));
+        }
+        Platform::Binary => {
+            steps.push(("file", "format and architecture", format!("file {f}")));
+            steps.push(("rabin2", "headers, protections, libraries", format!("rabin2 -I {f} 2>/dev/null | head -40; rabin2 -l {f} 2>/dev/null | head -40")));
+            steps.push(("checksec", "exploit mitigations", format!("checksec --file={f} 2>&1 | head -20")));
+            steps.push(("strings", "hosts and URLs", format!("strings -a -n 8 {f} 2>/dev/null | grep -oE '{urls}' | sort -u | head -100")));
+            steps.push(("strings", "secret-shaped strings", format!("strings -a -n 8 {f} 2>/dev/null | grep -E '{secrets}' | head -30")));
+        }
+    }
+    let mut block = format!("\n\nDETERMINISTIC STATIC PASS ({} artifact; fixed tool order — verify each fact before reporting):\n", info.platform.as_str());
+    let (mut ran, mut skipped) = (0usize, Vec::new());
+    for (tool, what, cmd) in steps {
+        match recon_tool(cfg, tool, &cmd).await {
+            Some(out) => {
+                ran += 1;
+                let clipped: String = out.chars().take(6000).collect();
+                block.push_str(&format!("--- {tool}: {what}\n{}\n", clipped.trim_end()));
+            }
+            None => skipped.push(format!("{tool} ({what})")),
+        }
+    }
+    // Deep pass for native binaries: radare2 triage, then Ghidra / IDA headless
+    // when installed. Slow, so each gets a generous budget of its own. Shared
+    // with the Windows binary harvest (`winbin_harvest.rs`) so a .sys/.dll
+    // pulled off a live host gets the exact same treatment as a local artifact.
+    if matches!(info.platform, Platform::Binary) && cfg.sandbox.is_none() {
+        let work_dir = std::path::PathBuf::from(&work);
+        let (deep_block, deep_ran, mut deep_skipped) = crate::re_tools::deep_native_pass(cfg, &info.path, &work_dir).await;
+        block.push_str(&deep_block);
+        ran += deep_ran;
+        skipped.append(&mut deep_skipped);
+    }
+    if !skipped.is_empty() {
+        block.push_str(&format!("--- not run or no output: {}\n", skipped.join("; ")));
+    }
+    // Running an unknown binary is only acceptable inside the engagement sandbox.
+    if cfg.sandbox.is_none() {
+        block.push_str("DYNAMIC EXECUTION: NOT AVAILABLE (no --sandbox). Do static analysis only; for any step that would run the artifact, report \"requires --sandbox\" instead of running it on this machine.\n");
+    } else {
+        block.push_str("DYNAMIC EXECUTION: allowed ONLY inside the engagement sandbox. Never run the artifact on the host.\n");
+    }
+    let _ = tx.send(format!("🛠 mobile static pass: {ran} step(s) produced output, {} skipped", skipped.len())).await;
+    block
+}
+
 const MOBILE_TOOLING: &str = "TOOLING (all HEADLESS; provision on demand, time-box installs): APK/IPA static -> MobSF via its REST API (Docker image), `apktool`, `jadx`, `apkleaks`; binaries -> Ghidra `analyzeHeadless`, `radare2`/`rizin`, `binwalk`, `checksec`, `nm`/`otool`/`objdump`, `class-dump`; dynamic -> `frida`/`objection` for detection/pinning/anti-debug bypass; secrets -> `trufflehog`/`gitleaks`. Never require a GUI or an X display. Analyse and instrument non-destructively; never exfiltrate real user data.\n\
          SAVE ARTIFACTS: write every Frida hook script, bypass script, patched-binary diff, decompiled-snippet PoC and          exploit you produce into $NEUROSPLOIT_POCS (e.g. `<slug>.frida.js`, `<slug>_bypass.js`, `<slug>.py`) with a          header comment saying what it proves and how to run it, and cite the path in the finding's `evidence`, so the          scripts can be retrieved and re-run after the engagement.\n\n";
 
@@ -6125,10 +6358,23 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
     let _ = tx.send(format!("MOBILE/BINARY - artifact: {} - {} mobile agents - models: {}", cfg.target, lib.mobile.len(),
         pool.candidates.iter().map(|m| m.label()).collect::<Vec<_>>().join(", "))).await;
 
+    // What the artifact actually is, from its bytes: decides the agent set and
+    // the deterministic tool pass below.
+    let info = crate::artifact::inspect(Path::new(&cfg.target)).ok();
+    let profile = cfg.profile.as_deref().and_then(crate::profile::Profile::parse)
+        .or_else(|| info.as_ref().map(|i| crate::profile::Profile::Mobile(i.platform)));
+    if let Some(i) = &info {
+        let _ = tx.send(format!("artifact: {} · {} ({}) · {} bytes · sha256 {}", i.name, i.platform.as_str(), i.kind, i.size, i.sha256)).await;
+        if let Some(w) = &i.warning { let _ = tx.send(format!("notify: ⚠ {w}")).await; }
+    }
+    let static_facts = match (&info, cfg.offline) {
+        (Some(i), false) => mobile_static_recon(&cfg, i, &tx).await,
+        _ => String::new(),
+    };
     let recon = if cfg.offline {
         "{}".to_string()
     } else {
-        let user = format!("{}{}Artifact path: {}", operator_directives(&cfg), MOBILE_TOOLING, cfg.target);
+        let user = format!("{}{}{}Artifact path: {}", operator_directives(&cfg), MOBILE_TOOLING, static_facts, cfg.target);
         match pool.complete_routed(Task::Recon, "recon", MOBILE_RECON_SYS, &user).await {
             Ok((m, t)) => { let _ = tx.send(format!("recon complete via {}", m.label())).await; t }
             Err(e) => { let _ = tx.send(format!("recon failed ({e})")).await; "{}".to_string() }
@@ -6139,6 +6385,15 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
 
     let mut rl = cfg.rl_path.as_ref().map(|p| RlState::load(Path::new(p))).unwrap_or_default();
     let mut ranked: Vec<Agent> = lib.mobile.clone();
+    if cfg.pinned.is_empty() {
+        if let Some(p) = &profile {
+            let before = ranked.len();
+            p.retain(&mut ranked);
+            let _ = tx.send(format!("profile {}: {} of {before} mobile agent(s) apply", p.as_string(), ranked.len())).await;
+        }
+    } else {
+        ranked.retain(|a| cfg.pinned.contains(&a.name));
+    }
     ranked.sort_by(|a, b| rl.weight(&b.name).partial_cmp(&rl.weight(&a.name)).unwrap_or(std::cmp::Ordering::Equal));
     let cap = if cfg.max_agents > 0 { cfg.max_agents.min(ranked.len()) } else { ranked.len() };
     let focus = cfg.instructions.clone().unwrap_or_default();
@@ -6166,7 +6421,7 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
     let target = cfg.target.clone();
     let verbose = cfg.verbose;
     let directives = operator_directives(&cfg);
-    let recon_ctx: String = recon.chars().take(3000).collect();
+    let recon_ctx: String = crate::recon_compact::compact_to(&recon, 3000);
     let mob_workdir = cfg.workdir.clone();
     let raw: Vec<(String, String, Vec<Finding>)> = stream::iter(selected.iter().cloned())
         .map(|ag| {
@@ -6214,6 +6469,8 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
 
 const HOST_RECON_SYS: &str = "You are an infrastructure recon specialist on an AUTHORIZED engagement against a HOST/IP. Actively scan with rustscan/nmap (and netexec/smbclient where relevant) to map open ports, services, versions and auth surfaces. Use any provided SSH/Windows credentials to enumerate from inside. Do not ask permission; proceed. Reply with a compact JSON object (host, os, ports, services, auth, ad). No prose.";
 
+const CLOUD_RECON_SYS: &str = "You are the recon stage of an AUTHORIZED cloud security assessment. Using the provider's CLI (aws / az / gcloud) with the credentials already present in the environment, make READ-ONLY calls to establish: the caller identity and the account / subscription / project it belongs to, the enabled regions, which services are in use, and where identities, storage, compute, secrets and serverless functions exist. Do not create, modify or delete anything. Reply with a COMPACT JSON object with keys {provider, identity, account, regions, services, identities, storage, compute, secrets, notes}. No prose.";
+
 const HOST_TOOLING: &str = "TOOLING (best on Kali): nmap/rustscan (ports), netexec/crackmapexec + smbclient (SMB/AD), ssh/sshpass + linpeas (Linux), evil-winrm + winPEAS + impacket (Windows), bloodhound-python/SharpHound (AD), hashcat (offline cracking). Use only supplied credentials; never brute force or run destructive/DoS actions.\n\n";
 
 /// Infrastructure engagement: scan/enumerate an IP/host and run Linux/Windows/AD
@@ -6232,11 +6489,36 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
             let p = crate::probe::probe_in_scope(&cfg.target, &effective_scope(&cfg)).await;
             waf_challenge = p.waf_challenge;
         }
-        let user = format!("{}{}Target host: {}", operator_directives(&cfg), HOST_TOOLING, cfg.target);
-        match pool.complete_routed(Task::Recon, "recon", HOST_RECON_SYS, &user).await {
+        let prof = cfg.profile.as_deref().and_then(crate::profile::Profile::parse);
+        let (sys, user) = match &prof {
+            Some(crate::profile::Profile::Cloud(p)) => (
+                CLOUD_RECON_SYS,
+                format!("{}Cloud provider: {p}\nAccount / scope label: {}\n", operator_directives(&cfg), cfg.target),
+            ),
+            Some(p) => (HOST_RECON_SYS, format!("{}{}{}Target host: {}", operator_directives(&cfg), p.recon_hint(), HOST_TOOLING, cfg.target)),
+            None => (HOST_RECON_SYS, format!("{}{}Target host: {}", operator_directives(&cfg), HOST_TOOLING, cfg.target)),
+        };
+        let mut r = match pool.complete_routed(Task::Recon, "recon", sys, &user).await {
             Ok((m, t)) => { let _ = tx.send(format!("recon complete via {}", m.label())).await; t }
             Err(e) => { let _ = tx.send(format!("recon failed ({e})")).await; "{}".to_string() }
+        };
+        // Network/AD profiles with an authorized SSH/Windows credential get a
+        // deterministic pass before the agents run: real kernel facts over SSH,
+        // and any reachable third-party driver/service binary pulled and put
+        // through the same static deep pass the mobile/binary pipeline uses.
+        if matches!(prof, Some(crate::profile::Profile::Network) | Some(crate::profile::Profile::Ad)) {
+            if let Some(creds) = cfg.creds_path.as_deref().and_then(|p| crate::creds::Creds::load(Path::new(p))) {
+                if let Some(ssh) = &creds.ssh {
+                    r.push_str(&crate::kernel_recon::linux_kernel_facts(&cfg, ssh, &tx).await);
+                }
+                if let Some(win) = &creds.win {
+                    if let Some(wd) = cfg.workdir.as_deref() {
+                        r.push_str(&crate::winbin_harvest::harvest_and_analyze(&cfg, win, Path::new(wd), &tx).await);
+                    }
+                }
+            }
         }
+        r
     };
 
     // CAG: pre-collect HTTP evidence for infra targets with web interfaces.
@@ -6252,6 +6534,17 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
 
     let mut rl = cfg.rl_path.as_ref().map(|p| RlState::load(Path::new(p))).unwrap_or_default();
     let mut ranked: Vec<Agent> = lib.infra.clone();
+    // The engagement profile decides which infra agents apply (internal network
+    // vs Active Directory vs one cloud provider); an explicit --only wins.
+    if cfg.pinned.is_empty() {
+        if let Some(p) = cfg.profile.as_deref().and_then(crate::profile::Profile::parse) {
+            let before = ranked.len();
+            p.retain(&mut ranked);
+            let _ = tx.send(format!("profile {}: {} of {before} infra agent(s) apply", p.as_string(), ranked.len())).await;
+        }
+    } else {
+        ranked.retain(|a| cfg.pinned.contains(&a.name));
+    }
     ranked.sort_by(|a, b| rl.weight(&b.name).partial_cmp(&rl.weight(&a.name)).unwrap_or(std::cmp::Ordering::Equal));
     let cap = if cfg.max_agents > 0 { cfg.max_agents.min(ranked.len()) } else { ranked.len() };
     let focus = cfg.instructions.clone().unwrap_or_default();
@@ -6280,9 +6573,9 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
     let verbose = cfg.verbose;
     let directives = operator_directives(&cfg);
     let recon_ctx: String = if cag_context.is_empty() {
-        recon.chars().take(3000).collect()
+        crate::recon_compact::compact_to(&recon, 3000)
     } else {
-        let base: String = recon.chars().take(2000).collect();
+        let base: String = crate::recon_compact::compact_to(&recon, 2000);
         format!("{base}{cag_context}")
     };
     let host_workdir = cfg.workdir.clone();
@@ -6486,6 +6779,11 @@ fn format_elapsed(epoch_secs: u64) -> String {
 /// so the Kali toolbox powers recon) or on the host. Returns stdout, or None if
 /// the tool isn't available / failed. Short-timed so a missing tool is cheap.
 async fn recon_tool(cfg: &RunConfig, tool: &str, command: &str) -> Option<String> {
+    recon_tool_timed(cfg, tool, command, 90).await
+}
+
+/// `recon_tool` with an explicit time budget, for slow headless analysers.
+pub(crate) async fn recon_tool_timed(cfg: &RunConfig, tool: &str, command: &str, secs: u64) -> Option<String> {
     // Operator constraint (e.g. "no port scan") enforced in code, not by prompt.
     if let Some(c) = operator_constraints(cfg).check_command(command) {
         eprintln!("[constraint] skipped `{tool}`: {}", c.text);
@@ -6504,7 +6802,7 @@ async fn recon_tool(cfg: &RunConfig, tool: &str, command: &str) -> Option<String
         let exists = tokio::process::Command::new("which").arg(tool).output().await
             .map(|o| o.status.success()).unwrap_or(false);
         if !exists { return None; }
-        let out = tokio::time::timeout(std::time::Duration::from_secs(90),
+        let out = tokio::time::timeout(std::time::Duration::from_secs(secs),
             tokio::process::Command::new("sh").arg("-c").arg(command).output()).await.ok()?.ok()?;
         let s = String::from_utf8_lossy(&out.stdout).to_string();
         if s.trim().is_empty() { None } else { Some(s) }
@@ -6554,18 +6852,195 @@ async fn kali_provision_recon_tools(sb: &crate::sandbox::Sandbox, tx: &Sender<St
     if missing.iter().any(|m| m == "nuclei") { let _ = sb.exec("nuclei -update-templates -silent 2>/dev/null; true").await; }
 }
 
+/// One host's tool-recon result. Kept per host so every URL, endpoint and form
+/// stays attributed to the host it came from.
+#[derive(Default)]
+struct HostRecon {
+    host: String,
+    urls: std::collections::BTreeSet<String>,
+    endpoints: std::collections::BTreeSet<String>,
+    forms: Vec<String>,
+    nuclei: Vec<String>,
+    timed_out: bool,
+}
+
+fn env_usize(key: &str, default: usize, max: usize) -> usize {
+    std::env::var(key).ok().and_then(|v| v.trim().parse::<usize>().ok()).map(|n| n.clamp(1, max)).unwrap_or(default)
+}
+
+/// Hosts the tool-recon covers (seed + best-ranked live subdomains).
+fn recon_host_cap() -> usize { env_usize("NEUROSPLOIT_RECON_HOSTS", 40, 200) }
+/// Hosts recon-ed at the same time. Each host is still probed sequentially.
+fn recon_parallelism() -> usize { env_usize("NEUROSPLOIT_RECON_PAR", 4, 16) }
+fn recon_host_secs() -> u64 { env_usize("NEUROSPLOIT_RECON_HOST_SECS", 240, 1800) as u64 }
+/// Extra hosts beyond the full-recon cap that still get a LIGHT pass (common
+/// paths, forms, nuclei) instead of being left as a bare name in the prompt.
+fn recon_light_hosts() -> usize { env_usize("NEUROSPLOIT_RECON_LIGHT_HOSTS", 60, 300) }
+/// Stealth runs probe one host at a time.
+fn recon_par_for(stealth: bool) -> usize { if stealth { 1 } else { recon_parallelism() } }
+
+/// Overall budget for the tool-recon phase: one per-host budget for every wave
+/// of hosts, so a big wildcard run is not cut off by a fixed 90 s.
+fn tool_recon_budget_secs(host_count: usize, stealth: bool) -> u64 {
+    let total = host_count + 1;
+    let full = total.min(recon_host_cap());
+    let light = total.saturating_sub(full).min(recon_light_hosts());
+    let par = recon_par_for(stealth);
+    let waves_full = full.div_ceil(par) as u64;
+    let waves_light = light.div_ceil(par) as u64;
+    (waves_full * recon_host_secs() + waves_light * (recon_host_secs() / 3) + 30).clamp(90, 7200)
+}
+
+/// Take `total` items round-robin across hosts, so a host that sorts early in
+/// the alphabet (or simply has more output) cannot crowd the others out.
+/// Returns the items in the order taken.
+fn fair_take(lists: &[Vec<String>], total: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut idx = 0usize;
+    loop {
+        let mut any = false;
+        for l in lists {
+            if let Some(item) = l.get(idx) {
+                out.push(item.clone());
+                any = true;
+                if out.len() >= total { return out; }
+            }
+        }
+        if !any { break; }
+        idx += 1;
+    }
+    out
+}
+
+/// Run the recon commands for ONE host (sequential within the host).
+async fn recon_one_host(cfg: &RunConfig, host: &str, crawl_depth: usize, url_cap: usize, intensity: usize, light: bool) -> HostRecon {
+    let mut r = HostRecon { host: host.to_string(), ..Default::default() };
+
+    // 1. Deep crawl + historical URL harvest.
+    let harvest = format!(
+        "( echo {host} | gau --threads 20 2>/dev/null; \
+           echo {host} | waybackurls 2>/dev/null; \
+           katana -u https://{host} -d {crawl_depth} -jc -kf all -ef css,png,jpg,gif,svg,woff,woff2,ttf,ico -silent 2>/dev/null \
+         ) | sort -u | head -{url_cap}");
+    if !light {
+        if let Some(out) = recon_tool(cfg, "gau", &harvest).await {
+            for l in out.lines() { let u = l.trim(); if u.starts_with("http") { r.urls.insert(u.to_string()); } }
+        }
+    }
+
+    // 2. Common endpoint discovery: robots.txt, sitemap.xml, well-known paths.
+    // Each hit is recorded with its host: a bare "200 /admin/" cannot be
+    // attributed once several hosts are merged.
+    let common_paths = format!(
+        "for p in /robots.txt /sitemap.xml /sitemap_index.xml /.well-known/security.txt \
+         /wp-json/ /wp-json/wp/v2/posts /wp-json/wp/v2/users /xmlrpc.php \
+         /api /api/v1 /api/v2 /swagger.json /openapi.json /api-docs \
+         /graphql /.env /server-info /server-status /actuator /actuator/health \
+         /wp-login.php /wp-admin/ /administrator/ /admin/ /login /register /signup \
+         /feed /feed/atom /rss; do \
+           code=$(curl -s -o /dev/null -w '%{{http_code}}' -m 5 \"https://{host}$p\" 2>/dev/null); \
+           if [ \"$code\" != \"000\" ] && [ \"$code\" != \"404\" ]; then \
+             echo \"$code $p\"; \
+           fi; \
+         done");
+    if let Some(out) = recon_tool(cfg, "curl", &common_paths).await {
+        for l in out.lines() {
+            let t = l.trim();
+            if let Some((code, path)) = t.split_once(' ') {
+                r.endpoints.insert(format!("https://{host}{path} [HTTP {code}]"));
+            }
+        }
+    }
+
+    // 3. Sitemap URL extraction (follow sitemap.xml for all listed URLs).
+    let sitemap = format!(
+        "curl -s -m 10 'https://{host}/sitemap.xml' 2>/dev/null | \
+         grep -oP '<loc>\\K[^<]+' | head -200");
+    if !light {
+        if let Some(out) = recon_tool(cfg, "curl", &sitemap).await {
+            for l in out.lines() { let u = l.trim(); if u.starts_with("http") { r.urls.insert(u.to_string()); } }
+        }
+    }
+
+    // 4. JS endpoint extraction (linkfinder-style from inline and external JS).
+    let js_extract = format!(
+        "katana -u https://{host} -d 1 -jc -silent 2>/dev/null | grep -iE '\\.js(\\?|$)' | head -30 | \
+         while read js; do \
+           curl -s -m 8 \"$js\" 2>/dev/null | \
+           grep -oP '(?<=[\"\\x27])(/[a-zA-Z0-9_/\\-]+(?:\\?[a-zA-Z0-9_=&]+)?)(?=[\"\\x27])' | \
+           sed \"s|^|https://{host}|\" ; \
+         done | sort -u | head -100");
+    if !light {
+        if let Some(out) = recon_tool(cfg, "katana", &js_extract).await {
+            for l in out.lines() { let u = l.trim(); if u.starts_with("http") { r.urls.insert(u.to_string()); } }
+        }
+    }
+
+    // 5. Form extraction (find all <form> actions + input names).
+    let form_extract = format!(
+        "curl -s -m 10 'https://{host}' 2>/dev/null | \
+         grep -ioP '<form[^>]*action=[\"\\x27]?([^\"\\x27\\s>]+)' | head -20; \
+         curl -s -m 10 'https://{host}' 2>/dev/null | \
+         grep -ioP '<input[^>]*name=[\"\\x27]([^\"\\x27]+)' | head -30");
+    if let Some(out) = recon_tool(cfg, "curl", &form_extract).await {
+        for l in out.lines() { let t = l.trim(); if !t.is_empty() { r.forms.push(format!("[{host}] {t}")); } }
+    }
+
+    // 6. Content discovery with ffuf/feroxbuster (high intensity only).
+    if !light && intensity >= 3 {
+        let fuzz = format!(
+            "ffuf -u 'https://{host}/FUZZ' -w /usr/share/wordlists/dirb/common.txt \
+             -mc 200,201,301,302,307,401,403,405 -t 20 -s 2>/dev/null | head -100 || \
+             feroxbuster -u 'https://{host}' -w /usr/share/wordlists/dirb/common.txt \
+             --no-recursion -t 20 -s 200,301,302,401,403 -q 2>/dev/null | head -100");
+        if let Some(out) = recon_tool(cfg, "ffuf", &fuzz).await {
+            for l in out.lines() {
+                let u = l.trim();
+                if !u.is_empty() && !u.starts_with('#') {
+                    let full = if u.starts_with("http") { u.to_string() } else { format!("https://{host}/{}", u.trim_start_matches('/')) };
+                    r.endpoints.insert(full);
+                }
+            }
+        }
+    }
+
+    // 7. Parameter discovery with arjun (high intensity only).
+    if !light && intensity >= 4 {
+        let param_disc = format!("arjun -u 'https://{host}' --stable -t 10 -q 2>/dev/null | head -30");
+        if let Some(out) = recon_tool(cfg, "arjun", &param_disc).await {
+            for l in out.lines() { let t = l.trim(); if !t.is_empty() { r.endpoints.insert(format!("[{host}] {t}")); } }
+        }
+    }
+
+    // 8. Targeted nuclei quick-wins (exposures/misconfig/takeover).
+    let nuc = format!("nuclei -u https://{host} -t exposures/,misconfiguration/,takeovers/ -severity critical,high,medium -silent -nc 2>/dev/null | head -40");
+    if let Some(out) = recon_tool(cfg, "nuclei", &nuc).await {
+        for l in out.lines() { let t = l.trim(); if !t.is_empty() { r.nuclei.push(t.to_string()); } }
+    }
+    r
+}
+
 /// Deterministic TOOL-RECON phase: run the real bug-bounty recon pipeline inside
 /// the Kali sandbox (or on the host) against the live hosts, and return a
 /// structured block (URL harvest + targeted nuclei quick-wins + gf-flagged
 /// candidate URLs) to feed the LLM refine phase. This is the "recon by tools,
 /// then the LLM works on top of the output" the operator asked for.
+///
+/// Hosts are recon-ed in parallel (bounded) but each host sequentially, every
+/// result stays attributed to its host, and the block is filled round-robin
+/// across hosts so no host crowds the others out of the size caps.
 async fn kali_tool_recon(cfg: &RunConfig, hosts: &[String], tx: &Sender<String>) -> String {
     let seed = crate::scope::host_of(&cfg.target);
     let mut targets: Vec<String> = Vec::new();
     if !seed.is_empty() { targets.push(seed); }
     for h in hosts { if !targets.contains(h) { targets.push(h.clone()); } }
-    targets.truncate(12);
+    let cap = recon_host_cap();
+    let light_targets: Vec<String> = targets.iter().skip(cap).take(recon_light_hosts()).cloned().collect();
+    let dropped = targets.len().saturating_sub(cap + light_targets.len());
+    targets.truncate(cap);
     if targets.is_empty() { return String::new(); }
+    let mut all_targets = targets.clone();
+    all_targets.extend(light_targets.iter().cloned());
 
     let intensity = cfg.recon_intensity.max(1);
     let (crawl_depth, url_cap, gf_cap) = match intensity {
@@ -6574,119 +7049,57 @@ async fn kali_tool_recon(cfg: &RunConfig, hosts: &[String], tx: &Sender<String>)
         3     => (4, 1500, 40),
         _     => (5, 3000, 60), // exhaustive
     };
+    let par = recon_par_for(cfg.stealth);
+    let per_host = recon_host_secs();
 
-    let _ = tx.send(format!("🛠 tool-recon over {} host(s) (depth {crawl_depth}, cap {url_cap} URLs)…", targets.len())).await;
-    let mut urls: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut nuclei_hits: Vec<String> = Vec::new();
-    let mut forms: Vec<String> = Vec::new();
-    let mut endpoints: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let _ = tx.send(format!(
+        "🛠 tool-recon over {} host(s) ({} full + {} light), {par} at a time (depth {crawl_depth}, cap {url_cap} URLs/host){}…",
+        all_targets.len(), targets.len(), light_targets.len(),
+        if dropped > 0 { format!(" — {dropped} lower-ranked host(s) left to the exploit agents") } else { String::new() }
+    )).await;
 
-    for host in &targets {
-        // 1. Deep crawl + historical URL harvest.
-        let harvest = format!(
-            "( echo {host} | gau --threads 20 2>/dev/null; \
-               echo {host} | waybackurls 2>/dev/null; \
-               katana -u https://{host} -d {crawl_depth} -jc -kf all -ef css,png,jpg,gif,svg,woff,woff2,ttf,ico -silent 2>/dev/null \
-             ) | sort -u | head -{url_cap}");
-        if let Some(out) = recon_tool(cfg, "gau", &harvest).await {
-            for l in out.lines() { let u = l.trim(); if u.starts_with("http") { urls.insert(u.to_string()); } }
-        }
-
-        // 2. Common endpoint discovery: robots.txt, sitemap.xml, well-known paths.
-        let common_paths = format!(
-            "for p in /robots.txt /sitemap.xml /sitemap_index.xml /.well-known/security.txt \
-             /wp-json/ /wp-json/wp/v2/posts /wp-json/wp/v2/users /xmlrpc.php \
-             /api /api/v1 /api/v2 /swagger.json /openapi.json /api-docs \
-             /graphql /.env /server-info /server-status /actuator /actuator/health \
-             /wp-login.php /wp-admin/ /administrator/ /admin/ /login /register /signup \
-             /feed /feed/atom /rss; do \
-               code=$(curl -s -o /dev/null -w '%{{http_code}}' -m 5 \"https://{host}$p\" 2>/dev/null); \
-               if [ \"$code\" != \"000\" ] && [ \"$code\" != \"404\" ]; then \
-                 echo \"$code $p\"; \
-               fi; \
-             done");
-        if let Some(out) = recon_tool(cfg, "curl", &common_paths).await {
-            for l in out.lines() {
-                let t = l.trim();
-                if !t.is_empty() { endpoints.insert(t.to_string()); }
-            }
-        }
-
-        // 3. Sitemap URL extraction (follow sitemap.xml for all listed URLs).
-        let sitemap = format!(
-            "curl -s -m 10 'https://{host}/sitemap.xml' 2>/dev/null | \
-             grep -oP '<loc>\\K[^<]+' | head -200");
-        if let Some(out) = recon_tool(cfg, "curl", &sitemap).await {
-            for l in out.lines() { let u = l.trim(); if u.starts_with("http") { urls.insert(u.to_string()); } }
-        }
-
-        // 4. JS endpoint extraction (linkfinder-style from inline and external JS).
-        let js_extract = format!(
-            "katana -u https://{host} -d 1 -jc -silent 2>/dev/null | grep -iE '\\.js(\\?|$)' | head -30 | \
-             while read js; do \
-               curl -s -m 8 \"$js\" 2>/dev/null | \
-               grep -oP '(?<=[\"\\x27])(/[a-zA-Z0-9_/\\-]+(?:\\?[a-zA-Z0-9_=&]+)?)(?=[\"\\x27])' | \
-               sed \"s|^|https://{host}|\" ; \
-             done | sort -u | head -100");
-        if let Some(out) = recon_tool(cfg, "katana", &js_extract).await {
-            for l in out.lines() { let u = l.trim(); if u.starts_with("http") { urls.insert(u.to_string()); } }
-        }
-
-        // 5. Form extraction (find all <form> actions + input names).
-        let form_extract = format!(
-            "curl -s -m 10 'https://{host}' 2>/dev/null | \
-             grep -ioP '<form[^>]*action=[\"\\x27]?([^\"\\x27\\s>]+)' | head -20; \
-             curl -s -m 10 'https://{host}' 2>/dev/null | \
-             grep -ioP '<input[^>]*name=[\"\\x27]([^\"\\x27]+)' | head -30");
-        if let Some(out) = recon_tool(cfg, "curl", &form_extract).await {
-            for l in out.lines() { let t = l.trim(); if !t.is_empty() { forms.push(t.to_string()); } }
-        }
-
-        // 6. Content discovery with ffuf/feroxbuster (high intensity only).
-        if intensity >= 3 {
-            let fuzz = format!(
-                "ffuf -u 'https://{host}/FUZZ' -w /usr/share/wordlists/dirb/common.txt \
-                 -mc 200,201,301,302,307,401,403,405 -t 20 -s 2>/dev/null | head -100 || \
-                 feroxbuster -u 'https://{host}' -w /usr/share/wordlists/dirb/common.txt \
-                 --no-recursion -t 20 -s 200,301,302,401,403 -q 2>/dev/null | head -100");
-            if let Some(out) = recon_tool(cfg, "ffuf", &fuzz).await {
-                for l in out.lines() {
-                    let u = l.trim();
-                    if !u.is_empty() && !u.starts_with('#') {
-                        let full = if u.starts_with("http") { u.to_string() } else { format!("https://{host}/{}", u.trim_start_matches('/')) };
-                        endpoints.insert(full);
+    let mut results: Vec<HostRecon> = stream::iter(all_targets.iter().cloned().map(|h| { let light = light_targets.contains(&h); (h, light) }))
+        .map(|(host, light)| {
+            let txc = tx.clone();
+            async move {
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(per_host),
+                    recon_one_host(cfg, &host, crawl_depth, url_cap, intensity, light),
+                ).await {
+                    Ok(r) => r,
+                    Err(_) => {
+                        let _ = txc.send(format!("⚠ tool-recon: {host} exceeded {per_host}s — skipped")).await;
+                        HostRecon { host, timed_out: true, ..Default::default() }
                     }
                 }
             }
-        }
+        })
+        .buffer_unordered(par)
+        .collect()
+        .await;
+    // Back to ranked order (seed first), whatever order the hosts finished in.
+    results.sort_by_key(|r| all_targets.iter().position(|t| t == &r.host).unwrap_or(usize::MAX));
 
-        // 7. Parameter discovery with arjun (high intensity only).
-        if intensity >= 4 {
-            let param_disc = format!(
-                "arjun -u 'https://{host}' --stable -t 10 -q 2>/dev/null | head -30");
-            if let Some(out) = recon_tool(cfg, "arjun", &param_disc).await {
-                for l in out.lines() { let t = l.trim(); if !t.is_empty() { endpoints.insert(t.to_string()); } }
-            }
-        }
-
-        // 8. Targeted nuclei quick-wins (exposures/misconfig/takeover).
-        let nuc = format!("nuclei -u https://{host} -t exposures/,misconfiguration/,takeovers/ -severity critical,high,medium -silent -nc 2>/dev/null | head -40");
-        if let Some(out) = recon_tool(cfg, "nuclei", &nuc).await {
-            for l in out.lines() { let t = l.trim(); if !t.is_empty() { nuclei_hits.push(t.to_string()); } }
-        }
-    }
-
-    if urls.is_empty() && nuclei_hits.is_empty() && endpoints.is_empty() {
+    let total_urls: usize = results.iter().map(|r| r.urls.len()).sum();
+    let total_eps: usize = results.iter().map(|r| r.endpoints.len()).sum();
+    let total_forms: usize = results.iter().map(|r| r.forms.len()).sum();
+    let total_nuc: usize = results.iter().map(|r| r.nuclei.len()).sum();
+    if total_urls == 0 && total_eps == 0 && total_nuc == 0 {
         let _ = tx.send("🛠 tool-recon: no tools available or no output (LLM recon continues)".into()).await;
         return String::new();
     }
 
-    // gf-flag candidate URLs by class for the exploitation phase.
-    let url_list = urls.iter().cloned().collect::<Vec<_>>().join("\n");
+    let urls_by_host: Vec<Vec<String>> = results.iter().map(|r| r.urls.iter().cloned().collect()).collect();
+    let eps_by_host: Vec<Vec<String>> = results.iter().map(|r| r.endpoints.iter().cloned().collect()).collect();
+    let forms_by_host: Vec<Vec<String>> = results.iter().map(|r| r.forms.clone()).collect();
+    let nuc_by_host: Vec<Vec<String>> = results.iter().map(|r| r.nuclei.clone()).collect();
+
+    // gf-flag candidate URLs by class, from a fair sample across hosts.
+    let url_list = fair_take(&urls_by_host, 600).join("\n");
     let mut gf_block = String::new();
     if !url_list.is_empty() {
         for pat in ["sqli", "xss", "ssrf", "redirect", "lfi", "idor", "rce", "ssti"] {
-            let cmd = format!("printf '%s' {:?} | gf {pat} 2>/dev/null | head -{gf_cap}", url_list.chars().take(12000).collect::<String>());
+            let cmd = format!("printf '%s' {:?} | gf {pat} 2>/dev/null | head -{gf_cap}", url_list.chars().take(24000).collect::<String>());
             if let Some(out) = recon_tool(cfg, "gf", &cmd).await {
                 let hits: Vec<&str> = out.lines().map(|l| l.trim()).filter(|l| l.starts_with("http")).collect();
                 if !hits.is_empty() { gf_block.push_str(&format!("  {pat}: {}\n", hits.join("  "))); }
@@ -6695,46 +7108,53 @@ async fn kali_tool_recon(cfg: &RunConfig, hosts: &[String], tx: &Sender<String>)
     }
 
     let _ = tx.send(format!(
-        "🛠 tool-recon: {} URL(s), {} endpoint(s), {} form(s), {} nuclei hit(s){}",
-        urls.len(), endpoints.len(), forms.len(), nuclei_hits.len(),
+        "🛠 tool-recon: {} host(s) — {total_urls} URL(s), {total_eps} endpoint(s), {total_forms} form(s), {total_nuc} nuclei hit(s){}",
+        results.len(),
         if gf_block.is_empty() { String::new() } else { " · gf-flagged candidates added".into() }
     )).await;
 
-    let mut block = String::from("\n\nTOOL-RECON OUTPUT (deterministic — work on top of this, verify each before reporting):\n");
+    let mut block = String::from("\n\nTOOL-RECON OUTPUT (deterministic; every line names its host — test it on THAT host. Verify each before reporting):\n");
 
-    // Discovered endpoints (common paths, content discovery).
-    if !endpoints.is_empty() {
-        block.push_str(&format!("Discovered endpoints ({}):\n", endpoints.len()));
-        for e in endpoints.iter().take(150) { block.push_str(&format!("- {e}\n")); }
+    // Per-host coverage: tells the model which hosts have data and which got none.
+    block.push_str("Per-host coverage:\n");
+    for r in &results {
+        let note = if r.timed_out { " — timed out, not covered" } else { "" };
+        block.push_str(&format!("- {}: {} URL(s), {} endpoint(s), {} form(s), {} nuclei{note}\n",
+            r.host, r.urls.len(), r.endpoints.len(), r.forms.len(), r.nuclei.len()));
     }
 
-    // Forms and input fields.
+    let eps = fair_take(&eps_by_host, 300);
+    if !eps.is_empty() {
+        block.push_str(&format!("Discovered endpoints (showing {} of {total_eps}):\n", eps.len()));
+        for e in &eps { block.push_str(&format!("- {e}\n")); }
+    }
+    let forms = fair_take(&forms_by_host, 100);
     if !forms.is_empty() {
-        block.push_str(&format!("Forms and inputs ({}):\n", forms.len()));
-        for f in forms.iter().take(50) { block.push_str(&format!("- {f}\n")); }
+        block.push_str(&format!("Forms and inputs (showing {} of {total_forms}):\n", forms.len()));
+        for f in &forms { block.push_str(&format!("- {f}\n")); }
     }
-
-    if !nuclei_hits.is_empty() {
+    let nuc = fair_take(&nuc_by_host, 100);
+    if !nuc.is_empty() {
         block.push_str("Nuclei quick-wins (CONFIRM each with your own request — do not report a template name as a finding):\n");
-        for h in nuclei_hits.iter().take(40) { block.push_str(&format!("- {h}\n")); }
+        for h in &nuc { block.push_str(&format!("- {h}\n")); }
     }
     if !gf_block.is_empty() {
         block.push_str("Candidate URLs by vuln class (gf-flagged — TEST these parameters):\n");
         block.push_str(&gf_block);
     }
+    let urls = fair_take(&urls_by_host, 300);
     if !urls.is_empty() {
-        block.push_str(&format!("Harvested URLs (sample of {}):\n", urls.len()));
-        for u in urls.iter().take(150) { block.push_str(&format!("- {u}\n")); }
+        block.push_str(&format!("Harvested URLs (showing {} of {total_urls}):\n", urls.len()));
+        for u in &urls { block.push_str(&format!("- {u}\n")); }
     }
     block
 }
 
 const TOOLBOX_SYS: &str = "You are a tool-selection planner on an AUTHORIZED security engagement. \
-Given recon facts and a catalog of real security tools, choose a SMALL, TARGETED set of tools to run now. \
-Reply ONLY a JSON array of objects: [{\"tool\":\"<catalog id>\",\"args\":\"<flags / arguments>\",\"why\":\"<short reason>\"}]. \
-Rules: at most 6 entries; use only IDs from the catalog; stay in scope; no destructive, DoS, phishing or persistence actions; \
-do not repeat a scan whose result is already in RECON; prefer targeted flags over full-range scans; omit args to use the catalog default. \
-If no additional tool is useful, reply [].";
+Given recon facts and a catalog of real security tools, run them ONE AT A TIME — observe each result before picking the next — until you have \
+enough to hand off to the exploit agents, then stop. Rules: at most a handful of calls total; use only IDs from the catalog; stay in scope; \
+no destructive, DoS, phishing or persistence actions; do not repeat a scan whose result is already in RECON; prefer targeted flags over \
+full-range scans; omit args to use the catalog default. If no tool is useful, stop immediately with your closing assessment.";
 
 /// Bounded, opt-in agent tool loop for the recon phase. The model only selects
 /// catalog IDs + flags; the runner enforces scope, constraints, timeouts and
@@ -6745,39 +7165,14 @@ async fn agent_tool_round(
     recon_facts: &str,
     tx: &Sender<String>,
 ) -> String {
+    // Iterative tool-calling: the model runs a tool, SEES its real output, and
+    // decides the next one — not a single batch picked blind from recon text.
     let catalog = crate::toolbox::agent_catalog("run");
-    let recon_trim: String = recon_facts.chars().take(9000).collect();
+    let recon_trim: String = crate::recon_compact::compact_to(recon_facts, 9000);
     let user = format!(
-        "TARGET: {}\n\n{}\n\nRECON FACTS (truncated):\n{}\n\nPick the next tools to run (JSON array only).",
+        "TARGET: {}\n\n{}\n\nRECON FACTS (truncated):\n{}\n\nGather more recon with real tools, one call at a time.",
         cfg.target, catalog, recon_trim
     );
-    let reply = match pool.complete_routed(Task::Recon, "toolbox", TOOLBOX_SYS, &user).await {
-        Ok((m, text)) => {
-            let _ = tx.send(format!("🧰 toolbox planner via {} — selecting real tools", m.label())).await;
-            text
-        }
-        Err(e) => {
-            let _ = tx.send(format!("🧰 toolbox planner unavailable: {e}")).await;
-            return String::new();
-        }
-    };
-    let Some(value) = crate::json_extract::parse_reply(&reply) else {
-        let _ = tx.send("🧰 toolbox planner returned no parseable plan — continuing without it".into()).await;
-        return String::new();
-    };
-    let entries = match value {
-        serde_json::Value::Array(a) => a,
-        serde_json::Value::Object(mut o) => o
-            .remove("tool_calls")
-            .or_else(|| o.remove("plan"))
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    };
-    if entries.is_empty() {
-        let _ = tx.send("🧰 toolbox planner chose no additional tools".into()).await;
-        return String::new();
-    }
     let run_cfg = crate::toolbox::ToolRunConfig {
         sandbox: cfg.sandbox.clone(),
         provision: std::env::var("NEUROSPLOIT_PROVISION").ok().as_deref() == Some("1"),
@@ -6786,57 +7181,31 @@ async fn agent_tool_round(
         scope: Some(effective_scope(cfg)),
         constraints: operator_constraints(cfg),
     };
-    let mut block = String::from("\n\nAGENT TOOLBOX OUTPUT (real tools selected by the model; raw output):\n");
-    let mut ran = 0usize;
-    let mut seen = std::collections::BTreeSet::new();
-    for e in entries.into_iter().take(6) {
-        let (tool, args) = match e {
-            serde_json::Value::String(id) => (id, None),
-            serde_json::Value::Object(o) => {
-                let id = o.get("tool").or_else(|| o.get("id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let args = o.get("args").and_then(|v| v.as_str()).map(|s| s.to_string());
-                (id, args)
-            }
-            _ => continue,
-        };
-        let tool = tool.trim().to_ascii_lowercase();
-        if tool.is_empty() || !seen.insert(tool.clone()) {
-            continue;
-        }
-        if crate::toolbox::find(&tool).is_none() {
-            let _ = tx.send(format!("🧰 toolbox: skipping unknown tool '{tool}'")).await;
-            continue;
-        }
-        let _ = tx.send(format!("🧰 running {}…", tool)).await;
-        match crate::toolbox::run(&tool, args.as_deref(), &cfg.target, &run_cfg).await {
-            Ok(run) => {
-                ran += 1;
-                let _ = tx.send(format!(
-                    "🧰 {} → exit {}{} ({} ms)",
-                    run.name, run.code,
-                    if run.timed_out { " · TIMED OUT" } else { "" },
-                    run.duration_ms
-                )).await;
-                block.push_str(&format!(
-                    "\n### {} [{}] `{}` → exit {}{}\n",
-                    run.name, run.tool, run.command, run.code,
-                    if run.timed_out { " (timed out)" } else { "" }
-                ));
-                let out = if run.stdout.trim().is_empty() { &run.stderr } else { &run.stdout };
-                let capped: String = out.chars().take(7000).collect();
-                block.push_str(&capped);
-                block.push('\n');
-            }
-            Err(e) => {
-                let _ = tx.send(format!("🧰 {tool} not run: {e}")).await;
-                block.push_str(&format!("\n### {tool} → NOT RUN: {e}\n"));
-            }
-        }
-    }
-    if ran == 0 {
+    let agentic_cfg = crate::agentic_tools::AgenticConfig::new(cfg.stealth);
+    let result = crate::agentic_tools::run(pool, "toolbox", TOOLBOX_SYS, &user, &cfg.target, run_cfg, agentic_cfg, tx).await;
+    if result.runs.is_empty() {
+        let _ = tx.send(format!("🧰 toolbox planner ran no tools ({})", result.stopped_reason)).await;
         return String::new();
     }
-    let _ = tx.send(format!("🧰 toolbox: {} real tool run(s) added to recon facts", ran)).await;
+    let _ = tx.send(format!(
+        "🧰 toolbox: {} real tool run(s) over {} round(s) added to recon facts ({})",
+        result.runs.len(), result.rounds_used, result.stopped_reason
+    )).await;
+    let mut block = String::from("\n\nAGENT TOOLBOX OUTPUT (real tools, chosen and read one at a time by the model; raw output):\n");
+    for run in &result.runs {
+        block.push_str(&format!(
+            "\n### {} [{}] `{}` → exit {}{}\n",
+            run.name, run.tool, run.command, run.code,
+            if run.timed_out { " (timed out)" } else { "" }
+        ));
+        let out = if run.stdout.trim().is_empty() { &run.stderr } else { &run.stdout };
+        let capped: String = out.chars().take(7000).collect();
+        block.push_str(&capped);
+        block.push('\n');
+    }
+    if !result.final_text.trim().is_empty() {
+        block.push_str(&format!("\n### model's closing assessment\n{}\n", result.final_text.trim()));
+    }
     block
 }
 
@@ -6908,7 +7277,7 @@ async fn enumerate_subdomains(cfg: &RunConfig, tx: &Sender<String>) -> String {
     //    is a catch-all/soft-404 and is deprioritised. Cap the probe fan-out so a
     //    huge CT list doesn't take forever, but keep it generous (the operator
     //    asked that ~50 subdomains actually get tested).
-    const PROBE_CAP: usize = 80;
+    let probe_cap = env_usize("NEUROSPLOIT_PROBE_CAP", 300, 2000);
     let rand = crate::validation::canary("sub");
     let probe_one = |host: String| {
         let client = client.clone();
@@ -6931,7 +7300,7 @@ async fn enumerate_subdomains(cfg: &RunConfig, tx: &Sender<String>) -> String {
             Some((host, status, len, soft))
         }
     };
-    let probed: Vec<(String, u16, usize, bool)> = stream::iter(in_scope.into_iter().take(PROBE_CAP))
+    let probed: Vec<(String, u16, usize, bool)> = stream::iter(in_scope.into_iter().take(probe_cap))
         .map(probe_one)
         .buffer_unordered(16)
         .filter_map(|x| async move { x })
@@ -6958,7 +7327,7 @@ async fn enumerate_subdomains(cfg: &RunConfig, tx: &Sender<String>) -> String {
 
     // 4) Build the block injected into recon + exploitation context.
     let mut block = String::from("\n\nLIVE IN-SCOPE SUBDOMAINS (authorized — TEST THESE end-to-end, ranked; do NOT degrade the service — one request at a time, respect rate limits):\n");
-    for (h, s, soft) in live.iter().take(60) {
+    for (h, s, soft) in live.iter().take(150) {
         let tag = if matches!(*s, 401 | 403) { " [AUTH — try access-control bypass: verb/path/case/encoding, X-Original-URL/X-Forwarded-*, direct object/API]" }
                   else if *soft { " [soft-404 catch-all — low priority]" }
                   else { "" };
@@ -7119,9 +7488,9 @@ pub async fn run_ai(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender<
     let target = cfg.target.clone();
     let directives = operator_directives(&cfg);
     let recon_ctx: String = if cag_context.is_empty() {
-        recon.chars().take(3500).collect()
+        crate::recon_compact::compact_to(&recon, 3500)
     } else {
-        let base: String = recon.chars().take(2500).collect();
+        let base: String = crate::recon_compact::compact_to(&recon, 2500);
         format!("{base}{cag_context}")
     };
     let ai_workdir = cfg.workdir.clone();
@@ -7670,5 +8039,39 @@ mod ops_wiring_tests {
         std::fs::write(dir.join("digest-state.json"), "{not json").unwrap();
         assert!(!compact_graph_block(&dir, &dg).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn fair_take_does_not_let_one_host_crowd_out_the_rest() {
+        let a: Vec<String> = (0..50).map(|i| format!("a{i}")).collect();
+        let b = vec!["b0".to_string(), "b1".to_string()];
+        let c = vec!["c0".to_string()];
+        let out = fair_take(&[a, b, c], 6);
+        assert_eq!(out, vec!["a0", "b0", "c0", "a1", "b1", "a2"]);
+        assert!(fair_take(&[], 5).is_empty());
+    }
+
+    #[test]
+    fn tool_recon_budget_grows_with_hosts_and_never_drops_below_the_old_90s() {
+        assert!(tool_recon_budget_secs(0, false) >= 90);
+        assert!(tool_recon_budget_secs(30, false) > tool_recon_budget_secs(2, false));
+        assert!(tool_recon_budget_secs(30, true) > tool_recon_budget_secs(30, false));
+    }
+    #[test]
+    fn extract_findings_keeps_the_links_an_agent_asserts() {
+        let text = r#"[{"id":"x1","title":"Admin takeover with leaked key","severity":"High","chains_from":["misconfig-env"]},
+                       {"id":"x2","title":"Second","severity":"Low","chains_from":"misconfig-env"},
+                       {"id":"x3","title":"Third","severity":"Low"}]"#;
+        let f = extract_findings(text, "idor");
+        assert_eq!(f[0].chains_from, vec!["misconfig-env"]);
+        assert_eq!(f[1].chains_from, vec!["misconfig-env"]);
+        assert!(f[2].chains_from.is_empty());
+    }
+    #[test]
+    fn clean_title_does_not_mangle_ordinary_words() {
+        assert_eq!(clean_finding_title("final", "a"), "final");
+        assert_eq!(clean_finding_title("Reflected xss in search", "xss"), "Reflected xss in search");
+        assert_eq!(clean_finding_title("Source map exposed", "sourcemap"), "Source map exposed");
+        assert_eq!(clean_finding_title("Source CSRF-Disabled Reviewer at plugins/docker/views.py:95", "code_csrf_disabled"),
+                   "CSRF-Disabled plugins/docker/views.py:95");
     }
 }

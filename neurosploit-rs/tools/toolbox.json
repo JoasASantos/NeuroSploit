@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-18",
+  "updated": "2026-11-26",
   "tools": [
     {
       "id": "adidnsdump",
@@ -3852,6 +3852,198 @@
       "requires_root": false,
       "install": {
         "pipx": "xsstrike"
+      },
+      "mcp": null
+    },
+    {
+      "id": "aapt2",
+      "name": "aapt2",
+      "binary": "aapt2",
+      "category": "mobile",
+      "description": "Dump an APK's badging, permissions and manifest without decoding it.",
+      "usage": "aapt2 dump badging {target}",
+      "tags": [
+        "android",
+        "static"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {
+        "apt": "aapt"
+      },
+      "mcp": null
+    },
+    {
+      "id": "apksigner",
+      "name": "apksigner",
+      "binary": "apksigner",
+      "category": "mobile",
+      "description": "Verify APK signatures and print signing certificates and schemes.",
+      "usage": "apksigner verify --verbose --print-certs {target}",
+      "tags": [
+        "android",
+        "signing"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {
+        "apt": "apksigner"
+      },
+      "mcp": null
+    },
+    {
+      "id": "adb",
+      "name": "Android Debug Bridge",
+      "binary": "adb",
+      "category": "mobile",
+      "description": "Talk to an authorised emulator or device: install, logs, activity and content probes.",
+      "usage": "adb devices",
+      "tags": [
+        "android",
+        "dynamic"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {
+        "apt": "adb"
+      },
+      "mcp": null
+    },
+    {
+      "id": "drozer",
+      "name": "Drozer",
+      "binary": "drozer",
+      "category": "mobile",
+      "description": "Android attack-surface assessment: exported components, providers, IPC.",
+      "usage": "drozer console connect",
+      "tags": [
+        "android",
+        "dynamic"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {
+        "pipx": "drozer"
+      },
+      "mcp": null
+    },
+    {
+      "id": "androguard",
+      "name": "Androguard",
+      "binary": "androguard",
+      "category": "mobile",
+      "description": "Static analysis of APK/DEX in Python: manifest, components, permissions, call graph.",
+      "usage": "androguard axml {target}",
+      "tags": [
+        "android",
+        "static"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {
+        "pipx": "androguard"
+      },
+      "mcp": null
+    },
+    {
+      "id": "apkid",
+      "name": "APKiD",
+      "binary": "apkid",
+      "category": "mobile",
+      "description": "Identify packers, obfuscators and anti-analysis protections in an APK.",
+      "usage": "apkid {target}",
+      "tags": [
+        "android",
+        "static"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {
+        "pipx": "apkid"
+      },
+      "mcp": null
+    },
+    {
+      "id": "bundletool",
+      "name": "bundletool",
+      "binary": "bundletool",
+      "category": "mobile",
+      "description": "Build and inspect Android App Bundles (.aab) and extract device APKs.",
+      "usage": "bundletool dump manifest --bundle={target}",
+      "tags": [
+        "android",
+        "static"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {},
+      "mcp": null
+    },
+    {
+      "id": "ldid",
+      "name": "ldid",
+      "binary": "ldid",
+      "category": "mobile",
+      "description": "Read and edit iOS code-signing entitlements outside macOS.",
+      "usage": "ldid -e {target}",
+      "tags": [
+        "ios",
+        "static"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {
+        "apt": "ldid"
+      },
+      "mcp": null
+    },
+    {
+      "id": "class_dump",
+      "name": "class-dump",
+      "binary": "class-dump",
+      "category": "mobile",
+      "description": "Dump Objective-C class and method declarations from an iOS or macOS binary.",
+      "usage": "class-dump {target}",
+      "tags": [
+        "ios",
+        "static"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {},
+      "mcp": null
+    },
+    {
+      "id": "jtool2",
+      "name": "jtool2",
+      "binary": "jtool2",
+      "category": "mobile",
+      "description": "Mach-O inspection: load commands, signing, entitlements, symbols.",
+      "usage": "jtool2 -l {target}",
+      "tags": [
+        "ios",
+        "static"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {},
+      "mcp": null
+    },
+    {
+      "id": "libimobiledevice",
+      "name": "libimobiledevice",
+      "binary": "ideviceinfo",
+      "category": "mobile",
+      "description": "Talk to an authorised iOS device: info, syslog, app list.",
+      "usage": "ideviceinfo",
+      "tags": [
+        "ios",
+        "dynamic"
+      ],
+      "intrusive": false,
+      "requires_root": false,
+      "install": {
+        "apt": "libimobiledevice-utils"
       },
       "mcp": null
     }
