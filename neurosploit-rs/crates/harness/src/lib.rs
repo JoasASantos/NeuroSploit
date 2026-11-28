@@ -96,6 +96,8 @@ pub mod agentic_tools;
 pub mod privesc;
 pub mod svc_probe;
 pub mod jwt_probe;
+pub mod nday_restore;
+pub mod deep_sast;
 pub mod keystore;
 pub mod threat_actors;
 pub mod toolbox;
