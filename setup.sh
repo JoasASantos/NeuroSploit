@@ -209,6 +209,41 @@ if [ "${NEUROSPLOIT_NO_DEPS:-0}" != "1" ]; then
   fi
   # ffuf is Go; only hint it.
   command -v ffuf >/dev/null 2>&1 && ok "ffuf present" || warn "ffuf optional (fuzzing) — install via your package manager or Go"
+  # Sliver C2 MCP server (optional — for C2 operations via MCP).
+  SLIVER_MCP_DIR="${NEUROSPLOIT_SLIVER_MCP_PATH:-$DIR/sec-sliver-c2-mcp}"
+  if [ -d "$SLIVER_MCP_DIR/dist" ]; then
+    ok "Sliver C2 MCP present ($SLIVER_MCP_DIR)"
+  elif [ "${NEUROSPLOIT_SLIVER_C2:-0}" = "1" ]; then
+    say "Installing Sliver C2 MCP server…"
+    if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+      git clone --depth 1 https://github.com/schwarztim/sec-sliver-c2-mcp.git "$SLIVER_MCP_DIR" 2>/dev/null && \
+        ( cd "$SLIVER_MCP_DIR" && npm install --production 2>/dev/null && npm run build 2>/dev/null ) && \
+        ok "Sliver C2 MCP installed ($SLIVER_MCP_DIR)" || \
+        warn "Sliver C2 MCP install failed — install manually: git clone + npm install + npm run build"
+      command -v python3 >/dev/null 2>&1 && { pip3 install sliver-py 2>/dev/null && ok "sliver-py installed" || warn "sliver-py install failed — pip3 install sliver-py"; }
+    else
+      warn "Sliver C2 MCP requires Node.js + npm — skipped"
+    fi
+  else
+    warn "Sliver C2 MCP not installed — set NEUROSPLOIT_SLIVER_C2=1 to install"
+  fi
+  # AdaptixC2 MCP server (optional — for AdaptixC2 operations via MCP).
+  ADAPTIX_MCP_DIR="${NEUROSPLOIT_ADAPTIX_MCP_PATH:-$DIR/AdaptixC2_mcp}"
+  if [ -f "$ADAPTIX_MCP_DIR/AdaptixC2_mcp.py" ]; then
+    ok "AdaptixC2 MCP present ($ADAPTIX_MCP_DIR)"
+  elif [ "${NEUROSPLOIT_ADAPTIX_C2:-0}" = "1" ]; then
+    say "Installing AdaptixC2 MCP server…"
+    if command -v uv >/dev/null 2>&1 || command -v pip3 >/dev/null 2>&1; then
+      git clone --depth 1 https://github.com/0xb11a1/AdaptixC2_mcp.git "$ADAPTIX_MCP_DIR" 2>/dev/null && \
+        ( cd "$ADAPTIX_MCP_DIR" && { command -v uv >/dev/null 2>&1 && uv venv && uv pip install -r requirments.txt || pip3 install -r requirments.txt; } 2>/dev/null ) && \
+        ok "AdaptixC2 MCP installed ($ADAPTIX_MCP_DIR)" || \
+        warn "AdaptixC2 MCP install failed — install manually: git clone + uv pip install -r requirments.txt"
+    else
+      warn "AdaptixC2 MCP requires uv or pip3 — skipped"
+    fi
+  else
+    warn "AdaptixC2 MCP not installed — set NEUROSPLOIT_ADAPTIX_C2=1 to install"
+  fi
 else
   say "Dependency auto-install skipped (NEUROSPLOIT_NO_DEPS=1)."
   for t in curl git nmap node rustscan ffuf typst; do
