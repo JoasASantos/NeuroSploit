@@ -21,6 +21,8 @@ pub enum Profile {
     BinaryAnalysis,
     BurpSuite,
     CobaltStrike,
+    SliverC2,
+    AdaptixC2,
     Infra,
     Ad,
     Cloud,
@@ -131,6 +133,45 @@ pub fn profile(p: &Profile) -> McpProfile {
                 }
             }),
         },
+        Profile::SliverC2 => McpProfile {
+            name: "Sliver C2".into(),
+            description: "Sliver C2 framework via sec-sliver-c2-mcp (stdio MCP)".into(),
+            server_name: "sliver-c2".into(),
+            tools: tool_allowlist(p),
+            config: json!({
+                "command": "node",
+                "args": [
+                    "${NEUROSPLOIT_SLIVER_MCP_PATH:-/opt/sec-sliver-c2-mcp}/dist/index.js",
+                    "--operator-config",
+                    "${SLIVER_OPERATOR_CONFIG:-/etc/sliver/operator.cfg}"
+                ],
+                "env": {
+                    "SLIVER_OPERATOR_CONFIG": "",
+                    "PYTHON_PATH": "python3",
+                    "SLIVER_TIMEOUT": "30000"
+                }
+            }),
+        },
+        Profile::AdaptixC2 => McpProfile {
+            name: "Adaptix C2".into(),
+            description: "AdaptixC2 framework via Python MCP (beacons, BOFs, Kerberos, execute-assembly)".into(),
+            server_name: "adaptix-c2".into(),
+            tools: tool_allowlist(p),
+            config: json!({
+                "command": "uv",
+                "args": [
+                    "--directory",
+                    "${NEUROSPLOIT_ADAPTIX_MCP_PATH:-/opt/AdaptixC2_mcp}",
+                    "run",
+                    "AdaptixC2_mcp.py"
+                ],
+                "env": {
+                    "ADAPTIX_ENDPOINT": "",
+                    "ADAPTIX_USERNAME": "neurosploit",
+                    "ADAPTIX_PASSWORD": ""
+                }
+            }),
+        },
         Profile::Infra => McpProfile {
             name: "Infra".into(),
             description: "Network/infra testing with an Nmap MCP server".into(),
@@ -223,6 +264,14 @@ pub fn all_profiles() -> Vec<(Profile, &'static str)> {
             Profile::CobaltStrike,
             "Cobalt Strike team-server C2 via the official HTTP MCP",
         ),
+        (
+            Profile::SliverC2,
+            "Sliver C2 framework via sec-sliver-c2-mcp (sessions, beacons, listeners, pivoting)",
+        ),
+        (
+            Profile::AdaptixC2,
+            "AdaptixC2 framework (beacons, BOFs, Kerberos, execute-assembly, SOCKS, port-forwarding)",
+        ),
         (Profile::Infra, "Network/infra testing with Nmap MCP"),
         (Profile::Ad, "Active Directory testing with Kali MCP"),
         (Profile::Cloud, "Cloud/container tooling via Kali MCP"),
@@ -308,6 +357,38 @@ pub fn tool_allowlist(p: &Profile) -> Vec<String> {
             "cs_fetch_screenshot",
             "cs_get_team_server",
         ],
+        Profile::SliverC2 => &[
+            "sliver_version", "sliver_operators",
+            "sliver_sessions", "sliver_kill_session",
+            "sliver_beacons",
+            "sliver_listeners", "sliver_start_mtls", "sliver_start_https",
+            "sliver_ls", "sliver_cd", "sliver_pwd", "sliver_download", "sliver_upload",
+            "sliver_execute", "sliver_shell",
+            "sliver_ps", "sliver_ifconfig", "sliver_netstat", "sliver_screenshot",
+            "sliver_pivot_listeners", "sliver_pivot_start_tcp",
+            "sliver_creds", "sliver_hosts",
+        ],
+        Profile::AdaptixC2 => &[
+            "get_live_beacons",
+            "cat", "cd", "cp", "disks", "download", "ls", "mkdir", "mv", "pwd", "rm", "upload",
+            "execute_bof", "execute_assembly", "powershell",
+            "getuid", "whoami", "ps_list", "ps_kill",
+            "ipconfig", "netstat", "arp", "routeprint", "listdns", "env",
+            "link_smb", "link_tcp", "unlink",
+            "lportfwd_start", "lportfwd_stop", "rportfwd_start", "rportfwd_stop",
+            "socks_start", "socks_stop",
+            "sleep", "jobs_list", "jobs_kill",
+            "hashdump", "credman", "autologon",
+            "kerbeus_asreproasting", "kerbeus_kerberoasting", "kerbeus_asktgt", "kerbeus_asktgs",
+            "kerbeus_dump", "kerbeus_klist", "kerbeus_ptt", "kerbeus_hash",
+            "kerbeus_s4u", "kerbeus_tgtdeleg", "kerbeus_triage",
+            "getsystem_token", "uacbybass_sspi", "uacbybass_regshellcmd", "rev2self",
+            "privcheck_alwayselevated", "privcheck_hijackablepath", "privcheck_tokenpriv",
+            "privcheck_unattendfiles", "privcheck_unquotedsvc", "privcheck_vulndrivers",
+            "quser", "uptime", "useridletime", "winver", "cacls",
+            "findobj_module", "findobj_prochandle", "process_conn",
+            "exfil_start", "exfil_stop", "exfil_cancel",
+        ],
         Profile::Infra | Profile::Nmap => &[
             "do-nmap", "nmap_scan", "nmap_service_scan", "nmap_vuln_scan",
             "nmap_os_detect", "nmap_ping_sweep",
@@ -382,6 +463,34 @@ pub fn prompt_context(p: &Profile) -> String {
              engagement — stay inside the authorized hosts, never run destructive or \
              persistence-changing commands unless the operator explicitly approved them, \
              and put the raw command output into the finding evidence."
+        ),
+        Profile::SliverC2 => format!(
+            "You are operating in SLIVER C2 mode through the sec-sliver-c2-mcp server. \
+             Available tools: {tool_list}. Use sliver_sessions and sliver_beacons to inventory \
+             active implants before acting. Use sliver_listeners to check existing infrastructure, \
+             sliver_start_mtls or sliver_start_https to establish new listeners when needed. \
+             For post-exploitation: sliver_execute for precise commands, sliver_shell for \
+             interactive shells, sliver_ls/sliver_download for file access, sliver_ps/sliver_ifconfig/ \
+             sliver_netstat for enumeration. Use sliver_pivot_start_tcp for lateral movement. \
+             sliver_creds and sliver_hosts provide harvested intelligence. Every action is \
+             attributable — stay inside authorized hosts, never run destructive or \
+             persistence-changing commands unless the operator explicitly approved them, \
+             and capture raw command output as finding evidence."
+        ),
+        Profile::AdaptixC2 => format!(
+            "You are operating in ADAPTIX C2 mode through the AdaptixC2 MCP server. \
+             Available tools: {tool_list}. Use get_live_beacons to inventory active agents \
+             before any action. This C2 provides deep Windows post-exploitation: \
+             execute_assembly for .NET tools (SharpHound, Rubeus, Certify, Seatbelt), \
+             execute_bof for Beacon Object Files, and powershell for scripts. \
+             Kerberos attacks: kerbeus_kerberoasting, kerbeus_asreproasting, kerbeus_asktgt, \
+             kerbeus_ptt for pass-the-ticket. Credential access: hashdump, credman, autologon. \
+             Privilege escalation: getsystem_token, uacbybass_sspi, privcheck_* for enumeration. \
+             Lateral movement: link_smb/link_tcp for agent linking, lportfwd/rportfwd for \
+             port forwarding, socks_start for SOCKS proxy. Network recon: ipconfig, netstat, \
+             arp, routeprint, listdns. Every action is attributable — stay inside authorized \
+             hosts, capture raw output as evidence, and never run destructive commands \
+             unless the operator explicitly approved them."
         ),
         Profile::Infra => format!(
             "You are operating in INFRA/NETWORK testing mode. Use the Nmap MCP server for \
