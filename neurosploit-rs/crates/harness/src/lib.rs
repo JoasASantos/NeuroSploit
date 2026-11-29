@@ -102,6 +102,8 @@ pub mod dns_probe;
 pub mod ssl_probe;
 pub mod graphql_probe;
 pub mod cloud_probe;
+pub mod browser_handoff;
+pub mod chisel_pivot;
 pub mod goals;
 pub mod keystore;
 pub mod threat_actors;
