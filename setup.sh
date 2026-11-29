@@ -244,6 +244,39 @@ if [ "${NEUROSPLOIT_NO_DEPS:-0}" != "1" ]; then
   else
     warn "AdaptixC2 MCP not installed — set NEUROSPLOIT_ADAPTIX_C2=1 to install"
   fi
+  # Havoc C2 MCP server (optional — for Havoc C2 operations via MCP).
+  HAVOC_MCP_DIR="${NEUROSPLOIT_HAVOC_MCP_PATH:-$DIR/havoc-c2-mcp}"
+  if [ -f "$HAVOC_MCP_DIR/havoc_mcp.py" ]; then
+    ok "Havoc C2 MCP present ($HAVOC_MCP_DIR)"
+  elif [ "${NEUROSPLOIT_HAVOC_C2:-0}" = "1" ]; then
+    say "Installing Havoc C2 MCP server…"
+    if command -v python3 >/dev/null 2>&1; then
+      mkdir -p "$HAVOC_MCP_DIR" && \
+        ok "Havoc C2 MCP directory created ($HAVOC_MCP_DIR) — add havoc_mcp.py server implementation" || \
+        warn "Havoc C2 MCP setup failed — create $HAVOC_MCP_DIR manually"
+    else
+      warn "Havoc C2 MCP requires python3 — skipped"
+    fi
+  else
+    warn "Havoc C2 MCP not installed — set NEUROSPLOIT_HAVOC_C2=1 to install"
+  fi
+  # Mythic C2 MCP server (optional — for Mythic C2 operations via MCP).
+  MYTHIC_MCP_DIR="${NEUROSPLOIT_MYTHIC_MCP_PATH:-$DIR/mythic-c2-mcp}"
+  if [ -f "$MYTHIC_MCP_DIR/mythic_mcp.py" ]; then
+    ok "Mythic C2 MCP present ($MYTHIC_MCP_DIR)"
+  elif [ "${NEUROSPLOIT_MYTHIC_C2:-0}" = "1" ]; then
+    say "Installing Mythic C2 MCP server…"
+    if command -v python3 >/dev/null 2>&1; then
+      mkdir -p "$MYTHIC_MCP_DIR" && \
+        pip3 install mythic 2>/dev/null && \
+        ok "Mythic C2 MCP directory created ($MYTHIC_MCP_DIR) — add mythic_mcp.py server implementation" || \
+        warn "Mythic C2 MCP setup failed — create $MYTHIC_MCP_DIR and pip3 install mythic manually"
+    else
+      warn "Mythic C2 MCP requires python3 — skipped"
+    fi
+  else
+    warn "Mythic C2 MCP not installed — set NEUROSPLOIT_MYTHIC_C2=1 to install"
+  fi
 else
   say "Dependency auto-install skipped (NEUROSPLOIT_NO_DEPS=1)."
   for t in curl git nmap node rustscan ffuf typst; do

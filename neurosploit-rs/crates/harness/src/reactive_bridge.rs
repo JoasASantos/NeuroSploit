@@ -81,6 +81,114 @@ pub async fn run_reactive(
     crate::dual_build::add_recon(&mut graph, &cfg.target, &recon_text, &scope_check);
     let _ = graph.save(&graph_dir);
 
+    // --- Deterministic probes (run before LLM agents, same as pipeline) ---
+    let mut probe_loot: Vec<String> = Vec::new();
+    let mut probe_evidence: Vec<String> = Vec::new();
+    if !cfg.offline {
+        let _ = tx.send("[reactive] running deterministic probes...".into()).await;
+        let probe_timeout: u64 = 15;
+
+        // Shell runner for deterministic probes (no LLM, just command execution)
+        let run_cmd = |cmd: String| {
+            async move {
+                let output = tokio::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(&cmd)
+                    .output()
+                    .await
+                    .ok()?;
+                if output.status.success() || !output.stdout.is_empty() {
+                    Some(String::from_utf8_lossy(&output.stdout).to_string())
+                } else {
+                    None
+                }
+            }
+        };
+
+        // Extract domain from target (strip scheme/port/path)
+        let domain = cfg.target
+            .trim_start_matches("http://")
+            .trim_start_matches("https://")
+            .split('/')
+            .next()
+            .unwrap_or(&cfg.target)
+            .split(':')
+            .next()
+            .unwrap_or(&cfg.target);
+
+        // 1. DNS probe
+        let _ = tx.send("[reactive] probe: dns...".into()).await;
+        let dns_facts = crate::dns_probe::probe_dns(domain, &[], probe_timeout, &run_cmd).await;
+        probe_loot.extend(dns_facts.loot.clone());
+        if !dns_facts.evidence.is_empty() {
+            probe_evidence.push(format!("[DNS]\n{}", dns_facts.evidence));
+        }
+        let _ = tx.send(format!("[reactive] dns: {} records, {} loot", dns_facts.records.len(), dns_facts.loot.len())).await;
+
+        // 2. TLS/SSL probe on common ports
+        let _ = tx.send("[reactive] probe: tls/ssl...".into()).await;
+        let tls_ports: Vec<u16> = vec![443, 8443];
+        let tls_facts = crate::ssl_probe::probe_tls(domain, &tls_ports, probe_timeout, &run_cmd).await;
+        probe_loot.extend(tls_facts.loot.clone());
+        if !tls_facts.evidence.is_empty() {
+            probe_evidence.push(format!("[TLS]\n{}", tls_facts.evidence));
+        }
+        let _ = tx.send(format!("[reactive] tls: {} port(s) scanned, {} loot", tls_facts.ports.len(), tls_facts.loot.len())).await;
+
+        // 3. Cloud probe
+        let _ = tx.send("[reactive] probe: cloud metadata...".into()).await;
+        let cloud_facts = crate::cloud_probe::probe_cloud(domain, &recon_text, probe_timeout, &run_cmd).await;
+        probe_loot.extend(cloud_facts.loot.clone());
+        if !cloud_facts.evidence.is_empty() {
+            probe_evidence.push(format!("[CLOUD]\n{}", cloud_facts.evidence));
+        }
+        let _ = tx.send(format!("[reactive] cloud: provider={:?}, {} loot", cloud_facts.provider, cloud_facts.loot.len())).await;
+
+        // 4. GraphQL probe — look for /graphql endpoints in recon
+        let mut gql_urls: Vec<String> = Vec::new();
+        for scheme in &["https", "http"] {
+            gql_urls.push(format!("{}://{}/graphql", scheme, domain));
+        }
+        // Also scan recon text for GraphQL endpoint hints
+        for line in recon_text.lines() {
+            let lower = line.to_lowercase();
+            if lower.contains("graphql") || lower.contains("/graphql") {
+                for word in line.split_whitespace() {
+                    if word.starts_with("http") && word.contains("graphql") {
+                        gql_urls.push(word.to_string());
+                    }
+                }
+            }
+        }
+        gql_urls.sort();
+        gql_urls.dedup();
+        if !gql_urls.is_empty() {
+            let _ = tx.send(format!("[reactive] probe: graphql ({} endpoints)...", gql_urls.len())).await;
+            let gql_facts = crate::graphql_probe::probe_graphql(&gql_urls, probe_timeout, &run_cmd).await;
+            probe_loot.extend(gql_facts.loot.clone());
+            if !gql_facts.evidence.is_empty() {
+                probe_evidence.push(format!("[GRAPHQL]\n{}", gql_facts.evidence));
+            }
+            let _ = tx.send(format!("[reactive] graphql: {} endpoint(s), {} loot", gql_facts.endpoints.len(), gql_facts.loot.len())).await;
+        }
+
+        let _ = tx.send(format!(
+            "[reactive] deterministic probes complete: {} total loot items",
+            probe_loot.len()
+        )).await;
+    }
+
+    // Feed probe results into dual graph as additional recon
+    if !probe_loot.is_empty() {
+        let probe_text = probe_evidence.join("\n\n");
+        let scope2 = crate::pipeline::effective_scope(&cfg);
+        let scope_check2 = move |url: &str| {
+            matches!(scope2.check(url, crate::scope::Action::Probe), crate::scope::Decision::Allow)
+        };
+        crate::dual_build::add_recon(&mut graph, &cfg.target, &probe_text, &scope_check2);
+        let _ = graph.save(&graph_dir);
+    }
+
     // --- Build reactive config ---
     let reactive_cfg = ReactiveConfig {
         target: cfg.target.clone(),
@@ -120,6 +228,8 @@ pub async fn run_reactive(
                 "cobaltstrike" | "cobalt" | "cs" => crate::mcp_profiles::Profile::CobaltStrike,
                 "sliver" | "sliverc2" | "sliver-c2" => crate::mcp_profiles::Profile::SliverC2,
                 "adaptix" | "adaptixc2" | "adaptix-c2" => crate::mcp_profiles::Profile::AdaptixC2,
+                "havoc" | "havocc2" | "havoc-c2" => crate::mcp_profiles::Profile::HavocC2,
+                "mythic" | "mythicc2" | "mythic-c2" => crate::mcp_profiles::Profile::MythicC2,
                 "c2" => crate::mcp_profiles::Profile::SliverC2,
                 "infra" | "host" => crate::mcp_profiles::Profile::Infra,
                 "ad" | "internal" => crate::mcp_profiles::Profile::Ad,
@@ -149,6 +259,14 @@ pub async fn run_reactive(
     let cfg_arc = Arc::new(cfg.clone());
     let _constraints = Arc::new(operator_constraints(&cfg));
     let tx2 = tx.clone();
+    let probe_context: Arc<String> = Arc::new(if probe_loot.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n--- Deterministic Probe Results ---\n{}\n--- End Probe Results ---\n",
+            probe_loot.join("\n")
+        )
+    });
 
     let exec: ExecFn = Arc::new(move |intent: PlannerIntent, ctx: WorkCtx| {
         let cfg = cfg_arc.clone();
@@ -156,6 +274,7 @@ pub async fn run_reactive(
         let pool_handle = pool_handle.clone();
         let kb = kb.clone();
         let mcp_context = mcp_context.clone();
+        let probe_context = probe_context.clone();
 
         async move {
             let _ = tx.send(format!("[reactive] worker: {:?} on {}", intent.action, intent.target)).await;
@@ -183,10 +302,11 @@ pub async fn run_reactive(
             let task_desc = format!("{:?} {}", intent.action, intent.rationale);
             let methodology = kb.methodology_for(&task_desc, 2, 3000);
             let mcp_block = if mcp_context.is_empty() { String::new() } else { format!("\n{}\n", *mcp_context) };
+            let probe_block = if probe_context.is_empty() { String::new() } else { (*probe_context).clone() };
 
             let user = format!(
                 "Target: {}\nTask: {:?}\nSpecific target: {}\nRationale: {}\
-                 {}{}\n\
+                 {}{}{}\n\
                  Execute this task. Report results using the prefixes: Finding:, Fact:, Negative:\n\
                  {}",
                 cfg.target,
@@ -195,6 +315,7 @@ pub async fn run_reactive(
                 intent.rationale,
                 if methodology.is_empty() { String::new() } else { format!("\n\n{}", methodology) },
                 mcp_block,
+                probe_block,
                 if ctx.wrapping() { "\nWRAP-UP: Time is running out. Persist your results NOW and stop." } else { "" },
             );
 

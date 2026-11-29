@@ -23,6 +23,8 @@ pub enum Profile {
     CobaltStrike,
     SliverC2,
     AdaptixC2,
+    HavocC2,
+    MythicC2,
     Infra,
     Ad,
     Cloud,
@@ -172,6 +174,43 @@ pub fn profile(p: &Profile) -> McpProfile {
                 }
             }),
         },
+        Profile::HavocC2 => McpProfile {
+            name: "Havoc C2".into(),
+            description: "Havoc C2 framework via Python teamserver MCP (demons, BOFs, .NET, token manipulation)".into(),
+            server_name: "havoc-c2".into(),
+            tools: tool_allowlist(p),
+            config: json!({
+                "command": "python3",
+                "args": [
+                    "${NEUROSPLOIT_HAVOC_MCP_PATH:-/opt/havoc-c2-mcp}/havoc_mcp.py"
+                ],
+                "env": {
+                    "HAVOC_TEAMSERVER_HOST": "",
+                    "HAVOC_TEAMSERVER_PORT": "40056",
+                    "HAVOC_USERNAME": "neurosploit",
+                    "HAVOC_PASSWORD": ""
+                }
+            }),
+        },
+        Profile::MythicC2 => McpProfile {
+            name: "Mythic C2".into(),
+            description: "Mythic C2 framework via REST API MCP (multi-agent: Apollo, Poseidon, Medusa)".into(),
+            server_name: "mythic-c2".into(),
+            tools: tool_allowlist(p),
+            config: json!({
+                "command": "python3",
+                "args": [
+                    "${NEUROSPLOIT_MYTHIC_MCP_PATH:-/opt/mythic-c2-mcp}/mythic_mcp.py"
+                ],
+                "env": {
+                    "MYTHIC_SERVER_HOST": "",
+                    "MYTHIC_SERVER_PORT": "7443",
+                    "MYTHIC_API_KEY": "",
+                    "MYTHIC_USERNAME": "neurosploit",
+                    "MYTHIC_PASSWORD": ""
+                }
+            }),
+        },
         Profile::Infra => McpProfile {
             name: "Infra".into(),
             description: "Network/infra testing with an Nmap MCP server".into(),
@@ -271,6 +310,14 @@ pub fn all_profiles() -> Vec<(Profile, &'static str)> {
         (
             Profile::AdaptixC2,
             "AdaptixC2 framework (beacons, BOFs, Kerberos, execute-assembly, SOCKS, port-forwarding)",
+        ),
+        (
+            Profile::HavocC2,
+            "Havoc C2 framework (demons, BOFs, .NET assembly, token manipulation, SMB pivoting)",
+        ),
+        (
+            Profile::MythicC2,
+            "Mythic C2 framework (multi-agent: Apollo/Poseidon/Medusa, lateral movement, persistence)",
         ),
         (Profile::Infra, "Network/infra testing with Nmap MCP"),
         (Profile::Ad, "Active Directory testing with Kali MCP"),
@@ -389,6 +436,23 @@ pub fn tool_allowlist(p: &Profile) -> Vec<String> {
             "findobj_module", "findobj_prochandle", "process_conn",
             "exfil_start", "exfil_stop", "exfil_cancel",
         ],
+        Profile::HavocC2 => &[
+            "havoc_demons", "havoc_listeners",
+            "havoc_demon_shell", "havoc_demon_upload", "havoc_demon_download",
+            "havoc_demon_ps", "havoc_demon_inject",
+            "havoc_demon_token", "havoc_demon_pivot",
+            "havoc_demon_dotnet", "havoc_demon_bof",
+            "havoc_demon_sleep", "havoc_demon_exit",
+            "havoc_creds", "havoc_net_interfaces",
+        ],
+        Profile::MythicC2 => &[
+            "mythic_callbacks", "mythic_tasks", "mythic_payloads",
+            "mythic_credentials", "mythic_files", "mythic_processes",
+            "mythic_shell", "mythic_keylog", "mythic_screenshot",
+            "mythic_socks", "mythic_portfwd",
+            "mythic_assembly", "mythic_bof", "mythic_tokens",
+            "mythic_lateral", "mythic_persist",
+        ],
         Profile::Infra | Profile::Nmap => &[
             "do-nmap", "nmap_scan", "nmap_service_scan", "nmap_vuln_scan",
             "nmap_os_detect", "nmap_ping_sweep",
@@ -491,6 +555,39 @@ pub fn prompt_context(p: &Profile) -> String {
              arp, routeprint, listdns. Every action is attributable — stay inside authorized \
              hosts, capture raw output as evidence, and never run destructive commands \
              unless the operator explicitly approved them."
+        ),
+        Profile::HavocC2 => format!(
+            "You are operating in HAVOC C2 mode through the Havoc teamserver MCP. \
+             Available tools: {tool_list}. Use havoc_demons to inventory active demon \
+             sessions before acting. Use havoc_listeners to check/create listeners \
+             (HTTP/HTTPS/SMB). Post-exploitation: havoc_demon_shell for command execution, \
+             havoc_demon_ps for process listing, havoc_demon_upload/havoc_demon_download \
+             for file transfer. Advanced: havoc_demon_dotnet for .NET assembly execution \
+             (SharpHound, Rubeus, Seatbelt), havoc_demon_bof for Beacon Object Files, \
+             havoc_demon_inject for shellcode injection. Privilege escalation: \
+             havoc_demon_token for token steal/make/revert. Lateral movement: \
+             havoc_demon_pivot for SMB pivoting. Intelligence: havoc_creds for credential \
+             store, havoc_net_interfaces for network recon. Every action is attributable — \
+             stay inside authorized hosts, capture raw output as evidence, and never run \
+             destructive commands unless the operator explicitly approved them."
+        ),
+        Profile::MythicC2 => format!(
+            "You are operating in MYTHIC C2 mode through the Mythic REST API MCP. \
+             Available tools: {tool_list}. Mythic supports multiple agent types \
+             (Apollo for Windows, Poseidon for Linux/macOS, Medusa for Python). \
+             Use mythic_callbacks to inventory active callbacks before acting. \
+             Use mythic_tasks to create and monitor tasks on callbacks. \
+             Post-exploitation: mythic_shell for command execution, mythic_files for \
+             file browser/download/upload, mythic_processes for process listing, \
+             mythic_screenshot for visual recon. Advanced: mythic_assembly for .NET \
+             execution, mythic_bof for BOFs, mythic_tokens for token manipulation. \
+             Credential access: mythic_credentials for the credential store, \
+             mythic_keylog for keylogger data. Lateral movement: mythic_lateral for \
+             psexec/wmi/ssh pivoting, mythic_socks for SOCKS proxy, mythic_portfwd for \
+             port forwarding. Persistence: mythic_persist for persistence mechanisms \
+             (only with explicit operator authorization). Every action is attributable — \
+             stay inside authorized hosts, capture raw output as evidence, and never \
+             establish persistence or lateral movement without explicit approval."
         ),
         Profile::Infra => format!(
             "You are operating in INFRA/NETWORK testing mode. Use the Nmap MCP server for \
