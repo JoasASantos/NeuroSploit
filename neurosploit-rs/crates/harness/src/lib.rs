@@ -98,6 +98,7 @@ pub mod svc_probe;
 pub mod jwt_probe;
 pub mod nday_restore;
 pub mod deep_sast;
+pub mod goals;
 pub mod keystore;
 pub mod threat_actors;
 pub mod toolbox;
