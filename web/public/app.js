@@ -139,7 +139,7 @@ function clearFieldErrors() { $$('.field-error').forEach((el) => { el.textConten
 // view navigation
 // ---------------------------------------------------------------------------
 
-const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','pentestsView','prreviewsView','issuesView','reposView','projectsView','domainsView','networksView','vaultView','guardrailsView','integrationsView','settingsView','c2View','toolboxView'];
+const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','pentestsView','prreviewsView','issuesView','reposView','projectsView','domainsView','networksView','vaultView','guardrailsView','integrationsView','settingsView','c2View','phishView','toolboxView'];
 
 function switchView(viewName) {
   state.activeView = viewName;
@@ -164,6 +164,7 @@ function switchView(viewName) {
   if (viewName === 'vault') loadVault();
   if (viewName === 'guardrails') loadGuardrails();
   if (viewName === 'c2') loadC2();
+  if (viewName === 'phish') loadPhish();
   if (viewName === 'toolbox') loadToolbox();
   if (viewName === 'dash') renderDashboard();
   if (viewName === 'home') renderHome();
@@ -3946,6 +3947,331 @@ document.addEventListener('click', async (ev) => {
 });
 
 $('#btnC2Refresh')?.addEventListener('click', () => loadC2());
+
+
+// ---------------------------------------------------------------------------
+// Phishing (Evilginx) — opt-in AiTM phishing orchestration for authorized work
+// ---------------------------------------------------------------------------
+
+const phishState = { data: null, tab: 'phishlets', output: '', yaml: null, timer: null };
+
+async function loadPhish() {
+  if (state.activeView !== 'phish') return;
+  const body = $('#phishBody');
+  try {
+    const data = await api('/api/phish/status');
+    phishState.data = data;
+    renderPhish();
+    if (!phishState.timer) {
+      phishState.timer = setInterval(() => {
+        if (state.activeView === 'phish') loadPhish();
+      }, 6000);
+    }
+  } catch (e) {
+    if (body) body.innerHTML = `<div class="empty-state">Phishing unavailable — ${esc(e.message)}</div>`;
+  }
+}
+
+function renderPhish() {
+  const body = $('#phishBody');
+  if (!body) return;
+  const d = phishState.data || {};
+  const p = d.policy || {};
+  const evil = d.evilginx || {};
+  if (!p.enabled) {
+    body.innerHTML = `
+      <div class="config-card" style="max-width:820px;margin:24px auto;">
+        <div class="config-card-title">Phishing (Evilginx) is disabled</div>
+        <div class="config-card-desc">
+          This layer is opt-in and auditable and exists for <b>authorized red-team engagements only</b>.
+          You must name the target brand domains you are authorized to impersonate and the lure domains you
+          own. Credential capture requires a separate opt-in. State and the audit trail live under
+          <code>.neurosploit/phish/</code>.
+        </div>
+        <div class="form-group">
+          <label for="phAuth">Authorization reference (required)</label>
+          <input id="phAuth" type="text" placeholder="SOW / ticket / bug-bounty URL" />
+          <div class="field-help">Recorded in every audit entry.</div>
+        </div>
+        <div class="form-group">
+          <label>Authorized target brand domains (comma-separated)</label>
+          <input id="phDomains" type="text" placeholder="login.microsoftonline.com · *.corp.example" />
+          <div class="field-help">Phishlets may only impersonate these domains (unless allow-public is set).</div>
+        </div>
+        <div class="form-group">
+          <label>Operator-owned lure domains (comma-separated)</label>
+          <input id="phPhishingDomains" type="text" placeholder="*.phish-lab.example" />
+          <div class="field-help">Campaigns may only serve lures from these domains.</div>
+        </div>
+        <div class="form-group">
+          <label>Evilginx public server IP / host (optional)</label>
+          <input id="phServerIp" type="text" placeholder="203.0.113.10" />
+        </div>
+        <div class="check-row"><input type="checkbox" id="phAllowCapture" /> <label for="phAllowCapture">Allow <b>credential capture</b> to be persisted</label></div>
+        <div class="check-row"><input type="checkbox" id="phAllowPublic" /> <label for="phAllowPublic">Allow domains outside the allow-lists (explicit opt-in)</label></div>
+        <div class="config-card-actions">
+          <button class="btn btn-accent" data-phish-action="enable">Enable phishing</button>
+        </div>
+        <div class="field-error" id="phEnableError"></div>
+      </div>`;
+    return;
+  }
+
+  const counts = d.counts || {};
+  const tabs = [['phishlets','Phishlets'],['campaigns','Campaigns'],['captures','Captures'],['events','Events']];
+  body.innerHTML = `
+    <div class="config-card" style="margin-bottom:16px;">
+      <div class="config-card-title">
+        Phishing enabled ${c2Badge(true, 'ON', 'OFF')}
+        ${c2Badge(!!p.allow_capture, 'capture', 'no capture')}
+        ${c2Badge(!!p.allow_public, 'public', 'allow-list only')}
+        <span class="config-card-meta" style="margin-left:auto;">auth: ${esc(p.authorized_by || '—')}</span>
+      </div>
+      <div class="config-card-desc" style="margin-bottom:8px;">
+        ${counts.phishlets || 0} phishlets · ${counts.campaigns_active || 0} active / ${counts.campaigns || 0} campaigns · ${counts.captures || 0} captures.
+        <span class="mono">server_ip: ${esc(p.server_ip || '—')}</span>
+      </div>
+      <div class="config-card-desc" style="margin-bottom:8px;">
+        Evilginx ${c2Badge(!!evil.installed, 'installed', 'not installed')} ${c2Badge(!!evil.running, 'running', 'stopped')}
+        <span class="mono" style="margin-left:8px;">${esc(evil.binary || '')}</span>
+        <span class="mono" style="margin-left:8px;">log: ${esc(evil.log_path || '')}</span>
+      </div>
+      <div class="config-card-actions" style="border-top:none;padding-top:0;margin-top:0;">
+        <button class="btn btn-sm" data-phish-action="install">Install / build</button>
+        <button class="btn btn-sm" data-phish-action="start">Start Evilginx</button>
+        <button class="btn btn-sm" data-phish-action="stop">Stop Evilginx</button>
+        <button class="btn btn-sm" data-phish-action="disable">Disable phishing</button>
+        <button class="btn btn-sm" data-phish-action="refresh">Refresh</button>
+      </div>
+      <div class="field-row" style="margin-top:12px;">
+        <div class="field-group"><label class="field-label" for="phSetupIp">Server IP</label><input id="phSetupIp" value="${esc(p.server_ip || '')}" placeholder="203.0.113.10" /></div>
+        <div class="field-group"><label class="field-label" for="phSetupDomain">Lure domain</label><input id="phSetupDomain" placeholder="phish-lab.example" /></div>
+        <div class="field-group" style="flex:0 0 auto;display:flex;align-items:flex-end;"><button class="btn" data-phish-action="setup">Write Evilginx config</button></div>
+      </div>
+    </div>
+    <nav class="run-tabs" style="margin-bottom:12px;">
+      ${tabs.map(([id, label]) => `<button class="run-tab ${phishState.tab === id ? 'active' : ''}" data-phish-tab="${id}">${label}</button>`).join('')}
+    </nav>
+    <div id="phishPanel">${renderPhishPanel(d, p)}</div>
+    ${phishState.yaml ? `<div class="config-card" style="margin-top:16px;"><div class="config-card-title">Phishlet YAML — review before use</div><pre class="c2-output">${esc(phishState.yaml)}</pre></div>` : ''}
+    ${phishState.output ? `<div class="config-card" style="margin-top:16px;"><div class="config-card-title">Output</div><pre class="c2-output">${esc(phishState.output)}</pre></div>` : ''}`;
+}
+
+function renderPhishPanel(d, p) {
+  const tab = phishState.tab;
+  if (tab === 'campaigns') return renderPhishCampaigns(d);
+  if (tab === 'captures') return renderPhishCaptures(d, p);
+  if (tab === 'events') return renderPhishEvents(d);
+  return renderPhishPhishlets(d);
+}
+
+function renderPhishPhishlets(d) {
+  const tplOpts = (d.templates || ['generic']).map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  const rows = (d.phishlets || []).map((pl) => `
+    <tr>
+      <td class="mono">${esc(pl.name)}</td>
+      <td class="mono">${esc(pl.target_domain)}</td>
+      <td>${esc(pl.template)}</td>
+      <td><span class="badge ${pl.deployed ? 'badge-ok' : 'badge-muted'}">${pl.deployed ? 'deployed' : 'stored'}</span></td>
+      <td class="mono">${esc(c2Time(pl.created_at))}</td>
+      <td>
+        <button class="btn btn-sm" data-phish-action="phishlet-get" data-id="${esc(pl.name)}">show YAML</button>
+        <button class="btn btn-sm" data-phish-action="phishlet-deploy" data-id="${esc(pl.name)}">deploy</button>
+        <button class="btn btn-sm" data-phish-action="phishlet-delete" data-id="${esc(pl.name)}">delete</button>
+      </td>
+    </tr>`).join('');
+  return `
+    <div class="config-card" style="margin-bottom:16px;">
+      <div class="config-card-title">Create phishlet from template</div>
+      <div class="field-row">
+        <div class="field-group"><label class="field-label" for="phName">Name</label><input id="phName" placeholder="m365-lab" /></div>
+        <div class="field-group" style="flex:2;"><label class="field-label" for="phTarget">Target brand domain</label><input id="phTarget" placeholder="login.microsoftonline.com" /></div>
+        <div class="field-group"><label class="field-label" for="phTemplate">Template</label><select id="phTemplate">${tplOpts}</select></div>
+      </div>
+      <div class="field-row">
+        <div class="field-group" style="flex:1;"><label class="field-label" for="phNote">Note</label><input id="phNote" placeholder="optional" /></div>
+        <div class="field-group" style="flex:0 0 auto;display:flex;align-items:flex-end;"><button class="btn btn-accent" data-phish-action="phishlet-create">Generate phishlet</button></div>
+      </div>
+      <div class="field-help">Generated phishlets are written to <code>.neurosploit/phish/phishlets/</code> (0600). Review the YAML before every campaign.</div>
+    </div>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Name</th><th>Target</th><th>Template</th><th>Status</th><th>Created</th><th></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="empty-state">No phishlets yet — generate one from an authorized target domain.</td></tr>'}</tbody>
+    </table></div>`;
+}
+
+function renderPhishCampaigns(d) {
+  const plOpts = (d.phishlets || []).map((pl) => `<option value="${esc(pl.name)}">${esc(pl.name)}</option>`).join('');
+  const rows = (d.campaigns || []).map((c) => `
+    <tr>
+      <td class="mono">${esc(c.id)}</td>
+      <td>${esc(c.name)}</td>
+      <td class="mono">${esc(c.phishlet)}</td>
+      <td class="mono">${esc(c.hostname)}</td>
+      <td class="mono">${esc(c.lure_url)}</td>
+      <td><span class="badge ${c.status === 'active' ? 'badge-ok' : 'badge-muted'}">${esc(c.status)}</span></td>
+      <td>
+        <button class="btn btn-sm" data-phish-action="campaign-start" data-id="${esc(c.id)}">start</button>
+        <button class="btn btn-sm" data-phish-action="campaign-stop" data-id="${esc(c.id)}">stop</button>
+        <button class="btn btn-sm" data-phish-action="campaign-delete" data-id="${esc(c.id)}">delete</button>
+      </td>
+    </tr>`).join('');
+  return `
+    <div class="config-card" style="margin-bottom:16px;">
+      <div class="config-card-title">Create lure / campaign</div>
+      <div class="field-row">
+        <div class="field-group"><label class="field-label" for="phCampName">Name</label><input id="phCampName" placeholder="q4-awareness" /></div>
+        <div class="field-group"><label class="field-label" for="phCampPhishlet">Phishlet</label><select id="phCampPhishlet">${plOpts || '<option value="">generate a phishlet first</option>'}</select></div>
+        <div class="field-group"><label class="field-label" for="phCampHost">Lure hostname</label><input id="phCampHost" placeholder="login.phish-lab.example" /></div>
+        <div class="field-group" style="flex:2;"><label class="field-label" for="phCampRedirect">Redirect URL (after capture)</label><input id="phCampRedirect" placeholder="https://phish-lab.example/done" /></div>
+      </div>
+      <div class="config-card-actions"><button class="btn btn-accent" data-phish-action="campaign-create">Create campaign</button></div>
+      <div class="field-help">Lure hostnames must be in the authorized phishing-domains list. Lures are generated by Evilginx; this records the campaign metadata and audit entry.</div>
+    </div>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Campaign</th><th>Name</th><th>Phishlet</th><th>Hostname</th><th>Lure URL</th><th>Status</th><th></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="empty-state">No campaigns yet.</td></tr>'}</tbody>
+    </table></div>`;
+}
+
+function renderPhishCaptures(d, p) {
+  const rows = (d.captures || []).slice().reverse().map((c) => `
+    <tr>
+      <td class="mono">${esc(c2Time(c.ts))}</td>
+      <td class="mono">${esc(c.username || '—')}</td>
+      <td class="mono">${esc(c.hostname || '—')}</td>
+      <td>${c.password_set ? '<span class="badge badge-warn">password</span>' : '<span class="badge badge-muted">—</span>'}</td>
+      <td class="mono">${esc(c.cookie_count || 0)}</td>
+      <td class="mono">${esc(c.source || '—')}</td>
+    </tr>`).join('');
+  return `
+    <div class="config-card" style="margin-bottom:16px;">
+      <div class="config-card-title">Captures ${c2Badge(!!p.allow_capture, 'capture enabled', 'capture disabled')}</div>
+      <div class="config-card-desc">Secrets are redacted in the console and stored 0600 under <code>.neurosploit/phish/</code>. Sync scrapes the Evilginx log for <code>username=… password=…</code> capture lines.</div>
+      <div class="config-card-actions">
+        <button class="btn btn-accent" data-phish-action="capture-sync" ${p.allow_capture ? '' : 'disabled'}>Sync captures from log</button>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Time</th><th>Username</th><th>Hostname</th><th>Password</th><th>Cookies</th><th>Source</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="empty-state">No captures yet.</td></tr>'}</tbody>
+    </table></div>`;
+}
+
+function renderPhishEvents(d) {
+  const rows = (d.events || []).map((e) => `
+    <tr><td class="mono">${esc(new Date(e.ts).toLocaleString())}</td><td>${esc(e.level)}</td><td>${esc(e.kind)}</td><td>${esc(e.message)}</td></tr>`).join('');
+  return `<div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Time</th><th>Level</th><th>Kind</th><th>Message</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="4" class="empty-state">No events yet.</td></tr>'}</tbody>
+  </table></div>`;
+}
+
+document.addEventListener('click', async (ev) => {
+  const tab = ev.target.closest('[data-phish-tab]');
+  if (tab) { phishState.tab = tab.dataset.phishTab; renderPhish(); return; }
+  const el = ev.target.closest('[data-phish-action]');
+  if (!el || !el.closest('#phishBody')) return;
+  const action = el.dataset.phishAction;
+  const id = el.dataset.id || '';
+  try {
+    if (action === 'enable') {
+      const auth = $('#phAuth')?.value.trim();
+      if (!auth) { fieldError('#phEnableError', 'an authorization reference is required'); return; }
+      await c2Post('/api/phish/enable', {
+        authorization: auth,
+        domains: $('#phDomains')?.value || '',
+        phishingDomains: $('#phPhishingDomains')?.value || '',
+        serverIp: $('#phServerIp')?.value || '',
+        allowCapture: !!$('#phAllowCapture')?.checked,
+        allowPublic: !!$('#phAllowPublic')?.checked,
+      });
+      toast('Phishing enabled — review phishlets before any campaign', 'info');
+      await loadPhish(); return;
+    }
+    if (action === 'disable') { await c2Post('/api/phish/disable', {}); phishState.output = ''; phishState.yaml = null; await loadPhish(); return; }
+    if (action === 'refresh') { await loadPhish(); return; }
+    if (action === 'install') {
+      toast('Installing Evilginx — this can take several minutes', 'info');
+      const r = await c2Post('/api/phish/install', {});
+      phishState.output = r.output || `installed: ${r.installed}`;
+      await loadPhish(); return;
+    }
+    if (action === 'setup') {
+      const r = await c2Post('/api/phish/setup', {
+        server_ip: $('#phSetupIp')?.value || '',
+        domain: $('#phSetupDomain')?.value || '',
+      });
+      phishState.output = `config: ${r.config_path}\nserver_ip: ${r.server_ip}\ndomain: ${r.domain}`;
+      await loadPhish(); return;
+    }
+    if (action === 'start') {
+      const r = await c2Post('/api/phish/start', {});
+      phishState.output = `running: ${r.running} pid: ${r.pid || '—'}\nlog: ${r.log || ''}`;
+      await loadPhish(); return;
+    }
+    if (action === 'stop') {
+      await c2Post('/api/phish/stop', {});
+      phishState.output = 'Evilginx stopped';
+      await loadPhish(); return;
+    }
+    if (action === 'phishlet-create') {
+      const r = await c2Post('/api/phish/phishlets', {
+        name: $('#phName')?.value.trim() || 'phishlet',
+        target_domain: $('#phTarget')?.value.trim() || '',
+        template: $('#phTemplate')?.value || 'generic',
+        note: $('#phNote')?.value || '',
+      });
+      phishState.yaml = r.yaml || null;
+      phishState.output = '';
+      toast('Phishlet generated — review the YAML', 'info');
+      await loadPhish(); return;
+    }
+    if (action === 'phishlet-get') {
+      const r = await api(`/api/phish/phishlets/${encodeURIComponent(id)}`);
+      phishState.yaml = r.yaml || '';
+      phishState.output = '';
+      await loadPhish(); return;
+    }
+    if (action === 'phishlet-deploy') {
+      await c2Post(`/api/phish/phishlets/${encodeURIComponent(id)}/deploy`, {});
+      await loadPhish(); return;
+    }
+    if (action === 'phishlet-delete') {
+      if (!window.confirm('Delete this phishlet file and record?')) return;
+      await api(`/api/phish/phishlets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      phishState.yaml = null;
+      await loadPhish(); return;
+    }
+    if (action === 'campaign-create') {
+      await c2Post('/api/phish/campaigns', {
+        name: $('#phCampName')?.value.trim() || 'campaign',
+        phishlet: $('#phCampPhishlet')?.value || '',
+        hostname: $('#phCampHost')?.value.trim() || '',
+        redirect_url: $('#phCampRedirect')?.value || '',
+      });
+      await loadPhish(); return;
+    }
+    if (action === 'campaign-start' || action === 'campaign-stop') {
+      await c2Post(`/api/phish/campaigns/${encodeURIComponent(id)}/${action === 'campaign-start' ? 'start' : 'stop'}`, {});
+      await loadPhish(); return;
+    }
+    if (action === 'campaign-delete') {
+      if (!window.confirm('Delete this campaign?')) return;
+      await api(`/api/phish/campaigns/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await loadPhish(); return;
+    }
+    if (action === 'capture-sync') {
+      const r = await c2Post('/api/phish/captures/sync', {});
+      phishState.output = `imported ${r.imported || 0} capture(s) from ${r.source || ''}`;
+      await loadPhish(); return;
+    }
+  } catch (e) {
+    toast(e.message, 'error', 9000);
+  }
+});
+
+$('#btnPhishRefresh')?.addEventListener('click', () => loadPhish());
 
 
 // ---------------------------------------------------------------------------

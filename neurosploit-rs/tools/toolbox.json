@@ -4046,6 +4046,24 @@
         "apt": "libimobiledevice-utils"
       },
       "mcp": null
+    },
+    {
+      "id": "evilginx",
+      "name": "Evilginx (AiTM phishing)",
+      "binary": "evilginx2",
+      "category": "creds",
+      "description": "Adversary-in-the-middle phishing proxy for authorized red-team engagements; manage via `neurosploit phish` (install/setup/phishlet/campaign/capture).",
+      "usage": "evilginx2 -p {target}",
+      "tags": [
+        "phishing",
+        "aitm",
+        "credentials",
+        "session-token"
+      ],
+      "intrusive": true,
+      "requires_root": false,
+      "install": {},
+      "mcp": null
     }
   ]
 }

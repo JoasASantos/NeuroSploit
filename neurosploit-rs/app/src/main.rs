@@ -1,6 +1,7 @@
 //! NeuroSploit — interactive harness + CLI (`run` / `whitebox` / `agents` / `models`).
 
 mod c2cli;
+mod phishcli;
 mod toolscli;
 mod keycli;
 mod rectify;
@@ -399,6 +400,12 @@ enum Cmd {
     Webshell {
         #[command(subcommand)]
         cmd: c2cli::WebshellCmd,
+    },
+    /// Phishing (Evilginx) for authorized engagements: phishlets, lures and
+    /// capture — opt-in, domain allow-list, fully audited.
+    Phish {
+        #[command(subcommand)]
+        cmd: phishcli::PhishCmd,
     },
     /// Run NeuroSploit as an MCP server (stdio) so Claude Code, Codex, Cursor
     /// and other MCP clients can drive it as a set of tools.
@@ -1337,6 +1344,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::C2 { cmd } => { c2cli::handle_c2(cmd).await?; }
         Cmd::Webshell { cmd } => { c2cli::handle_webshell(cmd).await?; }
+        Cmd::Phish { cmd } => { phishcli::handle_phish(cmd).await?; }
         Cmd::Mcp => { mcp::serve()?; }
         Cmd::Rebuild { run } => {
             // Accept either a path or a bare run id, resolved against the same

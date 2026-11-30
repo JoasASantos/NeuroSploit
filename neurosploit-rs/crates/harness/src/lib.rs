@@ -20,6 +20,7 @@ pub mod cache;
 pub mod capability;
 pub mod c2;
 pub mod chain;
+pub mod phish;
 pub mod claims;
 pub mod cold_digest;
 pub mod collection;

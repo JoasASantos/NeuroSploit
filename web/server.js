@@ -223,6 +223,29 @@ function c2PushStr(args, flag, value) {
 function c2PushBool(args, flag, on) { if (on) args.push(flag); }
 
 // ---------------------------------------------------------------------------
+// Phishing (Evilginx) — thin proxy over `neurosploit phish`. The manager owns
+// phishlet generation, the Evilginx lifecycle and capture ingestion; the
+// console never re-implements them. Disabled by default: mutating calls fail
+// closed until the operator enables it with an authorization reference.
+// ---------------------------------------------------------------------------
+
+async function phishCall(args) {
+  const out = await runCli(['phish', ...args, '--json']);
+  const text = stripAnsi(out.buf || '').trim();
+  if (out.code !== 0) {
+    let msg = text || 'phish command failed';
+    try { const v = JSON.parse(text); msg = v.error || msg; } catch { /* keep text */ }
+    throw new Error(msg);
+  }
+  try { return JSON.parse(text); }
+  catch {
+    const m = text.match(/\{[\s\S]*\}\s*$/);
+    if (m) { try { return JSON.parse(m[0]); } catch { /* fall through */ } }
+    throw new Error(text || 'phish returned no JSON');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Providers — mirrors crates/harness/src/models.rs `providers()`. Kept as a
 // literal table (not parsed from CLI output) so `kind` ("cli" = usable via a
 // locally-installed agentic CLI subscription login, "api" = key-only) and
@@ -2633,6 +2656,120 @@ const server = http.createServer(async (req, res) => {
         tm = p.match(/^\/api\/mcp\/servers\/([\w.-]+)$/);
         if (req.method === 'GET' && tm) {
           return sendJson(res, 200, await toolsCall(['mcp', 'json', tm[1]]));
+        }
+        return sendJson(res, 404, { error: 'not found' });
+      } catch (e) {
+        return sendJson(res, 400, { error: e.message });
+      }
+    }
+
+    // ---- Phishing (Evilginx) -----------------------------------------------
+    if (p.startsWith('/api/phish')) {
+      try {
+        if (req.method === 'GET' && p === '/api/phish/status') {
+          return sendJson(res, 200, await phishCall(['status']));
+        }
+        if (req.method === 'POST' && p === '/api/phish/enable') {
+          const b = await readBody(req);
+          if (!b.authorization || !String(b.authorization).trim()) {
+            return sendJson(res, 400, { error: 'authorization reference is required to enable phishing' });
+          }
+          const args = ['enable', '--authorization', String(b.authorization).trim()];
+          for (const d of String(b.domains || '').split(/[,;\s]+/).filter(Boolean)) args.push('--domain', d);
+          for (const d of String(b.phishingDomains || b.phishing_domains || '').split(/[,;\s]+/).filter(Boolean)) args.push('--phishing-domain', d);
+          c2PushBool(args, '--allow-public', b.allowPublic || b.allow_public);
+          c2PushBool(args, '--allow-capture', b.allowCapture || b.allow_capture);
+          c2PushStr(args, '--server-ip', b.serverIp || b.server_ip);
+          return sendJson(res, 200, await phishCall(args));
+        }
+        if (req.method === 'POST' && p === '/api/phish/disable') {
+          return sendJson(res, 200, await phishCall(['disable']));
+        }
+        if ((req.method === 'PUT' || req.method === 'POST') && p === '/api/phish/policy') {
+          const b = await readBody(req);
+          const args = ['policy'];
+          c2PushStr(args, '--authorized-by', b.authorized_by);
+          if (typeof b.allow_public === 'boolean') args.push('--allow-public', String(b.allow_public));
+          if (typeof b.allow_capture === 'boolean') args.push('--allow-capture', String(b.allow_capture));
+          if (Array.isArray(b.allowed_domains)) for (const d of b.allowed_domains) args.push('--domain', String(d));
+          if (Array.isArray(b.phishing_domains)) for (const d of b.phishing_domains) args.push('--phishing-domain', String(d));
+          c2PushStr(args, '--server-ip', b.server_ip);
+          return sendJson(res, 200, await phishCall(args));
+        }
+        if (req.method === 'GET' && p === '/api/phish/evilginx') {
+          return sendJson(res, 200, await phishCall(['evilginx-status']));
+        }
+        if (req.method === 'POST' && p === '/api/phish/install') {
+          return sendJson(res, 200, await phishCall(['install']));
+        }
+        if (req.method === 'POST' && p === '/api/phish/setup') {
+          const b = await readBody(req);
+          const args = ['setup', '--server-ip', String(b.server_ip || b.serverIp || '')];
+          args.push('--domain', String(b.domain || ''));
+          for (const d of String(b.phishing_domains || b.phishingDomains || '').split(/[,;\s]+/).filter(Boolean)) args.push('--phishing-domain', d);
+          return sendJson(res, 200, await phishCall(args));
+        }
+        if (req.method === 'POST' && p === '/api/phish/start') {
+          return sendJson(res, 200, await phishCall(['start']));
+        }
+        if (req.method === 'POST' && p === '/api/phish/stop') {
+          return sendJson(res, 200, await phishCall(['stop']));
+        }
+        if (req.method === 'GET' && p === '/api/phish/phishlets') {
+          return sendJson(res, 200, await phishCall(['phishlet', 'list']));
+        }
+        if (req.method === 'POST' && p === '/api/phish/phishlets') {
+          const b = await readBody(req);
+          const args = ['phishlet', 'create', '--name', String(b.name || 'phishlet'), '--target-domain', String(b.target_domain || b.targetDomain || '')];
+          c2PushStr(args, '--template', b.template);
+          c2PushStr(args, '--note', b.note);
+          return sendJson(res, 200, await phishCall(args));
+        }
+        let pm = p.match(/^\/api\/phish\/phishlets\/([\w.-]+)\/deploy$/);
+        if (req.method === 'POST' && pm) {
+          return sendJson(res, 200, await phishCall(['phishlet', 'deploy', pm[1]]));
+        }
+        pm = p.match(/^\/api\/phish\/phishlets\/([\w.-]+)$/);
+        if (req.method === 'GET' && pm) {
+          return sendJson(res, 200, await phishCall(['phishlet', 'get', pm[1]]));
+        }
+        if (req.method === 'DELETE' && pm) {
+          return sendJson(res, 200, await phishCall(['phishlet', 'delete', pm[1]]));
+        }
+        if (req.method === 'GET' && p === '/api/phish/campaigns') {
+          return sendJson(res, 200, await phishCall(['campaign', 'list']));
+        }
+        if (req.method === 'POST' && p === '/api/phish/campaigns') {
+          const b = await readBody(req);
+          const args = ['campaign', 'create', '--name', String(b.name || 'campaign'), '--phishlet', String(b.phishlet || ''), '--hostname', String(b.hostname || '')];
+          c2PushStr(args, '--redirect-url', b.redirect_url || b.redirectUrl);
+          c2PushStr(args, '--note', b.note);
+          return sendJson(res, 200, await phishCall(args));
+        }
+        let cm = p.match(/^\/api\/phish\/campaigns\/([\w.-]+)\/(start|stop)$/);
+        if (req.method === 'POST' && cm) {
+          return sendJson(res, 200, await phishCall(['campaign', cm[2], cm[1]]));
+        }
+        cm = p.match(/^\/api\/phish\/campaigns\/([\w.-]+)$/);
+        if (req.method === 'DELETE' && cm) {
+          return sendJson(res, 200, await phishCall(['campaign', 'delete', cm[1]]));
+        }
+        if (req.method === 'GET' && p === '/api/phish/captures') {
+          const n = Number(u.searchParams.get('limit') || 200);
+          return sendJson(res, 200, await phishCall(['capture', 'list', '--limit', String(n)]));
+        }
+        if (req.method === 'POST' && p === '/api/phish/captures/sync') {
+          const b = await readBody(req);
+          const args = ['capture', 'sync'];
+          c2PushStr(args, '--file', b.file);
+          c2PushStr(args, '--campaign', b.campaign);
+          c2PushStr(args, '--phishlet', b.phishlet);
+          c2PushStr(args, '--hostname', b.hostname);
+          return sendJson(res, 200, await phishCall(args));
+        }
+        if (req.method === 'GET' && p === '/api/phish/events') {
+          const n = Number(u.searchParams.get('limit') || 100);
+          return sendJson(res, 200, await phishCall(['events', '--limit', String(n)]));
         }
         return sendJson(res, 404, { error: 'not found' });
       } catch (e) {
