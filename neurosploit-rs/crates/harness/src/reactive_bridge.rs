@@ -366,6 +366,9 @@ pub async fn run_reactive(
                 if ctx.wrapping() { "\nWRAP-UP: Time is running out. Persist your results NOW and stop." } else { "" },
             );
 
+            // AD receipts extracted deterministically from the tools this worker
+            // runs (netexec/impacket/certipy) become facts for the chain.
+            let mut ad_facts: Vec<String> = Vec::new();
             let result = if let Some(budget) = tool_budget.clone() {
                 // Impactful, cost-aware worker: plan → run real tools → observe →
                 // decide, bounded by the shared budget. Every tool call is recorded
@@ -404,6 +407,20 @@ pub async fn run_reactive(
                         if ar.final_text.trim().is_empty() { "; falling back to single-shot" } else { "" }
                     ))
                     .await;
+                for run in &ar.runs {
+                    let combined = format!("{}\n{}", run.stdout, run.stderr);
+                    for r in crate::ad_evidence::classify(&run.tool, &combined) {
+                        let f = r.fact();
+                        if !ad_facts.contains(&f) {
+                            ad_facts.push(f);
+                        }
+                    }
+                }
+                if !ad_facts.is_empty() {
+                    let _ = tx
+                        .send(format!("[reactive] AD evidence: {} receipt-fact(s)", ad_facts.len()))
+                        .await;
+                }
                 if ar.final_text.trim().is_empty() {
                     pool_handle.get().complete(system, &user).await
                 } else {
@@ -498,6 +515,14 @@ pub async fn run_reactive(
                     } else if lower.contains("discovered") || lower.contains("found") || lower.contains("detected") {
                         facts.push(line.trim().to_string());
                     }
+                }
+            }
+
+            // Deterministic AD receipts join the model-reported facts so they
+            // enter the exploration graph and gate the AD recipe steps.
+            for f in ad_facts.drain(..) {
+                if !facts.contains(&f) {
+                    facts.push(f);
                 }
             }
 

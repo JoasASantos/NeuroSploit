@@ -7,6 +7,8 @@
 //! **N-model voting** before scoring and reporting.
 
 pub mod activity;
+pub mod ad_evidence;
+pub mod ad_recipe;
 pub mod adaptive;
 pub mod agents;
 pub mod assurance;

@@ -1,6 +1,7 @@
 //! NeuroSploit — interactive harness + CLI (`run` / `whitebox` / `agents` / `models`).
 
 mod activitycli;
+mod adcli;
 mod c2cli;
 mod economycli;
 mod phishcli;
@@ -438,6 +439,12 @@ enum Cmd {
     Activity {
         #[command(subcommand)]
         cmd: activitycli::ActivityCmd,
+    },
+    /// Active Directory evidence: classify AD tool output into typed receipts
+    /// and plan the next dependency-gated AD chain step.
+    Adchain {
+        #[command(subcommand)]
+        cmd: adcli::AdCmd,
     },
     /// Run NeuroSploit as an MCP server (stdio) so Claude Code, Codex, Cursor
     /// and other MCP clients can drive it as a set of tools.
@@ -1404,6 +1411,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Phish { cmd } => { phishcli::handle_phish(cmd).await?; }
         Cmd::Economy { cmd } => { economycli::handle_economy(cmd).await?; }
         Cmd::Activity { cmd } => { activitycli::handle_activity(cmd).await?; }
+        Cmd::Adchain { cmd } => { adcli::handle_ad(cmd).await?; }
         Cmd::Mcp => { mcp::serve()?; }
         Cmd::Rebuild { run } => {
             // Accept either a path or a bare run id, resolved against the same
