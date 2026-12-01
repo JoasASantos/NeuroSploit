@@ -349,6 +349,8 @@ fn operator_directives(cfg: &RunConfig) -> String {
     }
     // What the other agents already observed (structured digest + where to grep).
     s.push_str(&crate::traces::prompt_block(cfg.workdir.as_deref(), None));
+    // Step-level worker activity: what other workers actually executed.
+    s.push_str(&crate::activity::prompt_block(cfg.workdir.as_deref(), None));
     // Adaptive payload intelligence: WAF bypass history, target stack, parameter profiles.
     if let Some(ref workdir) = cfg.workdir {
         let adapt_path = std::path::Path::new(workdir).join("adaptive-engine.json");

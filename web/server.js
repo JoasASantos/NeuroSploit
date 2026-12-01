@@ -1101,6 +1101,63 @@ async function searchTraces(dir, needle) {
   return { traces: list, hits, query: needle || '' };
 }
 
+/// Step-level worker activity written by the reactive engine (<run>/activity/activity.jsonl).
+async function readActivity(dir, needle, limit) {
+  const file = path.join(dir, 'activity', 'activity.jsonl');
+  const text = await fsp.readFile(file, 'utf8').catch(() => '');
+  const n = (needle || '').trim().toLowerCase();
+  const lim = Math.max(1, Math.min(Number(limit) || 300, 2000));
+  const steps = [];
+  const intents = new Map();
+  let total = 0;
+  for (const line of text.split('\n')) {
+    const l = line.trim();
+    if (!l) continue;
+    let s;
+    try { s = JSON.parse(l); } catch { continue; }
+    total += 1;
+    const cur = intents.get(s.intent_id) || { intent_id: s.intent_id, workers: new Set(), steps: 0, tools: new Set(), last_ts: 0 };
+    cur.steps += 1;
+    cur.workers.add(s.worker);
+    cur.tools.add(s.tool);
+    cur.last_ts = Math.max(cur.last_ts, s.ts || 0);
+    intents.set(s.intent_id, cur);
+    if (n) {
+      const hay = `${s.tool}\n${s.args}\n${s.output}`.toLowerCase();
+      if (!hay.includes(n)) continue;
+    }
+    steps.push({
+      step_id: s.step_id, intent_id: s.intent_id, worker: s.worker, ts: s.ts, tool: s.tool,
+      args: String(s.args || '').slice(0, 2000), output: String(s.output || '').slice(0, 4000),
+      exit: s.exit, ok: s.ok,
+    });
+  }
+  steps.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  return {
+    query: needle || '',
+    total_steps: total,
+    intents: [...intents.values()]
+      .map((i) => ({ intent_id: i.intent_id, workers: [...i.workers], steps: i.steps, tools: [...i.tools], last_ts: i.last_ts }))
+      .sort((a, b) => b.last_ts - a.last_ts),
+    steps: steps.slice(0, lim),
+  };
+}
+
+/// The reactive planner's persisted todolist (<run>/graphs/reactive-state.json).
+async function readTodolist(dir) {
+  const raw = await readJsonSafe(path.join(dir, 'graphs', 'reactive-state.json'), null);
+  const entries = raw?.queue?.entries || [];
+  const rows = entries.map((e) => ({
+    id: e.intent?.id, action: e.intent?.action, target: e.intent?.target,
+    priority: e.intent?.priority, depends_on: e.intent?.depends_on || [],
+    state: e.state, claimed_by: e.claimed_by, attempts: e.attempts,
+    result: String(e.result || '').slice(0, 300),
+  }));
+  const counts = {};
+  for (const r of rows) counts[r.state] = (counts[r.state] || 0) + 1;
+  return { entries: rows, counts };
+}
+
 /// The CLI prints progress before the `--json` payload; take the last line that
 /// parses as JSON so a banner or a warning never breaks the parse.
 function lastJsonLine(buf) {
@@ -2493,6 +2550,18 @@ const server = http.createServer(async (req, res) => {
       const dir = safeRunDir(decodeURIComponent(m[1]));
       if (!dir || !fs.existsSync(dir)) return sendJson(res, 404, { error: 'run not found' });
       return sendJson(res, 200, await searchTraces(dir, u.searchParams.get('q')));
+    }
+    m = p.match(/^\/api\/runs\/([^/]+)\/activity$/);
+    if (req.method === 'GET' && m) {
+      const dir = safeRunDir(decodeURIComponent(m[1]));
+      if (!dir || !fs.existsSync(dir)) return sendJson(res, 404, { error: 'run not found' });
+      return sendJson(res, 200, await readActivity(dir, u.searchParams.get('q'), u.searchParams.get('limit')));
+    }
+    m = p.match(/^\/api\/runs\/([^/]+)\/todolist$/);
+    if (req.method === 'GET' && m) {
+      const dir = safeRunDir(decodeURIComponent(m[1]));
+      if (!dir || !fs.existsSync(dir)) return sendJson(res, 404, { error: 'run not found' });
+      return sendJson(res, 200, await readTodolist(dir));
     }
     // ---- PoC re-test (the CLI re-runs each finding's recorded proof) ----
     m = p.match(/^\/api\/runs\/([^/]+)\/retest$/);

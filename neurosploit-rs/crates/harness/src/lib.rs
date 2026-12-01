@@ -6,6 +6,7 @@
 //! the specialist agents in parallel, then validates every candidate finding by
 //! **N-model voting** before scoring and reporting.
 
+pub mod activity;
 pub mod adaptive;
 pub mod agents;
 pub mod assurance;

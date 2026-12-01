@@ -1,5 +1,6 @@
 //! NeuroSploit — interactive harness + CLI (`run` / `whitebox` / `agents` / `models`).
 
+mod activitycli;
 mod c2cli;
 mod economycli;
 mod phishcli;
@@ -156,6 +157,11 @@ struct Cli {
     /// Opt-in: let API-model agents request cataloged tools in a bounded loop.
     #[arg(long = "agent-tools", global = true)]
     agent_tools: bool,
+    /// Opt-in (reactive engine): give each worker a bounded, cost-governed tool
+    /// loop (plan → run real tools → observe) with cross-worker dedupe. Off by
+    /// default; budget via NEUROSPLOIT_WORKER_TOOL_* env vars.
+    #[arg(long = "worker-tools", global = true)]
+    worker_tools: bool,
     /// Explicitly allow the toolbox to install missing tools (apt/pipx/go/...).
     #[arg(long = "provision", global = true)]
     provision: bool,
@@ -426,6 +432,12 @@ enum Cmd {
     Economy {
         #[command(subcommand)]
         cmd: economycli::EconomyCmd,
+    },
+    /// Step-level worker activity (Artex-style): list intents, search across
+    /// workers' execution steps, fetch one intent's steps.
+    Activity {
+        #[command(subcommand)]
+        cmd: activitycli::ActivityCmd,
     },
     /// Run NeuroSploit as an MCP server (stdio) so Claude Code, Codex, Cursor
     /// and other MCP clients can drive it as a set of tools.
@@ -1206,6 +1218,11 @@ async fn main() -> anyhow::Result<()> {
     if cli.agent_tools {
         std::env::set_var("NEUROSPLOIT_AGENT_TOOLS", "1");
     }
+    if cli.worker_tools {
+        // Reactive workers run bounded tool loops; needs the catalog doctrine.
+        std::env::set_var("NEUROSPLOIT_TOOLS", "1");
+        std::env::set_var("NEUROSPLOIT_WORKER_TOOLS", "1");
+    }
     if cli.provision {
         std::env::set_var("NEUROSPLOIT_PROVISION", "1");
     }
@@ -1386,6 +1403,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Webshell { cmd } => { c2cli::handle_webshell(cmd).await?; }
         Cmd::Phish { cmd } => { phishcli::handle_phish(cmd).await?; }
         Cmd::Economy { cmd } => { economycli::handle_economy(cmd).await?; }
+        Cmd::Activity { cmd } => { activitycli::handle_activity(cmd).await?; }
         Cmd::Mcp => { mcp::serve()?; }
         Cmd::Rebuild { run } => {
             // Accept either a path or a bare run id, resolved against the same

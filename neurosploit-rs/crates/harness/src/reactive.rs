@@ -75,6 +75,8 @@ pub struct ReactiveConfig {
     pub max_total_intents: usize,
     pub max_failures_per_target: u32,
     pub state_dir: Option<PathBuf>,
+    /// Run directory, for the step-level worker activity store (`<workdir>/activity`).
+    pub workdir: Option<PathBuf>,
     pub planner: PlannerConfig,
 }
 
@@ -85,6 +87,7 @@ impl ReactiveConfig {
             intent_timeout: Duration::from_secs(600), debounce: Duration::from_millis(300),
             heartbeat: Duration::from_secs(30), drain_grace: Duration::from_secs(20),
             max_total_intents: 200, max_failures_per_target: 3, state_dir: None,
+            workdir: None,
             planner: PlannerConfig::default(),
         }
     }
@@ -420,7 +423,15 @@ async fn worker_loop(name: String, s: Arc<Shared>, cfg: Arc<ReactiveConfig>, exe
         };
 
         let ctx = WorkCtx { intent_id: intent.id.clone(), wrap: s.wrap.clone(), steer: s.steer.clone() };
-        let fut = exec(intent.clone(), ctx);
+        // Bind the (workdir, intent, worker) so tool calls inside the executor are
+        // recorded step-by-step and become searchable by other workers.
+        let wd = cfg.workdir.as_ref().and_then(|p| p.to_str()).map(|s| s.to_string());
+        let fut = crate::activity::with_ctx(
+            wd.clone(),
+            intent.id.clone(),
+            name.clone(),
+            exec(intent.clone(), ctx),
+        );
         enum R { Out(WorkOutcome), TimedOut, Cancelled }
         let r = tokio::select! {
             o = fut => R::Out(o),
@@ -462,6 +473,18 @@ async fn worker_loop(name: String, s: Arc<Shared>, cfg: Arc<ReactiveConfig>, exe
                     let retry = q.fail(&intent.id, &name, &o.summary).unwrap_or(false);
                     if !retry { c.failed += 1; }
                 }
+                drop(q);
+                drop(c);
+                crate::activity::append(
+                    wd.as_deref(),
+                    &intent.id,
+                    &name,
+                    "intent",
+                    &format!("{:?} {}", intent.action, intent.target),
+                    &o.summary,
+                    if o.ok { 0 } else { 1 },
+                    o.ok,
+                );
             }
             R::TimedOut | R::Cancelled => {
                 let mut g = s.graph.lock().unwrap();
@@ -485,6 +508,26 @@ async fn worker_loop(name: String, s: Arc<Shared>, cfg: Arc<ReactiveConfig>, exe
                     let _ = q.release(&intent.id, &name);
                     c.released += 1;
                 }
+                drop(g);
+                drop(q);
+                drop(c);
+                let label = if was_stopped {
+                    "stopped"
+                } else if matches!(r, R::TimedOut) {
+                    "timed out"
+                } else {
+                    "released"
+                };
+                crate::activity::append(
+                    wd.as_deref(),
+                    &intent.id,
+                    &name,
+                    "intent",
+                    &format!("{:?} {}", intent.action, intent.target),
+                    label,
+                    124,
+                    false,
+                );
             }
         }
         s.heartbeats.lock().unwrap().remove(&intent.id);

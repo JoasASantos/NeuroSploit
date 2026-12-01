@@ -311,17 +311,16 @@ pub async fn install(spec: &ToolSpec, cfg: &ToolRunConfig) -> Result<(bool, Stri
     }
 }
 
-/// Run a catalog tool.
-pub async fn run(
-    tool_id: &str,
-    args: Option<&str>,
-    target: &str,
-    cfg: &ToolRunConfig,
-) -> Result<ToolRun, String> {
-    let spec = find(tool_id).ok_or_else(|| format!("unknown tool '{tool_id}' (try `neurosploit tools search {tool_id}`)"))?;
-    scope_allows(cfg.scope.as_ref(), target)?;
+/// The exact command `run` would execute, without running it. Used to key the
+/// cross-worker tool-result cache so two workers choosing the same tool+args+
+/// target reuse one execution instead of paying for it twice.
+pub fn preview_command(tool_id: &str, args: Option<&str>, target: &str) -> Result<String, String> {
+    let spec = find(tool_id).ok_or_else(|| format!("unknown tool '{tool_id}'"))?;
+    build_command(spec, args, target)
+}
 
-    let cmd = match args.map(|a| a.trim()).filter(|a| !a.is_empty()) {
+fn build_command(spec: &ToolSpec, args: Option<&str>, target: &str) -> Result<String, String> {
+    match args.map(|a| a.trim()).filter(|a| !a.is_empty()) {
         Some(a) => {
             let a = substitute(a, target)?;
             let mut cmd = format!("{} {}", spec.binary, a);
@@ -332,10 +331,23 @@ pub async fn run(
                 cmd.push(' ');
                 cmd.push_str(target);
             }
-            cmd
+            Ok(cmd)
         }
-        None => substitute(&spec.usage, target)?,
-    };
+        None => substitute(&spec.usage, target),
+    }
+}
+
+/// Run a catalog tool.
+pub async fn run(
+    tool_id: &str,
+    args: Option<&str>,
+    target: &str,
+    cfg: &ToolRunConfig,
+) -> Result<ToolRun, String> {
+    let spec = find(tool_id).ok_or_else(|| format!("unknown tool '{tool_id}' (try `neurosploit tools search {tool_id}`)"))?;
+    scope_allows(cfg.scope.as_ref(), target)?;
+
+    let cmd = build_command(spec, args, target)?;
     if let Some(c) = cfg.constraints.check_command(&cmd) {
         return Err(format!("operator constraint blocked this command: {}", c.text));
     }
@@ -370,6 +382,15 @@ pub async fn run(
         stdout: clip(stdout),
         stderr: clip(stderr),
     };
+    // Record this tool/command as a worker activity step when a run context is
+    // bound (reactive worker); standalone `tools run` has no context and no-ops.
+    crate::activity::record_step(
+        &run.tool,
+        &run.command,
+        &format!("{}\n{}", run.stdout, run.stderr),
+        run.code,
+        !run.timed_out && run.code == 0,
+    );
     audit(cfg, &run);
     Ok(run)
 }

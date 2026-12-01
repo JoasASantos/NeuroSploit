@@ -4617,7 +4617,7 @@ function showOutput(title, text) {
 
 const EXTRAS_TABS = [
   ['graph', 'Attack graph'], ['chains', 'Chains'], ['todo', 'Dependencies'],
-  ['traffic', 'Traffic'], ['traces', 'Traces'], ['deliverables', 'Deliverables'],
+  ['traffic', 'Traffic'], ['traces', 'Traces'], ['activity', 'Workers'], ['deliverables', 'Deliverables'],
 ];
 const STATUS_LABEL = { confirmed: 'confirmed', needs_validation: 'needs validation', hypothesis: 'hypothesis', needs_review: 'needs review' };
 
@@ -4666,6 +4666,14 @@ function extrasPanelsHtml(uid) {
     <div class="trace-layout"><ul class="trace-files" data-x="tr-files"></ul><div class="trace-hits" data-x="tr-hits"></div></div>
     <div class="empty-state" data-x="tr-empty" hidden>No agent traces yet.</div>
   </div>
+  <div class="run-tab-panel" data-tabpanel="activity" hidden>
+    <p class="panel-help">Step-level worker activity: every tool a worker ran, bound to its intent. Search across workers to reuse another worker's observations. The planner todolist (with dependencies) is shown above the tape.</p>
+    <div class="panel-toolbar"><div class="search-wrap"><span class="search-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span><input type="text" placeholder="Search workers' steps (command, output, path…)" data-x="ac-q" /></div>
+      <div class="topbar-spacer"></div><span class="muted" data-x="ac-note"></span></div>
+    <div data-x="ac-todo"></div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Worker</th><th>Intent</th><th>Tool</th><th>Command</th><th>Output</th><th>Exit</th></tr></thead><tbody data-x="ac-body"></tbody></table></div>
+    <div class="empty-state" data-x="ac-empty" hidden>No worker activity recorded yet — the reactive engine's workers write it as they run tools.</div>
+  </div>
   <div class="run-tab-panel" data-tabpanel="deliverables" hidden>
     <div class="deliv-grid" data-x="deliv"></div><div class="empty-state" data-x="deliv-empty" hidden>No deliverables yet — they are written with the report.</div>
   </div>`;
@@ -4681,7 +4689,7 @@ function makeExtras(viewSel, uid, getRunId) {
     b.className = 'run-tab';
     b.dataset.tab = tab;
     // Only tabs with a meaningful number carry a counter.
-    b.innerHTML = ['chains', 'todo', 'traces', 'deliverables'].includes(tab) ? `${esc(label)} <span data-count="${tab}">0</span>` : esc(label);
+    b.innerHTML = ['chains', 'todo', 'traces', 'activity', 'deliverables'].includes(tab) ? `${esc(label)} <span data-count="${tab}">0</span>` : esc(label);
     nav.appendChild(b);
   }
   body.insertAdjacentHTML('beforeend', extrasPanelsHtml(uid));
@@ -4709,6 +4717,7 @@ function makeExtras(viewSel, uid, getRunId) {
   x.q('t-q').addEventListener('input', debounce('t', () => extrasTraffic(x)));
   x.q('t-method').addEventListener('change', () => extrasTraffic(x));
   x.q('tr-q').addEventListener('input', debounce('tr', () => extrasTraces(x)));
+  x.q('ac-q')?.addEventListener('input', debounce('ac', () => extrasActivity(x)));
   x.q('full').addEventListener('change', () => renderGraphMemory(x));
   x.q('killchain').addEventListener('change', () => { x.drawnSig = null; renderGraphMemory(x); });
   bindGraphInteractions(x);
@@ -4764,6 +4773,7 @@ function extrasCounts(x) {
   x.count('chains', (g.chains?.chains || []).length);
   x.count('todo', (g.todo || []).filter((t) => t.state === 'ready').length);
   x.count('traces', x.extras.traces || 0);
+  x.count('activity', x.extras.activity || 0);
   x.count('deliverables', (x.extras.deliverables || []).length);
 }
 
@@ -4792,6 +4802,7 @@ async function extrasLoad(x, tab, quiet) {
     }
     else if (tab === 'traffic') await extrasTraffic(x);
     else if (tab === 'traces') await extrasTraces(x);
+    else if (tab === 'activity') await extrasActivity(x);
     else if (tab === 'deliverables') renderDeliverables(x);
   } catch (e) {
     if (!quiet) toast(`Could not load ${tab}: ${e.message}`, 'error');
@@ -5524,6 +5535,55 @@ async function showTranscript(x, agent, file, highlight) {
 
 /// Strip ANSI escapes client-side (traces are served raw).
 function stripAnsiJs(s) { return String(s || '').replace(/\u001b\[[0-9;]*m/g, ''); }
+
+// ---- worker activity (step-level, Artex-style) -----------------------------
+
+async function extrasActivity(x) {
+  const id = x.getRunId();
+  if (!id) return;
+  const qv = x.q('ac-q').value.trim();
+  const [a, td] = await Promise.all([
+    api(`/api/runs/${encodeURIComponent(id)}/activity?q=${encodeURIComponent(qv)}&limit=300`),
+    api(`/api/runs/${encodeURIComponent(id)}/todolist`).catch(() => ({ entries: [], counts: {} })),
+  ]);
+  x.extras.activity = a.total_steps || 0;
+  x.count('activity', a.total_steps || 0);
+  show(x.q('ac-empty'), !(a.steps || []).length);
+
+  const counts = td.counts || {};
+  const summary = Object.keys(counts).map((k) => `${k} ${counts[k]}`).join(' · ');
+  const entries = td.entries || [];
+  x.q('ac-todo').innerHTML = entries.length ? `
+    <div class="config-card" style="margin-bottom:12px;">
+      <div class="config-card-title">Planner todolist — dependencies</div>
+      <div class="config-card-desc">${esc(summary || 'no entries')}</div>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Intent</th><th>Action</th><th>Target</th><th>State</th><th>Worker</th><th>Depends on</th></tr></thead>
+        <tbody>${entries.map((e) => `<tr>
+          <td class="mono">${esc(e.id || '')}</td>
+          <td>${esc(e.action || '')}</td>
+          <td class="mono col-endpoint" title="${esc(e.target || '')}">${esc((e.target || '').slice(0, 90))}</td>
+          <td><span class="badge ${e.state === 'done' ? 'badge-ok' : 'badge-muted'}">${esc(e.state || '')}</span></td>
+          <td class="mono">${esc(e.claimed_by || '—')}</td>
+          <td class="mono">${esc((e.depends_on || []).join(', ') || '—')}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+    </div>` : '';
+
+  const rows = (a.steps || []).map((s) => `<tr>
+    <td class="mono">${esc(c2Time(s.ts))}</td>
+    <td class="mono">${esc(s.worker || '')}</td>
+    <td class="mono">${esc(s.intent_id || '')}</td>
+    <td>${esc(s.tool || '')}</td>
+    <td class="mono col-endpoint" title="${esc(s.args || '')}">${esc((s.args || '').slice(0, 140))}</td>
+    <td class="mono col-endpoint" title="${esc(s.output || '')}">${esc((s.output || '').replace(/\n/g, ' ⏎ ').slice(0, 220))}</td>
+    <td><span class="badge ${s.ok ? 'badge-ok' : 'badge-muted'}">${esc(s.exit)}</span></td>
+  </tr>`).join('');
+  x.q('ac-body').innerHTML = rows;
+  x.q('ac-note').textContent = qv
+    ? `${(a.steps || []).length} hit(s) for “${qv}”`
+    : `${a.total_steps || 0} step(s) across ${(a.intents || []).length} intent(s)`;
+}
 
 // ---- deliverables ----------------------------------------------------------
 

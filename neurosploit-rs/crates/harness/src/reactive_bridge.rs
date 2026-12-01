@@ -25,6 +25,27 @@ fn operator_constraints(cfg: &RunConfig) -> crate::constraints::ConstraintSet {
     crate::constraints::extract(&text, &cfg.target, None)
 }
 
+fn env_usize(key: &str, default: usize) -> usize {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(default)
+}
+
+/// Rounds a worker may take for an intent, weighted by planner priority so the
+/// budget goes to the intents that matter (cost control).
+fn rounds_for(priority: u32) -> usize {
+    let base = env_usize("NEUROSPLOIT_WORKER_TOOL_ROUNDS", 4).clamp(1, 10);
+    if priority >= 80 {
+        base
+    } else if priority >= 40 {
+        base.min(3).max(1)
+    } else {
+        base.min(2).max(1)
+    }
+}
+
 /// Entry point for the reactive engine, matching pipeline::run()'s signature.
 pub async fn run_reactive(
     mut cfg: RunConfig,
@@ -195,6 +216,7 @@ pub async fn run_reactive(
         workers: cfg.concurrency.min(8).max(1),
         deadline: None, // use token budget instead of wall-clock for now
         state_dir: Some(graph_dir.clone()),
+        workdir: Some(std::path::PathBuf::from(&workdir)),
         planner: PlannerConfig::default(),
         ..ReactiveConfig::new(&cfg.target)
     };
@@ -257,8 +279,21 @@ pub async fn run_reactive(
     }
     let pool_handle = Arc::new(PoolHandle(pool as *const ModelPool));
     let cfg_arc = Arc::new(cfg.clone());
-    let _constraints = Arc::new(operator_constraints(&cfg));
+    let constraints = Arc::new(operator_constraints(&cfg));
+    // Cost-aware worker tool loop (opt-in): one shared budget across all workers
+    // bounds total LLM rounds, tool executions and concurrency.
+    let tool_budget: Option<Arc<crate::agentic_tools::ToolBudget>> =
+        if std::env::var("NEUROSPLOIT_WORKER_TOOLS").ok().as_deref() == Some("1") {
+            Some(crate::agentic_tools::ToolBudget::new(
+                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_CALLS", 60),
+                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_ROUNDS", 80),
+                env_usize("NEUROSPLOIT_WORKER_TOOL_CONCURRENCY", 3),
+            ))
+        } else {
+            None
+        };
     let tx2 = tx.clone();
+    let budget_for_exec = tool_budget.clone();
     let probe_context: Arc<String> = Arc::new(if probe_loot.is_empty() {
         String::new()
     } else {
@@ -275,6 +310,8 @@ pub async fn run_reactive(
         let kb = kb.clone();
         let mcp_context = mcp_context.clone();
         let probe_context = probe_context.clone();
+        let constraints = constraints.clone();
+        let tool_budget = budget_for_exec.clone();
 
         async move {
             let _ = tx.send(format!("[reactive] worker: {:?} on {}", intent.action, intent.target)).await;
@@ -303,10 +340,18 @@ pub async fn run_reactive(
             let methodology = kb.methodology_for(&task_desc, 2, 3000);
             let mcp_block = if mcp_context.is_empty() { String::new() } else { format!("\n{}\n", *mcp_context) };
             let probe_block = if probe_context.is_empty() { String::new() } else { (*probe_context).clone() };
+            let activity_block = crate::activity::prompt_block(cfg.workdir.as_deref(), None);
+            // With the worker tool loop on, the model must see the real catalog so
+            // it calls existing tool IDs instead of hallucinating (and burning rounds).
+            let catalog_block = if tool_budget.is_some() {
+                format!("\n\nTOOL CATALOG (call only these IDs):\n{}", crate::toolbox::agent_catalog("run"))
+            } else {
+                String::new()
+            };
 
             let user = format!(
                 "Target: {}\nTask: {:?}\nSpecific target: {}\nRationale: {}\
-                 {}{}{}\n\
+                 {}{}{}{}{}\n\
                  Execute this task. Report results using the prefixes: Finding:, Fact:, Negative:\n\
                  {}",
                 cfg.target,
@@ -316,10 +361,64 @@ pub async fn run_reactive(
                 if methodology.is_empty() { String::new() } else { format!("\n\n{}", methodology) },
                 mcp_block,
                 probe_block,
+                activity_block,
+                catalog_block,
                 if ctx.wrapping() { "\nWRAP-UP: Time is running out. Persist your results NOW and stop." } else { "" },
             );
 
-            let result = pool_handle.get().complete(system, &user).await;
+            let result = if let Some(budget) = tool_budget.clone() {
+                // Impactful, cost-aware worker: plan → run real tools → observe →
+                // decide, bounded by the shared budget. Every tool call is recorded
+                // by the activity store, and identical commands are reused.
+                let run_cfg = crate::toolbox::ToolRunConfig {
+                    sandbox: cfg.sandbox.clone(),
+                    provision: std::env::var("NEUROSPLOIT_PROVISION").ok().as_deref() == Some("1"),
+                    timeout_secs: Some(120),
+                    audit_dir: cfg.workdir.as_ref().map(|w| std::path::PathBuf::from(w).join("toolbox")),
+                    scope: Some(crate::pipeline::effective_scope(&cfg)),
+                    constraints: (*constraints).clone(),
+                };
+                let mut ac = crate::agentic_tools::AgenticConfig::new(cfg.stealth);
+                ac.max_rounds = rounds_for(intent.priority);
+                ac.dedupe = true;
+                ac.workdir = cfg.workdir.clone();
+                ac.budget = Some(budget.clone());
+                let label = format!("reactive:{}", intent.id);
+                let ar = crate::agentic_tools::run(
+                    pool_handle.get(),
+                    &label,
+                    system,
+                    &user,
+                    &cfg.target,
+                    run_cfg,
+                    ac,
+                    &tx,
+                )
+                .await;
+                let _ = tx
+                    .send(format!(
+                        "[reactive] worker tools: {} round(s), {} execution(s) — {}{}",
+                        ar.rounds_used,
+                        ar.runs.len(),
+                        ar.stopped_reason,
+                        if ar.final_text.trim().is_empty() { "; falling back to single-shot" } else { "" }
+                    ))
+                    .await;
+                if ar.final_text.trim().is_empty() {
+                    pool_handle.get().complete(system, &user).await
+                } else {
+                    Ok((
+                        crate::models::ModelRef {
+                            provider: "worker-tools".into(),
+                            model: "agentic".into(),
+                            force_backend: None,
+                        },
+                        ar.final_text,
+                    ))
+                }
+            } else {
+                pool_handle.get().complete(system, &user).await
+            };
             let response = match result {
                 Ok((model, text)) => {
                     let _ = tx.send(format!("[reactive] {} responded ({} chars)", model.model, text.len())).await;
@@ -360,6 +459,17 @@ pub async fn run_reactive(
                     };
                 }
             };
+
+            // Record what this worker actually observed (the raw model output,
+            // including observations the parser discards) so other workers can
+            // search it — Artex-style process-level exchange.
+            crate::activity::record_step(
+                "llm",
+                &format!("{:?} {} :: {}", intent.action, intent.target, intent.rationale),
+                &response,
+                0,
+                !response.trim().is_empty(),
+            );
 
             // Parse structured output
             let mut facts = Vec::new();
@@ -406,6 +516,14 @@ pub async fn run_reactive(
 
     // --- Run ---
     let (report, final_graph) = reactive::run(reactive_cfg, handle, exec).await;
+    if let Some(b) = &tool_budget {
+        let (calls, rounds, hits, max_calls) = b.stats();
+        let _ = tx
+            .send(format!(
+                "[reactive] worker-tool budget: {calls}/{max_calls} tool calls, {rounds} rounds, {hits} cache hit(s)"
+            ))
+            .await;
+    }
 
     // Save final graph
     let _ = final_graph.save(&graph_dir);

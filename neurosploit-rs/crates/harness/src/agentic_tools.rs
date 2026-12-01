@@ -20,6 +20,8 @@ use crate::pool::{ModelPool, Task};
 use crate::toolbox::{self, ToolRun, ToolRunConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use tokio::sync::mpsc::Sender;
 
 #[derive(Debug, Clone)]
@@ -27,11 +29,69 @@ pub struct AgenticConfig {
     pub max_rounds: usize,
     pub stealth: bool,
     pub timeout_secs: u64,
+    /// Reuse an identical tool command already run in this engagement instead
+    /// of executing it again (cross-worker memoization). Off for the pipeline.
+    pub dedupe: bool,
+    /// Run directory holding the activity store the cache reads/writes.
+    pub workdir: Option<String>,
+    /// Shared, run-wide cost governor (rounds / tool calls / concurrency).
+    pub budget: Option<Arc<ToolBudget>>,
 }
 
 impl AgenticConfig {
     pub fn new(stealth: bool) -> Self {
-        Self { max_rounds: if stealth { 6 } else { 10 }, stealth, timeout_secs: if stealth { 240 } else { 120 } }
+        Self {
+            max_rounds: if stealth { 6 } else { 10 },
+            stealth,
+            timeout_secs: if stealth { 240 } else { 120 },
+            dedupe: false,
+            workdir: None,
+            budget: None,
+        }
+    }
+}
+
+/// Shared budget for worker tool loops across a whole run. Bounds the total
+/// LLM rounds, total tool executions and concurrent executions so N workers
+/// cannot multiply spend without limit.
+#[derive(Debug)]
+pub struct ToolBudget {
+    max_calls: usize,
+    max_rounds: usize,
+    calls: AtomicUsize,
+    rounds: AtomicUsize,
+    cache_hits: AtomicUsize,
+    permits: tokio::sync::Semaphore,
+}
+
+impl ToolBudget {
+    pub fn new(max_calls: usize, max_rounds: usize, max_concurrent: usize) -> Arc<Self> {
+        Arc::new(Self {
+            max_calls: max_calls.max(1),
+            max_rounds: max_rounds.max(1),
+            calls: AtomicUsize::new(0),
+            rounds: AtomicUsize::new(0),
+            cache_hits: AtomicUsize::new(0),
+            permits: tokio::sync::Semaphore::new(max_concurrent.max(1)),
+        })
+    }
+    fn try_round(&self) -> bool {
+        self.rounds.fetch_add(1, Ordering::Relaxed) < self.max_rounds
+    }
+    fn try_call(&self) -> bool {
+        self.calls.fetch_add(1, Ordering::Relaxed) < self.max_calls
+    }
+    fn note_cache_hit(&self) {
+        self.cache_hits.fetch_add(1, Ordering::Relaxed);
+    }
+    /// (tool_calls, rounds, cache_hits, max_calls)
+    pub fn stats(&self) -> (usize, usize, usize, usize) {
+        (
+            self.calls.load(Ordering::Relaxed),
+            self.rounds.load(Ordering::Relaxed),
+            self.cache_hits.load(Ordering::Relaxed),
+            self.max_calls,
+        )
     }
 }
 
@@ -80,6 +140,12 @@ pub async fn run(
         if pool.stop_exploiting() {
             return AgenticResult { final_text: transcript, runs, rounds_used: round - 1, stopped_reason: "budget exhausted".into() };
         }
+        // Run-wide cost governor: cap total LLM rounds across all workers.
+        if let Some(b) = &cfg.budget {
+            if !b.try_round() {
+                return AgenticResult { final_text: transcript, runs, rounds_used: round - 1, stopped_reason: "run-wide round budget exhausted".into() };
+            }
+        }
         let reply = match pool.complete_routed(Task::Exploit, label, &sys, &turn_user).await {
             Ok((_, text)) => text,
             Err(e) => {
@@ -119,6 +185,32 @@ pub async fn run(
             return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: "repeated action — loop detected".into() };
         }
 
+        // Cross-worker memoization: if another worker already ran the exact same
+        // command in this engagement, reuse its output instead of paying for it
+        // again (both tool cost and a network hit). This is the process-level
+        // sharing ARTEX lacks — there, workers duplicate each other's probing.
+        if cfg.dedupe {
+            let preview = toolbox::preview_command(tool, Some(&args), target).ok();
+            if let (Some(wd), Some(cmd)) = (cfg.workdir.as_deref(), preview.as_deref()) {
+                if let Some((out, code)) = crate::activity::lookup_cached_output(Some(wd), tool, cmd) {
+                    if let Some(b) = &cfg.budget {
+                        b.note_cache_hit();
+                    }
+                    crate::activity::record_step("cache", cmd, &out, code, true);
+                    let _ = tx.send(format!("agentic[{label}] round {round}: {tool} cache-hit — reused an identical run, no execution")).await;
+                    let obs = format!(
+                        "tool={tool} args={args:?} exit={code} (CACHE HIT — this exact command already ran in this engagement; reused output)\nstdout:\n{}",
+                        out.chars().take(4000).collect::<String>()
+                    );
+                    transcript.push_str(&format!("\n--- round {round}: {tool} {args} (cache) ---\n{obs}\n"));
+                    turn_user = format!(
+                        "Previous action: {tool} {args} (this re-used a prior result)\nRESULT:\n{obs}\n\nWhat's your next action? Reply with the SAME JSON protocol (one tool call, or {{\"action\":\"done\",...}})."
+                    );
+                    continue;
+                }
+            }
+        }
+
         // Stealth pacing: shared across the whole engagement via the global
         // governor, so two agentic agents hitting the same host are actually
         // coordinated rather than racing each other's rate limit.
@@ -129,9 +221,22 @@ pub async fn run(
                 return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: format!("{host} blocked by stealth governor") };
             }
         }
+        // Run-wide cost governor: cap total tool executions; bound concurrency so
+        // N workers do not stampede the target or the tool host.
+        if let Some(b) = &cfg.budget {
+            if !b.try_call() {
+                let _ = tx.send(format!("agentic[{label}] tool-call budget exhausted — stopping the loop")).await;
+                return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: "run-wide tool-call budget exhausted".into() };
+            }
+        }
+        let _permit = match &cfg.budget {
+            Some(b) => b.permits.acquire().await.ok(),
+            None => None,
+        };
         let mut rc = run_cfg.clone();
         rc.timeout_secs = rc.timeout_secs.or(Some(cfg.timeout_secs));
         let outcome = toolbox::run(tool, Some(&args), target, &rc).await;
+        drop(_permit);
         if cfg.stealth && !host.is_empty() {
             crate::noise_governor::release(true);
         }
@@ -178,5 +283,37 @@ mod tests {
         let n = AgenticConfig::new(false);
         assert!(s.max_rounds < n.max_rounds);
         assert!(s.timeout_secs > n.timeout_secs); // slower pacing needs more wall-clock room per call
+    }
+
+    #[test]
+    fn tool_budget_bounds_rounds_calls_and_counts_hits() {
+        let b = ToolBudget::new(2, 3, 1);
+        assert!(b.try_round());
+        assert!(b.try_round());
+        assert!(b.try_round());
+        assert!(!b.try_round()); // 4th round over the cap
+        assert!(b.try_call());
+        assert!(b.try_call());
+        assert!(!b.try_call()); // 3rd call over the cap
+        b.note_cache_hit();
+        let (calls, rounds, hits, max_calls) = b.stats();
+        assert_eq!((calls, rounds, hits, max_calls), (3, 4, 1, 2));
+    }
+
+    #[test]
+    fn preview_command_matches_run_key() {
+        // The cache key is the exact command `run` would execute.
+        let cmd = crate::toolbox::preview_command("nmap", Some("-Pn -p 443"), "10.0.0.5")
+            .expect("preview");
+        assert!(cmd.starts_with("nmap -Pn -p 443"));
+        assert!(cmd.contains("10.0.0.5"));
+    }
+
+    #[test]
+    fn defaults_do_not_enable_dedupe_or_budget() {
+        let c = AgenticConfig::new(false);
+        assert!(!c.dedupe);
+        assert!(c.workdir.is_none());
+        assert!(c.budget.is_none());
     }
 }
