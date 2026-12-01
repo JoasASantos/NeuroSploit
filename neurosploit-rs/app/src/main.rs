@@ -3,6 +3,7 @@
 mod activitycli;
 mod adcli;
 mod c2cli;
+mod c2xcli;
 mod checkpointcli;
 mod economycli;
 mod phishcli;
@@ -456,6 +457,11 @@ enum Cmd {
     Checkpoint {
         #[command(subcommand)]
         cmd: checkpointcli::CheckpointCmd,
+    },
+    /// External C2 session reuse (Sliver/Havoc/Mythic/CS): import, list, reuse.
+    C2x {
+        #[command(subcommand)]
+        cmd: c2xcli::C2xCmd,
     },
     /// Run NeuroSploit as an MCP server (stdio) so Claude Code, Codex, Cursor
     /// and other MCP clients can drive it as a set of tools.
@@ -1427,6 +1433,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Activity { cmd } => { activitycli::handle_activity(cmd).await?; }
         Cmd::Adchain { cmd } => { adcli::handle_ad(cmd).await?; }
         Cmd::Checkpoint { cmd } => { checkpointcli::handle_checkpoint(cmd).await?; }
+        Cmd::C2x { cmd } => { c2xcli::handle_c2x(cmd).await?; }
         Cmd::Mcp => { mcp::serve()?; }
         Cmd::Rebuild { run } => {
             // Accept either a path or a bare run id, resolved against the same

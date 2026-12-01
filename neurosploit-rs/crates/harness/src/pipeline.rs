@@ -351,6 +351,8 @@ fn operator_directives(cfg: &RunConfig) -> String {
     s.push_str(&crate::traces::prompt_block(cfg.workdir.as_deref(), None));
     // Step-level worker activity: what other workers actually executed.
     s.push_str(&crate::activity::prompt_block(cfg.workdir.as_deref(), None));
+    // Existing external C2 footholds to reuse instead of re-establishing.
+    s.push_str(&crate::c2_reuse::context());
     // Adaptive payload intelligence: WAF bypass history, target stack, parameter profiles.
     if let Some(ref workdir) = cfg.workdir {
         let adapt_path = std::path::Path::new(workdir).join("adaptive-engine.json");
@@ -3628,9 +3630,10 @@ async fn chain_from_seed(pool: &ModelPool, target: &str, directives: &str, recon
     let short: String = seed.title.chars().take(28).collect();
     let c2 = crate::c2::agent_context().await;
     let econ = crate::economy::context().await;
+    let c2x = crate::c2_reuse::context();
     let pivot_block = if pivot_ctx.is_empty() { String::new() } else { format!("\n{pivot_ctx}\n") };
     let user = format!(
-        "AUTHORIZED engagement on {target}.\n\n{directives}{react}{depth}{decision}{chain}{safety}{doctrine}{c2}{econ}{pivot_block}\
+        "AUTHORIZED engagement on {target}.\n\n{directives}{react}{depth}{decision}{chain}{safety}{doctrine}{c2}{econ}{c2x}{pivot_block}\
          FOOTHOLD TO EXPAND (round {round}/{max}):\n- [{}] {} @ {} ({})\n  payload: {}\n  evidence: {}\n\n\
          LOOT GATHERED (reuse it):\n{loot_block}\n\n{recipe_block}RECON:\n{recon_ctx}\n\n\
          From THIS foothold, DECIDE the best directions and PROVE new impact — post-exploitation (loot creds/keys/config/source), credential reuse, privilege escalation (horizontal & vertical), lateral movement to adjacent services/hosts, data exfiltration, and NEW attack surface it exposes. When targeting hosts on a different subnet, USE the pivot proxy instructions above — your tools run on the operator box, not on the compromised host, so without the proxy you cannot reach internal subnets. Every claim needs a real tool receipt.\n\n\

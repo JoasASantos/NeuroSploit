@@ -348,10 +348,11 @@ pub async fn run_reactive(
             } else {
                 String::new()
             };
+            let c2x_block = crate::c2_reuse::context();
 
             let user = format!(
                 "Target: {}\nTask: {:?}\nSpecific target: {}\nRationale: {}\
-                 {}{}{}{}{}\n\
+                 {}{}{}{}{}{}\n\
                  Execute this task. Report results using the prefixes: Finding:, Fact:, Negative:\n\
                  {}",
                 cfg.target,
@@ -363,6 +364,7 @@ pub async fn run_reactive(
                 probe_block,
                 activity_block,
                 catalog_block,
+                c2x_block,
                 if ctx.wrapping() { "\nWRAP-UP: Time is running out. Persist your results NOW and stop." } else { "" },
             );
 
