@@ -221,6 +221,47 @@ pub async fn run(
                 return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: format!("{host} blocked by stealth governor") };
             }
         }
+        // Operator checkpoint: high-impact actions are recorded or blocked before
+        // any budget is spent. Off by default, so behavior is unchanged unless
+        // the operator enabled `--checkpoints record|enforce`.
+        match crate::checkpoint::gate(tool, &args) {
+            crate::checkpoint::GateDecision::Allow => {}
+            crate::checkpoint::GateDecision::Record(v) => {
+                let _ = tx
+                    .send(format!("agentic[{label}] checkpoint: allowing high-impact {} ({})", v.id, v.reason))
+                    .await;
+                crate::activity::record_step(
+                    "checkpoint",
+                    &format!("{tool} {args}"),
+                    &format!("record:{}", v.id),
+                    0,
+                    true,
+                );
+            }
+            crate::checkpoint::GateDecision::Block(v) => {
+                let _ = tx
+                    .send(format!("agentic[{label}] checkpoint BLOCKED {} ({})", v.id, v.reason))
+                    .await;
+                crate::activity::record_step(
+                    "checkpoint",
+                    &format!("{tool} {args}"),
+                    &format!("blocked:{}", v.id),
+                    2,
+                    false,
+                );
+                let obs = format!(
+                    "BLOCKED by an operator checkpoint: {} (id={}). Choose a safer action or stop; this requires explicit operator authorization.",
+                    v.reason, v.id
+                );
+                transcript.push_str(&format!("\n--- round {round}: {tool} {args} BLOCKED ---\n{obs}\n"));
+                turn_user = format!(
+                    "Previous action was BLOCKED by the operator checkpoint ({}, id={}).\n{obs}\n\nWhat is your next action? Reply with the SAME JSON protocol (one tool call, or {{\"action\":\"done\",...}}).",
+                    v.reason, v.id
+                );
+                continue;
+            }
+        }
+
         // Run-wide cost governor: cap total tool executions; bound concurrency so
         // N workers do not stampede the target or the tool host.
         if let Some(b) = &cfg.budget {

@@ -3,6 +3,7 @@
 mod activitycli;
 mod adcli;
 mod c2cli;
+mod checkpointcli;
 mod economycli;
 mod phishcli;
 mod toolscli;
@@ -163,6 +164,11 @@ struct Cli {
     /// default; budget via NEUROSPLOIT_WORKER_TOOL_* env vars.
     #[arg(long = "worker-tools", global = true)]
     worker_tools: bool,
+    /// Operator checkpoints for high-impact actions: off | record | enforce.
+    /// Off by default. `enforce` blocks DCSync/ADCS abuse/delegation/persistence/
+    /// destructive actions unless allow-listed (NEUROSPLOIT_CHECKPOINT_ALLOW).
+    #[arg(long = "checkpoints", global = true)]
+    checkpoints: Option<String>,
     /// Explicitly allow the toolbox to install missing tools (apt/pipx/go/...).
     #[arg(long = "provision", global = true)]
     provision: bool,
@@ -445,6 +451,11 @@ enum Cmd {
     Adchain {
         #[command(subcommand)]
         cmd: adcli::AdCmd,
+    },
+    /// Operator checkpoints: classify a tool/action and show the gate decision.
+    Checkpoint {
+        #[command(subcommand)]
+        cmd: checkpointcli::CheckpointCmd,
     },
     /// Run NeuroSploit as an MCP server (stdio) so Claude Code, Codex, Cursor
     /// and other MCP clients can drive it as a set of tools.
@@ -1230,6 +1241,9 @@ async fn main() -> anyhow::Result<()> {
         std::env::set_var("NEUROSPLOIT_TOOLS", "1");
         std::env::set_var("NEUROSPLOIT_WORKER_TOOLS", "1");
     }
+    if let Some(mode) = cli.checkpoints.as_deref() {
+        std::env::set_var("NEUROSPLOIT_CHECKPOINTS", mode);
+    }
     if cli.provision {
         std::env::set_var("NEUROSPLOIT_PROVISION", "1");
     }
@@ -1412,6 +1426,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Economy { cmd } => { economycli::handle_economy(cmd).await?; }
         Cmd::Activity { cmd } => { activitycli::handle_activity(cmd).await?; }
         Cmd::Adchain { cmd } => { adcli::handle_ad(cmd).await?; }
+        Cmd::Checkpoint { cmd } => { checkpointcli::handle_checkpoint(cmd).await?; }
         Cmd::Mcp => { mcp::serve()?; }
         Cmd::Rebuild { run } => {
             // Accept either a path or a bare run id, resolved against the same
