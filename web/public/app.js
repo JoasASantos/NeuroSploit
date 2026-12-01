@@ -5,21 +5,21 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const MODE_LABELS = {
-  run: { target: 'Target URL', help: 'The application to test.', showRepo: false, placeholder: 'https://target.example.com' },
-  whitebox: { target: 'Source repo / path', help: "A GitHub URL, owner/repo shorthand, or a local path — cloned automatically if it's remote.", showRepo: false, placeholder: 'owner/repo' },
-  greybox: { target: 'Target URL', help: 'The running application to exploit, alongside the source repo below.', showRepo: true, placeholder: 'https://target.example.com' },
-  host: { target: 'Target host / IP', help: 'Generic Linux/Windows host — no network/AD profile filtering.', showRepo: false, placeholder: '10.0.0.10' },
-  network: { target: 'Target host / IP', help: 'Internal network agents only — this profile assumes no Active Directory on the network.', showRepo: false, placeholder: '10.0.0.10' },
-  ad: { target: 'Domain host / DC', help: 'Active Directory-specific agents (and Windows/Linux domain members).', showRepo: false, placeholder: 'dc01.corp.local' },
-  mobile: { target: 'Artifact', help: 'Upload the APK, IPA, or native binary below — it is analysed only inside this engagement.', showRepo: false, placeholder: '', showUpload: true },
-  aitest: { target: 'AI endpoint URL', help: 'A live AI agent, LLM chat, or MCP endpoint (OWASP LLM Top 10).', showRepo: false, placeholder: 'https://target.example.com/chat' },
-  cloud: { target: 'Cloud account / project', help: 'Test a connected cloud environment — select from configured AWS, GCP, or Azure integrations.', showRepo: false, placeholder: 'aws / gcp / azure', showCloudPicker: true },
+  run: { label: 'Web app', target: 'Target URL', help: 'Subdomains and APIs are discovered automatically.', showRepo: false, placeholder: 'https://app.example.com' },
+  whitebox: { label: 'Source code', target: 'Repository', help: 'GitHub URL, owner/repo or a local path.', showRepo: false, placeholder: 'owner/repo' },
+  greybox: { label: 'App + code', target: 'Target URL', help: 'The running app. Add its repository below.', showRepo: true, placeholder: 'https://app.example.com' },
+  host: { label: 'Host', target: 'Host or IP', help: 'A single Linux or Windows machine.', showRepo: false, placeholder: '10.0.0.10' },
+  network: { label: 'Internal network', target: 'IP or range', help: 'Internal network without Active Directory.', showRepo: false, placeholder: '10.0.0.0/24' },
+  ad: { label: 'Active Directory', target: 'Domain or DC', help: 'Domain controller or domain-joined host.', showRepo: false, placeholder: 'dc01.corp.local' },
+  mobile: { label: 'Mobile / binary', target: 'File', help: '', showRepo: false, placeholder: '', showUpload: true },
+  aitest: { label: 'AI / LLM', target: 'AI endpoint', help: 'Chat, agent or MCP endpoint. Tested against the OWASP LLM Top 10.', showRepo: false, placeholder: 'https://app.example.com/api/chat' },
+  cloud: { label: 'Cloud', target: 'Cloud account', help: '', showRepo: false, placeholder: 'aws / gcp / azure', showCloudPicker: true },
 };
 
-const STEP_COUNT = 5;
+const STEP_COUNT = 4;
 
 const state = {
-  theme: localStorage.getItem('ns-theme') || 'light',
+  theme: document.documentElement.getAttribute('data-theme') || 'dark',
   step: 0,
   mode: 'run',
   categories: [],
@@ -147,10 +147,13 @@ function switchView(viewName) {
   const target = $(`#${viewName}View`);
   if (target) target.hidden = false;
   $$('.sb-nav-item').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.view === viewName);
+    const views = (btn.dataset.views || btn.dataset.view || '').split(' ');
+    btn.classList.toggle('active', views.includes(viewName));
   });
+  if (['toolbox', 'c2', 'phish'].includes(viewName)) { const adv = $('#sbAdv'); if (adv) adv.open = true; }
+  if (typeof closeMenus === 'function') closeMenus();
   const runHist = $('#sbRunHistory');
-  if (runHist) runHist.style.display = ['live','detail'].includes(viewName) ? '' : 'none';
+  if (runHist) runHist.style.display = ['live','detail','pentests','home'].includes(viewName) ? '' : 'none';
   if (viewName === 'wizard') loadProjectOptions();
   if (viewName === 'pentests') loadPentests();
   if (viewName === 'issues') loadIssues();
@@ -233,21 +236,23 @@ function validateStep(n) {
   clearFieldErrors();
   let firstBad = null;
   if (!$('#fieldName').value.trim()) {
-    fieldError('#errName', 'Name the engagement — this is how it is labelled in the sidebar and run history.');
-    firstBad = firstBad || '#fieldName';
+    // A name is a label, not a decision: derive one from the target instead of blocking.
+    const t = $('#fieldTarget').value.trim() || (state.artifactMeta && state.artifactMeta.name) || '';
+    if (t) $('#fieldName').value = t.replace(/^https?:[/][/]/, '').replace(/[/]$/, '');
+    else { fieldError('#errName', 'Enter a name.'); firstBad = firstBad || '#fieldName'; }
   }
   if (state.mode === 'mobile') {
     if (!state.artifactPath) {
-      fieldError('#errUpload', 'Upload an artifact first.');
+      fieldError('#errUpload', 'Choose a file first.');
       show($('#errUpload'), true);
       firstBad = firstBad || '#fieldUploadFile';
     }
   } else if (!$('#fieldTarget').value.trim()) {
-    fieldError('#errTarget', `${MODE_LABELS[state.mode].target} is required.`);
+    fieldError('#errTarget', `Enter a ${MODE_LABELS[state.mode].target.toLowerCase()}.`);
     firstBad = firstBad || '#fieldTarget';
   }
   if (state.mode === 'greybox' && !$('#fieldRepo').value.trim()) {
-    fieldError('#errRepo', 'Grey-box tests the running app against its source — the repo is required.');
+    fieldError('#errRepo', 'Add the repository for this app.');
     firstBad = firstBad || '#fieldRepo';
   }
   if (firstBad) { $(firstBad).focus(); return false; }
@@ -264,7 +269,9 @@ $$('.step-tab').forEach((tab) => tab.addEventListener('click', () => {
 function updateWizardSummary() {
   const name = $('#fieldName').value.trim() || '(unnamed)';
   const target = $('#fieldTarget').value.trim() || '(not set)';
-  $('#wizardSummary').innerHTML = `Step ${state.step + 1} of ${STEP_COUNT} · <b>${esc(name)}</b> · ${esc(state.mode)} · ${esc(target)}`;
+  const t = $('#fieldTarget').value.trim();
+  void name; void target;
+  $('#wizardSummary').innerHTML = `Step ${state.step + 1} of ${STEP_COUNT} · ${esc(MODE_LABELS[state.mode]?.label || state.mode)}${t ? ` · <span class="mono">${esc(t)}</span>` : ''}`;
 }
 $('#fieldName').addEventListener('input', () => { updateWizardSummary(); fieldError('#errName', ''); });
 $('#fieldTarget').addEventListener('input', () => fieldError('#errTarget', ''));
@@ -277,6 +284,7 @@ function selectMode(mode) {
   const cfg = MODE_LABELS[mode];
   $('#targetLabel').textContent = cfg.target;
   $('#targetHelp').textContent = cfg.help;
+  show($('#targetHelp'), !!cfg.help);
   $('#fieldTarget').placeholder = cfg.placeholder;
   show($('#fieldRepoGroup'), cfg.showRepo);
   show($('#fieldCloudGroup'), !!cfg.showCloudPicker);
@@ -834,9 +842,13 @@ function renderReview() {
     { k: 'Reactive engine', v: $('#fieldReactive')?.checked ? 'on' : 'off' },
     { k: 'Target auth', v: state.auth.header ? 'header set' : (state.auth.roles.length ? `${state.auth.roles.length} role(s)` : 'none') },
   ];
-  $('#reviewGrid').innerHTML = items.map((it) => `
-    <div class="review-item"><div class="k">${esc(it.k)}</div><div class="v${it.mono ? ' mono' : ''}">${esc(it.v)}</div></div>
-  `).join('');
+  // The plan at a glance: what, where, who. Every other knob sits under Advanced settings.
+  const key = new Set(['Engagement name', 'Mode', MODE_LABELS[state.mode].target, 'Source repo', 'Leads selected', 'Target auth', 'Hard scope']);
+  items.find((it) => it.k === 'Mode').v = MODE_LABELS[state.mode]?.label || state.mode;
+  items.find((it) => it.k === 'Leads selected').v = state.selected.size ? `${state.selected.size} pinned` : 'AI picks from recon';
+  const label = { 'Engagement name': 'Name', 'Mode': 'Type', 'Leads selected': 'Agents', 'Target auth': 'Login', 'Hard scope': 'Scope' };
+  const cell = (it) => `<div class="review-item"><div class="k">${esc(label[it.k] || it.k)}</div><div class="v${it.mono ? ' mono' : ''}">${esc(it.v)}</div></div>`;
+  $('#reviewGrid').innerHTML = items.filter((it) => key.has(it.k)).map(cell).join('');
 }
 
 // ---------------------------------------------------------------------------
@@ -1485,7 +1497,7 @@ $('#btnBuildReport').addEventListener('click', async () => {
   const id = state.currentDetailId;
   if (!id) return;
   const btn = $('#btnBuildReport');
-  const label = btn.textContent;
+  const label = btn.innerHTML;
   btn.disabled = true;
   btn.textContent = 'Generating…';
   try {
@@ -1496,7 +1508,7 @@ $('#btnBuildReport').addEventListener('click', async () => {
     toast(`Couldn't generate the report: ${e.message}`, 'error', 9000);
   } finally {
     btn.disabled = false;
-    btn.textContent = label;
+    btn.innerHTML = label;
   }
 });
 
@@ -1557,7 +1569,7 @@ $('#btnRerun')?.addEventListener('click', () => {
   toast('Settings loaded from previous run. Adjust and launch.', 'ok', 4000);
 });
 
-$('#btnDetailBack').addEventListener('click', () => { clearInterval(state.detailPoll); switchView('wizard'); });
+$('#btnDetailBack').addEventListener('click', () => { clearInterval(state.detailPoll); switchView('pentests'); });
 $('#btnNewEngagement')?.addEventListener('click', () => { leaveLiveJob(); clearInterval(state.detailPoll); switchView('wizard'); });
 if ($('#btnNewPentest2')) $('#btnNewPentest2').addEventListener('click', () => { leaveLiveJob(); clearInterval(state.detailPoll); switchView('wizard'); });
 
@@ -2289,6 +2301,8 @@ async function loadDetailInner(id) {
   state.detailFindings = detail.findings;
   state.detailPocs = detail.pocs || [];
   state.detailLaunch = detail.launch || null;
+  state.detailAssets = detail.assets || [];
+  state.detailFindingCount = (detail.findings || []).length;
   // Regression vs the previous run of this target — new / recurring badges and a
   // "fixed since" banner. Best-effort: it never blocks the findings table.
   state.detailRegression = null;
@@ -2325,7 +2339,7 @@ async function loadDetailInner(id) {
         ${detail.assets.includes('report.md') ? `<a href="${asset('report.md')}" target="_blank" rel="noopener">Markdown source</a>` : ''}
         <a href="#" data-report-tab="findings">Findings (${nFindings})</a>
         <a href="#" data-report-tab="graph">Attack graph</a>`;
-      reportNav.hidden = false;
+      reportNav.hidden = true;
     } else { reportNav.hidden = true; }
   }
   // The PDF is produced by the harness (Typst) when that binary is present, so
@@ -2344,6 +2358,11 @@ async function loadDetailInner(id) {
     pdfLink.setAttribute('download', `${id}.pdf`);
     show(pdfLink, true);
   } else show(pdfLink, false);
+  const mdLink = $('#detailOpenMd');
+  if (mdLink) {
+    if (detail.assets.includes('report.md')) { mdLink.href = `/api/runs/${encodeURIComponent(id)}/asset/report.md`; show(mdLink, true); } else show(mdLink, false);
+  }
+  if (typeof updateReportModal === 'function') updateReportModal();
   afterDetailLoaded(id, detail);
   renderDetailAgents(detail);
   renderDetailCoverage(detail);
@@ -3451,12 +3470,7 @@ $('#runFilter')?.addEventListener('input', (e) => { state.runFilter = e.target.v
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
     e.preventDefault();
-    const input = $('#runFilter');
-    if (input) { input.focus(); input.select(); }
-    const sidebar = $('#sidebar');
-    if (sidebar && !sidebar.classList.contains('open') && window.matchMedia('(max-width: 900px)').matches) {
-      setSidebar(true);
-    }
+    if (typeof openCmdk === 'function') openCmdk();
   }
 });
 
@@ -6745,3 +6759,285 @@ function updateNoiseTab(data) {
   if (data.throttled !== undefined) setStat('noiseThrottled', data.throttled);
   if (data.blocked !== undefined) setStat('noiseBlocked', data.blocked);
 }
+
+
+// ===========================================================================
+// v5 interface layer — menus, report modal, run presets, onboarding,
+// quick start and the command palette. Everything here drives the same
+// handlers the console already had; nothing reimplements harness logic.
+// ===========================================================================
+
+// ---- "⋯" action menus ------------------------------------------------------
+function closeMenus(except) {
+  $$('.menu-pop').forEach((m) => { if (m !== except) m.hidden = true; });
+  $$('[data-menu]').forEach((b) => { if (!except || b.nextElementSibling !== except) b.setAttribute('aria-expanded', 'false'); });
+}
+document.addEventListener('click', (e) => {
+  const trigger = e.target.closest('[data-menu]');
+  if (trigger) {
+    const pop = trigger.nextElementSibling;
+    const open = pop.hidden;
+    closeMenus(pop);
+    pop.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    e.stopPropagation();
+    return;
+  }
+  if (e.target.closest('.menu-item')) { closeMenus(); return; }
+  if (!e.target.closest('.menu-pop')) closeMenus();
+});
+
+// ---- generic "go to page" links -------------------------------------------
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('[data-goto]');
+  if (!link) return;
+  e.preventDefault();
+  $$('.modal-overlay').forEach((m) => { if (!m.hidden && m.contains(link)) m.hidden = true; });
+  switchView(link.dataset.goto);
+});
+
+// ---- report modal ----------------------------------------------------------
+function updateReportModal() {
+  const assets = state.detailAssets || [];
+  const has = assets.includes('report.html') || assets.includes('report.pdf') || assets.includes('report.md');
+  const n = state.detailFindingCount || 0;
+  const sub = $('#reportModalSub');
+  if (sub) sub.textContent = `${n} finding${n === 1 ? '' : 's'} · ${$('#detailTarget')?.textContent || ''}`;
+  const st = $('#reportStatus');
+  if (st) {
+    st.className = `report-status ${has ? 'ok' : 'empty'}`;
+    st.innerHTML = has
+      ? '<span class="rs-dot"></span><span><b>Report ready.</b> Open it or download a format below.</span>'
+      : '<span class="rs-dot"></span><span><b>No report yet.</b> Generate one from this run’s evidence.</span>';
+  }
+  const gen = $('#btnBuildReport');
+  if (gen && !gen.disabled) gen.lastChild.textContent = has ? ' Regenerate' : ' Generate report';
+}
+$('#btnOpenReportModal')?.addEventListener('click', () => { updateReportModal(); openModal('#reportModal'); });
+$('#btnReportCsv')?.addEventListener('click', () => exportCsv());
+$('#reportModal')?.addEventListener('click', (e) => { if (e.target.id === 'reportModal') closeModal('#reportModal'); });
+
+// ---- run depth presets -----------------------------------------------------
+const RUN_PRESETS = {
+  quick: { quick: true, votes: 1, chain: 1, recon: '1', budget: 'eco' },
+  standard: { quick: false, votes: 3, chain: 2, recon: '3', budget: 'unlimited' },
+  deep: { quick: false, votes: 3, chain: 3, recon: '4', budget: 'aggressive' },
+};
+function applyPreset(name) {
+  const p = RUN_PRESETS[name];
+  if (!p) return;
+  $('#fieldQuick').checked = p.quick;
+  $('#fieldVotes').value = p.votes;
+  $('#fieldChain').value = p.chain;
+  $('#fieldRecon').value = p.recon;
+  $('#fieldBudget').value = p.budget;
+  $$('.preset-tile').forEach((t) => t.classList.toggle('selected', t.dataset.preset === name));
+  renderReview();
+}
+$$('.preset-tile').forEach((t) => t.addEventListener('click', () => applyPreset(t.dataset.preset)));
+// Touching a knob by hand means "custom" — no preset tile should claim it.
+['#fieldQuick', '#fieldVotes', '#fieldChain', '#fieldRecon', '#fieldBudget'].forEach((sel) =>
+  $(sel)?.addEventListener('change', () => $$('.preset-tile').forEach((t) => t.classList.remove('selected'))));
+$('[data-panel="3"]')?.addEventListener('change', () => renderReview());
+
+// C2 sub-options only matter once C2 is on.
+function syncC2Opts() { show($('#c2Opts'), !!$('#fieldC2')?.checked); }
+$('#fieldC2')?.addEventListener('change', syncC2Opts);
+syncC2Opts();
+
+// ---- scope step: auth summary + rules shortcut ------------------------------
+function updateScopeAuthSummary() {
+  const el = $('#scopeAuthSummary');
+  if (!el) return;
+  const roles = state.auth.roles.filter((r) => r.name || r.header).length;
+  el.textContent = state.credsPath ? `Using ${state.credsPath}`
+    : state.auth.header ? `Auth header set${roles ? ` · ${roles} role(s)` : ''}`
+    : roles ? `${roles} role(s)` : 'Not set — agents test as an anonymous user.';
+}
+$('[data-open-authz]')?.addEventListener('click', () => {
+  openAuthModal();
+  $('.modal-tab[data-mtab="authz"]')?.click();
+});
+$('#btnCloseAuth')?.addEventListener('click', updateScopeAuthSummary);
+
+// ---- new pentest entry points ----------------------------------------------
+function newPentest(mode, target) {
+  leaveLiveJob();
+  clearInterval(state.detailPoll);
+  switchView('wizard');
+  if (mode) selectMode(mode);
+  if (target !== undefined) {
+    $('#fieldTarget').value = target;
+    $('#fieldName').value = target.replace(/^https?:[/][/]/, '').replace(/[/]$/, '');
+  }
+  goToStep(0);
+  updateWizardSummary();
+  if (window.matchMedia(NARROW).matches) setSidebar(false);
+}
+$('#btnMobileNew')?.addEventListener('click', () => newPentest());
+
+// ---- quick start: guess the test type from what was pasted -----------------
+function detectMode(v) {
+  const t = v.trim();
+  if (!t) return null;
+  if (/^https?:[/][/](www[.])?(github|gitlab)[.]com[/][^/]+[/][^/]+/i.test(t)) return 'whitebox';
+  if (/^https?:[/][/]/i.test(t)) return /[/](chat|llm|mcp|v1[/]chat|completions)([/?]|$)/i.test(t) ? 'aitest' : 'run';
+  if (/^\d{1,3}(\.\d{1,3}){3}[/]\d{1,2}$/.test(t)) return 'network';
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(t)) return 'host';
+  if (/^[/~.]/.test(t)) return 'whitebox';
+  if (/^[\w.-]+[/][\w.-]+$/.test(t) && !t.includes('.')) return 'whitebox';
+  if (/[.](local|corp|lan|internal|ad)$/i.test(t) || /^dc\d*[.]/i.test(t)) return 'ad';
+  if (/^[\w-]+([.][\w-]+)+$/.test(t)) return 'run';
+  return 'run';
+}
+$('#quickTarget')?.addEventListener('input', (e) => {
+  const m = detectMode(e.target.value);
+  const tag = $('#quickDetect');
+  if (!tag) return;
+  tag.textContent = m ? MODE_LABELS[m].label : '';
+  show(tag, !!m);
+});
+$('#quickStart')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  let v = $('#quickTarget').value.trim();
+  if (!v) { $('#quickTarget').focus(); return; }
+  const m = detectMode(v);
+  if (m === 'run' && !/^https?:[/][/]/i.test(v)) v = `https://${v}`;
+  newPentest(m, v);
+});
+
+// ---- onboarding checklist --------------------------------------------------
+const ONBOARD_KEY = 'ns-onboarding-hidden';
+async function renderOnboarding(force) {
+  const root = $('#onboarding');
+  if (!root) return;
+  let hidden = false;
+  try { hidden = localStorage.getItem(ONBOARD_KEY) === '1'; } catch { /* storage off */ }
+  if (hidden && !force) { root.hidden = true; return; }
+  const safe = (p) => p.catch(() => null);
+  const [keys, domains, nets, repos, gr, runs] = await Promise.all([
+    safe(api('/api/keys')), safe(api('/api/config/domains')), safe(api('/api/config/networks')),
+    safe(api('/api/config/repos')), safe(api('/api/config/guardrails')), safe(api('/api/runs')),
+  ]);
+  const n = (x) => (Array.isArray(x) ? x.length : 0);
+  const steps = [
+    { id: 'keys', done: (keys || []).some((k) => k.set), t: 'Connect a model', d: 'Add an API key for Claude, OpenAI or another provider.', cta: 'Add key' },
+    { id: 'asset', done: n(domains) + n(nets) + n(repos) > 0, t: 'Add an asset', d: 'A domain, network or repository you may test.', cta: 'Add asset' },
+    { id: 'scope', done: !!(gr && (gr.scopeHard || gr.inScope || gr.capToken)), t: 'Set scope', d: 'Allowed hosts and safety limits.', cta: 'Set scope' },
+    { id: 'run', done: n(runs) > 0, t: 'Run your first test', d: 'Paste a target above and press Start.', cta: 'Start' },
+  ];
+  const done = steps.filter((s) => s.done).length;
+  if (done === steps.length && !force) { root.hidden = true; return; }
+  const check = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+  root.innerHTML = `
+    <div class="ob-head">
+      <div><div class="ob-title">Get set up</div><div class="ob-sub">${done} of ${steps.length} done</div></div>
+      <div class="ob-bar"><span style="width:${(done / steps.length) * 100}%"></span></div>
+      <button class="icon-btn" data-ob-hide aria-label="Hide setup"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="ob-steps">${steps.map((s, i) => `
+      <div class="ob-step ${s.done ? 'done' : ''}">
+        <span class="ob-n">${s.done ? check : i + 1}</span>
+        <div class="ob-body"><b>${esc(s.t)}</b><span>${esc(s.d)}</span></div>
+        ${s.done ? '' : `<button class="btn btn-sm" data-ob="${s.id}">${esc(s.cta)}</button>`}
+      </div>`).join('')}
+    </div>`;
+  root.hidden = false;
+  root.querySelector('[data-ob-hide]').addEventListener('click', () => {
+    try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { /* storage off */ }
+    root.hidden = true;
+  });
+  $$('[data-ob]', root).forEach((b) => b.addEventListener('click', () => {
+    const id = b.dataset.ob;
+    if (id === 'keys') openProviderKeysModal().finally(() => setTimeout(() => renderOnboarding(), 400));
+    if (id === 'asset') { switchView('domains'); $('#btnAddDomain')?.click(); }
+    if (id === 'scope') { switchView('guardrails'); openGuardrails('scope'); }
+    if (id === 'run') $('#quickTarget')?.focus();
+  }));
+}
+$('#btnSetupGuide')?.addEventListener('click', () => {
+  try { localStorage.removeItem(ONBOARD_KEY); } catch { /* storage off */ }
+  switchView('home');
+  renderOnboarding(true);
+});
+// Home renders onboarding alongside the recent list.
+const _renderHome = renderHome;
+// eslint-disable-next-line no-func-assign
+renderHome = async function () { renderOnboarding(); return _renderHome(); };
+renderOnboarding();
+
+// ---- command palette (⌘K) --------------------------------------------------
+const CMDK_PAGES = [
+  ['home', 'Home'], ['dash', 'Dashboard'], ['pentests', 'Pentests'], ['issues', 'Findings'], ['prreviews', 'PR reviews'],
+  ['projects', 'Projects'], ['domains', 'Assets — domains'], ['networks', 'Assets — networks'], ['repos', 'Assets — repositories'],
+  ['guardrails', 'Scope and safety'], ['vault', 'Credentials'], ['integrations', 'Integrations'], ['settings', 'Settings'],
+  ['toolbox', 'Toolbox'], ['c2', 'C2 and shells'], ['phish', 'Phishing'],
+];
+let cmdkSel = 0;
+function cmdkItems(q) {
+  q = q.trim().toLowerCase();
+  const m = (s) => !q || s.toLowerCase().includes(q);
+  const actions = [
+    { g: 'Actions', t: 'New pentest', k: 'N', run: () => newPentest() },
+    { g: 'Actions', t: 'Open terminal', run: () => termOpen() },
+    { g: 'Actions', t: 'Model API keys', run: () => openProviderKeysModal() },
+    { g: 'Actions', t: 'Toggle theme', run: () => $('#btnThemeToggle').click() },
+  ].filter((a) => m(a.t));
+  const pages = CMDK_PAGES.filter(([, t]) => m(t)).map(([v, t]) => ({ g: 'Go to', t, run: () => switchView(v) }));
+  const runs = (state.runs || []).filter((r) => q && m(`${r.name || ''} ${r.target || ''} ${r.id}`)).slice(0, 8)
+    .map((r) => ({ g: 'Runs', t: r.name || r.target || r.id, sub: r.target, run: () => openRun(r) }));
+  return [...actions, ...pages, ...runs];
+}
+function renderCmdk() {
+  const items = cmdkItems($('#cmdkInput').value);
+  cmdkSel = Math.min(cmdkSel, Math.max(0, items.length - 1));
+  let last = '';
+  $('#cmdkList').innerHTML = items.length ? items.map((it, i) => {
+    const head = it.g !== last ? `<div class="cmdk-group">${esc(it.g)}</div>` : '';
+    last = it.g;
+    return `${head}<button class="cmdk-item${i === cmdkSel ? ' sel' : ''}" data-i="${i}" role="option"><span>${esc(it.t)}</span>${it.sub ? `<span class="cmdk-sub">${esc(it.sub)}</span>` : ''}${it.k ? `<kbd>${it.k}</kbd>` : ''}</button>`;
+  }).join('') : '<div class="cmdk-empty">No matches</div>';
+  $$('.cmdk-item').forEach((b) => b.addEventListener('click', () => { closeCmdk(); items[Number(b.dataset.i)].run(); }));
+  $('#cmdkList').__items = items;
+}
+function openCmdk() {
+  const ov = $('#cmdk');
+  if (!ov) return;
+  ov.hidden = false;
+  $('#cmdkInput').value = '';
+  cmdkSel = 0;
+  renderCmdk();
+  setTimeout(() => $('#cmdkInput').focus(), 0);
+}
+function closeCmdk() { const ov = $('#cmdk'); if (ov) ov.hidden = true; }
+$('#cmdkInput')?.addEventListener('input', () => { cmdkSel = 0; renderCmdk(); });
+$('#cmdkInput')?.addEventListener('keydown', (e) => {
+  const items = $('#cmdkList').__items || [];
+  if (e.key === 'ArrowDown') { e.preventDefault(); cmdkSel = Math.min(items.length - 1, cmdkSel + 1); renderCmdk(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); cmdkSel = Math.max(0, cmdkSel - 1); renderCmdk(); }
+  else if (e.key === 'Enter') { e.preventDefault(); const it = items[cmdkSel]; if (it) { closeCmdk(); it.run(); } }
+  else if (e.key === 'Escape') closeCmdk();
+});
+$('#cmdk')?.addEventListener('click', (e) => { if (e.target.id === 'cmdk') closeCmdk(); });
+
+// ---- global keys: N = new pentest, Esc closes the top overlay ---------------
+document.addEventListener('keydown', (e) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable;
+  if (e.key === 'Escape') {
+    closeMenus();
+    const open = $$('.modal-overlay').filter((m) => !m.hidden);
+    if (open.length) open[open.length - 1].hidden = true;
+    return;
+  }
+  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'n' || e.key === 'N') { e.preventDefault(); newPentest(); }
+});
+
+// Keep the theme toggle's choice and the OS in sync until the user picks one.
+try {
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', (m) => {
+    if (localStorage.getItem('ns-theme')) return;
+    state.theme = m.matches ? 'light' : 'dark';
+    applyTheme();
+  });
+} catch { /* older engines */ }

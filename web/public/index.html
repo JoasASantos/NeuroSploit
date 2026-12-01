@@ -2,15 +2,36 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>NeuroSploit — Console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark light" />
+<title>NeuroSploit</title>
 <link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="/vendor/xterm.css" />
 <link rel="stylesheet" href="/style.css" />
+<script>
+  // Paint the right theme before the first frame — no light flash on a dark setup.
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('ns-theme'); } catch (e) {}
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', t);
+  })();
+</script>
 </head>
 <body>
 
-<button class="sidebar-toggle" id="btnSidebarToggle" title="Show / hide run history" aria-label="Show or hide run history" aria-expanded="false" aria-controls="sidebar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<!-- Mobile app bar (hidden on desktop) -->
+<header class="mobile-bar">
+  <button class="icon-btn" id="btnSidebarToggle" title="Menu" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <div class="mobile-brand">
+    <svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M9 39V11l20 20V11" stroke="currentColor" stroke-width="5.5" stroke-linecap="square"/><path d="M39 9V37" stroke="currentColor" stroke-width="5.5" stroke-linecap="square"/><path d="M41 7L18 41" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round"/></svg>
+    NeuroSploit
+  </div>
+  <button class="btn btn-primary btn-sm" id="btnMobileNew"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg> New</button>
+</header>
 <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
 
 <div class="app">
@@ -19,59 +40,61 @@
   <aside class="sidebar" id="sidebar">
     <div class="sb-top">
       <div class="brand">
-        <svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-          <path d="M9 39V11l20 20V11" stroke="currentColor" stroke-width="5.5" stroke-linecap="square" stroke-linejoin="miter"/>
-          <path d="M39 9V37" stroke="currentColor" stroke-width="5.5" stroke-linecap="square"/>
-          <g stroke="#22a8ff" stroke-width="2.4" fill="#22a8ff">
-            <path d="M12 16h7l6 6h8" fill="none"/>
-            <circle cx="11" cy="16" r="3.4"/><circle cx="34" cy="22" r="3.4"/>
-            <circle cx="38" cy="10" r="3.4"/><circle cx="15" cy="37" r="3.4"/>
-            <path d="M18 34l-3 3" fill="none"/>
-          </g>
-          <path d="M41 7L18 41" stroke="#22a8ff" stroke-width="2.6" stroke-linecap="round"/>
-        </svg>
-        NeuroSploit
+        <span class="brand-mark">
+          <svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <path d="M9 39V11l20 20V11" stroke="currentColor" stroke-width="5.5" stroke-linecap="square" stroke-linejoin="miter"/>
+            <path d="M39 9V37" stroke="currentColor" stroke-width="5.5" stroke-linecap="square"/>
+            <path d="M41 7L18 41" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">NeuroSploit<span class="brand-sub">Autonomous offensive security</span></span>
       </div>
-      <button class="icon-btn" id="btnThemeToggle" title="Toggle light / dark theme" aria-label="Toggle light / dark theme"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
     </div>
 
-    <button class="sb-new" id="btnNewEngagement"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg> New pentest</button>
+    <button class="sb-new" id="btnNewEngagement"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg> New pentest <kbd>N</kbd></button>
 
-    <nav class="sb-nav" id="sbNav">
+    <nav class="sb-nav" id="sbNav" aria-label="Main">
       <button class="sb-nav-item" data-view="home"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11.5 12 4l9 7.5"/><path d="M5 10v9a1 1 0 0 0 1 1h4v-5h4v5h4a1 1 0 0 0 1-1v-9"/></svg></span> Home</button>
       <button class="sb-nav-item" data-view="dash"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20V11M10 20V4M16 20v-6M21 20H3"/></svg></span> Dashboard</button>
+
+      <div class="sb-section">Testing</div>
       <button class="sb-nav-item" data-view="pentests"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="7.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg></span> Pentests</button>
-      <button class="sb-nav-item" data-view="prreviews"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7.5v9M18 10c0 4-6 3-11 7"/></svg></span> PR Reviews</button>
-      <button class="sb-nav-item" data-view="issues"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 21V4M5 4.5h12l-2.2 3.5L17 11.5H5"/></svg></span> Issues</button>
-      <div class="sb-nav-separator"></div>
-      <button class="sb-nav-item" data-view="repos"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7a2 2 0 0 1 2-2H10l2 2h6.5a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></span> Repositories</button>
-      <button class="sb-nav-item" data-view="projects"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M8 12h8M8 15h5"/></svg></span> Projects</button>
-      <button class="sb-nav-item" data-view="domains"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 2.6 3 14.4 0 17M12 3.5c-3 2.6-3 14.4 0 17"/></svg></span> Domains</button>
-      <button class="sb-nav-item" data-view="networks"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="5.5" r="2"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="18.5" r="2"/><path d="M12 7.5v4M12 11.5l-5.2 5.4M12 11.5l5.2 5.4"/></svg></span> Networks</button>
-      <div class="sb-nav-separator"></div>
-      <button class="sb-nav-item" data-view="vault"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="3.8"/><path d="m10.7 12.3 8.8-8.8M16 7l3 3M13.5 9.5l2 2"/></svg></span> Vault</button>
-      <button class="sb-nav-item" data-view="guardrails"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.2 19.5 6v5.6c0 4.4-3.1 7.5-7.5 9.2-4.4-1.7-7.5-4.8-7.5-9.2V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg></span> Guardrails</button>
-      <div class="sb-nav-separator"></div>
-      <button class="sb-nav-item" data-view="c2"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h16v11H4z"/><path d="M8 20h8M12 16v4"/><path d="m7 9 2.5 2L7 13M12 13h4"/></svg></span> C2 &amp; Shells</button>
-      <button class="sb-nav-item" data-view="phish"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 4c3 2 5 6 4 10-1 3-4 4-6 3"/><path d="M13 17c-2 2-6 2-8-1-2-4 1-9 6-11"/><path d="M8 12a2 2 0 1 0 0.1 0"/><path d="M9.5 12.5 15 18"/></svg></span> Phishing</button>
-      <button class="sb-nav-item" data-view="toolbox"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="7" cy="7" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="17" cy="17" r="1"/></svg></span> Toolbox</button>
-      <button class="sb-nav-item" id="sbTerminal"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 7 5 5-5 5M12.5 18H19"/></svg></span> Terminal</button>
+      <button class="sb-nav-item" data-view="issues"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 21V4M5 4.5h12l-2.2 3.5L17 11.5H5"/></svg></span> Findings</button>
+      <button class="sb-nav-item" data-view="prreviews"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7.5v9M18 10c0 4-6 3-11 7"/></svg></span> PR reviews</button>
+
+      <div class="sb-section">Assets</div>
+      <button class="sb-nav-item" data-view="projects"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span> Projects</button>
+      <button class="sb-nav-item" data-view="domains" data-views="domains networks repos"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 2.6 3 14.4 0 17M12 3.5c-3 2.6-3 14.4 0 17"/></svg></span> Assets</button>
+
+      <div class="sb-section">Configure</div>
+      <button class="sb-nav-item" data-view="guardrails"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.2 19.5 6v5.6c0 4.4-3.1 7.5-7.5 9.2-4.4-1.7-7.5-4.8-7.5-9.2V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg></span> Scope &amp; safety</button>
+      <button class="sb-nav-item" data-view="vault"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="3.8"/><path d="m10.7 12.3 8.8-8.8M16 7l3 3M13.5 9.5l2 2"/></svg></span> Credentials</button>
       <button class="sb-nav-item" data-view="integrations"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"/></svg></span> Integrations</button>
       <button class="sb-nav-item" data-view="settings"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></span> Settings</button>
+
+      <details class="sb-adv" id="sbAdv">
+        <summary class="sb-section sb-section-toggle">Operator tools <svg class="ico caret-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+        <button class="sb-nav-item" id="sbTerminal"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 7 5 5-5 5M12.5 18H19"/></svg></span> Terminal <kbd>`</kbd></button>
+        <button class="sb-nav-item" data-view="toolbox"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="7" cy="7" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="17" cy="17" r="1"/></svg></span> Toolbox</button>
+        <button class="sb-nav-item" data-view="c2"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h16v11H4z"/><path d="M8 20h8M12 16v4"/><path d="m7 9 2.5 2L7 13M12 13h4"/></svg></span> C2 &amp; shells</button>
+        <button class="sb-nav-item" data-view="phish"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></svg></span> Phishing</button>
+      </details>
     </nav>
 
     <div class="sb-run-history" id="sbRunHistory">
+      <div class="sb-section">Runs</div>
       <div class="sb-search">
         <span class="search-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span>
-        <input id="runFilter" type="text" autocomplete="off" placeholder="Filter engagements" aria-label="Filter runs" />
+        <input id="runFilter" type="text" autocomplete="off" placeholder="Search runs" aria-label="Search runs" />
         <span class="search-shortcut">⌘K</span>
       </div>
-
       <div class="sb-groups" id="sbGroups"><!-- populated by app.js --></div>
     </div>
 
     <div class="sb-bottom">
+      <button class="sb-foot-btn" id="btnSetupGuide" title="Setup checklist"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 11.5 11 13.5 15.5 9"/><rect x="3.5" y="3.5" width="17" height="17" rx="4"/></svg> Setup</button>
       <span class="sb-version" id="sbVersion"></span>
+      <button class="icon-btn" id="btnThemeToggle" title="Toggle theme" aria-label="Toggle theme"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
     </div>
   </aside>
 
@@ -82,16 +105,29 @@
     <section class="page-view" id="homeView" hidden>
       <div class="home-landing">
         <div class="home-hero">
+          <span class="home-eyebrow"><span class="pulse-dot"></span> AI agents ready</span>
           <h1 class="home-title">What do you want to test?</h1>
-          <p class="home-sub">Start a new engagement or pick a suggestion below</p>
+          <p class="home-sub">Paste a URL, IP, domain or repository. We pick the right test type.</p>
+          <form class="quick-start" id="quickStart" autocomplete="off">
+            <span class="qs-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg></span>
+            <input id="quickTarget" type="text" spellcheck="false" placeholder="https://app.example.com · 10.0.0.0/24 · owner/repo" aria-label="Target" />
+            <span class="qs-detect" id="quickDetect" hidden></span>
+            <button class="btn btn-primary" type="submit" id="btnQuickStart">Start test <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+          </form>
         </div>
-        <div class="home-suggestions">
-          <button class="home-card" data-mode="run"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="7.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg></span><span class="home-card-title">Black-box pentest</span><span class="home-card-desc">Test a live web application from the outside</span></button>
-          <button class="home-card" data-mode="whitebox"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5.5l-3 13"/></svg></span><span class="home-card-title">Code review</span><span class="home-card-desc">Deep SAST analysis of source code</span></button>
-          <button class="home-card" data-mode="greybox"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m12 3.5 8.5 4.7-8.5 4.8-8.5-4.8z"/><path d="m3.5 12.5 8.5 4.8 8.5-4.8"/></svg></span><span class="home-card-title">Grey-box test</span><span class="home-card-desc">URL + source code together</span></button>
-          <button class="home-card" data-mode="host"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4" width="17" height="6" rx="1.5"/><rect x="3.5" y="14" width="17" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span><span class="home-card-title">Infrastructure</span><span class="home-card-desc">Host, network, and AD testing</span></button>
-          <button class="home-card" data-mode="aitest"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/></svg></span><span class="home-card-title">AI / LLM audit</span><span class="home-card-desc">Test AI agents and MCP endpoints</span></button>
-          <button class="home-card" data-mode="cloud"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 18.5a4 4 0 0 1-.6-7.95A6 6 0 0 1 18 9.8a4.4 4.4 0 0 1-.5 8.7z"/></svg></span><span class="home-card-title">Cloud audit</span><span class="home-card-desc">AWS, GCP, or Azure configuration review</span></button>
+
+        <div class="onboarding" id="onboarding" hidden></div>
+
+        <div class="home-block">
+          <div class="home-block-title">Or choose a test type</div>
+          <div class="home-suggestions">
+            <button class="home-card" data-mode="run"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 2.6 3 14.4 0 17M12 3.5c-3 2.6-3 14.4 0 17"/></svg></span><span class="home-card-title">Web app</span><span class="home-card-desc">Black-box test of a live URL</span></button>
+            <button class="home-card" data-mode="whitebox"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5.5l-3 13"/></svg></span><span class="home-card-title">Source code</span><span class="home-card-desc">White-box review of a repo</span></button>
+            <button class="home-card" data-mode="greybox"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m12 3.5 8.5 4.7-8.5 4.8-8.5-4.8z"/><path d="m3.5 12.5 8.5 4.8 8.5-4.8"/></svg></span><span class="home-card-title">App + code</span><span class="home-card-desc">Grey-box: URL and repo together</span></button>
+            <button class="home-card" data-mode="host"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4" width="17" height="6" rx="1.5"/><rect x="3.5" y="14" width="17" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></span><span class="home-card-title">Infrastructure</span><span class="home-card-desc">Hosts, networks, Active Directory</span></button>
+            <button class="home-card" data-mode="aitest"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/></svg></span><span class="home-card-title">AI / LLM</span><span class="home-card-desc">Chatbots, agents, MCP servers</span></button>
+            <button class="home-card" data-mode="cloud"><span class="home-card-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 18.5a4 4 0 0 1-.6-7.95A6 6 0 0 1 18 9.8a4.4 4.4 0 0 1-.5 8.7z"/></svg></span><span class="home-card-title">Cloud</span><span class="home-card-desc">AWS, GCP or Azure config</span></button>
+          </div>
         </div>
         <div class="home-recent" id="homeRecent"></div>
       </div>
@@ -102,16 +138,16 @@
       <header class="topbar">
         <div>
           <div class="topbar-title">Dashboard</div>
-          <div class="topbar-sub">Coverage, findings and FAIR loss exposure across every run</div>
+          <div class="topbar-sub">Risk, findings and coverage across all runs</div>
         </div>
         <div class="topbar-spacer"></div>
         <select id="dashRange" class="dash-range" title="Time range">
-          <option value="0">all time</option>
-          <option value="7">last 7 days</option>
-          <option value="30">last 30 days</option>
-          <option value="90">last 90 days</option>
+          <option value="0">All time</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option>
         </select>
-        <button class="btn" id="btnDashRefresh">Refresh</button>
+        <button class="btn btn-ghost" id="btnDashRefresh">Refresh</button>
       </header>
       <div class="dash-body" id="dashBody">
         <div class="empty-state">Loading…</div>
@@ -123,11 +159,11 @@
       <header class="topbar">
         <div>
           <div class="topbar-title">Pentests</div>
-          <div class="topbar-sub">All engagements — black-box, white-box, greybox, host, AI, mobile, container</div>
+          <div class="topbar-sub">Every engagement you have run</div>
         </div>
         <div class="topbar-spacer"></div>
         <input type="text" id="pentestSearch" class="topbar-search" placeholder="Search pentests" />
-        <button class="btn btn-accent" id="btnNewPentest2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg> New pentest</button>
+        <button class="btn btn-primary" id="btnNewPentest2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg> New pentest</button>
       </header>
       <div class="page-body" id="pentestsBody"><div class="empty-state">Loading…</div></div>
     </section>
@@ -136,21 +172,21 @@
     <section class="page-view" id="prreviewsView" hidden>
       <header class="topbar">
         <div>
-          <div class="topbar-title">PR Reviews</div>
-          <div class="topbar-sub">Security reviews of pull requests</div>
+          <div class="topbar-title">PR reviews</div>
+          <div class="topbar-sub">Security review of pull requests</div>
         </div>
         <div class="topbar-spacer"></div>
-        <button class="btn btn-accent" id="btnNewPrReview">+ New Review</button>
+        <button class="btn btn-primary" id="btnNewPrReview">New review</button>
       </header>
-      <div class="page-body" id="prreviewsBody"><div class="empty-state">No PR reviews yet. Run <code>neurosploit pr owner/repo 123</code> or use the MCP server.</div></div>
+      <div class="page-body" id="prreviewsBody"><div class="empty-state">No PR reviews yet. Run <code>neurosploit pr owner/repo 123</code> to create one.</div></div>
     </section>
 
     <!-- ============ ISSUES ============ -->
     <section class="page-view" id="issuesView" hidden>
       <header class="topbar">
         <div>
-          <div class="topbar-title">Issues</div>
-          <div class="topbar-sub">All findings across every engagement</div>
+          <div class="topbar-title">Findings</div>
+          <div class="topbar-sub">Every finding, across all engagements</div>
         </div>
         <div class="topbar-spacer"></div>
       </header>
@@ -166,10 +202,10 @@
         <div class="issues-filter-bar">
           <div class="search-wrap">
             <span class="search-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span>
-            <input id="issuesSearch" type="text" placeholder="Search issues" />
+            <input id="issuesSearch" type="text" placeholder="Search findings" />
           </div>
           <select id="issuesSevFilter" class="dash-range">
-            <option value="">Severity</option>
+            <option value="">All severities</option>
             <option value="critical">Critical</option>
             <option value="high">High</option>
             <option value="medium">Medium</option>
@@ -184,26 +220,28 @@
     <section class="page-view" id="reposView" hidden>
       <header class="topbar">
         <div>
-          <div class="topbar-title">Repositories</div>
-          <div class="topbar-sub">Connected source repositories for white-box, greybox, and PR reviews</div>
+          <div class="topbar-title">Assets</div>
+          <div class="topbar-sub">What you are allowed to test</div>
         </div>
         <div class="topbar-spacer"></div>
-        <button class="btn btn-accent" id="btnAddRepo">+ Add Repository</button>
+        <button class="btn btn-primary" id="btnAddRepo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add repository</button>
       </header>
-      <div class="page-body" id="reposBody"><div class="empty-state">No repositories connected yet.</div></div>
+      <nav class="asset-tabs" aria-label="Asset type"><button data-goto="domains">Domains</button><button data-goto="networks">Networks</button><button class="active" data-goto="repos">Repositories</button></nav>
+      <div class="page-body" id="reposBody"><div class="empty-state">No repositories yet.</div></div>
     </section>
 
     <!-- ============ DOMAINS ============ -->
     <section class="page-view" id="domainsView" hidden>
       <header class="topbar">
         <div>
-          <div class="topbar-title">Domains</div>
-          <div class="topbar-sub">Target domains and subdomains for black-box engagements</div>
+          <div class="topbar-title">Assets</div>
+          <div class="topbar-sub">What you are allowed to test</div>
         </div>
         <div class="topbar-spacer"></div>
-        <button class="btn btn-accent" id="btnAddDomain">+ Add Domain</button>
+        <button class="btn btn-primary" id="btnAddDomain"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add domain</button>
       </header>
-      <div class="page-body" id="domainsBody"><div class="empty-state">No domains configured yet.</div></div>
+      <nav class="asset-tabs" aria-label="Asset type"><button class="active" data-goto="domains">Domains</button><button data-goto="networks">Networks</button><button data-goto="repos">Repositories</button></nav>
+      <div class="page-body" id="domainsBody"><div class="empty-state">No domains yet.</div></div>
     </section>
 
     <!-- ============ PROJECTS / ORGS ============ -->
@@ -211,10 +249,10 @@
       <header class="topbar">
         <div>
           <div class="topbar-title">Projects</div>
-          <div class="topbar-sub">Group every test of one customer, domain or target into its own project and organisation</div>
+          <div class="topbar-sub">Group tests by customer or target</div>
         </div>
         <div class="topbar-spacer"></div>
-        <button class="btn btn-accent" id="btnAddProject">+ New Project</button>
+        <button class="btn btn-primary" id="btnAddProject"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> New project</button>
       </header>
       <div class="page-body" id="projectsBody"><div class="empty-state">Loading projects…</div></div>
     </section>
@@ -223,58 +261,54 @@
     <section class="page-view" id="networksView" hidden>
       <header class="topbar">
         <div>
-          <div class="topbar-title">Networks</div>
-          <div class="topbar-sub">Network ranges and hosts for infrastructure scanning</div>
+          <div class="topbar-title">Assets</div>
+          <div class="topbar-sub">What you are allowed to test</div>
         </div>
         <div class="topbar-spacer"></div>
-        <button class="btn btn-accent" id="btnAddNetwork">+ Add Network</button>
+        <button class="btn btn-primary" id="btnAddNetwork"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add network</button>
       </header>
-      <div class="page-body" id="networksBody"><div class="empty-state">No networks configured yet.</div></div>
+      <nav class="asset-tabs" aria-label="Asset type"><button data-goto="domains">Domains</button><button class="active" data-goto="networks">Networks</button><button data-goto="repos">Repositories</button></nav>
+      <div class="page-body" id="networksBody"><div class="empty-state">No networks yet.</div></div>
     </section>
 
     <!-- ============ VAULT ============ -->
     <section class="page-view" id="vaultView" hidden>
       <header class="topbar">
         <div>
-          <div class="topbar-title">Vault</div>
-          <div class="topbar-sub">Target authentication, credentials files, and API collections</div>
+          <div class="topbar-title">Credentials</div>
+          <div class="topbar-sub">How agents log in to the target</div>
         </div>
         <div class="topbar-spacer"></div>
       </header>
       <div class="page-body" id="vaultBody">
-        <div class="config-grid">
-          <div class="config-card" style="grid-column:1/-1;">
-            <div class="config-card-title">Target Authentication</div>
-            <div class="config-card-desc">Credentials used so agents test as a logged-in user. Kept only for this session.</div>
+        <div class="page-narrow">
+          <div class="card">
+            <div class="card-head"><div><div class="card-title">Logged-in session</div><div class="card-desc">Agents send this with every request. Kept in memory only.</div></div></div>
             <div class="form-group">
               <label for="vaultAuthHeader">Auth header</label>
-              <input id="vaultAuthHeader" type="text" placeholder="Authorization: Bearer &lt;token&gt; or Cookie: session=…" />
-              <div class="field-help">Sent to the CLI as an ephemeral creds file.</div>
+              <input id="vaultAuthHeader" type="text" spellcheck="false" placeholder="Authorization: Bearer eyJhbGci…" />
             </div>
             <div class="form-group">
-              <label>Named roles (multi-identity access-control testing)</label>
+              <label>Roles <span class="req">optional</span></label>
               <div class="role-list" id="vaultRoleList"></div>
-              <button class="btn btn-sm" id="btnVaultAddRole" style="align-self:flex-start;">+ Add role</button>
-              <div class="field-help">Two or more roles enable IDOR/BOLA/BFLA cross-role testing.</div>
+              <button class="btn btn-ghost btn-sm" id="btnVaultAddRole" style="align-self:flex-start;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add role</button>
+              <div class="field-help">Add 2+ roles (e.g. admin, user) to test IDOR and broken access control.</div>
             </div>
           </div>
-          <div class="config-card" style="grid-column:1/-1;">
-            <div class="config-card-title">Credentials File</div>
+          <div class="card">
+            <div class="card-head"><div><div class="card-title">Files</div><div class="card-desc">Optional. A creds file overrides the session above.</div></div></div>
             <div class="form-group">
-              <label for="vaultCredsPath">creds.yaml path (overrides target auth above)</label>
-              <input id="vaultCredsPath" type="text" placeholder="creds.yaml" />
-              <div class="field-help">An explicit file on disk — see neurosploit-rs/creds.example.yaml for the schema.</div>
+              <label for="vaultCredsPath">creds.yaml path</label>
+              <input id="vaultCredsPath" type="text" spellcheck="false" placeholder="/path/to/creds.yaml" />
             </div>
             <div class="form-group">
-              <label for="vaultCollectionFile">API collection (Postman / OpenAPI / Swagger / HAR)</label>
+              <label for="vaultCollectionFile">API collection</label>
               <input id="vaultCollectionFile" type="file" accept=".json,application/json,.har" multiple />
-              <input id="vaultCollectionPath" type="text" placeholder="Path to a collection file or a folder of .json files" />
-              <div class="field-help">Imports endpoints as known surface — file or directory of .json files.</div>
+              <input id="vaultCollectionPath" type="text" spellcheck="false" placeholder="…or a path: /path/to/openapi.json" />
+              <div class="field-help">Postman, OpenAPI, Swagger or HAR. Every route gets tested.</div>
             </div>
           </div>
-          <div class="config-card" style="grid-column:1/-1;">
-            <div class="config-card-actions"><button class="btn btn-accent" id="btnVaultSave">Save</button></div>
-          </div>
+          <div class="page-actions"><button class="btn btn-primary" id="btnVaultSave">Save credentials</button></div>
         </div>
       </div>
     </section>
@@ -284,10 +318,10 @@
       <header class="topbar">
         <div>
           <div class="topbar-title">Toolbox</div>
-          <div class="topbar-sub">200+ real pentest tools (web, infra, Active Directory, cloud, container, mobile, binary, forensics, AI) and MCP tool servers</div>
+          <div class="topbar-sub">Installed pentest tools and MCP servers</div>
         </div>
         <div class="topbar-spacer"></div>
-        <button class="btn btn-sm" id="btnToolboxRefresh">Refresh</button>
+        <button class="btn btn-ghost btn-sm" id="btnToolboxRefresh">Refresh</button>
       </header>
       <div class="page-body" id="toolboxBody"><div class="empty-state">Loading…</div></div>
     </section>
@@ -296,11 +330,11 @@
     <section class="page-view" id="c2View" hidden>
       <header class="topbar">
         <div>
-          <div class="topbar-title">C2 &amp; Shells</div>
-          <div class="topbar-sub">Command &amp; Control and WebShell management for authorized internal engagements — opt-in, private-scope first, fully audited</div>
+          <div class="topbar-title">C2 &amp; shells</div>
+          <div class="topbar-sub">Sessions, listeners and web shells · opt-in and audited</div>
         </div>
         <div class="topbar-spacer"></div>
-        <button class="btn btn-sm" id="btnC2Refresh">Refresh</button>
+        <button class="btn btn-ghost btn-sm" id="btnC2Refresh">Refresh</button>
       </header>
       <div class="page-body" id="c2Body"><div class="empty-state">Loading…</div></div>
     </section>
@@ -309,11 +343,11 @@
     <section class="page-view" id="phishView" hidden>
       <header class="topbar">
         <div>
-          <div class="topbar-title">Phishing (Evilginx)</div>
-          <div class="topbar-sub">Authorized adversary-in-the-middle phishing — phishlets, lures and capture; opt-in, domain allow-list, fully audited</div>
+          <div class="topbar-title">Phishing</div>
+          <div class="topbar-sub">Evilginx phishlets, lures and captures · opt-in and audited</div>
         </div>
         <div class="topbar-spacer"></div>
-        <button class="btn btn-sm" id="btnPhishRefresh">Refresh</button>
+        <button class="btn btn-ghost btn-sm" id="btnPhishRefresh">Refresh</button>
       </header>
       <div class="page-body" id="phishBody"><div class="empty-state">Loading…</div></div>
     </section>
@@ -322,175 +356,157 @@
     <section class="page-view" id="guardrailsView" hidden>
       <header class="topbar">
         <div>
-          <div class="topbar-title">Guardrails</div>
-          <div class="topbar-sub">Authorization, scoping, safety controls, environment, and egress configuration</div>
+          <div class="topbar-title">Scope &amp; safety</div>
+          <div class="topbar-sub">Rules every run must follow, enforced before each request</div>
         </div>
         <div class="topbar-spacer"></div>
       </header>
       <div class="page-body" id="guardrailsBody">
         <div class="config-grid" id="guardrailsSummary">
-          <div class="config-card">
-            <div class="config-card-title">Capability &amp; scope</div>
-            <div class="config-card-desc" id="grSumScope">No scope configured.</div>
-            <div class="config-card-actions"><button class="btn" onclick="openGuardrails('scope')">Edit</button></div>
-          </div>
-          <div class="config-card">
-            <div class="config-card-title">Safety guardrails</div>
-            <div class="config-card-desc" id="grSumSafety">—</div>
-            <div class="config-card-actions"><button class="btn" onclick="openGuardrails('safety')">Edit</button></div>
-          </div>
-          <div class="config-card">
-            <div class="config-card-title">Environment &amp; policy</div>
-            <div class="config-card-desc" id="grSumEnv">—</div>
-            <div class="config-card-actions"><button class="btn" onclick="openGuardrails('env')">Edit</button></div>
-          </div>
-          <div class="config-card">
-            <div class="config-card-title">Egress &amp; out-of-band</div>
-            <div class="config-card-desc" id="grSumEgress">—</div>
-            <div class="config-card-actions"><button class="btn" onclick="openGuardrails('egress')">Edit</button></div>
-          </div>
+          <button class="config-card config-card-link" onclick="openGuardrails('scope')">
+            <span class="cc-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".5"/></svg></span>
+            <span class="config-card-title">Scope</span>
+            <span class="config-card-desc" id="grSumScope">Target only.</span>
+            <span class="cc-edit">Edit</span>
+          </button>
+          <button class="config-card config-card-link" onclick="openGuardrails('safety')">
+            <span class="cc-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 19.5 6v5.6c0 4.4-3.1 7.5-7.5 9.2-4.4-1.7-7.5-4.8-7.5-9.2V6z"/></svg></span>
+            <span class="config-card-title">Safety limits</span>
+            <span class="config-card-desc" id="grSumSafety">—</span>
+            <span class="cc-edit">Edit</span>
+          </button>
+          <button class="config-card config-card-link" onclick="openGuardrails('env')">
+            <span class="cc-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="6" rx="1.5"/><rect x="3.5" y="14" width="17" height="6" rx="1.5"/></svg></span>
+            <span class="config-card-title">Environment</span>
+            <span class="config-card-desc" id="grSumEnv">—</span>
+            <span class="cc-edit">Edit</span>
+          </button>
+          <button class="config-card config-card-link" onclick="openGuardrails('egress')">
+            <span class="cc-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+            <span class="config-card-title">Network &amp; callbacks</span>
+            <span class="config-card-desc" id="grSumEgress">—</span>
+            <span class="cc-edit">Edit</span>
+          </button>
         </div>
       </div>
     </section>
 
-    <!-- Guardrails editor — the long form lives in a modal, the page is a summary. -->
+    <!-- Scope & safety editor (modal) -->
     <div class="modal-overlay" id="guardrailsModal" hidden>
       <div class="modal modal-lg">
         <div class="modal-head">
-          <div class="title">Guardrails<span class="modal-sub">Authorization, scoping, safety controls, environment and egress</span></div>
+          <div class="title">Scope &amp; safety<span class="modal-sub">Enforced in code before every request</span></div>
           <button class="icon-btn" onclick="closeModal('#guardrailsModal')" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         </div>
         <div class="modal-body">
-        <div class="config-grid">
-          <div class="config-card" data-gr-section="scope" style="grid-column:1/-1;">
-            <div class="config-card-title">Capability Token</div>
+          <section class="form-section" data-gr-section="scope">
+            <h3 class="form-section-title">Scope</h3>
             <div class="form-group">
-              <label for="grCapToken">Capability token</label>
-              <input id="grCapToken" type="text" placeholder="ns-cap.v1.…" spellcheck="false" />
-              <div class="field-status" id="grCapStatus"></div>
-              <div class="field-help">Signed grant for this engagement: who authorized it, which hosts, which environment, until when. Verified by the harness. Mint with <code>neurosploit capability issue</code>.</div>
+              <label for="grScopeHard">Allowed hosts</label>
+              <textarea id="grScopeHard" rows="3" spellcheck="false" placeholder="app.example.com&#10;*.staging.example.com&#10;10.0.0.0/24"></textarea>
+              <div class="field-help">One per line. Hosts, <code>*.wildcards</code>, CIDRs or URL prefixes. Anything else is blocked.</div>
             </div>
-            <div class="form-group">
-              <label for="grInScope">Additional authorized hosts</label>
-              <input id="grInScope" type="text" placeholder="app.example.com, *.api.example.com, 10.0.0.0/24" />
-              <div class="field-help">Without this the engagement is authorized against the target and nothing else.</div>
+            <div class="field-row">
+              <div class="form-group">
+                <label for="grScopeExclude">Never touch</label>
+                <textarea id="grScopeExclude" rows="2" spellcheck="false" placeholder="payments.example.com"></textarea>
+              </div>
+              <div class="form-group">
+                <label for="grScopeObserve">Recon only</label>
+                <textarea id="grScopeObserve" rows="2" spellcheck="false" placeholder="cdn.example.com"></textarea>
+              </div>
             </div>
-          </div>
+            <div class="field-row">
+              <div class="form-group">
+                <label for="grInScope">Extra authorized hosts</label>
+                <input id="grInScope" type="text" spellcheck="false" placeholder="api.example.com, 10.0.0.5" />
+              </div>
+              <div class="form-group">
+                <label for="grCapToken">Capability token <span class="req">optional</span></label>
+                <input id="grCapToken" type="text" placeholder="ns-cap.v1.…" spellcheck="false" />
+                <div class="field-status" id="grCapStatus"></div>
+              </div>
+            </div>
+          </section>
 
-          <div class="config-card" data-gr-section="safety" style="grid-column:1/-1;">
-            <div class="config-card-title">Scoping &amp; Guardrails <span class="pill" style="font-size:10px;">enforced in code</span></div>
-            <div class="config-card-desc">The hard scope is the boundary: a request whose host is not listed is refused before it is sent. Exclusions always win. A capability token still caps all of this.</div>
-            <div class="form-group">
-              <label for="grScopeHard">Hard scope — the allowlist</label>
-              <textarea id="grScopeHard" rows="3" placeholder="One per line or comma-separated&#10;app.example.com&#10;*.staging.example.com"></textarea>
-              <div class="field-help">Exact host · <code>*.wildcard</code> · <code>CIDR</code> · <code>https://host/path</code> prefix. Empty = nothing extra enforced.</div>
-            </div>
+          <section class="form-section" data-gr-section="safety">
+            <h3 class="form-section-title">Safety limits</h3>
             <div class="field-row">
               <div class="form-group">
-                <label for="grScopeExclude">Exclusions — always win</label>
-                <textarea id="grScopeExclude" rows="3" placeholder="payments.example.com&#10;admin.example.com"></textarea>
-                <div class="field-help">Refused even if the allowlist would cover them.</div>
-              </div>
-              <div class="form-group">
-                <label for="grScopeObserve">Observe-only</label>
-                <textarea id="grScopeObserve" rows="3" placeholder="cdn.example.com&#10;*.thirdparty.example.com"></textarea>
-                <div class="field-help">May be looked at (recon) but never attacked.</div>
-              </div>
-            </div>
-            <div class="field-row">
-              <div class="form-group">
-                <label>State-changing methods</label>
-                <div class="check-row"><input type="checkbox" id="grDestructive" /> <label for="grDestructive">Allow DELETE / PUT / PATCH</label></div>
-                <div class="field-help">Off by default — a scan should not change the target's state.</div>
-              </div>
-              <div class="form-group">
-                <label>Test accounts</label>
-                <div class="check-row"><input type="checkbox" id="grAccounts" checked /> <label for="grAccounts">Allow account creation</label></div>
-              </div>
-              <div class="form-group">
-                <label for="grMaxAccounts">Max accounts</label>
-                <input class="narrow" id="grMaxAccounts" type="number" min="0" value="3" />
-                <div class="field-help">0 = unlimited.</div>
-              </div>
-              <div class="form-group">
-                <label for="grRate">Requests / min</label>
+                <label for="grRate">Max requests / min</label>
                 <input class="narrow" id="grRate" type="number" min="0" value="240" />
-                <div class="field-help">Whole engagement. 0 = unlimited.</div>
+              </div>
+              <div class="form-group">
+                <label for="grMaxAccounts">Max test accounts</label>
+                <input class="narrow" id="grMaxAccounts" type="number" min="0" value="3" />
               </div>
             </div>
+            <div class="check-row"><input type="checkbox" id="grAccounts" checked /> <label for="grAccounts">Allow creating test accounts</label></div>
+            <div class="check-row"><input type="checkbox" id="grDestructive" /> <label for="grDestructive">Allow DELETE / PUT / PATCH <span class="req">changes target data</span></label></div>
             <div class="form-group">
-              <label for="grForbidden">Forbidden payloads</label>
-              <textarea id="grForbidden" rows="2" placeholder="delete from&#10;drop table&#10;rm -rf /"></textarea>
-              <div class="field-help">Substrings NEVER acceptable. Extends built-in defaults.</div>
+              <label for="grForbidden">Blocked payloads</label>
+              <textarea id="grForbidden" rows="2" spellcheck="false" placeholder="drop table&#10;rm -rf /"></textarea>
             </div>
             <div class="form-group">
-              <label for="grNotes">Notes — guidance, NOT enforced</label>
-              <textarea id="grNotes" rows="2" placeholder="SOW-2026-0142; test window 02:00–06:00 UTC"></textarea>
-              <div class="field-help">Context passed to agents. Prose is not a control.</div>
+              <label for="grNotes">Notes for agents <span class="req">not enforced</span></label>
+              <textarea id="grNotes" rows="2" placeholder="Test window 02:00–06:00 UTC"></textarea>
             </div>
-          </div>
+          </section>
 
-          <div class="config-card" data-gr-section="env" style="grid-column:1/-1;">
-            <div class="config-card-title">Environment &amp; Policy</div>
+          <section class="form-section" data-gr-section="env">
+            <h3 class="form-section-title">Environment</h3>
             <div class="field-row">
               <div class="form-group">
                 <label for="grEnv">Environment</label>
                 <select id="grEnv">
-                  <option value="production" selected>production</option>
-                  <option value="staging">staging</option>
-                  <option value="development">development</option>
-                  <option value="lab">lab</option>
-                  <option value="ot-production">ot-production (ICS/SCADA)</option>
+                  <option value="production" selected>Production</option>
+                  <option value="staging">Staging</option>
+                  <option value="development">Development</option>
+                  <option value="lab">Lab</option>
+                  <option value="ot-production">OT / ICS production</option>
                 </select>
-                <div class="field-help">Scales every risk score.</div>
               </div>
               <div class="form-group">
-                <label for="grPolicy">Policy profile</label>
+                <label for="grPolicy">Policy</label>
                 <select id="grPolicy">
-                  <option value="web" selected>web — standard</option>
-                  <option value="ot">ot — read-only, paced, industrial writes blocked</option>
+                  <option value="web" selected>Standard</option>
+                  <option value="ot">OT — read-only, slow, no writes</option>
                 </select>
-                <div class="field-help">OT blocks writes, disruptive actions, fuzzing and exploit payloads over industrial protocols.</div>
               </div>
             </div>
-          </div>
+          </section>
 
-          <div class="config-card" data-gr-section="egress" style="grid-column:1/-1;">
-            <div class="config-card-title">Egress &amp; Out-of-band</div>
+          <section class="form-section" data-gr-section="egress">
+            <h3 class="form-section-title">Network &amp; callbacks</h3>
             <div class="form-group">
-              <label for="grTransport">Transport (how traffic reaches the target)</label>
-              <input id="grTransport" type="text" placeholder="direct · socks5://127.0.0.1:1080 · openvpn:/path/client.ovpn" spellcheck="false" />
-              <div class="field-help">An internal target with no transport is refused, not tested.</div>
+              <label for="grTransport">Route traffic through</label>
+              <input id="grTransport" type="text" placeholder="direct  ·  socks5://127.0.0.1:1080  ·  openvpn:/path/client.ovpn" spellcheck="false" />
+              <div class="field-help">Required for internal targets.</div>
             </div>
             <div class="field-row">
               <div class="form-group">
-                <label for="grOobDomain">Out-of-band domain</label>
-                <input id="grOobDomain" type="text" placeholder="oob.yourdomain.com" spellcheck="false" />
-                <div class="field-help">Without it blind SSRF/XXE/RCE can only be reported as leads.</div>
+                <label for="grOobDomain">Callback domain</label>
+                <input id="grOobDomain" type="text" placeholder="oob.example.com" spellcheck="false" />
+                <div class="field-help">Confirms blind SSRF, XXE and RCE.</div>
               </div>
               <div class="form-group">
-                <label for="grOobHttp">OOB HTTP listener</label>
+                <label for="grOobHttp">HTTP listener</label>
                 <input id="grOobHttp" type="text" placeholder="0.0.0.0:8080" spellcheck="false" />
-                <div class="field-help">Where callbacks land.</div>
               </div>
               <div class="form-group">
-                <label for="grOobDns">OOB DNS listener</label>
+                <label for="grOobDns">DNS listener</label>
                 <input id="grOobDns" type="text" placeholder="0.0.0.0:5353" spellcheck="false" />
-                <div class="field-help">Only if the zone is delegated here.</div>
               </div>
             </div>
             <div class="form-group">
-              <label for="grSms">Inbound SMS (OTP &amp; rate-limit work)</label>
-              <input id="grSms" type="text" placeholder="twilio:<sid>:<token>:+15550101  ·  webhook:https://…/inbox:+15550101" spellcheck="false" />
-              <div class="field-help">A throttling claim counts delivered messages carrying distinct codes, not HTTP 200s.</div>
+              <label for="grSms">SMS inbox <span class="req">for OTP tests</span></label>
+              <input id="grSms" type="text" placeholder="twilio:SID:TOKEN:+15550101" spellcheck="false" />
             </div>
-          </div>
-
-        </div>
+          </section>
         </div>
         <div class="modal-foot">
-          <button class="btn" onclick="closeModal('#guardrailsModal')">Cancel</button>
-          <button class="btn btn-accent" id="btnGuardrailsSave">Save guardrails</button>
+          <button class="btn btn-ghost" onclick="closeModal('#guardrailsModal')">Cancel</button>
+          <button class="btn btn-primary" id="btnGuardrailsSave">Save</button>
         </div>
       </div>
     </div>
@@ -500,7 +516,7 @@
       <header class="topbar">
         <div>
           <div class="topbar-title">Integrations</div>
-          <div class="topbar-sub">Connect external services — GitHub, GitLab, Jira, Slack, CI/CD, AWS, GCP, Azure</div>
+          <div class="topbar-sub">Connect code hosts, ticketing, chat and cloud</div>
         </div>
         <div class="topbar-spacer"></div>
       </header>
@@ -512,7 +528,7 @@
       <header class="topbar">
         <div>
           <div class="topbar-title">Settings</div>
-          <div class="topbar-sub">Console configuration, LLM provider keys, and preferences</div>
+          <div class="topbar-sub">Model providers and console preferences</div>
         </div>
         <div class="topbar-spacer"></div>
       </header>
@@ -524,327 +540,334 @@
       <header class="topbar">
         <div>
           <div class="topbar-title">New pentest</div>
-          <div class="topbar-sub">Asset → Scope &amp; Auth → Leads → Model &amp; Run → Review</div>
+          <div class="topbar-sub" id="wizardSummary"></div>
         </div>
         <div class="topbar-spacer"></div>
-        <button class="btn" id="btnOpenTerm2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 7 5 5-5 5M12.5 18H19"/></svg> Terminal</button>
-        <button class="btn" id="btnOpenAuth2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="3.8"/><path d="m10.7 12.3 8.8-8.8M16 7l3 3M13.5 9.5l2 2"/></svg> Auth &amp; keys</button>
+        <button class="btn btn-ghost btn-sm" id="btnOpenAuth2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="3.8"/><path d="m10.7 12.3 8.8-8.8M16 7l3 3M13.5 9.5l2 2"/></svg> <span class="hide-sm">Auth &amp; keys</span></button>
+        <button class="btn btn-ghost btn-sm" id="btnOpenTerm2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 7 5 5-5 5M12.5 18H19"/></svg> <span class="hide-sm">Terminal</span></button>
       </header>
 
-      <nav class="stepper" id="stepper">
-        <button class="step-tab active" data-step="0"><span class="n">1</span> Asset</button>
-        <button class="step-tab" data-step="1"><span class="n">2</span> Scope &amp; Auth</button>
-        <button class="step-tab" data-step="2"><span class="n">3</span> Leads</button>
-        <button class="step-tab" data-step="3"><span class="n">4</span> Model &amp; Run</button>
-        <button class="step-tab" data-step="4"><span class="n">5</span> Review</button>
+      <nav class="stepper" id="stepper" aria-label="Steps">
+        <button class="step-tab active" data-step="0"><span class="n">1</span><span class="step-l">Target</span></button>
+        <button class="step-tab" data-step="1"><span class="n">2</span><span class="step-l">Scope</span></button>
+        <button class="step-tab" data-step="2"><span class="n">3</span><span class="step-l">Agents</span></button>
+        <button class="step-tab" data-step="3"><span class="n">4</span><span class="step-l">Launch</span></button>
       </nav>
 
       <div class="wizard-body">
 
-        <!-- Step 1 — Asset -->
+        <!-- Step 1 — Target -->
         <div class="wizard-panel" data-panel="0">
-          <div class="field-group">
-            <label class="field-label" for="fieldName">Engagement name</label>
-            <input id="fieldName" type="text" placeholder="Keystone digital banking" aria-describedby="errName" />
-            <div class="field-error" id="errName" hidden></div>
-            <div class="field-help">Identifies this engagement in the sidebar and run history — required.</div>
-          </div>
-          <div class="field-group">
-            <label class="field-label" for="fieldProject">Project <span class="req">— optional</span></label>
-            <select id="fieldProject">
-              <option value="">No project — save as an ungrouped test</option>
-            </select>
-            <div class="field-help">Every test saved to the same project — across black-box, white-box, host, cloud, PR review — is grouped together in <b>Projects</b>.</div>
-          </div>
-          <div>
-            <div class="section-title">What are you testing?</div>
-            <div class="section-desc">Pick the engagement type — this decides which CLI subcommand runs underneath.</div>
+          <div class="panel-head">
+            <h2 class="panel-title">What are you testing?</h2>
+            <p class="panel-desc">Pick a type and point it at a target.</p>
           </div>
           <div class="mode-tiles" id="modeTiles">
-            <button class="mode-tile" data-mode="run"><span class="t">Black-box</span><span class="d">URL only — recon-driven</span></button>
-            <button class="mode-tile" data-mode="whitebox"><span class="t">White-box</span><span class="d">Source repo — SAST agents</span></button>
-            <button class="mode-tile" data-mode="greybox"><span class="t">Grey-box</span><span class="d">URL + source together</span></button>
-            <button class="mode-tile" data-mode="host"><span class="t">Host / Infra</span><span class="d">IP — generic Linux/Windows</span></button>
-            <button class="mode-tile" data-mode="network"><span class="t">Internal Network</span><span class="d">IP — no AD on this network</span></button>
-            <button class="mode-tile" data-mode="ad"><span class="t">Active Directory</span><span class="d">Domain host/DC — AD-specific agents</span></button>
-            <button class="mode-tile" data-mode="mobile"><span class="t">Mobile / Binary</span><span class="d">Upload an APK, IPA, or native binary</span></button>
-            <button class="mode-tile" data-mode="aitest"><span class="t">AI / LLM</span><span class="d">Live AI agent or MCP endpoint</span></button>
-            <button class="mode-tile" data-mode="cloud"><span class="t">Cloud</span><span class="d">AWS / GCP / Azure audit</span></button>
+            <button class="mode-tile" data-mode="run"><span class="t">Web app</span><span class="d">Live URL, black-box</span></button>
+            <button class="mode-tile" data-mode="whitebox"><span class="t">Source code</span><span class="d">Repo, white-box</span></button>
+            <button class="mode-tile" data-mode="greybox"><span class="t">App + code</span><span class="d">URL and repo</span></button>
+            <button class="mode-tile" data-mode="host"><span class="t">Host</span><span class="d">Linux or Windows IP</span></button>
+            <button class="mode-tile" data-mode="network"><span class="t">Internal network</span><span class="d">IP range, no AD</span></button>
+            <button class="mode-tile" data-mode="ad"><span class="t">Active Directory</span><span class="d">Domain or DC</span></button>
+            <button class="mode-tile" data-mode="mobile"><span class="t">Mobile / binary</span><span class="d">APK, IPA or binary</span></button>
+            <button class="mode-tile" data-mode="aitest"><span class="t">AI / LLM</span><span class="d">Chatbot, agent, MCP</span></button>
+            <button class="mode-tile" data-mode="cloud"><span class="t">Cloud</span><span class="d">AWS, GCP, Azure</span></button>
           </div>
 
-          <div class="field-group" id="fieldTargetGroup">
-            <label class="field-label" id="targetLabel" for="fieldTarget">Target URL</label>
-            <input id="fieldTarget" type="text" placeholder="https://target.example.com" aria-describedby="errTarget" />
-            <div class="field-error" id="errTarget" hidden></div>
-            <div class="field-help" id="targetHelp">The application, host, or endpoint to test.</div>
-          </div>
-          <div class="field-group" id="fieldRepoGroup" hidden>
-            <label class="field-label" for="fieldRepo">Source repo</label>
-            <input id="fieldRepo" type="text" placeholder="owner/repo, GitHub URL, or local path" aria-describedby="errRepo" />
-            <div class="field-error" id="errRepo" hidden></div>
-            <div class="field-help">Cloned automatically if it's a GitHub URL or owner/repo shorthand.</div>
-          </div>
-          <div class="field-group" id="fieldCloudGroup" hidden>
-            <label class="field-label">Connected cloud</label>
-            <select id="fieldCloudProvider" class="narrow">
-              <option value="">Select a cloud provider…</option>
-            </select>
-            <div class="field-help">Pick a connected cloud integration from the Integrations page. Configure credentials there first.</div>
-          </div>
-          <div class="field-group" id="fieldUploadGroup" hidden>
-            <label class="field-label">Artifact</label>
-            <select id="fieldPlatform" class="narrow">
-              <option value="">Auto-detect</option>
-              <option value="android">Android</option>
-              <option value="ios">iOS</option>
-              <option value="binary">Native binary</option>
-            </select>
-            <input id="fieldUploadFile" type="file" accept=".apk,.aab,.xapk,.apks,.ipa,.jar,.war,.dex,.so,.elf,.exe,.dll,.bin,.zip,.dylib" />
-            <div class="field-error" id="errUpload" hidden></div>
-            <div class="field-help" id="uploadStatus">Upload an APK, IPA, or native binary — analysed only inside this engagement, never a server path.</div>
+          <div class="card form-card">
+            <div class="field-group" id="fieldTargetGroup">
+              <label class="field-label" id="targetLabel" for="fieldTarget">Target URL</label>
+              <input id="fieldTarget" type="text" spellcheck="false" placeholder="https://app.example.com" aria-describedby="errTarget" />
+              <div class="field-error" id="errTarget" hidden></div>
+              <div class="field-help" id="targetHelp"></div>
+            </div>
+            <div class="field-group" id="fieldRepoGroup" hidden>
+              <label class="field-label" for="fieldRepo">Repository</label>
+              <input id="fieldRepo" type="text" spellcheck="false" placeholder="owner/repo or /path/to/code" aria-describedby="errRepo" />
+              <div class="field-error" id="errRepo" hidden></div>
+            </div>
+            <div class="field-group" id="fieldCloudGroup" hidden>
+              <label class="field-label" for="fieldCloudProvider">Cloud account</label>
+              <select id="fieldCloudProvider">
+                <option value="">Select a connected account…</option>
+              </select>
+              <div class="field-help">Connect accounts in <a href="#" data-goto="integrations">Integrations</a>.</div>
+            </div>
+            <div class="field-group" id="fieldUploadGroup" hidden>
+              <label class="field-label" for="fieldUploadFile">File</label>
+              <label class="dropzone">
+                <input id="fieldUploadFile" type="file" accept=".apk,.aab,.xapk,.apks,.ipa,.jar,.war,.dex,.so,.elf,.exe,.dll,.bin,.zip,.dylib" />
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+                <span><b>Choose a file</b> or drop it here</span>
+                <span class="field-help" id="uploadStatus">APK, IPA, JAR or native binary</span>
+              </label>
+              <div class="field-error" id="errUpload" hidden></div>
+              <select id="fieldPlatform" class="narrow" aria-label="Platform">
+                <option value="">Auto-detect platform</option>
+                <option value="android">Android</option>
+                <option value="ios">iOS</option>
+                <option value="binary">Native binary</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label class="field-label" for="fieldName">Name</label>
+                <input id="fieldName" type="text" placeholder="Acme checkout — Q4" aria-describedby="errName" />
+                <div class="field-error" id="errName" hidden></div>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="fieldProject">Project <span class="req">optional</span></label>
+                <select id="fieldProject">
+                  <option value="">No project</option>
+                </select>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- Step 2 — Scope & Auth -->
+        <!-- Step 2 — Scope -->
         <div class="wizard-panel" data-panel="1" hidden>
-          <div>
-            <div class="section-title">Objective &amp; focus</div>
-            <div class="section-desc">Steers what the agents prioritise and what counts as impact.</div>
+          <div class="panel-head">
+            <h2 class="panel-title">Goal and scope</h2>
+            <p class="panel-desc">All optional. Tell the agents what matters.</p>
           </div>
-          <div class="field-group">
-            <label class="field-label" for="fieldObjective">Objective</label>
-            <textarea id="fieldObjective" placeholder="Pre-launch review of the checkout flow. Prove any path to unauthorized order access."></textarea>
+          <div class="card form-card">
+            <div class="field-group">
+              <label class="field-label" for="fieldObjective">Goal</label>
+              <textarea id="fieldObjective" rows="2" placeholder="Find any way to read another customer's orders."></textarea>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="fieldFocus">Focus on</label>
+              <textarea id="fieldFocus" rows="2" placeholder="Checkout, payments and account APIs."></textarea>
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label class="field-label" for="fieldClasses">Vulnerability classes</label>
+                <input id="fieldClasses" type="text" spellcheck="false" placeholder="idor, sqli, ssrf" />
+                <div class="field-help">Empty = agents decide from recon.</div>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="fieldOutOfScope">Out of scope</label>
+                <input id="fieldOutOfScope" type="text" spellcheck="false" placeholder="/admin, billing.example.com" />
+              </div>
+            </div>
           </div>
-          <div class="field-group">
-            <label class="field-label" for="fieldFocus">Focus</label>
-            <textarea id="fieldFocus" placeholder="Prioritize the paths most likely to leak customer data."></textarea>
+          <div class="card inline-card">
+            <span class="cc-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="3.8"/><path d="m10.7 12.3 8.8-8.8M16 7l3 3M13.5 9.5l2 2"/></svg></span>
+            <div class="inline-card-body">
+              <div class="card-title">Authentication</div>
+              <div class="card-desc" id="scopeAuthSummary">Not set — agents test as an anonymous user.</div>
+            </div>
+            <button class="btn btn-sm" id="btnOpenAuth3">Configure</button>
           </div>
-          <div class="field-group">
-            <label class="field-label" for="fieldClasses">Focus vuln classes <span class="req">— optional</span></label>
-            <input id="fieldClasses" type="text" placeholder="idor, sqli, xss, ssrf (pins matching agents and skips recon-driven selection)" />
-            <div class="field-help">Same as the CLI <code>--class</code> / REPL <code>/class</code>. Leave empty for recon-driven selection.</div>
-          </div>
-          <div class="field-group">
-            <label class="field-label" for="fieldOutOfScope">Out of scope</label>
-            <textarea id="fieldOutOfScope" placeholder="Hosts, paths, or techniques the agents must not touch"></textarea>
-          </div>
-          <div>
-            <div class="section-title">Authentication</div>
-            <div class="section-desc">Test as a logged-in user. Configured in the <button class="btn btn-sm" id="btnOpenAuth3">🔑 Auth &amp; Keys</button> menu.</div>
+          <div class="card inline-card">
+            <span class="cc-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 19.5 6v5.6c0 4.4-3.1 7.5-7.5 9.2-4.4-1.7-7.5-4.8-7.5-9.2V6z"/></svg></span>
+            <div class="inline-card-body">
+              <div class="card-title">Scope &amp; safety rules</div>
+              <div class="card-desc">Allowed hosts, rate limits and blocked actions.</div>
+            </div>
+            <button class="btn btn-sm" data-open-authz>Edit rules</button>
           </div>
         </div>
 
-        <!-- Step 3 — Leads -->
+        <!-- Step 3 — Agents -->
         <div class="wizard-panel wizard-panel-wide" data-panel="2" hidden>
-          <div>
-            <div class="section-title">Set the action plan</div>
-            <div class="section-desc">Toggle specific leads to test, or leave everything off to let recon-driven auto-selection choose.</div>
+          <div class="panel-head">
+            <h2 class="panel-title">Agents</h2>
+            <p class="panel-desc">Skip this to let the AI pick agents from recon. Pin agents only to force them.</p>
           </div>
           <div class="lead-toolbar">
-            <select class="input-sm" id="catFilter" title="Show one category"><option value="">All categories</option></select>
             <div class="search-wrap">
               <span class="search-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span>
-              <input id="leadSearch" type="text" placeholder="Search leads by name or CWE" />
+              <input id="leadSearch" type="text" placeholder="Search agents or CWE" />
             </div>
-            <div class="chips">
+            <select class="input-sm" id="catFilter" title="Category"><option value="">All categories</option></select>
+            <div class="chips seg">
               <button class="chip chip-active" data-filter="all">All <span id="chipAll">0</span></button>
               <button class="chip" data-filter="selected">Pinned <span id="chipSelected">0</span></button>
-              <button class="chip" data-filter="excluded">Not pinned <span id="chipExcluded">0</span></button>
+              <button class="chip" data-filter="excluded">Unpinned <span id="chipExcluded">0</span></button>
             </div>
             <div class="topbar-spacer"></div>
-            <button class="btn btn-sm" id="btnExpandAll">Expand all</button>
-            <button class="btn btn-sm" id="btnSelectAll">Select all</button>
-            <button class="btn btn-sm" id="btnClearAll">Clear all</button>
-            <button class="btn btn-sm" id="btnCustomLead">+ Custom lead</button>
+            <button class="btn btn-ghost btn-sm" id="btnExpandAll">Expand all</button>
+            <button class="btn btn-ghost btn-sm" id="btnSelectAll">Pin all</button>
+            <button class="btn btn-ghost btn-sm" id="btnClearAll">Clear</button>
+            <button class="btn btn-sm" id="btnCustomLead"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Custom agent</button>
           </div>
-          <div class="field-help lead-tip">Categories start collapsed — click one to open it, or click its switch to pin every lead inside at once.</div>
           <div class="custom-leads" id="customLeadsList" hidden></div>
           <div class="categories" id="categories"><!-- populated --></div>
-          <div class="empty-state" id="leadsEmpty" hidden>No lead matches that search.</div>
+          <div class="empty-state" id="leadsEmpty" hidden>No agent matches that search.</div>
         </div>
 
-        <!-- Step 4 — Model & Run -->
+        <!-- Step 4 — Launch -->
         <div class="wizard-panel" data-panel="3" hidden>
-          <div>
-            <div class="section-title">Model</div>
-            <div class="section-desc">Pick a provider and model from the harness's live catalog.</div>
-          </div>
-          <div class="field-row">
-            <div class="field-group">
-              <label class="field-label" for="fieldProvider">Provider</label>
-              <select id="fieldProvider"></select>
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="fieldModelSelect">Model</label>
-              <select id="fieldModelSelect"></select>
-            </div>
-          </div>
-          <div class="field-group">
-            <label class="field-label">Auth mode</label>
-            <div class="auth-mode-toggle" id="authModeToggle">
-              <button data-mode="api" class="selected">API key</button>
-              <button data-mode="subscription">Subscription (local CLI login)</button>
-            </div>
-            <div class="field-help" id="authModeHelp">Uses the API key set in Auth &amp; Keys for this provider.</div>
-          </div>
-          <div class="check-row"><input type="checkbox" id="fieldMcp" /> <label for="fieldMcp">Playwright MCP (browser tool access, subscription backends only)</label></div>
-
-          <div>
-            <div class="section-title">Mix model <span class="badge badge-experimental">per-model routing</span></div>
-            <div class="section-desc">Add extra models — each can use API or subscription independently. The primary model above is the default; extras run in parallel.</div>
-          </div>
-          <div id="extraModels"></div>
-          <button class="btn btn-sm" id="btnAddModel">+ Add model</button>
-
-          <div>
-            <div class="section-title">Run settings</div>
-          </div>
-          <div class="field-row">
-            <div class="field-group"><label class="field-label" for="fieldVotes">Votes</label><input class="narrow" id="fieldVotes" type="number" min="1" max="9" value="3" /><div class="field-help">Models that must agree before a finding is kept.</div></div>
-            <div class="field-group"><label class="field-label" for="fieldChain">Chain depth</label><input class="narrow" id="fieldChain" type="number" min="0" max="5" value="2" /><div class="field-help">How far findings get chained into attack paths.</div></div>
-            <div class="field-group"><label class="field-label" for="fieldMaxAgents">Max agents</label><input class="narrow" id="fieldMaxAgents" type="number" min="1" max="64" placeholder="auto" /><div class="field-help">Concurrent agents. Empty = harness default.</div></div>
-            <div class="field-group"><label class="field-label" for="fieldRecon">Recon intensity</label>
-              <select class="narrow" id="fieldRecon">
-                <option value="1">1 · quick</option>
-                <option value="2">2 · standard</option>
-                <option value="3" selected>3 · deep</option>
-                <option value="4">4 · exhaustive</option>
-              </select>
-              <div class="field-help">Deeper recon finds more surface but costs more tokens.</div>
-            </div>
-          </div>
-          <div class="field-row">
-            <div class="field-group"><label class="field-label" for="fieldAutonomy">Autonomy</label>
-              <select class="narrow" id="fieldAutonomy">
-                <option value="cautious">cautious — minimal installs</option>
-                <option value="standard" selected>standard — balanced</option>
-                <option value="aggressive">aggressive — creative attacks</option>
-                <option value="full">full — maximum autonomy</option>
-              </select>
-              <div class="field-help">How much freedom agents get: tool installs, creative attacks, deeper chaining.</div>
-            </div>
-            <div class="field-group"><label class="field-label" for="fieldMcpProfile">MCP Profile</label>
-              <select class="narrow" id="fieldMcpProfile">
-                <option value="" selected>auto</option>
-                <option value="web">Web (Playwright)</option>
-                <option value="mobile-android">Mobile Android (REA APK)</option>
-                <option value="mobile-ios">Mobile iOS (REA IPA)</option>
-                <option value="binary">Binary Analysis (REA)</option>
-                <option value="burp">Burp Suite</option>
-              </select>
-              <div class="field-help">Pre-configured MCP tool profile per test type. Auto picks from engagement mode.</div>
-            </div>
+          <div class="panel-head">
+            <h2 class="panel-title">Ready to launch</h2>
+            <p class="panel-desc">Check the plan, pick a model and a depth.</p>
           </div>
 
-          <div>
-            <div class="section-title">Reasoning budget</div>
-            <div class="section-desc">Optional. Left on <em>unlimited</em>, the run behaves exactly as it always has — full depth, no cap.</div>
-          </div>
-          <div class="check-col">
-            <div class="check-row"><input type="checkbox" id="fieldResearch" /> <label for="fieldResearch"><b>🔬 Research mode</b> — hunt a novel, CVE-reportable bug (whitebox/greybox)</label></div>
-            <div class="field-help check-help">Known-CVE de-dup + patch-diff variant analysis. Best with a source repo; reports only genuinely new issues (or a concrete patch bypass).</div>
-            <div class="check-row check-quick"><input type="checkbox" id="fieldQuick" /> <label for="fieldQuick"><b>⚡ Quick mode</b> — short, low-cost test</label></div>
-            <div class="field-help check-help">Economy preset: 1 voter, 1 chain round, light recon, ≤6 agents, eco budget. The big token saver. Wins over the settings below.</div>
-          </div>
-          <div class="field-row">
-            <div class="field-group"><label class="field-label" for="fieldBudget">Budget mode</label>
-              <select class="narrow" id="fieldBudget">
-                <option value="unlimited" selected>unlimited · full run (default)</option>
-                <option value="eco">eco · cover ground, reason only on strong signal</option>
-                <option value="balanced">balanced · investigate what looks suspicious</option>
-                <option value="aggressive">aggressive · multiple hypotheses, deep validation</option>
-              </select>
-              <div class="field-help">How compute is spent, not how much there is.</div>
-            </div>
-            <div class="field-group"><label class="field-label" for="fieldTokenLimit">Token limit</label><input class="narrow" id="fieldTokenLimit" type="number" min="0" step="10000" placeholder="none" /><div class="field-help">Hard ceiling for the run. Empty or 0 = none.</div></div>
-            <div class="field-group"><label class="field-label" for="fieldOrder">Order</label>
-              <select class="narrow" id="fieldOrder">
-                <option value="coverage-first" selected>coverage-first</option>
-                <option value="depth-first">depth-first</option>
-              </select>
-              <div class="field-help">Map everything first, or chase a lead as it appears.</div>
-            </div>
-            <div class="field-group"><label class="field-label" for="fieldSampleRoute">Sample / route</label><input class="narrow" id="fieldSampleRoute" type="number" min="1" max="50" value="3" /><div class="field-help">Requests per endpoint family (<code>/api/users/{id}</code> is sampled, not enumerated).</div></div>
-          </div>
-
-          <div>
-            <div class="section-title">Tooling &amp; assurance</div>
-            <div class="section-desc">Optional. Route through a proxy, run in a container, re-check every PoC, and frame findings against a compliance framework.</div>
-          </div>
-          <div class="field-row">
-            <div class="field-group"><label class="field-label" for="fieldIntercept">Intercepting proxy</label>
-              <select class="narrow" id="fieldIntercept">
-                <option value="off" selected>off · direct</option>
-                <option value="own">NeuroSploit Interceptor (record + passive discovery)</option>
-                <option value="burp">Burp Suite</option>
-                <option value="caido">Caido</option>
-                <option value="zap">OWASP ZAP</option>
-                <option value="mitmproxy">mitmproxy</option>
-                <option value="own+burp">NeuroSploit Interceptor + Burp</option>
-                <option value="own+caido">NeuroSploit Interceptor + Caido</option>
-              </select>
-              <div class="field-help">The harness and agent commands route through it. Full HTTPS interception needs one of the tools (own tunnels TLS).</div>
-            </div>
-            <div class="field-group"><label class="field-label" for="fieldSandbox">Sandbox</label>
-              <select class="narrow" id="fieldSandbox">
-                <option value="" selected>host (no container)</option>
-                <option value="default">Kali container (kalilinux/kali-rolling)</option>
-              </select>
-              <div class="field-help">Runs attack commands off the host, with the Kali toolbox. Needs docker or podman.</div>
-            </div>
-            <div class="field-group">
-              <label class="field-label">C2 / post-exploitation</label>
-              <div class="check-row"><input type="checkbox" id="fieldC2" /> <label for="fieldC2"><b>Enable C2</b> for this internal engagement</label></div>
-              <input id="fieldC2Auth" type="text" placeholder="Authorization reference (SOW / ticket / bug-bounty URL)" />
-              <div class="check-row"><input type="checkbox" id="fieldC2Persistence" /> <label for="fieldC2Persistence">Allow persistence tasks</label></div>
-              <div class="check-row"><input type="checkbox" id="fieldC2Lateral" /> <label for="fieldC2Lateral">Allow lateral movement &amp; uploads</label></div>
-              <div class="field-help">Opt-in. Listeners bind loopback by default; WebShell targets must resolve to private space unless allow-listed. Persistence and lateral movement are separate explicit opt-ins. All actions are audited under <code>.neurosploit/c2/</code>.</div>
-            </div>
-            <div class="field-group"><label class="field-label">PoC re-validation</label>
-              <div class="check-row"><input type="checkbox" id="fieldRevalidatePoc" /> <label for="fieldRevalidatePoc">Re-run every PoC; demote what no longer reproduces</label></div>
-            </div>
-            <div class="field-group"><label class="field-label" for="fieldTypesafe">TypeSafe (System One)</label>
-              <select class="narrow" id="fieldTypesafe">
-                <option value="auto" selected>auto — on if TYPESAFE_API_KEY set</option>
-                <option value="on">on — calibrated confirmation + adjudication</option>
-                <option value="off">off — same pipeline, no TypeSafe (for A/B)</option>
-              </select>
-              <div class="field-help">Additional confirmation strategy (Choice/Noul over real replays). Off runs the identical pipeline so you can compare with/without.</div>
-            </div>
-          </div>
-          <div class="field-group">
-            <label class="field-label">Compliance mapping</label>
-            <div class="check-row"><input type="checkbox" id="fieldCompPci" value="pci-dss" /> <label for="fieldCompPci">PCI-DSS v4.0</label></div>
-            <div class="check-row"><input type="checkbox" id="fieldCompHipaa" value="hipaa" /> <label for="fieldCompHipaa">HIPAA Security Rule</label></div>
-            <div class="check-row"><input type="checkbox" id="fieldCompSoc2" value="soc2" /> <label for="fieldCompSoc2">SOC 2 (Trust Services Criteria)</label></div>
-            <div class="check-row"><input type="checkbox" id="fieldCompGdpr" value="gdpr" /> <label for="fieldCompGdpr">GDPR (data-protection articles)</label></div>
-            <div class="field-help">Maps confirmed findings onto control requirements in the report. Indicates gaps for an assessor — never a compliance verdict.</div>
-          </div>
-          <div>
-            <div class="section-title">Reactive Engine <span class="badge badge-experimental">experimental</span></div>
-            <div class="section-desc">Event-driven planner/worker loop. Replans on graph changes instead of fixed phases. <button class="btn-link" id="btnReactiveInfo">Learn more…</button></div>
-          </div>
-          <div class="check-row"><input type="checkbox" id="fieldReactive" /> <label for="fieldReactive"><b>Enable reactive engine</b> — event-driven instead of phased pipeline</label></div>
-          <div class="field-help check-help">Workers claim intents from a shared queue. The planner wakes on graph changes, findings, and operator hints. Experimental — the phased pipeline is more tested.</div>
-        </div>
-
-        <!-- Step 5 — Review -->
-        <div class="wizard-panel" data-panel="4" hidden>
-          <div>
-            <div class="section-title">Review</div>
-            <div class="section-desc">Confirm before launching — this spawns the real CLI harness.</div>
-          </div>
           <div class="review-grid" id="reviewGrid"></div>
+
+          <div class="card form-card">
+            <div class="card-title">Model</div>
+            <div class="field-row">
+              <div class="field-group">
+                <label class="field-label" for="fieldProvider">Provider</label>
+                <select id="fieldProvider"></select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="fieldModelSelect">Model</label>
+                <select id="fieldModelSelect"></select>
+              </div>
+            </div>
+            <div class="field-group">
+              <div class="auth-mode-toggle" id="authModeToggle" role="radiogroup" aria-label="Billing">
+                <button data-mode="api" class="selected">API key</button>
+                <button data-mode="subscription">Subscription login</button>
+              </div>
+              <div class="field-help" id="authModeHelp"></div>
+            </div>
+          </div>
+
+          <div class="card form-card">
+            <div class="card-title">Depth</div>
+            <div class="preset-tiles" id="runPresets" role="radiogroup" aria-label="Depth">
+              <button class="preset-tile" data-preset="quick"><span class="t">Quick</span><span class="d">Fast, low cost. Good for a first look.</span></button>
+              <button class="preset-tile selected" data-preset="standard"><span class="t">Standard</span><span class="d">Balanced coverage and cost.</span></button>
+              <button class="preset-tile" data-preset="deep"><span class="t">Deep</span><span class="d">Exhaustive recon and chaining.</span></button>
+            </div>
+          </div>
+
+          <details class="adv card" id="advancedSettings">
+            <summary><span>Advanced settings</span><span class="adv-hint">Agents, budget, tooling, compliance</span><svg class="ico caret-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="adv-body">
+
+              <section class="form-section">
+                <h3 class="form-section-title">Agents</h3>
+                <div class="field-row">
+                  <div class="field-group"><label class="field-label" for="fieldVotes">Votes to confirm</label><input class="narrow" id="fieldVotes" type="number" min="1" max="9" value="3" /></div>
+                  <div class="field-group"><label class="field-label" for="fieldChain">Chain depth</label><input class="narrow" id="fieldChain" type="number" min="0" max="5" value="2" /></div>
+                  <div class="field-group"><label class="field-label" for="fieldMaxAgents">Max agents</label><input class="narrow" id="fieldMaxAgents" type="number" min="1" max="64" placeholder="auto" /></div>
+                  <div class="field-group"><label class="field-label" for="fieldRecon">Recon</label>
+                    <select class="narrow" id="fieldRecon">
+                      <option value="1">Quick</option>
+                      <option value="2">Standard</option>
+                      <option value="3" selected>Deep</option>
+                      <option value="4">Exhaustive</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field-row">
+                  <div class="field-group"><label class="field-label" for="fieldAutonomy">Autonomy</label>
+                    <select id="fieldAutonomy">
+                      <option value="cautious">Cautious</option>
+                      <option value="standard" selected>Standard</option>
+                      <option value="aggressive">Aggressive</option>
+                      <option value="full">Full</option>
+                    </select>
+                  </div>
+                  <div class="field-group"><label class="field-label" for="fieldMcpProfile">Tool profile</label>
+                    <select id="fieldMcpProfile">
+                      <option value="" selected>Auto</option>
+                      <option value="web">Web (Playwright)</option>
+                      <option value="mobile-android">Android</option>
+                      <option value="mobile-ios">iOS</option>
+                      <option value="binary">Binary</option>
+                      <option value="burp">Burp Suite</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="check-row"><input type="checkbox" id="fieldMcp" /> <label for="fieldMcp">Browser automation (Playwright MCP) <span class="req">subscription only</span></label></div>
+                <div class="check-row"><input type="checkbox" id="fieldResearch" /> <label for="fieldResearch">Research mode <span class="req">hunt new, CVE-worthy bugs</span></label></div>
+                <div class="check-row"><input type="checkbox" id="fieldReactive" /> <label for="fieldReactive">Reactive engine <span class="badge badge-experimental">beta</span> <button type="button" class="btn-link" id="btnReactiveInfo">What is this?</button></label></div>
+              </section>
+
+              <section class="form-section">
+                <h3 class="form-section-title">Extra models <span class="req">run in parallel</span></h3>
+                <div id="extraModels"></div>
+                <button class="btn btn-ghost btn-sm" id="btnAddModel" style="align-self:flex-start"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add model</button>
+              </section>
+
+              <section class="form-section">
+                <h3 class="form-section-title">Budget</h3>
+                <div class="check-row check-quick"><input type="checkbox" id="fieldQuick" /> <label for="fieldQuick">Quick mode <span class="req">overrides the settings below</span></label></div>
+                <div class="field-row">
+                  <div class="field-group"><label class="field-label" for="fieldBudget">Spend</label>
+                    <select id="fieldBudget">
+                      <option value="unlimited" selected>Unlimited</option>
+                      <option value="eco">Eco</option>
+                      <option value="balanced">Balanced</option>
+                      <option value="aggressive">Aggressive</option>
+                    </select>
+                  </div>
+                  <div class="field-group"><label class="field-label" for="fieldTokenLimit">Token cap</label><input class="narrow" id="fieldTokenLimit" type="number" min="0" step="10000" placeholder="none" /></div>
+                  <div class="field-group"><label class="field-label" for="fieldOrder">Order</label>
+                    <select id="fieldOrder">
+                      <option value="coverage-first" selected>Coverage first</option>
+                      <option value="depth-first">Depth first</option>
+                    </select>
+                  </div>
+                  <div class="field-group"><label class="field-label" for="fieldSampleRoute">Requests / route</label><input class="narrow" id="fieldSampleRoute" type="number" min="1" max="50" value="3" /></div>
+                </div>
+              </section>
+
+              <section class="form-section">
+                <h3 class="form-section-title">Tooling</h3>
+                <div class="field-row">
+                  <div class="field-group"><label class="field-label" for="fieldIntercept">Proxy</label>
+                    <select id="fieldIntercept">
+                      <option value="off" selected>None</option>
+                      <option value="own">NeuroSploit Interceptor</option>
+                      <option value="burp">Burp Suite</option>
+                      <option value="caido">Caido</option>
+                      <option value="zap">OWASP ZAP</option>
+                      <option value="mitmproxy">mitmproxy</option>
+                      <option value="own+burp">Interceptor + Burp</option>
+                      <option value="own+caido">Interceptor + Caido</option>
+                    </select>
+                  </div>
+                  <div class="field-group"><label class="field-label" for="fieldSandbox">Run commands in</label>
+                    <select id="fieldSandbox">
+                      <option value="" selected>This host</option>
+                      <option value="default">Kali container</option>
+                    </select>
+                  </div>
+                  <div class="field-group"><label class="field-label" for="fieldTypesafe">TypeSafe</label>
+                    <select id="fieldTypesafe">
+                      <option value="auto" selected>Auto</option>
+                      <option value="on">On</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="check-row"><input type="checkbox" id="fieldRevalidatePoc" /> <label for="fieldRevalidatePoc">Re-run every PoC before reporting</label></div>
+                <div class="check-row"><input type="checkbox" id="fieldC2" /> <label for="fieldC2">Enable C2 / post-exploitation <span class="req">internal tests only</span></label></div>
+                <div class="c2-opts" id="c2Opts">
+                  <input id="fieldC2Auth" type="text" placeholder="Authorization reference (SOW or ticket)" />
+                  <div class="check-row"><input type="checkbox" id="fieldC2Persistence" /> <label for="fieldC2Persistence">Allow persistence</label></div>
+                  <div class="check-row"><input type="checkbox" id="fieldC2Lateral" /> <label for="fieldC2Lateral">Allow lateral movement</label></div>
+                </div>
+              </section>
+
+              <section class="form-section">
+                <h3 class="form-section-title">Compliance mapping</h3>
+                <div class="pill-checks">
+                  <label class="pill-check"><input type="checkbox" id="fieldCompPci" value="pci-dss" /> PCI-DSS 4.0</label>
+                  <label class="pill-check"><input type="checkbox" id="fieldCompHipaa" value="hipaa" /> HIPAA</label>
+                  <label class="pill-check"><input type="checkbox" id="fieldCompSoc2" value="soc2" /> SOC 2</label>
+                  <label class="pill-check"><input type="checkbox" id="fieldCompGdpr" value="gdpr" /> GDPR</label>
+                </div>
+              </section>
+            </div>
+          </details>
         </div>
 
       </div>
 
       <footer class="wizard-footer">
-        <div class="summary-line" id="wizardSummary"></div>
+        <button class="btn btn-ghost" id="btnStepBack"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg> Back</button>
         <div class="footer-actions">
-          <button class="btn" id="btnStepBack">← Back</button>
-          <button class="btn btn-primary" id="btnStepNext">Next →</button>
-          <button class="btn btn-primary" id="btnLaunch" hidden>Start Exploitation →</button>
+          <button class="btn btn-primary" id="btnStepNext">Continue <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+          <button class="btn btn-primary btn-launch" id="btnLaunch" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg> Launch pentest</button>
         </div>
       </footer>
     </section>
@@ -853,19 +876,26 @@
     <section class="runpage" id="liveView" hidden>
       <header class="run-head">
         <div class="run-head-main">
-          <div class="run-target" id="liveTarget">—</div>
+          <button class="crumb" id="btnBackToBoard"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg> New pentest</button>
+          <div class="run-title-row">
+            <div class="run-target" id="liveTarget">—</div>
+            <span class="run-state live"><span class="phase-dot" id="phaseDot"></span><span id="livePhase">starting</span></span>
+          </div>
           <div class="run-meta" id="liveTargetSub"></div>
-          <div class="run-meta"><span class="phase-dot" id="phaseDot"></span><span id="livePhase">starting</span></div>
-          <div class="run-meta" id="livePinned"></div>
+          <div class="run-meta run-pinned" id="livePinned"></div>
         </div>
         <div class="run-actions">
-          <button class="btn" id="btnOpenTerm3"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 7 5 5-5 5M12.5 18H19"/></svg> Terminal</button>
-          <a class="btn" id="btnOpenReport" target="_blank" hidden>Open report</a>
-          <button class="btn" id="btnPauseRun" title="Hold the run where it is — in-flight agents finish, nothing is lost">⏸ Pause</button>
-          <a class="btn" id="btnDownloadLog" download>Download log</a>
-          <button class="btn" id="btnReportNow" title="Write the report from what has been found so far">Report so far</button>
+          <button class="btn btn-ghost" id="btnPauseRun" title="Pause — running agents finish, nothing is lost">Pause</button>
           <button class="btn btn-danger" id="btnStopRun">Stop</button>
-          <button class="btn" id="btnBackToBoard">← Back</button>
+          <button class="btn" id="btnReportNow" title="Build a report from findings so far"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5V8h4M9.5 12.5h6M9.5 16h6"/></svg> Report so far</button>
+          <div class="menu">
+            <button class="btn btn-ghost icon-only" data-menu aria-haspopup="menu" aria-label="More actions"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
+            <div class="menu-pop" role="menu" hidden>
+              <a class="menu-item" id="btnOpenReport" target="_blank" hidden>Open report</a>
+              <button class="menu-item" id="btnOpenTerm3">Open in terminal</button>
+              <a class="menu-item" id="btnDownloadLog" download>Download log</a>
+            </div>
+          </div>
         </div>
       </header>
       <div class="progress-wrap">
@@ -875,7 +905,7 @@
       <div class="run-sev-bar" id="liveSevBar" hidden></div>
       <div class="agent-panel" id="agentPanel" hidden>
         <div class="agent-panel-head">
-          <span>What's being tested</span>
+          <span>Agents at work</span>
           <span class="agent-legend"><i class="ap running"></i>testing <i class="ap done"></i>done <i class="ap found"></i>found <i class="ap failed"></i>error</span>
         </div>
         <div class="agent-grid" id="agentGrid"></div>
@@ -903,7 +933,7 @@
               <tbody></tbody>
             </table>
           </div>
-          <div class="empty-state" id="liveFindingsEmpty">No validated findings yet.</div>
+          <div class="empty-state" id="liveFindingsEmpty"><b>No confirmed findings yet</b>Agents are working. Findings appear here as soon as they are validated.</div>
         </div>
         <div class="run-tab-panel" data-tabpanel="agents" hidden>
           <div class="agents-tab-head">
@@ -925,7 +955,7 @@
           </div>
           <div class="cv-pills" id="coveragePills"></div>
           <div class="coverage-list" id="coverageList"></div>
-          <div class="empty-state" id="coverageEmpty">Coverage will appear here as agents record each surface they test.</div>
+          <div class="empty-state" id="coverageEmpty"><b>No coverage yet</b>Endpoints appear as agents test them.</div>
         </div>
         <div class="run-tab-panel" data-tabpanel="adaptive" hidden>
           <div class="adaptive-dashboard">
@@ -974,16 +1004,16 @@
               </div>
             </div>
           </div>
-          <div class="empty-state" id="adaptiveEmpty">Adaptive intelligence will appear as the engagement runs.</div>
+          <div class="empty-state" id="adaptiveEmpty"><b>Waiting for data</b>Stack, WAF and planner stats appear as the run progresses.</div>
         </div>
         <div class="run-tab-panel log-tab-panel" data-tabpanel="log" hidden>
           <div class="log-panel" id="logList"></div>
           <div class="send-prompt-row" id="sendPromptRow" hidden>
             <span class="repl-prompt">❭</span>
-            <input id="sendPromptInput" type="text" autocomplete="off" spellcheck="false" placeholder="Type /status, /stop, /continue, or describe what to do" />
+            <input id="sendPromptInput" type="text" autocomplete="off" spellcheck="false" placeholder="Tell the agents what to do, or /status · /stop · /continue" />
             <button class="btn btn-sm" id="btnSendPromptTerm" title="Open this session in the full terminal">Open in terminal</button>
           </div>
-          <div class="field-help" id="sendPromptHelp" hidden>This session stays interactive while the engagement runs — type a command or plain instruction and press Enter.</div>
+          <div class="field-help" id="sendPromptHelp" hidden>Press Enter to send. The run keeps going.</div>
         </div>
       </div>
     </section>
@@ -992,22 +1022,28 @@
     <section class="runpage" id="detailView" hidden>
       <header class="run-head">
         <div class="run-head-main">
-          <div class="run-target" id="detailTarget">—</div>
+          <button class="crumb" id="btnDetailBack"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg> Pentests</button>
+          <div class="run-title-row">
+            <div class="run-target" id="detailTarget">—</div>
+            <span class="run-state"><span class="phase-dot static" id="detailDot"></span><span id="detailState">—</span></span>
+          </div>
           <div class="run-meta" id="detailTargetSub"></div>
-          <div class="run-meta"><span class="phase-dot static" id="detailDot"></span><span id="detailState">—</span></div>
           <div class="run-meta run-facts" id="detailFacts"></div>
         </div>
         <div class="run-actions">
-          <a class="btn" id="detailOpenReport" target="_blank" hidden>Open report</a>
-          <a class="btn" id="detailOpenPdf" target="_blank" hidden>⤓ PDF</a>
-          <button class="btn" id="btnBuildReport" title="Regenerate this run's report from its findings">Generate report</button>
-          <button class="btn" id="btnGraphRecompute" title="Recompute the attack graph with the CLI (neurosploit graph)">↻ Graph</button>
-          <button class="btn" id="btnGraphPush" title="Push this run's attack graph to the configured Neo4j instance">⇪ Neo4j</button>
-          <button class="btn" id="btnRetest" title="Re-run every finding's recorded proof (neurosploit poc) and see what still reproduces">⟳ Re-test</button>
-          <button class="btn btn-accent" id="btnRerun" title="Launch a new run against this target with the same (or tweaked) settings">▶ Re-run</button>
-          <a class="btn" id="detailOpenAudit" target="_blank" hidden title="Every action this run took, hash-chained">Audit trail</a>
-          <button class="btn btn-danger" id="btnDeleteRun" title="Permanently delete this session and its report">🗑 Delete</button>
-          <button class="btn" id="btnDetailBack">← Back</button>
+          <button class="btn btn-ghost" id="btnRetest" title="Re-run every finding's proof and see what still reproduces"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg> Re-test</button>
+          <button class="btn" id="btnRerun" title="Start a new run with the same settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg> Run again</button>
+          <button class="btn btn-primary" id="btnOpenReportModal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5V8h4M9.5 12.5h6M9.5 16h6"/></svg> Report</button>
+          <div class="menu">
+            <button class="btn btn-ghost icon-only" data-menu aria-haspopup="menu" aria-label="More actions"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
+            <div class="menu-pop" role="menu" hidden>
+              <button class="menu-item" id="btnGraphRecompute">Rebuild attack graph</button>
+              <button class="menu-item" id="btnGraphPush">Push graph to Neo4j</button>
+              <a class="menu-item" id="detailOpenAudit" target="_blank" hidden>Audit trail</a>
+              <div class="menu-sep"></div>
+              <button class="menu-item danger" id="btnDeleteRun">Delete run</button>
+            </div>
+          </div>
         </div>
       </header>
       <nav class="run-tabs">
@@ -1025,11 +1061,8 @@
               <span class="search-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span>
               <input id="detailFindingSearch" type="text" placeholder="Filter findings" />
             </div>
-            <button class="btn btn-sm" id="btnExportCsv" title="Export the filtered findings as CSV">⤓ CSV</button>
+            <button class="btn btn-ghost btn-sm" id="btnExportCsv" title="Export the filtered findings as CSV"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg> CSV</button>
           </div>
-          <div class="run-report-nav" id="detailReportNav" hidden>
-              <div class="run-report-nav-title">Report sections</div>
-            </div>
           <div class="kpi-row" id="detailKpis"></div>
           <div id="detailRegression" hidden></div>
           <div class="table-wrap">
@@ -1038,7 +1071,7 @@
               <tbody></tbody>
             </table>
           </div>
-          <div class="empty-state" id="detailFindingsEmpty">No validated findings.</div>
+          <div class="empty-state" id="detailFindingsEmpty"><b>No confirmed findings</b>This run did not validate any vulnerability.</div>
         </div>
         <div class="run-tab-panel" data-tabpanel="agents" hidden>
           <div class="agents-tab-head">
@@ -1094,225 +1127,189 @@
 <div class="modal-overlay" id="authModal" hidden>
   <div class="modal">
     <div class="modal-head">
-      <div class="title">Auth &amp; Keys</div>
+      <div class="title">Auth &amp; keys<span class="modal-sub">Applies to the next run you launch</span></div>
       <button class="icon-btn" id="btnCloseAuth" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="modal-tabs">
-      <button class="modal-tab active" data-mtab="target">Target auth</button>
-      <button class="modal-tab" data-mtab="keys">LLM API keys</button>
-      <button class="modal-tab" data-mtab="creds">Creds file</button>
-      <button class="modal-tab" data-mtab="authz">Authorization</button>
+      <button class="modal-tab active" data-mtab="target">Target login</button>
+      <button class="modal-tab" data-mtab="keys">Model keys</button>
+      <button class="modal-tab" data-mtab="authz">Scope</button>
+      <button class="modal-tab" data-mtab="creds">Files</button>
     </div>
     <div class="modal-body">
       <div class="modal-panel" data-mpanel="target">
         <div class="field-group">
           <label class="field-label" for="authHeader">Auth header</label>
-          <input id="authHeader" type="text" placeholder="Authorization: Bearer &lt;token&gt; or Cookie: session=…" />
-          <div class="field-help">Used so agents test as a logged-in user. Kept only for this session, sent to the CLI as an ephemeral creds file.</div>
+          <input id="authHeader" type="text" spellcheck="false" placeholder="Authorization: Bearer eyJhbGci…" />
+          <div class="field-help">Sent with every request so agents test as a logged-in user. Never written to disk.</div>
         </div>
         <div class="field-group">
-          <label class="field-label">Named roles (multi-identity access-control testing)</label>
+          <label class="field-label">Roles <span class="req">optional</span></label>
           <div class="role-list" id="roleList"></div>
-          <button class="btn btn-sm" id="btnAddRole" style="align-self:flex-start;">+ Add role</button>
-          <div class="field-help">Two or more roles enable IDOR/BOLA/BFLA cross-role testing.</div>
+          <button class="btn btn-ghost btn-sm" id="btnAddRole" style="align-self:flex-start;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add role</button>
+          <div class="field-help">2+ roles enable cross-user tests (IDOR, broken access control).</div>
         </div>
       </div>
       <div class="modal-panel" data-mpanel="keys" hidden>
-        <div class="section-title">Model provider keys</div>
-        <div class="field-help" style="margin:4px 0 12px;">The API keys for the <b>LLMs that run the engagement</b> (not the target's auth — that's the <em>Target auth</em> tab). Kept in this server process's memory only, never written to disk, cleared on restart.</div>
+        <div class="field-help" style="margin:0 0 12px;">Keys for the AI models that run the test. Kept in memory, cleared on restart.</div>
         <div id="providerKeyList"></div>
       </div>
       <div class="modal-panel" data-mpanel="authz" hidden>
+        <div class="callout">These rules apply to this run only. Saved defaults live in <a href="#" data-goto="guardrails">Scope &amp; safety</a>.</div>
         <div class="field-group">
-          <label class="field-label" for="capToken">Capability token</label>
-          <input id="capToken" type="text" placeholder="ns-cap.v1.…" spellcheck="false" />
-          <div class="field-status" id="capStatus"></div>
-          <div class="field-help">
-            The signed grant for this engagement: who authorized it, which hosts, which environment, until when.
-            It is verified by the harness (<code>NEUROSPLOIT_CAPABILITY_KEY</code>) and acts as a <strong>ceiling</strong> —
-            the settings below can narrow the scope, never widen it. Mint one with
-            <code>neurosploit capability issue</code>.
-          </div>
-        </div>
-        <div class="field-group">
-          <label class="field-label" for="inScope">Additional authorized hosts</label>
-          <input id="inScope" type="text" placeholder="app.example.com, *.api.example.com, 10.0.0.0/24" />
-          <div class="field-help">Without this the engagement is authorized against the target and nothing else — discovering a host is not permission to test it.</div>
-        </div>
-
-        <div class="section-title" style="margin-top:24px;margin-bottom:8px;display:flex;align-items:center;gap:8px;">
-          Scoping &amp; Guardrails
-          <span class="pill" style="font-size:10px;">enforced in code</span>
-        </div>
-        <div class="field-help" style="margin:0 0 14px;">
-          The <b>hard scope</b> is the boundary: a request whose host is not listed is <b>refused before it is sent</b> — not warned about. Exclusions always win. A capability token still caps all of this. Leave the hard list empty to keep the plain target + <em>Additional authorized hosts</em> behaviour.
-        </div>
-        <div class="field-group">
-          <label class="field-label" for="scopeHard">Hard scope <span class="req">— the allowlist</span></label>
-          <textarea id="scopeHard" rows="3" placeholder="One per line or comma-separated&#10;app.example.com&#10;*.staging.example.com&#10;https://example.com/api/v2&#10;10.20.30.0/24"></textarea>
-          <div class="field-help">Exact host · <code>*.wildcard</code> (apex + subdomains) · <code>CIDR</code> · <code>https://host/path</code> prefix. Empty = nothing extra is enforced here.</div>
+          <label class="field-label" for="scopeHard">Allowed hosts</label>
+          <textarea id="scopeHard" rows="3" spellcheck="false" placeholder="app.example.com&#10;*.staging.example.com&#10;10.20.30.0/24"></textarea>
+          <div class="field-help">One per line. Requests to anything else are blocked. Empty = target only.</div>
         </div>
         <div class="field-row">
           <div class="field-group">
-            <label class="field-label" for="scopeExclude">Exclusions <span class="req">— always win</span></label>
-            <textarea id="scopeExclude" rows="3" placeholder="payments.example.com&#10;admin.example.com&#10;https://app.example.com/billing"></textarea>
-            <div class="field-help">Refused even if the allowlist would cover them.</div>
+            <label class="field-label" for="scopeExclude">Never touch</label>
+            <textarea id="scopeExclude" rows="2" spellcheck="false" placeholder="payments.example.com"></textarea>
           </div>
           <div class="field-group">
-            <label class="field-label" for="scopeObserve">Observe-only</label>
-            <textarea id="scopeObserve" rows="3" placeholder="cdn.example.com&#10;*.thirdparty.example.com"></textarea>
-            <div class="field-help">May be looked at (recon) but never attacked.</div>
+            <label class="field-label" for="scopeObserve">Recon only</label>
+            <textarea id="scopeObserve" rows="2" spellcheck="false" placeholder="cdn.example.com"></textarea>
           </div>
         </div>
         <div class="field-row">
           <div class="field-group">
-            <label class="field-label">State-changing methods</label>
-            <div class="check-row"><input type="checkbox" id="scopeDestructive" /> <label for="scopeDestructive">Allow DELETE / PUT / PATCH</label></div>
-            <div class="field-help">Off by default — a scan should not change the target's state to prove a bug.</div>
-          </div>
-          <div class="field-group">
-            <label class="field-label">Test accounts</label>
-            <div class="check-row"><input type="checkbox" id="scopeAccounts" checked /> <label for="scopeAccounts">Allow account creation</label></div>
-          </div>
-          <div class="field-group">
-            <label class="field-label" for="scopeMaxAccounts">Max accounts</label>
-            <input class="narrow" id="scopeMaxAccounts" type="number" min="0" value="3" />
-            <div class="field-help">0 = unlimited.</div>
-          </div>
-          <div class="field-group">
-            <label class="field-label" for="scopeRate">Requests / min</label>
+            <label class="field-label" for="scopeRate">Max requests / min</label>
             <input class="narrow" id="scopeRate" type="number" min="0" value="240" />
-            <div class="field-help">Whole engagement. 0 = unlimited. Keep low on production.</div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="scopeMaxAccounts">Max test accounts</label>
+            <input class="narrow" id="scopeMaxAccounts" type="number" min="0" value="3" />
           </div>
         </div>
+        <div class="check-row"><input type="checkbox" id="scopeAccounts" checked /> <label for="scopeAccounts">Allow creating test accounts</label></div>
+        <div class="check-row"><input type="checkbox" id="scopeDestructive" /> <label for="scopeDestructive">Allow DELETE / PUT / PATCH <span class="req">changes target data</span></label></div>
         <div class="field-group">
-          <label class="field-label" for="scopeForbidden">Forbidden payloads</label>
-          <textarea id="scopeForbidden" rows="2" placeholder="delete from&#10;drop table&#10;rm -rf /"></textarea>
-          <div class="field-help">Substrings NEVER acceptable, whatever the finding — the classes that damage a target instead of demonstrating a bug. Extends the built-in defaults.</div>
+          <label class="field-label" for="scopeForbidden">Blocked payloads</label>
+          <textarea id="scopeForbidden" rows="2" spellcheck="false" placeholder="drop table&#10;rm -rf /"></textarea>
         </div>
         <div class="field-group">
-          <label class="field-label" for="scopeNotes">Notes <span class="req">— guidance, NOT enforced</span></label>
-          <textarea id="scopeNotes" rows="2" placeholder="SOW-2026-0142; test window 02:00–06:00 UTC; prove PII with a canary row only"></textarea>
-          <div class="field-help">Context passed to the agents. Kept separate from the rules on purpose — prose is not a control.</div>
+          <label class="field-label" for="scopeNotes">Notes for agents <span class="req">not enforced</span></label>
+          <textarea id="scopeNotes" rows="2" placeholder="Test window 02:00–06:00 UTC"></textarea>
         </div>
         <div class="field-row">
           <div class="field-group">
             <label class="field-label" for="envSelect">Environment</label>
             <select id="envSelect">
-              <option value="production" selected>production</option>
-              <option value="staging">staging</option>
-              <option value="development">development</option>
-              <option value="lab">lab</option>
-              <option value="ot-production">ot-production (ICS/SCADA)</option>
+              <option value="production" selected>Production</option>
+              <option value="staging">Staging</option>
+              <option value="development">Development</option>
+              <option value="lab">Lab</option>
+              <option value="ot-production">OT / ICS production</option>
             </select>
-            <div class="field-help">Scales every risk score — the same action is a different act on a lab bench and on a live substation.</div>
           </div>
           <div class="field-group">
-            <label class="field-label" for="policySelect">Policy profile</label>
+            <label class="field-label" for="policySelect">Policy</label>
             <select id="policySelect">
-              <option value="web" selected>web — standard</option>
-              <option value="ot">ot — read-only, paced, industrial writes blocked</option>
+              <option value="web" selected>Standard</option>
+              <option value="ot">OT — read-only, slow, no writes</option>
             </select>
-            <div class="field-help">OT blocks writes, disruptive actions, fuzzing and exploit payloads over industrial protocols, and caps the rate at ~1 req/s.</div>
           </div>
         </div>
-
-        <div class="section-title" style="margin-top:18px;">Egress &amp; out-of-band</div>
         <div class="field-group">
-          <label class="field-label" for="transportSpec">Transport (how traffic reaches the target)</label>
-          <input id="transportSpec" type="text" placeholder="direct · socks5://127.0.0.1:1080 · openvpn:/path/client.ovpn · ssh://red@bastion.corp?forward=10.0.0.5:445 · cloudflared://db.internal:5432" spellcheck="false" />
-          <div class="field-help">
-            An <strong>internal</strong> target with no transport is <strong>refused</strong>, not tested — with the VPN down,
-            <code>10.20.0.15</code> belongs to whatever network this host is on, which is not the client's.
-          </div>
+          <label class="field-label" for="inScope">Extra authorized hosts</label>
+          <input id="inScope" type="text" spellcheck="false" placeholder="api.example.com, 10.0.0.0/24" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="capToken">Capability token <span class="req">optional</span></label>
+          <input id="capToken" type="text" placeholder="ns-cap.v1.…" spellcheck="false" />
+          <div class="field-status" id="capStatus"></div>
+        </div>
+        <h3 class="form-section-title">Network &amp; callbacks</h3>
+        <div class="field-group">
+          <label class="field-label" for="transportSpec">Route traffic through</label>
+          <input id="transportSpec" type="text" placeholder="direct  ·  socks5://127.0.0.1:1080  ·  ssh://user@bastion" spellcheck="false" />
+          <div class="field-help">Required for internal targets.</div>
         </div>
         <div class="field-row">
           <div class="field-group">
-            <label class="field-label" for="oobDomain">Out-of-band domain</label>
-            <input id="oobDomain" type="text" placeholder="oob.yourdomain.com" spellcheck="false" />
-            <div class="field-help">A wildcard pointed at this host. Without it blind SSRF/XXE/RCE can only be reported as leads — never confirmed.</div>
+            <label class="field-label" for="oobDomain">Callback domain</label>
+            <input id="oobDomain" type="text" placeholder="oob.example.com" spellcheck="false" />
           </div>
           <div class="field-group">
-            <label class="field-label" for="oobHttp">OOB HTTP listener</label>
+            <label class="field-label" for="oobHttp">HTTP listener</label>
             <input id="oobHttp" type="text" placeholder="0.0.0.0:8080" spellcheck="false" />
-            <div class="field-help">Where callbacks land. An HTTP callback proves egress; a DNS query alone does not.</div>
           </div>
           <div class="field-group">
-            <label class="field-label" for="oobDns">OOB DNS listener</label>
+            <label class="field-label" for="oobDns">DNS listener</label>
             <input id="oobDns" type="text" placeholder="0.0.0.0:5353" spellcheck="false" />
-            <div class="field-help">Only if the zone is delegated here (NS record).</div>
           </div>
         </div>
         <div class="field-group">
-          <label class="field-label" for="smsSpec">Inbound SMS (OTP &amp; rate-limit work)</label>
-          <input id="smsSpec" type="text" placeholder="twilio:&lt;sid&gt;:&lt;token&gt;:+15550101  ·  webhook:https://…/inbox:+15550101" spellcheck="false" />
-          <div class="field-help">A throttling claim counts <strong>delivered messages carrying distinct codes</strong>, not HTTP 200s.</div>
+          <label class="field-label" for="smsSpec">SMS inbox <span class="req">for OTP tests</span></label>
+          <input id="smsSpec" type="text" placeholder="twilio:SID:TOKEN:+15550101" spellcheck="false" />
         </div>
       </div>
       <div class="modal-panel" data-mpanel="creds" hidden>
         <div class="field-group">
-          <label class="field-label" for="credsPath">creds.yaml path (overrides target auth above)</label>
-          <input id="credsPath" type="text" placeholder="creds.yaml" />
-          <div class="field-help">An explicit file on disk — see neurosploit-rs/creds.example.yaml for the schema (jwt/header/cookie/login/roles/ssh/windows/cloud).</div>
+          <label class="field-label" for="credsPath">creds.yaml path</label>
+          <input id="credsPath" type="text" spellcheck="false" placeholder="/path/to/creds.yaml" />
+          <div class="field-help">Overrides the target login. Schema: <code>creds.example.yaml</code>.</div>
         </div>
         <div class="field-group">
-          <label class="field-label" for="collectionFile">API collection (Postman / OpenAPI / Swagger / HAR)</label>
+          <label class="field-label" for="collectionFile">API collection</label>
           <input id="collectionFile" type="file" accept=".json,application/json,.har" multiple />
-          <input id="collectionPath" type="text" placeholder="Path to a collection file or a folder of .json files" />
-          <div class="field-help" id="collectionHelp">Imports endpoints as known surface — file or directory of .json files. Every route is tested directly, alongside recon.</div>
+          <input id="collectionPath" type="text" spellcheck="false" placeholder="…or a path: /path/to/openapi.json" />
+          <div class="field-help" id="collectionHelp">Postman, OpenAPI, Swagger or HAR. Every route gets tested.</div>
         </div>
       </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-primary" onclick="show($('#authModal'), false); if (typeof updateScopeAuthSummary === 'function') updateScopeAuthSummary();">Done</button>
     </div>
   </div>
 </div>
 
-<!-- ============ CUSTOM LEAD MODAL ============ -->
+<!-- ============ CUSTOM AGENT MODAL ============ -->
 <div class="modal-overlay" id="leadModal" hidden>
   <div class="modal modal-sm">
     <div class="modal-head">
-      <div class="title">Custom lead</div>
+      <div class="title">Custom agent<span class="modal-sub">Saved to agents_md/vulns/ and pinned to this run</span></div>
       <button class="icon-btn" id="btnCloseLead" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="modal-body">
-      <div class="field-help" style="margin-bottom:14px;">A <b>lead</b> is a specialist agent the harness runs. Add one two ways — let Claude write it from a description, or paste your own agent / system prompt to run verbatim. Either way it is saved as a real, pinnable agent in <code>agents_md/vulns/</code> and you can remove it later.</div>
       <div class="seg-tabs" id="leadModeTabs">
         <button class="seg-tab active" data-leadmode="describe">Describe it</button>
-        <button class="seg-tab" data-leadmode="own">Paste my own</button>
+        <button class="seg-tab" data-leadmode="own">Paste a prompt</button>
       </div>
       <div class="field-group" data-leadpanel="describe">
-        <label class="field-label" for="leadDesc">What should this lead test?</label>
-        <textarea id="leadDesc" placeholder="Abuse the invoice PDF export to read internal files through the template engine."></textarea>
-        <div class="field-help">Claude (Opus, subscription) writes a real specialist agent for it and pins it. If generation is unavailable, the text is folded into <code>--focus</code> instead.</div>
+        <label class="field-label" for="leadDesc">What should it test?</label>
+        <textarea id="leadDesc" rows="4" placeholder="Abuse the invoice PDF export to read server files via template injection."></textarea>
+        <div class="field-help">AI writes the agent for you.</div>
       </div>
       <div class="field-group" data-leadpanel="own" hidden>
         <label class="field-label" for="leadName">Name</label>
         <input id="leadName" type="text" placeholder="GraphQL introspection abuse" />
-        <label class="field-label" for="leadOwn" style="margin-top:10px;">Your agent / system prompt</label>
-        <textarea id="leadOwn" rows="10" placeholder="Paste a full agent markdown (# Title / ## User Prompt / ## System Prompt), or just your system prompt — it will be wrapped into an agent. Use {target} and {recon_json} placeholders."></textarea>
-        <div class="field-help">Used verbatim — no model rewrites it. {target} and {recon_json} are filled per run.</div>
+        <label class="field-label" for="leadOwn" style="margin-top:10px;">System prompt</label>
+        <textarea id="leadOwn" rows="10" spellcheck="false" placeholder="You are a GraphQL security specialist testing {target}…"></textarea>
+        <div class="field-help">Used as-is. <code>{target}</code> and <code>{recon_json}</code> are filled in per run.</div>
       </div>
       <div class="field-error" id="errLead" hidden></div>
     </div>
     <div class="modal-foot">
-      <button class="btn" id="btnLeadCancel">Cancel</button>
-      <button class="btn btn-primary" id="btnLeadGenerate">Add lead</button>
+      <button class="btn btn-ghost" id="btnLeadCancel">Cancel</button>
+      <button class="btn btn-primary" id="btnLeadGenerate">Add agent</button>
     </div>
   </div>
 </div>
 
-<!-- ============ FINDING DETAIL MODAL ============ -->
-<div class="modal-overlay" id="findingModal" hidden>
+<!-- ============ FINDING DETAIL (side sheet) ============ -->
+<div class="modal-overlay modal-sheet" id="findingModal" hidden>
   <div class="modal modal-lg">
     <div class="modal-head">
-      <div>
+      <div class="fm-head">
         <span class="sev" id="fmSev">—</span>
-        <span class="title" id="fmTitle" style="margin-left:8px;">—</span>
+        <span class="title" id="fmTitle">—</span>
       </div>
       <button class="icon-btn" id="btnCloseFinding" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="modal-body">
       <div class="fm-meta-grid" id="fmMeta"></div>
-        <div class="fm-actions" id="fmActions"></div>
+      <div class="fm-actions" id="fmActions"></div>
 
       <div id="fmSection-evidence"></div>
       <div id="fmSection-impact"></div>
@@ -1321,8 +1318,8 @@
 
       <div class="field-group" id="fmSection-wire">
         <div class="fm-wire-head">
-          <label class="field-label">Wire evidence — the bytes behind this finding</label>
-          <button class="btn btn-sm" id="btnFindingRetest"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg> Re-test this finding</button>
+          <label class="field-label">Wire evidence</label>
+          <button class="btn btn-sm" id="btnFindingRetest"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg> Re-test</button>
         </div>
         <div id="fmWireSummary"></div>
         <div id="fmRetestHistory"></div>
@@ -1330,9 +1327,48 @@
       </div>
 
       <div class="field-group" id="fmPocSection">
-        <label class="field-label">Related scripts from this run</label>
+        <label class="field-label">PoC scripts</label>
         <div id="fmPocList" class="field-help">—</div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ REPORT MODAL ============ -->
+<div class="modal-overlay" id="reportModal" hidden>
+  <div class="modal modal-sm">
+    <div class="modal-head">
+      <div class="title">Report<span class="modal-sub" id="reportModalSub">—</span></div>
+      <button class="icon-btn" onclick="closeModal('#reportModal')" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="report-status" id="reportStatus"></div>
+      <div class="report-formats">
+        <a class="report-format" id="detailOpenReport" target="_blank" rel="noopener" hidden>
+          <span class="rf-icon rf-html">HTML</span>
+          <span class="rf-body"><b>Web report</b><span>Executive summary, findings, PoCs, attack paths</span></span>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+        </a>
+        <a class="report-format" id="detailOpenPdf" target="_blank" rel="noopener" hidden>
+          <span class="rf-icon rf-pdf">PDF</span>
+          <span class="rf-body"><b>PDF</b><span>Print-ready, for clients and auditors</span></span>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg>
+        </a>
+        <a class="report-format" id="detailOpenMd" target="_blank" rel="noopener" hidden>
+          <span class="rf-icon rf-md">MD</span>
+          <span class="rf-body"><b>Markdown</b><span>Paste into tickets, wikis or PRs</span></span>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+        </a>
+        <button class="report-format" id="btnReportCsv">
+          <span class="rf-icon rf-csv">CSV</span>
+          <span class="rf-body"><b>Findings CSV</b><span>For spreadsheets and trackers</span></span>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="foot-note">Rebuilds from saved evidence. Nothing is re-tested.</span>
+      <button class="btn btn-primary" id="btnBuildReport"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg> Generate report</button>
     </div>
   </div>
 </div>
@@ -1341,31 +1377,32 @@
 <div class="modal-overlay" id="repoModal" hidden>
   <div class="modal modal-sm">
     <div class="modal-head">
-      <div class="title">Add Repository</div>
+      <div class="title">Add repository</div>
       <button class="icon-btn" onclick="$('#repoModal').hidden=true" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="modal-body">
       <div class="field-group">
-        <label class="field-label" for="repoUrl">Repository URL or path</label>
-        <input id="repoUrl" type="text" placeholder="https://github.com/owner/repo or /path/to/repo" spellcheck="false" />
-        <div class="field-help">GitHub URL, owner/repo shorthand, GitLab URL, or a local path.</div>
+        <label class="field-label" for="repoUrl">Repository</label>
+        <input id="repoUrl" type="text" placeholder="github.com/owner/repo or /path/to/repo" spellcheck="false" />
+      </div>
+      <div class="field-row">
+        <div class="field-group">
+          <label class="field-label" for="repoName">Name <span class="req">optional</span></label>
+          <input id="repoName" type="text" placeholder="Payments API" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="repoBranch">Branch</label>
+          <input id="repoBranch" type="text" placeholder="main" value="main" />
+        </div>
       </div>
       <div class="field-group">
-        <label class="field-label" for="repoName">Display name (optional)</label>
-        <input id="repoName" type="text" placeholder="Payments API" />
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="repoBranch">Default branch</label>
-        <input id="repoBranch" type="text" placeholder="main" value="main" />
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="repoDesc">Description (optional)</label>
+        <label class="field-label" for="repoDesc">Description <span class="req">optional</span></label>
         <input id="repoDesc" type="text" placeholder="Production API service" />
       </div>
     </div>
     <div class="modal-foot">
-      <button class="btn" onclick="$('#repoModal').hidden=true">Cancel</button>
-      <button class="btn btn-primary" id="btnRepoSubmit">Add Repository</button>
+      <button class="btn btn-ghost" onclick="$('#repoModal').hidden=true">Cancel</button>
+      <button class="btn btn-primary" id="btnRepoSubmit">Add repository</button>
     </div>
   </div>
 </div>
@@ -1374,40 +1411,42 @@
 <div class="modal-overlay" id="domainModal" hidden>
   <div class="modal modal-sm">
     <div class="modal-head">
-      <div class="title">Add Domain</div>
+      <div class="title">Add domain</div>
       <button class="icon-btn" onclick="$('#domainModal').hidden=true" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="modal-body">
       <div class="field-group">
         <label class="field-label" for="domainName">Domain</label>
         <input id="domainName" type="text" placeholder="app.example.com" spellcheck="false" />
-        <div class="field-help">The target domain for black-box scanning. Subdomains will be discovered during recon.</div>
+        <div class="field-help">Subdomains are discovered automatically.</div>
+      </div>
+      <div class="field-row">
+        <div class="field-group">
+          <label class="field-label" for="domainType">Type</label>
+          <select id="domainType">
+            <option value="web" selected>Web app</option>
+            <option value="api">API</option>
+            <option value="llm">LLM endpoint</option>
+            <option value="mobile">Mobile backend</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="domainScope">Scope</label>
+          <select id="domainScope">
+            <option value="in-scope" selected>Test it</option>
+            <option value="observe-only">Recon only</option>
+          </select>
+        </div>
       </div>
       <div class="field-group">
-        <label class="field-label" for="domainType">Type</label>
-        <select id="domainType">
-          <option value="web" selected>Web application</option>
-          <option value="api">API</option>
-          <option value="llm">LLM endpoint</option>
-          <option value="mobile">Mobile backend</option>
-          <option value="other">Other</option>
-        </select>
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="domainDesc">Description (optional)</label>
-        <input id="domainDesc" type="text" placeholder="Production web application" />
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="domainScope">Scope</label>
-        <select id="domainScope">
-          <option value="in-scope" selected>In scope</option>
-          <option value="observe-only">Observe only</option>
-        </select>
+        <label class="field-label" for="domainDesc">Description <span class="req">optional</span></label>
+        <input id="domainDesc" type="text" placeholder="Customer portal" />
       </div>
     </div>
     <div class="modal-foot">
-      <button class="btn" onclick="$('#domainModal').hidden=true">Cancel</button>
-      <button class="btn btn-primary" id="btnDomainSubmit">Add Domain</button>
+      <button class="btn btn-ghost" onclick="$('#domainModal').hidden=true">Cancel</button>
+      <button class="btn btn-primary" id="btnDomainSubmit">Add domain</button>
     </div>
   </div>
 </div>
@@ -1416,68 +1455,68 @@
 <div class="modal-overlay" id="networkModal" hidden>
   <div class="modal modal-sm">
     <div class="modal-head">
-      <div class="title">Add Network</div>
+      <div class="title">Add network</div>
       <button class="icon-btn" onclick="$('#networkModal').hidden=true" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="modal-body">
       <div class="field-group">
-        <label class="field-label" for="networkCidr">CIDR or host</label>
-        <input id="networkCidr" type="text" placeholder="10.0.0.0/24 or 192.168.1.10" spellcheck="false" />
-        <div class="field-help">Network range in CIDR notation, or a single IP/hostname.</div>
+        <label class="field-label" for="networkCidr">Range or host</label>
+        <input id="networkCidr" type="text" placeholder="10.0.0.0/24" spellcheck="false" />
       </div>
       <div class="field-group">
-        <label class="field-label" for="networkName">Name (optional)</label>
+        <label class="field-label" for="networkName">Name <span class="req">optional</span></label>
         <input id="networkName" type="text" placeholder="Corporate LAN" />
       </div>
       <div class="field-group">
-        <label class="field-label" for="networkDesc">Description (optional)</label>
-        <input id="networkDesc" type="text" placeholder="Internal network segment" />
+        <label class="field-label" for="networkTransport">Route through <span class="req">optional</span></label>
+        <input id="networkTransport" type="text" placeholder="socks5://host:1080 or ssh://user@bastion" spellcheck="false" />
+        <div class="field-help">Leave empty if this machine can reach it directly.</div>
       </div>
       <div class="field-group">
-        <label class="field-label" for="networkTransport">Transport</label>
-        <input id="networkTransport" type="text" placeholder="direct, socks5://host:port, or ssh://user@bastion" spellcheck="false" />
-        <div class="field-help">How to reach this network. Leave empty for direct access.</div>
+        <label class="field-label" for="networkDesc">Description <span class="req">optional</span></label>
+        <input id="networkDesc" type="text" placeholder="Office segment, floor 3" />
       </div>
     </div>
     <div class="modal-foot">
-      <button class="btn" onclick="$('#networkModal').hidden=true">Cancel</button>
-      <button class="btn btn-primary" id="btnNetworkSubmit">Add Network</button>
+      <button class="btn btn-ghost" onclick="$('#networkModal').hidden=true">Cancel</button>
+      <button class="btn btn-primary" id="btnNetworkSubmit">Add network</button>
     </div>
   </div>
 </div>
 
-<!-- ============ PROJECT / ORG MODAL ============ -->
+<!-- ============ PROJECT MODAL ============ -->
 <div class="modal-overlay" id="projectModal" hidden>
   <div class="modal modal-sm">
     <div class="modal-head">
-      <div class="title" id="projectModalTitle">New Project</div>
+      <div class="title" id="projectModalTitle">New project</div>
       <button class="icon-btn" onclick="closeModal('#projectModal')" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="modal-body">
       <input type="hidden" id="projectId" />
-      <div class="field-group">
-        <label class="field-label" for="projectOrg">Organisation</label>
-        <input id="projectOrg" type="text" placeholder="Acme Corp" list="projectOrgList" />
-        <datalist id="projectOrgList"></datalist>
-        <div class="field-help">Groups projects by customer/company. Pick an existing one or type a new name.</div>
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="projectName">Project name</label>
-        <input id="projectName" type="text" placeholder="Production web — acme.com" />
+      <div class="field-row">
+        <div class="field-group">
+          <label class="field-label" for="projectName">Project name</label>
+          <input id="projectName" type="text" placeholder="Acme external" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="projectOrg">Organisation</label>
+          <input id="projectOrg" type="text" placeholder="Acme Corp" list="projectOrgList" />
+          <datalist id="projectOrgList"></datalist>
+        </div>
       </div>
       <div class="field-group">
         <label class="field-label" for="projectTargets">Targets</label>
-        <textarea id="projectTargets" rows="3" placeholder="acme.com&#10;10.0.0.4&#10;https://app.acme.com"></textarea>
-        <div class="field-help">One target per line or comma-separated. Runs whose target matches are grouped here automatically.</div>
+        <textarea id="projectTargets" rows="3" spellcheck="false" placeholder="acme.com&#10;10.0.0.4&#10;https://app.acme.com"></textarea>
+        <div class="field-help">One per line. Runs against these targets are grouped here.</div>
       </div>
       <div class="field-group">
-        <label class="field-label" for="projectDesc">Description (optional)</label>
+        <label class="field-label" for="projectDesc">Description <span class="req">optional</span></label>
         <input id="projectDesc" type="text" placeholder="Q4 external assessment" />
       </div>
     </div>
     <div class="modal-foot">
-      <button class="btn" onclick="closeModal('#projectModal')">Cancel</button>
-      <button class="btn btn-primary" id="btnProjectSubmit">Save Project</button>
+      <button class="btn btn-ghost" onclick="closeModal('#projectModal')">Cancel</button>
+      <button class="btn btn-primary" id="btnProjectSubmit">Save project</button>
     </div>
   </div>
 </div>
@@ -1485,19 +1524,19 @@
 <div class="modal-overlay" id="projectRunsModal" hidden>
   <div class="modal modal-lg">
     <div class="modal-head">
-      <div class="title" id="projectRunsTitle">Project Runs</div>
+      <div class="title" id="projectRunsTitle">Project runs</div>
       <button class="icon-btn" onclick="closeModal('#projectRunsModal')" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="modal-body">
       <input type="hidden" id="projectRunsId" />
       <div class="field-group">
-        <input id="projectRunsSearch" type="text" placeholder="Search runs..." />
+        <input id="projectRunsSearch" type="text" placeholder="Search runs" />
       </div>
       <div id="projectRunsList" style="max-height:400px;overflow-y:auto"></div>
     </div>
     <div class="modal-foot">
-      <button class="btn" onclick="closeModal('#projectRunsModal')">Close</button>
-      <button class="btn btn-primary" id="btnProjectRunsSave">Save Selection</button>
+      <button class="btn btn-ghost" onclick="closeModal('#projectRunsModal')">Cancel</button>
+      <button class="btn btn-primary" id="btnProjectRunsSave">Save</button>
     </div>
   </div>
 </div>
@@ -1506,97 +1545,73 @@
 <div class="modal-overlay" id="integrationModal" hidden>
   <div class="modal modal-sm">
     <div class="modal-head">
-      <div class="title" id="integModalTitle">Configure Integration</div>
+      <div class="title" id="integModalTitle">Configure integration</div>
       <button class="icon-btn" onclick="$('#integrationModal').hidden=true" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="modal-body" id="integModalBody">
     </div>
     <div class="modal-foot">
-      <button class="btn" onclick="$('#integrationModal').hidden=true">Cancel</button>
-      <button class="btn btn-primary" id="btnIntegSubmit">Save & Validate</button>
+      <button class="btn btn-ghost" onclick="$('#integrationModal').hidden=true">Cancel</button>
+      <button class="btn btn-primary" id="btnIntegSubmit">Save &amp; test</button>
     </div>
   </div>
 </div>
 
-<!-- Reactive Engine Info Modal -->
-<div class="modal-backdrop" id="reactiveModal" hidden>
-  <div class="modal" style="max-width:620px">
-    <div class="modal-header">
-      <span class="modal-title">Reactive Engine</span>
-      <button class="icon-btn" id="btnCloseReactive" aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+<!-- ============ REACTIVE ENGINE INFO ============ -->
+<div class="modal-overlay" id="reactiveModal" hidden>
+  <div class="modal modal-sm">
+    <div class="modal-head">
+      <div class="title">Reactive engine<span class="modal-sub">Beta</span></div>
+      <button class="icon-btn" id="btnCloseReactive" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
-    <div class="modal-body" style="max-height:60vh;overflow-y:auto">
-      <div class="modal-section">
-        <h3>How it works</h3>
-        <p>The reactive engine replaces the fixed phase pipeline with an event-driven loop:</p>
-        <ul>
-          <li><b>Planner</b> — wakes on graph changes (findings, facts, hints) and emits intents</li>
-          <li><b>Workers</b> — claim intents from a shared queue and execute them concurrently</li>
-          <li><b>Graph reasoning</b> — BFS chain discovery from findings to untested assets, LLM-driven strategy</li>
-          <li><b>Knowledge base</b> — agent markdowns as searchable methodology, dynamically injected into prompts</li>
-        </ul>
+    <div class="modal-body">
+      <p class="lead-p">Instead of fixed phases, a planner reacts to every new finding and hands tasks to parallel workers.</p>
+      <div class="feature-grid">
+        <div class="feature-item"><b>Replans on change</b><span>Only when the graph actually changes.</span></div>
+        <div class="feature-item"><b>Live hints</b><span>Steer it mid-run without stopping.</span></div>
+        <div class="feature-item"><b>Chains attacks</b><span>Links findings into multi-step paths.</span></div>
+        <div class="feature-item"><b>Resumes</b><span>Keeps partial results if a worker dies.</span></div>
       </div>
-      <div class="modal-section">
-        <h3>Features</h3>
-        <div class="feature-grid">
-          <div class="feature-item"><span class="feature-icon">🔄</span><div><b>Smart replanning</b><br>Only replans when graph state actually changes (version + fact count + hint count signature).</div></div>
-          <div class="feature-item"><span class="feature-icon">💓</span><div><b>Heartbeat lease</b><br>Tracks worker liveness. Stale workers are swept and their intents released.</div></div>
-          <div class="feature-item"><span class="feature-icon">💡</span><div><b>Hint injection</b><br>Inject information without stopping the engine. Triggers immediate replan.</div></div>
-          <div class="feature-item"><span class="feature-icon">🔗</span><div><b>Chain exploitation</b><br>Finds multi-hop attack paths from findings to untested assets. LLM picks the best chains.</div></div>
-          <div class="feature-item"><span class="feature-icon">📚</span><div><b>Knowledge base</b><br>Agent markdowns scored by keyword overlap, injected as methodology context per task.</div></div>
-          <div class="feature-item"><span class="feature-icon">🛟</span><div><b>Session resume</b><br>If a worker is cut off, conclude prompt extracts partial results instead of losing them.</div></div>
-        </div>
-      </div>
+      <p class="field-help" style="margin-top:12px">The phased pipeline is more battle-tested.</p>
     </div>
-    <div class="modal-footer">
-      <button class="btn" id="btnReactiveClose2">Close</button>
-      <button class="btn btn-accent" id="btnEnableReactive">Enable &amp; close</button>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" id="btnReactiveClose2">Close</button>
+      <button class="btn btn-primary" id="btnEnableReactive">Enable</button>
     </div>
   </div>
 </div>
 
-<!-- MCP Profile Modal -->
-<div class="modal-backdrop" id="mcpProfileModal" hidden>
-  <div class="modal" style="max-width:620px">
-    <div class="modal-header">
-      <span class="modal-title">MCP Tool Profiles</span>
-      <button class="icon-btn" id="btnCloseMcpProfile" aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+<!-- ============ MCP PROFILE INFO ============ -->
+<div class="modal-overlay" id="mcpProfileModal" hidden>
+  <div class="modal modal-sm">
+    <div class="modal-head">
+      <div class="title">Tool profiles</div>
+      <button class="icon-btn" id="btnCloseMcpProfile" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
-    <div class="modal-body" style="max-height:60vh;overflow-y:auto">
-      <div class="modal-section">
-        <p>MCP profiles auto-configure the right tool server and allowlist per engagement type.</p>
-      </div>
+    <div class="modal-body">
       <div class="profile-cards" id="mcpProfileCards">
-        <div class="profile-card">
-          <div class="profile-card-title">🌐 Web</div>
-          <div class="profile-card-desc">Playwright browser tools — navigate, click, fill forms, screenshot, evaluate JS, intercept network.</div>
-          <div class="profile-card-tools">16 tools · @anthropic/playwright-mcp</div>
-        </div>
-        <div class="profile-card">
-          <div class="profile-card-title">📱 Mobile Android</div>
-          <div class="profile-card-desc">REA APK analysis — open/inspect APK, decompile, inspect signatures, analyze components, trace features.</div>
-          <div class="profile-card-tools">8 tools · REA reverse-engineering</div>
-        </div>
-        <div class="profile-card">
-          <div class="profile-card-title">🍎 Mobile iOS</div>
-          <div class="profile-card-desc">REA IPA analysis — inspect Mach-O, decode Interface Builder, analyze Swift types, Obj-C classes.</div>
-          <div class="profile-card-tools">7 tools · REA reverse-engineering</div>
-        </div>
-        <div class="profile-card">
-          <div class="profile-card-title">🔬 Binary Analysis</div>
-          <div class="profile-card-desc">REA binary — decompile, disassemble, call graphs, cross-refs, string search, trace data flow.</div>
-          <div class="profile-card-tools">10 tools · REA reverse-engineering</div>
-        </div>
-        <div class="profile-card">
-          <div class="profile-card-title">🕷️ Burp Suite</div>
-          <div class="profile-card-desc">Burp REST API — scan launch, issue retrieval, sitemap access, proxy history.</div>
-          <div class="profile-card-tools">4 tools · Burp REST API</div>
-        </div>
+        <div class="profile-card"><div class="profile-card-title">Web</div><div class="profile-card-desc">Playwright: browse, click, fill forms, screenshot.</div></div>
+        <div class="profile-card"><div class="profile-card-title">Android</div><div class="profile-card-desc">Decompile and inspect APKs.</div></div>
+        <div class="profile-card"><div class="profile-card-title">iOS</div><div class="profile-card-desc">Inspect Mach-O, Swift and Obj-C.</div></div>
+        <div class="profile-card"><div class="profile-card-title">Binary</div><div class="profile-card-desc">Disassemble, call graphs, xrefs.</div></div>
+        <div class="profile-card"><div class="profile-card-title">Burp Suite</div><div class="profile-card-desc">Scans, issues, proxy history.</div></div>
       </div>
     </div>
-    <div class="modal-footer">
-      <button class="btn" id="btnMcpProfileClose">Close</button>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" id="btnMcpProfileClose">Close</button>
     </div>
+  </div>
+</div>
+
+<!-- ============ COMMAND PALETTE ============ -->
+<div class="modal-overlay cmdk-overlay" id="cmdk" hidden>
+  <div class="cmdk" role="dialog" aria-label="Command palette">
+    <div class="cmdk-input">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+      <input id="cmdkInput" type="text" autocomplete="off" spellcheck="false" placeholder="Jump to a page, run or action…" />
+      <kbd>Esc</kbd>
+    </div>
+    <div class="cmdk-list" id="cmdkList" role="listbox"></div>
   </div>
 </div>
 
