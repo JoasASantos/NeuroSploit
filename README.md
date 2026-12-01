@@ -17,7 +17,7 @@
 [![Agents](https://img.shields.io/badge/MD%20Agents-486-red?style=flat-square)](agents_md/)
 [![Modes](https://img.shields.io/badge/Modes-8-9cf?style=flat-square)](#modes)
 [![MCP Profiles](https://img.shields.io/badge/MCP%20Profiles-12-f59e0b?style=flat-square)](#mcp-profiles)
-[![Providers](https://img.shields.io/badge/LLM%20Providers-19-38bdf8?style=flat-square)](#providers)
+[![Providers](https://img.shields.io/badge/LLM%20Providers-23-38bdf8?style=flat-square)](#providers)
 
 <br>
 
@@ -112,7 +112,7 @@ cd web && npm start     # → http://localhost:3000
 │  └──────────┘                        └────────────┘         │
 ├─────────────────────────────────────────────────────────────┤
 │  LLM Pool: Claude · GPT · Gemini · Grok · GLM · DeepSeek  │
-│  Qwen · Kimi · Mistral · Ollama · LiteLLM · 19 providers  │
+│  Qwen · Kimi · Mistral · Bedrock · Ollama · 23 providers   │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -129,6 +129,7 @@ Built-in profiles swap the tool surface at runtime:
 | `BinaryAnalysis` | REA decompiler, call graphs | Native binary RE |
 | `BurpSuite` | Burp REST API | Proxy-driven testing |
 | `CobaltStrike` | Official CS MCP (team server) | C2 integration |
+| `SliverC2` / `HavocC2` / `MythicC2` / `AdaptixC2` | C2 MCP (stdio / HTTP) | Session reuse and tasking |
 | `Infra` / `Nmap` | Nmap MCP server | Network discovery |
 | `AD` / `Kali` | Kali MCP (80+ tools) | AD / full toolkit |
 | `Cloud` | Trivy, Prowler, ScoutSuite | Cloud posture |
@@ -142,10 +143,25 @@ neurosploit host 10.0.0.5 --mcp-profile ad
 
 ## Toolbox & C2
 
-- **Toolbox (225 tools):** nmap, rustscan, httpx, nuclei, ffuf, netexec, impacket, bloodhound, trivy, apktool, ghidra and more. `neurosploit tools list`
+- **Toolbox (230+ tools):** nmap, rustscan, httpx, nuclei, ffuf, netexec, impacket, bloodhound, trivy, apktool, ghidra and more. `neurosploit tools list`
 - **MCP servers:** `neurosploit tools mcp add nmap` then `--mcp`
 - **C2 & WebShell:** Authorized engagements only. Listeners, sessions, tasks, payloads, audit trail under `.neurosploit/c2/`
 - **Pivot Proxy:** Multi-hop tunnel engine through compromised hosts — portproxy, chisel, SOCKS. `--pivot-proxy auto`
+
+---
+
+## Offensive operations (authorized)
+
+Opt-in, auditable red-team capabilities on top of the assessment harness. High-impact modules are **disabled by default** and gated by operator checkpoints.
+
+- **Phishing (Evilginx):** `neurosploit phish …` — phishlet templates, campaigns and capture; requires an authorization reference + target/lure domain allow-lists.
+- **Credential economy:** `neurosploit economy …` — one redacted vault for phishing captures and secrets harvested from JS/source/config; exports `creds.yaml` for authenticated testing.
+- **C2 reuse (any MCP):** `neurosploit c2x …` — sync sessions from Sliver / Havoc / Mythic / Adaptix / Cobalt Strike (or any stdio/HTTP MCP), pick the best foothold, and task it (`c2x sync --profile sliver`, `c2x task --target <host> --cmd '<cmd>'`).
+- **AD chain:** `neurosploit adchain …` — deterministic AD receipts (TGT/TGS, SMB-admin, DCSync, ADCS) from tool output, and a **fact-gated** chain (`smb-auth → roast/enum → abuse → dcsync → trust`).
+- **Collection & exfiltration:** `neurosploit collect …` / `neurosploit exfil …` — per-run collection manifest (size + SHA-256 + sensitivity) and size-capped, hash-verified upload, gated by operator checkpoints.
+- **OPSEC / evasion:** `neurosploit evasion …`; `--evasion` drops the `X-NeuroSploit-Scan` header to reduce attribution, and `evasion selfcheck` lists the framework's known fingerprints.
+- **Worker tools & activity:** `--worker-tools` gives reactive workers a bounded, budgeted tool loop with cross-worker dedupe; `neurosploit activity …` shows the step-level tape workers share.
+- **Operator checkpoints:** `--checkpoints off|record|enforce` gates DCSync, ADCS/delegation abuse, credential dumping, persistence, lateral exec, exfiltration and destructive commands.
 
 ---
 
@@ -161,14 +177,22 @@ neurosploit host 10.0.0.5 --mcp-profile ad
 | **LLM-powered dedup** | Fast-path exact + semantic judge for same root cause |
 | **Multi-hop pivoting** | Auto-detect unreachable subnets, establish tunnel chains |
 | **Universal cache** | Identical prompts served from memory/disk — token savings |
+| **Persistent planner + dual graph** | Planner-only intents, dependency-gated todolist, asset+exploration graph with anchors, resumable state |
+| **Cost-aware worker tools** | Bounded tool loop per worker with a run-wide budget, priority-weighted rounds and cross-worker dedupe |
+| **AD facts + recipes** | Deterministic AD receipts gate the chain step-by-step instead of trusting prose |
+| **C2 reuse over any MCP** | Import/sync/task Sliver/Havoc/Mythic/Adaptix/CS sessions (stdio or HTTP MCP) |
+| **Operator checkpoints** | High-impact actions (DCSync, ADCS, persistence, lateral, exfil) are recorded or blocked |
+| **OPSEC controls** | Attribution-header suppression + fingerprint self-check for authorized stealth |
 
 ---
 
 ## Providers
 
-19 LLM providers supported — API key or local subscription:
+23 LLM providers supported — API key, local subscription, or AWS Bedrock:
 
-`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `opencode` · `nous` · `ollama` · `litellm`
+`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `opencode` · `nous` · `venice` · `bedrock` · `ollama` · `llamacpp` · `vllm` · `lmstudio` · `litellm`
+
+AWS Bedrock (native Converse/SigV4): `--model bedrock:<model-id>` with `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (+ `AWS_SESSION_TOKEN`); region via `BEDROCK_REGION` / `AWS_REGION`.
 
 Multi-model voting: `--model anthropic:claude-opus-4-8 --model openai:gpt-5.1 --vote-n 3`
 
@@ -185,6 +209,8 @@ cd web && npm start     # → http://localhost:3000
 - **Re-test** — re-run proof through replay engine
 - **Chains & todo** — attack chains with validation status
 - **Transcript viewer** — per-agent run split into navigable blocks
+- **Workers** — planner todolist + step-level worker activity tape (searchable)
+- **Phishing** — Evilginx phishlets / campaigns / captures (authorized, gated)
 - **PDF export** — via Typst
 
 ---
@@ -201,6 +227,9 @@ Every run → `runs/ns-<ts>-<target>/`:
 | `graph/` | Attack chains, todo, Cypher + JSON export |
 | `attack-paths.json` · `.mmd` | Cross-domain paths (graph + Mermaid) |
 | `loot.json` | Credentials, tokens, hosts, endpoints |
+| `activity/activity.jsonl` | Step-level worker activity (per intent/worker) |
+| `collection/manifest.json` | Collected data with size + SHA-256 + sensitivity |
+| `graphs/reactive-state.json` | Planner todolist + dual graph (resumable) |
 | `pocs/` · `evidence/` | Runnable PoCs and proof screenshots |
 
 ---
@@ -213,7 +242,7 @@ GitHub / GitLab PR review gate · `@neurosploit` mention bot · Jira cards per f
 
 ## Safety
 
-For **authorized** testing only. Agents stay in scope, never run destructive/DoS actions, and require proof of exploitation. You are responsible for having permission for every target.
+For **authorized** testing only. High-impact modules (C2, phishing, exfiltration) are opt-in and gated by operator checkpoints; agents stay in scope, require proof of exploitation, and do not run destructive/DoS actions without explicit authorization. You are responsible for having permission for every target.
 
 ---
 
