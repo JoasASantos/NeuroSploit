@@ -616,6 +616,16 @@ fn tool_doctrine(mcp_on: bool) -> String {
         doctrine.push_str(&crate::toolbox::doctrine());
         doctrine.push_str("\n");
     }
+    if std::env::var("NEUROSPLOIT_PHISH").ok().as_deref() == Some("1") {
+        doctrine.push_str("\n");
+        doctrine.push_str(crate::phish::doctrine());
+        doctrine.push_str("\n");
+    }
+    if std::env::var("NEUROSPLOIT_ECONOMY").ok().as_deref() == Some("1") {
+        doctrine.push_str("\n");
+        doctrine.push_str(crate::economy::doctrine());
+        doctrine.push_str("\n");
+    }
     doctrine
 }
 
@@ -3571,11 +3581,19 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
     // died with them, so the credentials an operator actually carried forward
     // never reached the report. The attack-path builder folds this back in as
     // material nodes.
-    if !loot.is_empty() {
+    // Merge the engagement's credential-economy artifacts (lineage without
+    // secrets) so phishing captures and harvested keys reach the attack path.
+    let mut all_loot = loot.clone();
+    for line in crate::economy::loot_lines() {
+        if !all_loot.contains(&line) {
+            all_loot.push(line);
+        }
+    }
+    if !all_loot.is_empty() {
         if let Some(dir) = cfg.workdir.as_deref() {
             let _ = std::fs::write(
                 Path::new(dir).join("loot.json"),
-                serde_json::to_string_pretty(&loot).unwrap_or_default(),
+                serde_json::to_string_pretty(&all_loot).unwrap_or_default(),
             );
         }
     }
@@ -3598,9 +3616,10 @@ async fn chain_from_seed(pool: &ModelPool, target: &str, directives: &str, recon
     };
     let short: String = seed.title.chars().take(28).collect();
     let c2 = crate::c2::agent_context().await;
+    let econ = crate::economy::context().await;
     let pivot_block = if pivot_ctx.is_empty() { String::new() } else { format!("\n{pivot_ctx}\n") };
     let user = format!(
-        "AUTHORIZED engagement on {target}.\n\n{directives}{react}{depth}{decision}{chain}{safety}{doctrine}{c2}{pivot_block}\
+        "AUTHORIZED engagement on {target}.\n\n{directives}{react}{depth}{decision}{chain}{safety}{doctrine}{c2}{econ}{pivot_block}\
          FOOTHOLD TO EXPAND (round {round}/{max}):\n- [{}] {} @ {} ({})\n  payload: {}\n  evidence: {}\n\n\
          LOOT GATHERED (reuse it):\n{loot_block}\n\n{recipe_block}RECON:\n{recon_ctx}\n\n\
          From THIS foothold, DECIDE the best directions and PROVE new impact — post-exploitation (loot creds/keys/config/source), credential reuse, privilege escalation (horizontal & vertical), lateral movement to adjacent services/hosts, data exfiltration, and NEW attack surface it exposes. When targeting hosts on a different subnet, USE the pivot proxy instructions above — your tools run on the operator box, not on the compromised host, so without the proxy you cannot reach internal subnets. Every claim needs a real tool receipt.\n\n\
@@ -7301,7 +7320,7 @@ async fn kali_tool_recon(cfg: &RunConfig, hosts: &[String], tx: &Sender<String>)
 const TOOLBOX_SYS: &str = "You are a tool-selection planner on an AUTHORIZED security engagement. \
 Given recon facts and a catalog of real security tools, run them ONE AT A TIME — observe each result before picking the next — until you have \
 enough to hand off to the exploit agents, then stop. Rules: at most a handful of calls total; use only IDs from the catalog; stay in scope; \
-no destructive, DoS, phishing or persistence actions; do not repeat a scan whose result is already in RECON; prefer targeted flags over \
+no destructive, DoS or persistence actions (phishing only via the opt-in, allow-listed `neurosploit phish` module); do not repeat a scan whose result is already in RECON; prefer targeted flags over \
 full-range scans; omit args to use the catalog default. If no tool is useful, stop immediately with your closing assessment.";
 
 /// Bounded, opt-in agent tool loop for the recon phase. The model only selects

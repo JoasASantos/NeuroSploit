@@ -1,4 +1,4 @@
-//! NeuroSploit v4.4.3 harness — a robust multi-model runtime for the
+//! NeuroSploit v4.5.0 harness — a robust multi-model runtime for the
 //! markdown-driven autonomous pentest engine.
 //!
 //! The harness loads the `agents_md/` library, drives a *pool* of LLM models
@@ -20,6 +20,7 @@ pub mod cache;
 pub mod capability;
 pub mod c2;
 pub mod chain;
+pub mod economy;
 pub mod phish;
 pub mod claims;
 pub mod cold_digest;

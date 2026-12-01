@@ -93,6 +93,44 @@ impl PhishManager {
         Ok(json!({ "ok": true, "policy": policy }))
     }
 
+    /// Enable for a `run` without resetting an existing policy's allow-lists or
+    /// opt-ins. Used by `neurosploit run --phish`.
+    pub async fn ensure_enabled(
+        &self,
+        authorization: &str,
+        allow_capture: bool,
+    ) -> Result<Value, String> {
+        if authorization.trim().is_empty() {
+            return Err(
+                "--phish requires an authorization reference: --phish-authorization \"SOW/ticket/URL\""
+                    .into(),
+            );
+        }
+        let policy = self
+            .store
+            .mutate(|s| {
+                if !s.policy.enabled {
+                    s.policy.enabled = true;
+                    s.policy.authorized_by = authorization.trim().to_string();
+                }
+                if allow_capture {
+                    s.policy.allow_capture = true;
+                }
+                push_event(
+                    s,
+                    "info",
+                    "policy.bootstrap",
+                    format!("phishing active for run ({})", authorization.trim()),
+                    json!({ "allow_capture": s.policy.allow_capture }),
+                );
+                s.policy.clone()
+            })
+            .await;
+        self.store
+            .audit("policy.bootstrap", json!({ "authorized_by": authorization }));
+        Ok(json!({ "ok": true, "policy": policy }))
+    }
+
     pub async fn disable(&self) -> Value {
         let _ = self.stop_process().await;
         let policy = self
@@ -743,6 +781,9 @@ impl PhishManager {
             .await;
         self.store
             .audit("capture.add", json!({ "username": username, "hostname": hostname, "source": source }));
+        // Feed the credential economy so the captured password/session is
+        // reusable by the engagement (redacted in prompts, 0600 at rest).
+        let _ = crate::economy::record_from_phish(campaign, hostname, username, password, cookies).await;
         safe
     }
 

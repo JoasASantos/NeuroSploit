@@ -84,6 +84,14 @@ pub fn providers() -> Vec<Provider> {
         // base_url is resolved from the endpoint at call time; auth uses an api-key header.
         Provider { key: "azure", label: "Azure OpenAI", base_url: "", env_key: "AZURE_OPENAI_API_KEY", kind: "api",
             models: vec!["gpt-4o", "gpt-4o-mini", "gpt-5.1", "o4-mini"] },
+        // AWS Bedrock — native, SigV4-signed Bedrock Runtime `Converse` API (no
+        // OpenAI shim). Uses the standard AWS credential/region env chain:
+        // AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY (+ AWS_SESSION_TOKEN), region
+        // from BEDROCK_REGION / AWS_REGION / AWS_DEFAULT_REGION. Use
+        // `bedrock:<model-id>` (e.g. `bedrock:anthropic.claude-3-5-sonnet-20241022-v2:0`);
+        // override the endpoint with BEDROCK_ENDPOINT (VPC endpoint / gateway).
+        Provider { key: "bedrock", label: "AWS Bedrock", base_url: "", env_key: "AWS_ACCESS_KEY_ID", kind: "api",
+            models: vec!["anthropic.claude-3-5-sonnet-20241022-v2:0", "anthropic.claude-3-5-haiku-20241022-v1:0", "us.anthropic.claude-3-5-sonnet-20241022-v2:0", "meta.llama3-3-70b-instruct-v1:0", "amazon.nova-pro-v1:0", "amazon.nova-lite-v1:0"] },
         // Venice AI — OpenAI-compatible broker that serves open-weight and
         // uncensored model variants the vendor's own API does not (e.g.
         // deepseek-v4-1-flash-1017-uncensored). Use `venice:<model>` with any
@@ -214,6 +222,11 @@ impl ChatClient {
     pub async fn chat_labeled(&self, label: &str, m: &ModelRef, system: &str, user: &str) -> Result<String> {
         let p = provider_for(&m.provider)
             .ok_or_else(|| anyhow!("unknown provider '{}'", m.provider))?;
+        // AWS Bedrock speaks its own SigV4-signed Converse API, not the OpenAI
+        // schema — handle it before the API-key / URL construction below.
+        if p.key == "bedrock" {
+            return self.chat_bedrock(label, m, system, user).await;
+        }
         let key = resolve_key(&p);
         if key.is_empty() && p.key != "ollama" && p.key != "litellm" && p.key != "llamacpp" && p.key != "vllm" && p.key != "lmstudio" {
             let hint = if p.key == "gemini" { format!("{} (or GOOGLE_API_KEY)", p.env_key) } else { p.env_key.to_string() };
@@ -1190,6 +1203,243 @@ fn truncate(s: &str, n: usize) -> String {
         s.to_string()
     } else {
         format!("{}…", s.chars().take(n).collect::<String>())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AWS Bedrock — native Converse API with hand-rolled SigV4 (no aws-sdk dep).
+// ---------------------------------------------------------------------------
+
+impl ChatClient {
+    /// One Bedrock Runtime `Converse` call. Errors (missing creds, signing,
+    /// network, non-2xx, guardrail) propagate so the pool can fail over.
+    async fn chat_bedrock(
+        &self,
+        label: &str,
+        m: &ModelRef,
+        system: &str,
+        user: &str,
+    ) -> Result<String> {
+        let region = std::env::var("BEDROCK_REGION")
+            .or_else(|_| std::env::var("AWS_REGION"))
+            .or_else(|_| std::env::var("AWS_DEFAULT_REGION"))
+            .unwrap_or_else(|_| "us-east-1".to_string());
+        let access = std::env::var("AWS_ACCESS_KEY_ID")
+            .or_else(|_| std::env::var("AWS_ACCESS_KEY"))
+            .unwrap_or_default();
+        let secret = std::env::var("AWS_SECRET_ACCESS_KEY")
+            .or_else(|_| std::env::var("AWS_SECRET_KEY"))
+            .unwrap_or_default();
+        if access.is_empty() || secret.is_empty() {
+            return Err(anyhow!(
+                "bedrock: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (optional AWS_SESSION_TOKEN; region via BEDROCK_REGION/AWS_REGION)"
+            ));
+        }
+        let session = std::env::var("AWS_SESSION_TOKEN").unwrap_or_default();
+        let endpoint = std::env::var("BEDROCK_ENDPOINT")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("https://bedrock-runtime.{region}.amazonaws.com"));
+        let endpoint = endpoint.trim_end_matches('/').to_string();
+        let host = endpoint
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let path = format!("/model/{}/converse", m.model);
+        let url = format!("{endpoint}{path}");
+
+        let mut body = serde_json::json!({
+            "messages": [{"role": "user", "content": [{"text": user}]}],
+            "inferenceConfig": {
+                "maxTokens": max_tokens_for(&m.model),
+                "temperature": temperature_for(),
+            }
+        });
+        if !system.trim().is_empty() {
+            body["system"] = serde_json::json!([{"text": system}]);
+        }
+        let payload = serde_json::to_string(&body)?;
+        let content_type = "application/json";
+
+        let (amz_date, date_stamp) = utc_now_stamps();
+        let payload_hash = sha256_hex(payload.as_bytes());
+        let mut canonical_headers = format!(
+            "content-type:{content_type}\nhost:{host}\nx-amz-date:{amz_date}\n"
+        );
+        let mut signed_headers = String::from("content-type;host;x-amz-date");
+        if !session.is_empty() {
+            canonical_headers.push_str(&format!("x-amz-security-token:{session}\n"));
+            signed_headers.push_str(";x-amz-security-token");
+        }
+        let canonical_request = format!(
+            "POST\n{path}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+        );
+        let scope = format!("{date_stamp}/{region}/bedrock/aws4_request");
+        let string_to_sign = format!(
+            "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+            sha256_hex(canonical_request.as_bytes())
+        );
+        let signing_key = aws_signing_key(&secret, &date_stamp, &region);
+        let signature = hex_str(&hmac_sha256(&signing_key, &string_to_sign));
+        let authorization = format!(
+            "AWS4-HMAC-SHA256 Credential={access}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
+        );
+
+        let mut req = self
+            .http
+            .post(&url)
+            .header("content-type", content_type)
+            .header("x-amz-date", &amz_date)
+            .header("authorization", authorization)
+            .body(payload);
+        if !session.is_empty() {
+            req = req.header("x-amz-security-token", &session);
+        }
+        let resp = req.send().await.map_err(|e| {
+            if e.is_timeout() {
+                anyhow!(
+                    "bedrock request timed out ({}s) for model '{}' — raise NEUROSPLOIT_HTTP_TIMEOUT",
+                    http_timeout_secs(),
+                    m.model
+                )
+            } else {
+                anyhow!("bedrock request error: {e}")
+            }
+        })?;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(anyhow!("bedrock returned {}: {}", status, truncate(&text, 300)));
+        }
+        let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+            anyhow!(
+                "bedrock returned unparseable body ({e}): {}",
+                truncate(text.trim_start(), 300)
+            )
+        })?;
+        let input = v["usage"]["inputTokens"].as_u64().unwrap_or(0);
+        let output = v["usage"]["outputTokens"].as_u64().unwrap_or(0);
+        if input + output > 0 {
+            crate::usage::record(label, input, output, 0);
+        }
+        let mut out = String::new();
+        if let Some(parts) = v["output"]["message"]["content"].as_array() {
+            for part in parts {
+                if let Some(t) = part["text"].as_str() {
+                    out.push_str(t);
+                }
+            }
+        }
+        if out.trim().is_empty() {
+            let reason = v["stopReason"].as_str().unwrap_or("unknown");
+            let guard = v.get("message").and_then(|x| x.as_str()).unwrap_or("");
+            return Err(anyhow!(
+                "bedrock returned empty content (stopReason={reason}, model='{}') {guard}",
+                m.model
+            ));
+        }
+        Ok(out)
+    }
+}
+
+fn aws_signing_key(secret: &str, date_stamp: &str, region: &str) -> Vec<u8> {
+    let k_date = hmac_sha256(format!("AWS4{secret}").as_bytes(), date_stamp);
+    let k_region = hmac_sha256(&k_date, region);
+    let k_service = hmac_sha256(&k_region, "bedrock");
+    hmac_sha256(&k_service, "aws4_request")
+}
+
+fn hmac_sha256(key: &[u8], message: &str) -> Vec<u8> {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
+    mac.update(message.as_bytes());
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(data);
+    hex_str(&digest[..])
+}
+
+fn hex_str(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// UTC now as (`YYYYMMDDTHHMMSSZ`, `YYYYMMDD`) without pulling in a date crate.
+fn utc_now_stamps() -> (String, String) {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let (y, mo, d) = civil_from_days(days);
+    let (hh, mm, ss) = (sod / 3600, (sod % 3600) / 60, sod % 60);
+    (
+        format!("{y:04}{mo:02}{d:02}T{hh:02}{mm:02}{ss:02}Z"),
+        format!("{y:04}{mo:02}{d:02}"),
+    )
+}
+
+/// Howard Hinnant's `civil_from_days` (days since 1970-01-01 → y/m/d).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + if m <= 2 { 1 } else { 0 };
+    (y, m as u32, d as u32)
+}
+
+#[cfg(test)]
+mod bedrock_tests {
+    use super::*;
+
+    #[test]
+    fn civil_from_days_known_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(18_993), (2022, 1, 1));
+        assert_eq!(civil_from_days(19_358), (2023, 1, 1));
+    }
+
+    #[test]
+    fn bedrock_provider_registered() {
+        let p = provider_for("bedrock").expect("bedrock provider");
+        assert_eq!(p.kind, "api");
+        assert!(p.base_url.is_empty());
+    }
+
+    #[test]
+    fn model_ref_keeps_bedrock_model_colon() {
+        let m = ModelRef::parse("bedrock:anthropic.claude-3-5-sonnet-20241022-v2:0");
+        assert_eq!(m.provider, "bedrock");
+        assert_eq!(m.model, "anthropic.claude-3-5-sonnet-20241022-v2:0");
+        assert_eq!(m.force_backend, None);
+    }
+
+    #[test]
+    fn sha256_hex_matches_known_vector() {
+        // SHA-256("abc")
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }
 

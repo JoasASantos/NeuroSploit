@@ -1,6 +1,31 @@
-# NeuroSploit v4.4.3 — Release Notes
+# NeuroSploit v4.5.0 — Release Notes
 
 **Credits:** Joas A Santos & Red Team Leaders
+
+## v4.5.0 — Evilginx phishing, credential economy and AWS Bedrock
+
+- **Phishing (Evilginx) module** — opt-in, authorization-gated adversary-in-the-middle
+  phishing for authorized engagements. Phishlet generation from templates
+  (`generic` / `microsoft365` / `google` / `okta`), campaign/lure records, capture
+  ingestion, and a full web console page. Disabled by default; requires an
+  authorization reference and target/lure domain allow-lists; capture needs its
+  own opt-in; secrets are `0600` and redacted in the API. State + audit under
+  `.neurosploit/phish/`.
+- **Credential economy** — a single redacted vault for reusable material:
+  phishing captures (password + session cookies) and secrets harvested from
+  JavaScript / source / config (AWS, Google, GitHub, Slack, Stripe, JWT and generic
+  `apiKey/token/password` assignments). CLI `neurosploit economy
+  {list,status,harvest,secret,export,reuse}`; `creds.yaml` export feeds the
+  authenticated-testing and authz-matrix engines; `cred:`/`token:`/`key:` loot
+  reaches the attack-path graph; a redacted artifact list is injected into agent
+  prompts for on-demand reuse.
+- **Run wiring** — `--phish` / `--phish-authorization` / `--phish-capture` /
+  `--economy` integrate phishing and the economy into the autonomous run, with
+  fail-closed bootstrapping and doctrine injection.
+- **AWS Bedrock provider** — native, SigV4-signed Bedrock Runtime `Converse` API
+  (no OpenAI shim). `--model bedrock:<model-id>`; standard AWS credential/region
+  env chain (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional
+  `AWS_SESSION_TOKEN`, `BEDROCK_REGION`/`AWS_REGION`, optional `BEDROCK_ENDPOINT`).
 
 ## v4.4.3 — Global MCP server, C2 framework, reactive engine and 200+ tool catalog
 

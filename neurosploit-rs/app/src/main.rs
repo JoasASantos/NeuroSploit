@@ -1,6 +1,7 @@
 //! NeuroSploit — interactive harness + CLI (`run` / `whitebox` / `agents` / `models`).
 
 mod c2cli;
+mod economycli;
 mod phishcli;
 mod toolscli;
 mod keycli;
@@ -136,6 +137,19 @@ struct Cli {
     /// Allow C2/WebShell targets outside private address space (explicit opt-in).
     #[arg(long = "c2-allow-public", global = true)]
     c2_allow_public: bool,
+    /// Opt-in: give the agents authorized phishing (Evilginx) for this run.
+    /// Requires --phish-authorization and allow-listed target/lure domains.
+    #[arg(long = "phish", global = true)]
+    phish: bool,
+    /// SOW / ticket / bug-bounty URL authorizing phishing. Required by --phish.
+    #[arg(long = "phish-authorization", global = true)]
+    phish_authorization: Option<String>,
+    /// Allow phishing captures to be persisted and reused (requires --phish).
+    #[arg(long = "phish-capture", global = true)]
+    phish_capture: bool,
+    /// Opt-in: wire the credential economy (JS/source secret harvest + reuse).
+    #[arg(long = "economy", global = true)]
+    economy: bool,
     /// Opt-in: enable the 200+ tool toolbox and its doctrine for this run.
     #[arg(long = "tools", global = true)]
     tools: bool,
@@ -406,6 +420,12 @@ enum Cmd {
     Phish {
         #[command(subcommand)]
         cmd: phishcli::PhishCmd,
+    },
+    /// Credential economy: harvested/captured artifacts, redacted listing,
+    /// on-demand secret retrieval and `creds.yaml` export for reuse.
+    Economy {
+        #[command(subcommand)]
+        cmd: economycli::EconomyCmd,
     },
     /// Run NeuroSploit as an MCP server (stdio) so Claude Code, Codex, Cursor
     /// and other MCP clients can drive it as a set of tools.
@@ -1158,6 +1178,26 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("  [*] C2 enabled for this engagement (authorization: {auth})");
     }
 
+    // Phishing opt-in: enable the module + credential economy for the run so
+    // the agents see the same phishlets/captures/artifacts the policy enforces.
+    if cli.phish && !matches!(&cli.cmd, Some(Cmd::Phish { .. })) {
+        let auth = cli.phish_authorization.clone().unwrap_or_default();
+        if auth.trim().is_empty() {
+            anyhow::bail!(
+                "--phish requires --phish-authorization \"SOW/ticket/URL\" (phishing is opt-in and auditable)"
+            );
+        }
+        std::env::set_var("NEUROSPLOIT_PHISH", "1");
+        std::env::set_var("NEUROSPLOIT_ECONOMY", "1");
+        if let Err(e) = harness::phish::bootstrap(&auth, cli.phish_capture).await {
+            anyhow::bail!("phishing bootstrap failed: {e}");
+        }
+        eprintln!("  [*] Phishing enabled for this engagement (authorization: {auth})");
+    }
+    if cli.economy {
+        std::env::set_var("NEUROSPLOIT_ECONOMY", "1");
+    }
+
     // Toolbox opt-in: the tool catalog is always available, but the doctrine and
     // the agent tool loop only activate when the operator asks for them.
     if cli.tools || cli.agent_tools {
@@ -1345,6 +1385,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::C2 { cmd } => { c2cli::handle_c2(cmd).await?; }
         Cmd::Webshell { cmd } => { c2cli::handle_webshell(cmd).await?; }
         Cmd::Phish { cmd } => { phishcli::handle_phish(cmd).await?; }
+        Cmd::Economy { cmd } => { economycli::handle_economy(cmd).await?; }
         Cmd::Mcp => { mcp::serve()?; }
         Cmd::Rebuild { run } => {
             // Accept either a path or a bare run id, resolved against the same
@@ -1428,6 +1469,17 @@ async fn main() -> anyhow::Result<()> {
             cfg.compliance = revalidate_split(&compliance);
             cfg.authz_matrix = cli.authz_matrix.clone();
             cfg.creds_file = creds.clone();
+            // Economy reuse: if the vault holds cookies/tokens/keys and the
+            // operator opted in (--phish/--economy), export them to a creds.yaml
+            // so the authenticated-testing and authz-matrix engines use them.
+            if cfg.creds_file.is_none()
+                && std::env::var("NEUROSPLOIT_ECONOMY").ok().as_deref() == Some("1")
+            {
+                if let Some(path) = harness::economy::export_creds_default().await {
+                    eprintln!("  [*] reusing credential-economy artifacts via {path}");
+                    cfg.creds_file = Some(path);
+                }
+            }
             cfg.neo4j = cli.neo4j.clone();
             apply_collection(&mut cfg, cli.collection.as_deref())?;
             if !models.is_empty() {

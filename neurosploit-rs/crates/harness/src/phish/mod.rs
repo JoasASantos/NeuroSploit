@@ -70,6 +70,26 @@ pub(crate) fn clip(s: String) -> String {
     )
 }
 
+/// Enable the phishing module for a `run --phish`, preserving any existing
+/// allow-lists / opt-ins. Fails closed without an authorization reference.
+pub async fn bootstrap(authorization: &str, allow_capture: bool) -> Result<PhishPolicy, String> {
+    if authorization.trim().is_empty() {
+        return Err(
+            "--phish requires an authorization reference: --phish-authorization \"SOW/ticket/URL\""
+                .into(),
+        );
+    }
+    let mgr = PhishManager::open(phish_dir())
+        .await
+        .map_err(|e| e.to_string())?;
+    let out = mgr.ensure_enabled(authorization, allow_capture).await?;
+    let policy = out
+        .get("policy")
+        .cloned()
+        .ok_or_else(|| "phish bootstrap returned no policy".to_string())?;
+    serde_json::from_value(policy).map_err(|e| e.to_string())
+}
+
 /// Phishing doctrine a caller can inject into agent prompts when the module is
 /// enabled, so the model plans with the same guardrails the manager enforces.
 pub fn doctrine() -> &'static str {
