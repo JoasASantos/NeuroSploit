@@ -651,8 +651,12 @@ pub fn default_scan_headers() -> reqwest::header::HeaderMap {
     use reqwest::header::{HeaderMap, HeaderValue, ACCEPT};
     let mut h = HeaderMap::new();
     h.insert(ACCEPT, HeaderValue::from_static("*/*"));
-    if let Ok(v) = HeaderValue::from_str(env!("CARGO_PKG_VERSION")) {
-        h.insert("X-NeuroSploit-Scan", v);
+    // OPSEC/evasion: drop the scan-identifying header when the operator opted in
+    // (`--evasion` / NEUROSPLOIT_EVASION=1). Default keeps it for attribution.
+    if !crate::evasion::suppress_attribution() {
+        if let Ok(v) = HeaderValue::from_str(env!("CARGO_PKG_VERSION")) {
+            h.insert("X-NeuroSploit-Scan", v);
+        }
     }
     h
 }

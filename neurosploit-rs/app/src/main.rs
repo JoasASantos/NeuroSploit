@@ -5,6 +5,7 @@ mod adcli;
 mod c2cli;
 mod c2xcli;
 mod checkpointcli;
+mod opscli;
 mod economycli;
 mod phishcli;
 mod toolscli;
@@ -170,6 +171,10 @@ struct Cli {
     /// destructive actions unless allow-listed (NEUROSPLOIT_CHECKPOINT_ALLOW).
     #[arg(long = "checkpoints", global = true)]
     checkpoints: Option<String>,
+    /// OPSEC/evasion: drop the X-NeuroSploit-Scan header to reduce attribution
+    /// (same as NEUROSPLOIT_EVASION=1). See `neurosploit evasion selfcheck`.
+    #[arg(long = "evasion", global = true)]
+    evasion: bool,
     /// Explicitly allow the toolbox to install missing tools (apt/pipx/go/...).
     #[arg(long = "provision", global = true)]
     provision: bool,
@@ -462,6 +467,21 @@ enum Cmd {
     C2x {
         #[command(subcommand)]
         cmd: c2xcli::C2xCmd,
+    },
+    /// Collection (TA0009): stage/track gathered data with hashes + sensitivity.
+    Collect {
+        #[command(subcommand)]
+        cmd: opscli::CollectCmd,
+    },
+    /// Exfiltration (TA0010): size-capped, hash-verified, gated upload.
+    Exfil {
+        #[command(subcommand)]
+        cmd: opscli::ExfilCmd,
+    },
+    /// Defense evasion / OPSEC: attribution suppression + fingerprint self-check.
+    Evasion {
+        #[command(subcommand)]
+        cmd: opscli::EvasionCmd,
     },
     /// Run NeuroSploit as an MCP server (stdio) so Claude Code, Codex, Cursor
     /// and other MCP clients can drive it as a set of tools.
@@ -1250,6 +1270,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(mode) = cli.checkpoints.as_deref() {
         std::env::set_var("NEUROSPLOIT_CHECKPOINTS", mode);
     }
+    if cli.evasion {
+        std::env::set_var("NEUROSPLOIT_EVASION", "1");
+    }
     if cli.provision {
         std::env::set_var("NEUROSPLOIT_PROVISION", "1");
     }
@@ -1434,6 +1457,9 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Adchain { cmd } => { adcli::handle_ad(cmd).await?; }
         Cmd::Checkpoint { cmd } => { checkpointcli::handle_checkpoint(cmd).await?; }
         Cmd::C2x { cmd } => { c2xcli::handle_c2x(cmd).await?; }
+        Cmd::Collect { cmd } => { opscli::handle_collect(cmd).await?; }
+        Cmd::Exfil { cmd } => { opscli::handle_exfil(cmd).await?; }
+        Cmd::Evasion { cmd } => { opscli::handle_evasion(cmd).await?; }
         Cmd::Mcp => { mcp::serve()?; }
         Cmd::Rebuild { run } => {
             // Accept either a path or a bare run id, resolved against the same
