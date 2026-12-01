@@ -204,6 +204,14 @@ Multi-model voting: `--model anthropic:claude-opus-4-8 --model openai:gpt-5.1 --
 
 ## Web Console
 
+| Home | Dashboard |
+|:--:|:--:|
+| ![Home](docs/screenshots/home-dark.png) | ![Dashboard](docs/screenshots/dash-light.png) |
+| **Toolbox** | **Scope & safety** |
+| ![Toolbox](docs/screenshots/toolbox-dark.png) | ![Scope & safety](docs/screenshots/guardrails-light.png) |
+
+More screens (dark and light) in [docs/screenshots](docs/screenshots).
+
 ```bash
 neurosploit-web --open            # installed by setup.sh / setup.bat → http://localhost:4173
 cd web && npm start               # from a source checkout
