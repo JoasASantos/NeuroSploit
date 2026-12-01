@@ -91,6 +91,11 @@ pub enum ToolsMcpCmd {
     Remove { name: String },
     /// Print the JSON config snippet for an MCP server.
     Json { name: String },
+    /// List built-in MCP profiles (tool profiles + C2s) with their config.
+    Profiles {
+        #[arg(long)]
+        json: bool,
+    },
     /// Check the server's command/binary (or HTTP URL) without starting a run.
     Test {
         name: String,
@@ -313,9 +318,54 @@ async fn handle_mcp(cmd: ToolsMcpCmd) -> anyhow::Result<()> {
             println!("{} {name}", if removed { "✓ removed" } else { "· not configured:" });
         }
         ToolsMcpCmd::Json { name } => {
-            let spec = mcp_catalog::find(&name)
-                .ok_or_else(|| anyhow::anyhow!("unknown MCP server '{name}'"))?;
-            print_json(&json!({ "mcpServers": { spec.name.clone(): spec.config() } }));
+            if let Some(spec) = mcp_catalog::find(&name) {
+                print_json(&json!({ "mcpServers": { spec.name.clone(): spec.config() } }));
+            } else if let Some(p) = profile_from_key(&name) {
+                let prof = harness::mcp_profiles::profile(&p);
+                print_json(&json!({ "mcpServers": { name.clone(): prof.config } }));
+            } else {
+                return Err(anyhow::anyhow!("unknown MCP server or profile '{name}'"));
+            }
+        }
+        ToolsMcpCmd::Profiles { json } => {
+            let mut out = Vec::new();
+            for (p, desc) in harness::mcp_profiles::all_profiles() {
+                let prof = harness::mcp_profiles::profile(&p);
+                let cfg = &prof.config;
+                let transport = cfg
+                    .get("transport")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(if cfg.get("command").is_some() { "stdio" } else { "http" });
+                let env_keys: Vec<String> = cfg
+                    .get("env")
+                    .and_then(|x| x.as_object())
+                    .map(|o| o.keys().cloned().collect())
+                    .unwrap_or_default();
+                out.push(json!({
+                    "key": profile_key(&p),
+                    "name": prof.name,
+                    "server_name": prof.server_name,
+                    "transport": transport,
+                    "command": cfg.get("command").and_then(|x| x.as_str()).unwrap_or(""),
+                    "args": cfg.get("args").cloned().unwrap_or(json!([])),
+                    "url": cfg.get("url").and_then(|x| x.as_str()).unwrap_or(""),
+                    "env_keys": env_keys,
+                    "tools": prof.tools,
+                    "description": if desc.is_empty() { prof.description } else { desc.to_string() },
+                }));
+            }
+            if json {
+                print_json(&json!({ "profiles": out }));
+            } else {
+                for v in &out {
+                    println!(
+                        "{:<14} {:<6} {}",
+                        v["key"].as_str().unwrap_or(""),
+                        v["transport"].as_str().unwrap_or(""),
+                        v["description"].as_str().unwrap_or("")
+                    );
+                }
+            }
         }
         ToolsMcpCmd::Test { name, json } => {
             let spec = mcp_catalog::find(&name)
@@ -339,6 +389,52 @@ async fn handle_mcp(cmd: ToolsMcpCmd) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn profile_from_key(key: &str) -> Option<harness::mcp_profiles::Profile> {
+    use harness::mcp_profiles::Profile;
+    Some(match key.to_ascii_lowercase().as_str() {
+        "web" => Profile::Web,
+        "mobile-android" | "android" => Profile::MobileAndroid,
+        "mobile-ios" | "ios" => Profile::MobileIos,
+        "binary" => Profile::BinaryAnalysis,
+        "burp" | "burpsuite" => Profile::BurpSuite,
+        "cobaltstrike" | "cobalt" | "cs" => Profile::CobaltStrike,
+        "sliver" | "sliverc2" => Profile::SliverC2,
+        "adaptix" | "adaptixc2" => Profile::AdaptixC2,
+        "havoc" | "havocc2" => Profile::HavocC2,
+        "mythic" | "mythicc2" => Profile::MythicC2,
+        "infra" => Profile::Infra,
+        "ad" => Profile::Ad,
+        "cloud" => Profile::Cloud,
+        "kali" => Profile::Kali,
+        "nmap" => Profile::Nmap,
+        "full" => Profile::Full,
+        _ => return None,
+    })
+}
+
+fn profile_key(p: &harness::mcp_profiles::Profile) -> String {
+    use harness::mcp_profiles::Profile;
+    match p {
+        Profile::Custom(s) => s.clone(),
+        Profile::Web => "web".into(),
+        Profile::MobileAndroid => "mobile-android".into(),
+        Profile::MobileIos => "mobile-ios".into(),
+        Profile::BinaryAnalysis => "binary".into(),
+        Profile::BurpSuite => "burp".into(),
+        Profile::CobaltStrike => "cobaltstrike".into(),
+        Profile::SliverC2 => "sliver".into(),
+        Profile::AdaptixC2 => "adaptix".into(),
+        Profile::HavocC2 => "havoc".into(),
+        Profile::MythicC2 => "mythic".into(),
+        Profile::Infra => "infra".into(),
+        Profile::Ad => "ad".into(),
+        Profile::Cloud => "cloud".into(),
+        Profile::Kali => "kali".into(),
+        Profile::Nmap => "nmap".into(),
+        Profile::Full => "full".into(),
+    }
 }
 
 async fn test_mcp(spec: &mcp_catalog::McpServerSpec) -> (bool, String) {

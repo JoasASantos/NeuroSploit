@@ -139,7 +139,7 @@ function clearFieldErrors() { $$('.field-error').forEach((el) => { el.textConten
 // view navigation
 // ---------------------------------------------------------------------------
 
-const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','pentestsView','prreviewsView','issuesView','reposView','projectsView','domainsView','networksView','vaultView','guardrailsView','integrationsView','settingsView','c2View','phishView','toolboxView'];
+const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','pentestsView','prreviewsView','issuesView','reposView','projectsView','domainsView','networksView','vaultView','guardrailsView','integrationsView','settingsView','c2View','phishView','mcpView','toolboxView'];
 
 function switchView(viewName) {
   state.activeView = viewName;
@@ -150,7 +150,7 @@ function switchView(viewName) {
     const views = (btn.dataset.views || btn.dataset.view || '').split(' ');
     btn.classList.toggle('active', views.includes(viewName));
   });
-  if (['toolbox', 'c2', 'phish'].includes(viewName)) { const adv = $('#sbAdv'); if (adv) adv.open = true; }
+  if (['toolbox', 'c2', 'phish', 'mcp'].includes(viewName)) { const adv = $('#sbAdv'); if (adv) adv.open = true; }
   if (typeof closeMenus === 'function') closeMenus();
   const runHist = $('#sbRunHistory');
   if (runHist) runHist.style.display = ['live','detail'].includes(viewName) ? '' : 'none';
@@ -168,6 +168,7 @@ function switchView(viewName) {
   if (viewName === 'guardrails') loadGuardrails();
   if (viewName === 'c2') loadC2();
   if (viewName === 'phish') loadPhish();
+  if (viewName === 'mcp') loadMcp();
   if (viewName === 'toolbox') loadToolbox();
   if (viewName === 'dash') renderDashboard();
   if (viewName === 'home') renderHome();
@@ -9748,6 +9749,7 @@ const EXTRA_UI = [
     { key: 'agentTools', label: 'Agents can request tools', help: 'API-model agents may call catalog tools in a bounded loop.' },
     { key: 'workerTools', label: 'Worker tool loop', help: 'Reactive engine: each worker plans, runs real tools and observes.', needs: 'reactive' },
     { key: 'provision', label: 'Install missing tools', help: 'Allow apt / pipx / go installs for tools that are not present.' },
+    { key: 'evasion', label: 'OPSEC / evasion', help: 'Drop the X-NeuroSploit-Scan header to reduce attribution (authorized stealth).' },
     { key: '_mcpLink', type: 'link' },
   ] },
   { group: 'Agents & models', items: [
@@ -9803,9 +9805,15 @@ function renderExtraOptions() {
     }
   };
   const active = Object.values(state.extra).filter((v) => v !== '' && v !== false && v !== undefined && !(Array.isArray(v) && !v.length)).length;
-  sec.innerHTML = `<h3 class="form-section-title">More options ${active ? `<span class="xo-count">${active} on</span>` : ''}</h3>
+  sec.innerHTML = `<h3 class="form-section-title">More options ${active ? `<span class="xo-count">${active} on</span>` : ''}
+      <button class="btn btn-sm" id="btnFullPower" style="margin-left:auto;">Enable full power</button></h3>
     ${active && repl ? '<div class="callout xo-note">With these options on, the run starts without live input (you cannot type to it mid-run).</div>' : ''}
     <div class="xo-groups">${EXTRA_UI.map((g) => { const items = g.items.map(field).join(''); return items ? `<div class="xo-group"><div class="xo-gt">${esc(g.group)}</div>${items}</div>` : ''; }).join('')}</div>`;
+  $('#btnFullPower', sec)?.addEventListener('click', () => {
+    state.extra = { ...state.extra, tools: true, agentTools: true, workerTools: true, provision: true, economy: true, evasion: true, checkpoints: 'record' };
+    renderExtraOptions();
+    if (typeof toast === 'function') toast('Full power enabled — review scope and authorization before launching.', 'info');
+  });
   $('[data-goto-mcp]', sec)?.addEventListener('click', (e) => {
     e.preventDefault();
     switchView('toolbox');
@@ -10036,3 +10044,286 @@ openGuardrails = function (section) {
   openModal('#guardrailsModal');
   setTimeout(() => $('[data-gr-section]:not([hidden]) input, [data-gr-section]:not([hidden]) textarea, [data-gr-section]:not([hidden]) select', modal)?.focus(), 40);
 };
+
+
+// ---------------------------------------------------------------------------
+// MCP & C2 — connect C2s / advanced MCP servers, reuse and task sessions
+// ---------------------------------------------------------------------------
+
+const mcpState = { data: null, sessions: [], connect: { profile: 'sliver', http: '' }, output: '', timer: null };
+
+function parseKeyVals(text) {
+  const out = {};
+  String(text || '').split(/[\n,]+/).forEach((line) => {
+    const i = line.indexOf('=');
+    const j = line.indexOf(':');
+    let k, v;
+    if (i > 0 && (j < 0 || i < j)) { k = line.slice(0, i); v = line.slice(i + 1); }
+    else if (j > 0) { k = line.slice(0, j); v = line.slice(j + 1); }
+    else return;
+    k = k.trim(); v = v.trim();
+    if (k && v) out[k] = v;
+  });
+  return out;
+}
+
+async function loadMcp() {
+  if (state.activeView !== 'mcp') return;
+  const body = $('#mcpBody');
+  try {
+    const [mcp, c2] = await Promise.all([
+      api('/api/operator/mcp'),
+      api('/api/operator/c2/sessions').catch(() => ({ sessions: [] })),
+    ]);
+    mcpState.data = mcp || {};
+    mcpState.sessions = (c2 && c2.sessions) || [];
+    renderMcp();
+    if (!mcpState.timer) {
+      mcpState.timer = setInterval(() => { if (state.activeView === 'mcp') loadMcp(); }, 8000);
+    }
+  } catch (e) {
+    if (body) body.innerHTML = `<div class="empty-state">MCP &amp; C2 unavailable — ${esc(e.message)}</div>`;
+  }
+}
+
+function mcpCfgRows(configured) {
+  return Object.entries(configured || {}).map(([name, cfg]) => {
+    const isHttp = cfg.url || cfg.transport === 'http';
+    const detail = isHttp ? cfg.url : [cfg.command, ...(cfg.args || [])].join(' ');
+    return `<tr>
+      <td class="mono">${esc(name)}</td>
+      <td>${isHttp ? 'http' : 'stdio'}</td>
+      <td class="mono col-endpoint" title="${esc(detail)}">${esc(String(detail || '').slice(0, 130))}</td>
+      <td><button class="btn btn-sm" data-mcp-action="probe" data-id="${esc(name)}">test</button>
+        <button class="btn btn-sm" data-mcp-action="remove" data-id="${esc(name)}">remove</button></td>
+    </tr>`;
+  }).join('');
+}
+
+function renderMcp() {
+  const body = $('#mcpBody');
+  if (!body) return;
+  const d = mcpState.data || {};
+  const configured = d.configured || {};
+  const curated = d.curated || [];
+  const C2_KEYS = ['sliver', 'havoc', 'mythic', 'adaptix', 'cobaltstrike'];
+  const c2profs = (d.c2_profiles || []).filter((p) => C2_KEYS.includes(p.key));
+  const sessions = mcpState.sessions || [];
+  const cur = mcpState.connect || {};
+  const profiles = ['sliver', 'havoc', 'mythic', 'adaptix', 'cobaltstrike'];
+  const curSummary = cur.server ? `selected: ${cur.server}` : (cur.http ? `http: ${cur.http}` : `profile: ${cur.profile || 'sliver'}`);
+  const srows = sessions.map((s) => `<tr>
+      <td class="mono">${esc(s.kind || '')}</td>
+      <td>${esc(s.host || '')}</td>
+      <td class="mono">${esc(s.internal_ip || '')}</td>
+      <td class="mono">${esc(s.user || '')}</td>
+      <td><span class="badge ${s.alive ? 'badge-ok' : 'badge-muted'}">${s.alive ? 'alive' : 'stale'}</span></td>
+      <td class="mono">${esc(c2Time(s.last_seen))}</td>
+      <td><button class="btn btn-sm" data-mcp-action="task" data-id="${esc(s.internal_ip || s.host || '')}">task</button></td>
+    </tr>`).join('');
+  const curOpts = curated.filter((c) => !c.configured).map((c) => `<option value="${esc(c.name)}">${esc(c.name)} — ${esc(c.description || '')}</option>`).join('');
+  const profRows = c2profs.map((p) => {
+    const ep = p.url || [p.command, ...(p.args || [])].join(' ');
+    return `<tr>
+      <td class="mono">${esc(p.key)}</td>
+      <td>${esc(p.name || '')}</td>
+      <td>${esc(p.transport || '')}</td>
+      <td class="mono col-endpoint" title="${esc(ep)}">${esc(String(ep || '').slice(0, 120))}</td>
+      <td><button class="btn btn-sm" data-mcp-action="probe" data-id="${esc(p.key)}">test</button>
+        <button class="btn btn-sm" data-mcp-action="use-profile" data-id="${esc(p.key)}">use</button></td>
+    </tr>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="max-width:1180px;margin:0 auto;">
+      <div class="config-card" style="margin-bottom:16px;">
+        <div class="config-card-title">Connect a C2 <span class="config-card-meta">authorized only</span></div>
+        <div class="config-card-desc">Sync sessions from your C2, then reuse and task them.</div>
+        <div class="config-card-actions">
+          <button class="btn btn-accent" data-mcp-action="open-connect">Connect a C2…</button>
+          <span class="muted" style="align-self:center;margin-left:auto;">${esc(curSummary)}</span>
+        </div>
+      </div>
+
+      <div class="config-card" style="margin-bottom:16px;">
+        <div class="config-card-title">C2 profiles <span class="config-card-meta">built-in</span></div>
+        <div class="config-card-desc">Pick one, then Connect above. Test checks its config.</div>
+        <div class="table-wrap"><table class="data-table">
+          <thead><tr><th>Key</th><th>Name</th><th>Transport</th><th>Endpoint</th><th></th></tr></thead>
+          <tbody>${profRows || '<tr><td colspan="5" class="muted" style="text-align:center;padding:20px 12px;">No profiles available.</td></tr>'}</tbody>
+        </table></div>
+      </div>
+
+      <div class="config-card" style="margin-bottom:16px;">
+        <div class="config-card-title">MCP servers</div>
+        <div class="config-card-desc">Add an MCP server (stdio or HTTP). Test checks the connection.</div>
+        <div class="table-wrap"><table class="data-table">
+          <thead><tr><th>Name</th><th>Transport</th><th>Endpoint</th><th></th></tr></thead>
+          <tbody>${mcpCfgRows(configured) || '<tr><td colspan="4" class="muted" style="text-align:center;padding:22px 12px;">No custom MCP servers yet — add one below.</td></tr>'}</tbody>
+        </table></div>
+        <div class="config-card-actions">
+          <button class="btn btn-accent" data-mcp-action="open-add">Add MCP server</button>
+          ${curOpts ? `<div style="display:flex;gap:8px;align-items:center;margin-left:auto;">
+            <select id="mcpCuratedAdd" class="input-sm" style="width:260px;max-width:38vw;"><option value="">add curated…</option>${curOpts}</select>
+            <button class="btn btn-sm" data-mcp-action="curated-add">Add curated</button>
+          </div>` : ''}
+        </div>
+      </div>
+
+      <div class="config-card" style="margin-bottom:16px;">
+        <div class="config-card-title">C2 sessions <span class="config-card-meta">${sessions.length} known</span></div>
+        <div class="table-wrap"><table class="data-table">
+          <thead><tr><th>Kind</th><th>Host</th><th>IP</th><th>User</th><th>State</th><th>Last seen</th><th></th></tr></thead>
+          <tbody>${srows || '<tr><td colspan="7" class="muted" style="text-align:center;padding:22px 12px;">No sessions yet — connect a C2 above.</td></tr>'}</tbody>
+        </table></div>
+      </div>
+      ${mcpState.output ? `<div class="config-card"><div class="config-card-title">Output</div><pre class="c2-output">${esc(mcpState.output)}</pre></div>` : ''}
+    </div>`;
+}
+
+document.addEventListener('click', async (ev) => {
+  const el = ev.target.closest('[data-mcp-action]');
+  if (!el || !el.closest('#mcpBody')) return;
+  const action = el.dataset.mcpAction;
+  const id = el.dataset.id || '';
+  try {
+    if (action === 'open-add') { openModal('#mcpServerModal'); return; }
+    if (action === 'remove') {
+      await api(`/api/operator/mcp/custom/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      mcpState.output = `removed ${id}`;
+      await loadMcp(); return;
+    }
+    if (action === 'probe') {
+      mcpState.output = `probing ${id}…`; renderMcp();
+      const r = await api('/api/operator/mcp/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: id }) });
+      mcpState.output = `${id}: ${r.ok ? 'OK' : 'FAIL'} — ${r.detail}\n${(r.tools || []).join(', ')}`;
+      await loadMcp(); return;
+    }
+    if (action === 'use-profile') {
+      mcpState.connect = { ...(mcpState.connect || {}), profile: id, http: '', server: '' };
+      openC2Connect(id); return;
+    }
+    if (action === 'open-connect') { openC2Connect(); return; }
+    if (action === 'task') {
+      if ($('#c2TaskTarget')) $('#c2TaskTarget').value = id;
+      if ($('#c2TaskCmd')) $('#c2TaskCmd').value = '';
+      if ($('#c2TaskOutput')) { $('#c2TaskOutput').hidden = true; $('#c2TaskOutput').textContent = ''; }
+      if ($('#c2TaskError')) $('#c2TaskError').textContent = '';
+      openModal('#c2TaskModal'); return;
+    }
+    if (action === 'curated-add') {
+      const name = $('#mcpCuratedAdd')?.value;
+      if (!name) return;
+      await api('/api/mcp/servers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add', server: name }) });
+      mcpState.output = `added curated ${name}`;
+      await loadMcp(); return;
+    }
+  } catch (e) {
+    toast(e.message, 'error', 9000);
+  }
+});
+
+$('#btnMcpRefresh')?.addEventListener('click', () => loadMcp());
+
+// Connect-a-C2 modal
+function openC2Connect(prefill) {
+  const d = mcpState.data || {};
+  const configured = d.configured || {};
+  const profiles = ['sliver', 'havoc', 'mythic', 'adaptix', 'cobaltstrike'];
+  const cur = mcpState.connect || {};
+  const pf = prefill || cur.profile || 'sliver';
+  const sel = $('#mcpC2Profile');
+  if (sel) sel.innerHTML = profiles.map((p) => `<option value="${p}"${p === pf ? ' selected' : ''}>${p}</option>`).join('');
+  const srv = $('#mcpC2Server');
+  if (srv) srv.innerHTML = '<option value="">— none —</option>' + Object.keys(configured).map((n) => `<option value="${esc(n)}"${!prefill && cur.server === n ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  const http = $('#mcpC2Http');
+  if (http) http.value = prefill ? '' : (cur.http || '');
+  const err = $('#c2ConnectError'); if (err) err.textContent = '';
+  openModal('#c2ConnectModal');
+}
+$('#btnCloseC2Connect')?.addEventListener('click', () => closeModal('#c2ConnectModal'));
+$('#btnC2ConnectCancel')?.addEventListener('click', () => closeModal('#c2ConnectModal'));
+$('#c2ConnectModal')?.addEventListener('click', (e) => { if (e.target.id === 'c2ConnectModal') closeModal('#c2ConnectModal'); });
+$('#btnC2ConnectRun')?.addEventListener('click', async () => {
+  const http = $('#mcpC2Http')?.value.trim() || '';
+  const profile = $('#mcpC2Profile')?.value || 'sliver';
+  const server = $('#mcpC2Server')?.value || '';
+  const err = $('#c2ConnectError');
+  if (err) err.textContent = '';
+  mcpState.connect = { profile, http, server };
+  try {
+    const body = server
+      ? { server, kind: server }
+      : { profile: http ? undefined : profile, http: http || undefined, kind: http ? 'custom' : profile };
+    const r = await api('/api/operator/c2/connect', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    mcpState.output = `connected via ${r.sync?.tool || '?'} — imported ${r.sync?.fetched ?? 0}, total ${r.total ?? 0}`;
+    closeModal('#c2ConnectModal');
+    await loadMcp();
+  } catch (e) {
+    if (err) err.textContent = e.message; else toast(e.message, 'error', 9000);
+  }
+});
+
+// Add-server modal
+$('#mcpSrvTransport')?.addEventListener('change', () => {
+  const http = $('#mcpSrvTransport').value === 'http';
+  show($('#mcpStdioFields'), !http);
+  show($('#mcpHttpFields'), http);
+});
+$('#btnCloseMcpServer')?.addEventListener('click', () => closeModal('#mcpServerModal'));
+$('#btnMcpServerCancel')?.addEventListener('click', () => closeModal('#mcpServerModal'));
+$('#mcpServerModal')?.addEventListener('click', (e) => { if (e.target.id === 'mcpServerModal') closeModal('#mcpServerModal'); });
+$('#btnMcpServerSave')?.addEventListener('click', async () => {
+  const name = $('#mcpSrvName')?.value.trim();
+  const transport = $('#mcpSrvTransport')?.value || 'stdio';
+  const err = $('#mcpSrvError');
+  if (err) err.textContent = '';
+  try {
+    const body = transport === 'http'
+      ? { name, transport: 'http', url: $('#mcpSrvUrl')?.value.trim(), headers: parseKeyVals($('#mcpSrvHeaders')?.value) }
+      : { name, transport: 'stdio', command: $('#mcpSrvCommand')?.value.trim(), args: $('#mcpSrvArgs')?.value.trim() || '', env: parseKeyVals($('#mcpSrvEnv')?.value) };
+    await api('/api/operator/mcp/custom', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    let probe = 'saved';
+    try {
+      const r = await api('/api/operator/mcp/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      probe = `saved — ${r.ok ? 'OK' : 'FAIL'}: ${r.detail}${r.tools?.length ? '\n' + r.tools.join(', ') : ''}`;
+    } catch { /* saved even if probe failed */ }
+    mcpState.output = probe;
+    closeModal('#mcpServerModal');
+    await loadMcp();
+  } catch (e) {
+    if (err) err.textContent = e.message; else toast(e.message, 'error', 9000);
+  }
+});
+
+// Task modal
+$('#btnCloseC2Task')?.addEventListener('click', () => closeModal('#c2TaskModal'));
+$('#btnC2TaskCancel')?.addEventListener('click', () => closeModal('#c2TaskModal'));
+$('#c2TaskModal')?.addEventListener('click', (e) => { if (e.target.id === 'c2TaskModal') closeModal('#c2TaskModal'); });
+$('#btnC2TaskRun')?.addEventListener('click', async () => {
+  const target = $('#c2TaskTarget')?.value.trim();
+  const cmd = $('#c2TaskCmd')?.value;
+  const tool = $('#c2TaskTool')?.value.trim();
+  const out = $('#c2TaskOutput');
+  const err = $('#c2TaskError');
+  if (err) err.textContent = '';
+  const conn = mcpState.connect || {};
+  if (out) { out.hidden = false; out.textContent = 'running…'; }
+  try {
+    const body = { target, cmd, tool: tool || undefined };
+    if (conn.server) { body.server = conn.server; body.kind = conn.server; }
+    else {
+      body.profile = conn.http ? undefined : (conn.profile || 'sliver');
+      body.http = conn.http || undefined;
+      body.kind = conn.http ? 'custom' : (conn.profile || 'sliver');
+    }
+    const r = await api('/api/operator/c2/task', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (out) out.textContent = r.task ? `session ${r.task.session_id} · ${r.task.tool}\n${r.task.output}` : JSON.stringify(r, null, 2);
+  } catch (e) {
+    if (err) err.textContent = e.message;
+    if (out) out.textContent = `error: ${e.message}`;
+  }
+});
