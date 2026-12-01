@@ -387,6 +387,9 @@ function envOverrides() {
   // TypeSafe agent pruning is too aggressive — disable by default.
   // Re-enable per-run via the UI's typesafe toggle.
   if (!env.NEUROSPLOIT_TYPESAFE) env.NEUROSPLOIT_TYPESAFE = 'off';
+  // Engagement authorization (Scope & safety): framing for the models, never scope.
+  const authz = engagementAuthorization();
+  if (authz) env.NEUROSPLOIT_AUTHORIZATION = authz;
   return env;
 }
 
@@ -795,6 +798,314 @@ function generateCustomLead(description) {
 function binaryOnPath(bin) {
   const dirs = (process.env.PATH || '').split(path.delimiter);
   return dirs.some((d) => { try { return fs.existsSync(path.join(d, bin)); } catch { return false; } });
+}
+
+
+
+
+// ---------------------------------------------------------------------------
+// Engagement authorization — reference + optional signed letter. Sent to every
+// run as NEUROSPLOIT_AUTHORIZATION: recorded in the audit trail and given to
+// the models as rules-of-engagement context. It never widens scope.
+// ---------------------------------------------------------------------------
+const AUTH_DIR = path.join(CONFIG_DIR, 'authorization');
+const AUTH_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.docx', '.doc', '.txt', '.md', '.odt']);
+let authzCfg = {};
+function engagementAuthorization() {
+  const a = authzCfg || {};
+  if (!a.authRef && !a.authLetter) return '';
+  if (a.authExpires && Date.parse(a.authExpires) && Date.parse(a.authExpires) + 86400000 < Date.now()) return '';
+  const parts = [];
+  if (a.authRef) parts.push(String(a.authRef).trim());
+  if (a.authLetter?.name) parts.push(`engagement letter "${a.authLetter.name}" (sha256 ${String(a.authLetter.sha256 || '').slice(0, 16)}…)`);
+  if (a.authSigner) parts.push(`signed by ${String(a.authSigner).trim()}`);
+  if (a.authExpires) parts.push(`valid until ${a.authExpires}`);
+  return parts.join(' · ').slice(0, 800);
+}
+async function loadAuthzCfg() { try { authzCfg = await readConfigObj('guardrails'); } catch { authzCfg = {}; } }
+loadAuthzCfg();
+
+
+// ---------------------------------------------------------------------------
+// Continuous testing — watch each enabled repository's open PRs and new
+// commits, triage every change by security relevance, and test only the ones
+// above the repository's threshold. Uses the GitHub integration's token.
+// ---------------------------------------------------------------------------
+const CONT_SENSITIVE_PATHS = [
+  [/auth|login|logout|session|token|jwt|oauth|saml|sso|password|passwd|credential|mfa|otp/i, 25, 'authentication / session code'],
+  [/permission|authoriz|acl|rbac|role|policy|guard|middleware|interceptor/i, 22, 'access-control code'],
+  [/route|router|controller|handler|endpoint|views?\.|api\/|graphql|resolver/i, 14, 'request handlers / routes'],
+  [/sql|query|repository|dao|orm|model|migration|db\//i, 12, 'database access'],
+  [/upload|file|storage|s3|blob|path/i, 10, 'file handling'],
+  [/crypt|cipher|hash|random|secret|key|cert|tls|ssl/i, 16, 'cryptography / secrets'],
+  [/serializ|deserializ|pickle|marshal|yaml|xml|parser/i, 14, 'parsing / deserialization'],
+  [/exec|shell|command|process|subprocess|spawn|template|render/i, 16, 'command execution / templating'],
+  [/(^|\/)\.env|config|settings|\.ya?ml$|\.toml$|\.ini$|Dockerfile|docker-compose|\.tf$|helm|k8s/i, 10, 'configuration / infrastructure'],
+  [/(^|\/)\.github\/workflows|\.gitlab-ci|Jenkinsfile|\.circleci/i, 14, 'CI pipeline'],
+  [/(^|\/)(package\.json|requirements[^/]*\.txt|pyproject\.toml|go\.mod|Cargo\.toml|pom\.xml|build\.gradle|Gemfile|composer\.json)$/i, 10, 'dependency manifest'],
+];
+const CONT_DIFF_PATTERNS = [
+  [/\b(eval|exec)\s*\(|new Function\(|os\.system|subprocess\.|child_process|Runtime\.getRuntime|ProcessBuilder|shell=True/, 22, 'code/command execution call'],
+  [/(SELECT|INSERT|UPDATE|DELETE)\s.+(\+\s*\w|\$\{|%s|f"|format\()/i, 20, 'SQL built from input'],
+  [/innerHTML|dangerouslySetInnerHTML|v-html|\|\s*safe\b|mark_safe|html_safe|document\.write/, 16, 'raw HTML sink'],
+  [/pickle\.loads?|yaml\.load\((?!.*SafeLoader)|ObjectInputStream|unserialize\(|Marshal\.load|BinaryFormatter/, 20, 'unsafe deserialization'],
+  [/verify\s*=\s*False|rejectUnauthorized\s*:\s*false|InsecureSkipVerify|CERT_NONE/, 18, 'TLS verification disabled'],
+  [/csrf_exempt|@csrf\.exempt|csrf\s*:\s*false|disable\(\)\.csrf|permitAll\(\)|AllowAnonymous|@PermitAll|skip_before_action\s*:authenticate/, 20, 'protection explicitly disabled'],
+  [/Access-Control-Allow-Origin['"]?\s*[:,]\s*['"]\*|cors\(\{?\s*origin\s*:\s*(true|['"]\*)/i, 12, 'permissive CORS'],
+  [/\b(md5|sha1)\s*\(|Math\.random\(\)|random\.random\(/i, 10, 'weak crypto / randomness'],
+  [/(api[_-]?key|secret|password|token)\s*[:=]\s*['"][^'"]{8,}/i, 18, 'hard-coded secret'],
+  [/redirect\(|res\.redirect|sendRedirect|Location:/i, 8, 'redirect handling'],
+  [/open\(|readFile|sendFile|send_file|Path\.Combine|path\.join\(.*req/i, 8, 'file access from input'],
+];
+const CONT_SKIP = /\.(md|rst|txt|adoc|png|jpe?g|gif|svg|ico|lock)$|(^|\/)(docs?|tests?|__tests__|spec|fixtures|examples?)\//i;
+
+function contTriage(files) {
+  const reasons = new Map();
+  let score = 0; let changed = 0; let relevant = 0;
+  for (const f of files || []) {
+    const name = String(f.filename || '');
+    changed += (f.additions || 0) + (f.deletions || 0);
+    if (CONT_SKIP.test(name) || /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|poetry\.lock)$/.test(name)) continue;
+    relevant += 1;
+    for (const [re, w, why] of CONT_SENSITIVE_PATHS) if (re.test(name) && !reasons.has(why)) { reasons.set(why, name); score += w; }
+    const added = String(f.patch || '').split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).join('\n');
+    for (const [re, w, why] of CONT_DIFF_PATTERNS) if (re.test(added) && !reasons.has(why)) { reasons.set(why, name); score += w; }
+  }
+  if (!relevant) return { score: 0, level: 'none', reasons: ['only docs, tests or lockfiles changed'], files: (files || []).length, changed };
+  if (changed > 400) score += 8; else if (changed > 100) score += 4;
+  score = Math.min(100, score);
+  const level = score >= 60 ? 'high' : score >= 30 ? 'medium' : score > 0 ? 'low' : 'none';
+  return { score, level, reasons: [...reasons.entries()].map(([why, file]) => `${why} — ${file}`), files: (files || []).length, changed };
+}
+
+let contState = { repos: {}, seen: {}, events: [] };
+let contRunning = 0;
+const contQueue = [];
+async function contLoad() { try { const c = await readConfigObj('continuous'); contState = { repos: c.repos || {}, seen: c.seen || {}, events: c.events || [] }; } catch { /* first run */ } }
+async function contSave() { contState.events = contState.events.slice(0, 200); await writeConfig('continuous', contState); }
+contLoad();
+
+async function contToken() {
+  try { const list = await readConfig('integrations'); return (list.find((i) => i.id === 'github')?.config?.token || process.env.GITHUB_TOKEN || '').trim(); } catch { return (process.env.GITHUB_TOKEN || '').trim(); }
+}
+function contOwnerRepo(url) {
+  const m = String(url || '').trim().replace(/\.git$/, '').match(/(?:github\.com[/:])?([\w.-]+)\/([\w.-]+)\/?$/);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+async function contGh(pathname) {
+  const token = await contToken();
+  const r = await fetch(`https://api.github.com${pathname}`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'neurosploit-console', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+  if (!r.ok) throw new Error(`GitHub ${r.status} on ${pathname.split('?')[0]}`);
+  return r.json();
+}
+
+function contEvent(ev) {
+  const e = { id: crypto.randomUUID(), at: Date.now(), ...ev };
+  contState.events.unshift(e);
+  return e;
+}
+
+async function contLaunch(e) {
+  if (contRunning >= 1) { e.status = 'queued'; contQueue.push(e); return; }
+  contRunning += 1;
+  e.status = 'testing';
+  const cfg = contState.repos[e.repoId] || {};
+  try {
+    let job;
+    if (e.type === 'pr') {
+      const args = ['pr', e.repo, String(e.number)];
+      if (cfg.comment) args.push('--comment');
+      if (cfg.failOn) args.push('--fail-on', cfg.failOn);
+      job = await startJob({ rawArgs: args, target: e.repo, name: `${e.repo} PR #${e.number}`, mode: 'pr' });
+    } else {
+      job = await startJobViaRepl({
+        mode: 'whitebox', target: e.repo, repo: e.repo, name: `${e.repo}@${e.sha.slice(0, 7)}`,
+        objective: `Continuous test of commit ${e.sha.slice(0, 7)} (${e.title}). Focus on the changed code: ${e.triage.reasons.slice(0, 6).join('; ')}.`,
+      });
+    }
+    e.jobId = job.id;
+    // Free the slot (and start the next queued change) when the job finishes.
+    const poll = setInterval(() => {
+      if (job.runId) e.runId = job.runId;
+      if (job.done) {
+        clearInterval(poll);
+        e.status = job.exitCode === 2 ? 'blocked' : job.exitCode && job.exitCode !== 0 ? 'error' : 'done';
+        e.findings = (job.findings || []).length;
+        contRunning = Math.max(0, contRunning - 1);
+        contSave();
+        const next = contQueue.shift();
+        if (next) contLaunch(next);
+      }
+    }, 5000);
+  } catch (err) {
+    e.status = 'error'; e.error = err.message;
+    contRunning = Math.max(0, contRunning - 1);
+  }
+  await contSave();
+}
+
+// One pass over a repository. `baseline` marks what exists as seen without testing.
+async function contScan(repo, { baseline = false, force = false } = {}) {
+  const cfg = contState.repos[repo.id];
+  const or = contOwnerRepo(repo.url);
+  if (!cfg || !or) return { error: or ? 'not enabled' : 'only GitHub repositories can be monitored' };
+  cfg.lastScan = Date.now();
+  const found = [];
+  try {
+    if (cfg.prs !== false) {
+      const prs = await contGh(`/repos/${or}/pulls?state=open&sort=updated&direction=desc&per_page=10`);
+      for (const pr of prs) {
+        const key = `${repo.id}|pr|${pr.number}|${pr.head?.sha}`;
+        if (contState.seen[key] && !force) continue;
+        contState.seen[key] = Date.now();
+        if (baseline) continue;
+        const files = await contGh(`/repos/${or}/pulls/${pr.number}/files?per_page=100`);
+        found.push({ type: 'pr', number: pr.number, sha: pr.head?.sha || '', title: pr.title, author: pr.user?.login, url: pr.html_url, files });
+      }
+    }
+    if (cfg.commits !== false) {
+      const branch = cfg.branch || repo.branch || 'main';
+      const commits = await contGh(`/repos/${or}/commits?sha=${encodeURIComponent(branch)}&per_page=5`);
+      for (const c of commits) {
+        const key = `${repo.id}|commit|${c.sha}`;
+        if (contState.seen[key] && !force) continue;
+        contState.seen[key] = Date.now();
+        if (baseline) continue;
+        const full = await contGh(`/repos/${or}/commits/${c.sha}`);
+        found.push({ type: 'commit', sha: c.sha, title: String(c.commit?.message || '').split('\n')[0], author: c.author?.login || c.commit?.author?.name, url: c.html_url, files: full.files || [] });
+      }
+    }
+    cfg.lastError = '';
+  } catch (err) {
+    cfg.lastError = err.message;
+    await contSave();
+    return { error: err.message };
+  }
+  const threshold = Number(cfg.threshold ?? 30);
+  for (const it of found) {
+    const triage = contTriage(it.files);
+    const e = contEvent({ repoId: repo.id, repo: or, type: it.type, number: it.number, sha: it.sha, title: it.title, author: it.author, url: it.url, triage, status: 'skipped' });
+    delete e.files;
+    if (triage.score >= threshold && cfg.autoTest !== false) await contLaunch(e);
+  }
+  await contSave();
+  return { found: found.length };
+}
+
+// Scheduler: each enabled repository at its own interval (minimum 2 minutes).
+setInterval(async () => {
+  if (!Object.values(contState.repos).some((c) => c.enabled)) return;
+  let repos = [];
+  try { repos = await readConfig('repos'); } catch { return; }
+  for (const r of repos) {
+    const c = contState.repos[r.id];
+    if (!c?.enabled) continue;
+    const every = Math.max(120, Number(c.interval) || 600) * 1000;
+    if (Date.now() - (c.lastScan || 0) >= every) await contScan(r).catch(() => {});
+  }
+}, 60000);
+
+// ---------------------------------------------------------------------------
+// Source excerpts for white-box findings — the real file around the line the
+// finding points at. Read-only, confined to the run's repository root.
+// ---------------------------------------------------------------------------
+async function sourceRootFor(id) {
+  const tries = [];
+  const dir = safeRunDir(id);
+  if (dir) {
+    for (const f of ['launch.json', 'meta.json']) {
+      const j = await readJsonSafe(path.join(dir, f), null);
+      for (const v of [j?.repo, j?.target, j?.workdir]) if (typeof v === 'string' && v.startsWith('/')) tries.push(v);
+    }
+  }
+  // Another run of the same target may have recorded its absolute path.
+  const slug = id.replace(/^ns-\d+-/, '');
+  try {
+    const runs = await listRuns();
+    for (const r of runs) if (String(r.id).endsWith(slug) && String(r.target || '').startsWith('/')) tries.push(r.target);
+  } catch { /* best effort */ }
+  // Last resort: rebuild "/srv/my-app" from the slug "srv_my_app".
+  const parts = slug.split('_').filter(Boolean);
+  if (parts.length > 1) {
+    const head = `/${parts[0]}/`;
+    tries.push(head + parts.slice(1).join('-'), head + parts.slice(1).join('_'), `/${parts.join('/')}`);
+  }
+  for (const t of tries) { try { if (fs.statSync(t).isDirectory()) return fs.realpathSync(t); } catch { /* next */ } }
+  return null;
+}
+
+async function sourceExcerpt(id, file, line, context, hints = []) {
+  const root = await sourceRootFor(id);
+  if (!root) return { error: 'source repository not found on this machine' };
+  const rel = String(file || '').replace(/^\.\/+/, '');
+  if (!rel || rel.includes('\0')) return { error: 'no file' };
+  let full;
+  try { full = fs.realpathSync(path.resolve(root, rel)); } catch { return { error: 'file not found in the repository', root }; }
+  if (full !== root && !full.startsWith(root + path.sep)) return { error: 'outside the repository' };
+  const st = fs.statSync(full);
+  if (!st.isFile() || st.size > 2_000_000) return { error: 'not a readable source file' };
+  const text = await fsp.readFile(full, 'utf8');
+  if (text.includes('\0')) return { error: 'binary file' };
+  const lines = text.split(/\r?\n/);
+  let ln = Math.max(1, Math.min(lines.length, Number(line) || 1));
+  // The agent's line number can drift from the file; its evidence snippet does
+  // not. Anchor on the evidence lines nearest the reported line.
+  const hot = [];
+  const norm = (t) => String(t || '').trim().replace(/\s+/g, ' ');
+  for (const h of (hints || []).map(norm).filter((h) => h.length >= 8).slice(0, 6)) {
+    let best = -1;
+    lines.forEach((l, i) => { if (norm(l) === h && (best < 0 || Math.abs(i + 1 - ln) < Math.abs(best + 1 - ln))) best = i; });
+    if (best >= 0 && Math.abs(best + 1 - ln) <= 200) hot.push(best + 1);
+  }
+  if (hot.length) { hot.sort((a, b) => a - b); ln = hot[hot.length - 1]; }
+  const ctx = Math.max(3, Math.min(40, Number(context) || 12));
+  const start = Math.max(1, ln - ctx);
+  const end = Math.min(lines.length, ln + ctx);
+  return { file: rel, line: ln, hot: hot.length ? hot : [ln], anchored: hot.length > 0, start, total: lines.length, lines: lines.slice(start - 1, end) };
+}
+
+// ---------------------------------------------------------------------------
+// Subscription CLIs — is the local agentic CLI installed and logged in?
+// Mirrors harness::models::cli_login_status so the console reports exactly
+// what a run will see: same binary, same arguments, same auth-error words.
+// ---------------------------------------------------------------------------
+const SUB_CLIS = [
+  { provider: 'anthropic', label: 'Claude Code', bin: 'claude', args: ['-p', '--output-format', 'text', '--dangerously-skip-permissions'], stdin: true, login: 'claude  →  /login' },
+  { provider: 'openai', label: 'Codex', bin: 'codex', args: ['exec', '--dangerously-bypass-approvals-and-sandbox', '-'], stdin: true, login: 'codex login' },
+  { provider: 'xai', label: 'Grok CLI', bin: 'grok', args: ['-p'], stdin: true, login: 'grok  →  log in' },
+  { provider: 'gemini', label: 'Gemini CLI', bin: 'gemini', args: ['-p'], stdin: true, login: 'gemini  →  sign in with Google' },
+  { provider: 'opencode', label: 'OpenCode', bin: 'opencode', args: ['run', '--auto', 'Reply with exactly: OK'], stdin: false, login: 'opencode auth login' },
+  { provider: 'nous', label: 'Hermes (Nous)', bin: 'hermes', args: ['chat', '--provider', 'nous', '-Q', '--yolo', '-q', 'Reply with exactly: OK'], stdin: false, login: 'hermes  →  log in' },
+];
+const SUB_AUTH_ERRORS = ['not logged in', 'please log in', 'please login', 'run /login', 'authenticate', 'authentication', 'unauthorized',
+  'not authenticated', 'no credit', 'credit balance', 'invalid api key', 'no api key', 'sign in', 'session expired', 'logged out'];
+const subChecks = new Map(); // provider → last result, so the page shows it after a reload
+
+function checkSubscription(cli) {
+  return new Promise((resolve) => {
+    if (!binaryOnPath(cli.bin)) return resolve({ status: 'not_installed', detail: `\`${cli.bin}\` is not on PATH` });
+    const started = Date.now();
+    let out = '';
+    let child;
+    try {
+      child = spawn(cli.bin, cli.args, { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (e) { return resolve({ status: 'unknown', detail: e.message }); }
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve({ status: 'unknown', detail: 'no answer within 45 s' }); }, 45000);
+    child.stdout.on('data', (c) => { if (out.length < 200000) out += c; });
+    child.stderr.on('data', (c) => { if (out.length < 200000) out += c; });
+    child.on('error', (e) => { clearTimeout(timer); resolve({ status: 'unknown', detail: e.message }); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const text = out.toLowerCase();
+      const ms = Date.now() - started;
+      const hit = SUB_AUTH_ERRORS.find((k) => text.includes(k));
+      if (hit) return resolve({ status: 'not_logged_in', detail: `the CLI answered "${hit}"`, ms });
+      if (code === 0 && text.trim()) return resolve({ status: 'logged_in', detail: text.includes('ok') ? 'answered the test prompt' : 'answered', ms });
+      resolve({ status: 'unknown', detail: code === 0 ? 'empty answer' : `exited with code ${code}`, ms });
+    });
+    child.stdin.on('error', () => {});
+    if (cli.stdin) child.stdin.end('Reply with exactly: OK'); else child.stdin.end();
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1529,6 +1840,50 @@ function normCloudProvider(v) {
 // engagements: they reject several run-only flags).
 const HOST_LIKE_MODES = ['host', 'network', 'ad', 'cloud', 'aitest', 'internal'];
 
+
+// ---------------------------------------------------------------------------
+// Optional run flags from the console's "More options". Allow-listed by name,
+// type-checked by value, and limited to the subcommands that accept them —
+// nothing the operator types can become an arbitrary argv entry.
+// ---------------------------------------------------------------------------
+const ALL_MODES = ['run', 'whitebox', 'greybox', 'host', 'network', 'ad', 'mobile', 'aitest', 'cloud'];
+const EXTRA_FLAGS = {
+  tools: { flag: '--tools', type: 'bool' },
+  agentTools: { flag: '--agent-tools', type: 'bool' },
+  workerTools: { flag: '--worker-tools', type: 'bool' },
+  provision: { flag: '--provision', type: 'bool' },
+  economy: { flag: '--economy', type: 'bool' },
+  noValidate: { flag: '--no-validate', type: 'bool' },
+  offline: { flag: '--offline', type: 'bool' },
+  allAgents: { flag: '--all-agents', type: 'bool', modes: ['run'] },
+  jira: { flag: '--jira', type: 'bool', modes: ['run', 'whitebox'] },
+  deepTestLimit: { flag: '--deep-test-limit', type: 'int', min: 1, max: 500, modes: ['run'] },
+  temperature: { flag: '--temperature', type: 'float', min: 0, max: 2 },
+  checkpoints: { flag: '--checkpoints', type: 'enum', values: ['off', 'record', 'enforce'] },
+  authzMatrix: { flag: '--authz-matrix', type: 'enum', values: ['auto', 'on', 'off'] },
+  decisionBackend: { flag: '--decision-backend', type: 'enum', values: ['typesafe', 'laya'] },
+  plannerModel: { flag: '--planner-model', type: 're', re: /^[a-z0-9_]+:[\w.:/-]{1,80}$/i },
+  neo4j: { flag: '--neo4j', type: 're', re: /^(bolt|neo4j|https?):\/\/[\w.-]+(:\d+)?\/?$/i },
+  engagement: { flag: '--engagement', type: 're', re: /^[\w .:-]{1,64}$/ },
+  mcpServers: { flag: '--mcp-server', type: 'multi', values: ['nmap', 'kali', 'playwright', 'burp', 'rea', 'neurosploit'] },
+};
+function extraRunArgs(extra, mode) {
+  const out = [];
+  if (!extra || typeof extra !== 'object') return out;
+  for (const [key, spec] of Object.entries(EXTRA_FLAGS)) {
+    const v = extra[key];
+    if (v === undefined || v === null || v === '' || v === false) continue;
+    if (!(spec.modes || ALL_MODES).includes(mode)) continue;
+    if (spec.type === 'bool') { if (v === true) out.push(spec.flag); }
+    else if (spec.type === 'int') { const n = Number(v); if (Number.isInteger(n) && n >= spec.min && n <= spec.max) out.push(spec.flag, String(n)); }
+    else if (spec.type === 'float') { const n = Number(v); if (Number.isFinite(n) && n >= spec.min && n <= spec.max) out.push(spec.flag, String(n)); }
+    else if (spec.type === 'enum') { if (spec.values.includes(String(v))) out.push(spec.flag, String(v)); }
+    else if (spec.type === 're') { if (spec.re.test(String(v))) out.push(spec.flag, String(v)); }
+    else if (spec.type === 'multi') { for (const x of Array.isArray(v) ? v : []) if (spec.values.includes(x)) out.push(spec.flag, x); }
+  }
+  return out;
+}
+
 function buildArgs(body) {
   const mode = body.mode || 'run';
   const args = [mode];
@@ -1621,6 +1976,7 @@ function buildArgs(body) {
     if (body.c2Lateral) args.push('--c2-lateral');
     args.push('--c2');
   }
+  args.push(...extraRunArgs(body.extraArgs, mode));
   args.push('--verbose');
   return args;
 }
@@ -1635,7 +1991,7 @@ async function startJob(body) {
   // arbitrary path on the server.
   const artifactPath = body.mode === 'mobile' ? await resolveUploadedArtifact(body.artifactPath) : undefined;
   const cloudProv = body.mode === 'cloud' ? normCloudProvider(body.cloudProvider || body.target) : body.cloudProvider;
-  const args = buildArgs({ ...body, creds: credsPath, scopePath, collectionPath, artifactPath, cloudProvider: cloudProv });
+  const args = Array.isArray(body.rawArgs) ? body.rawArgs.map(String) : buildArgs({ ...body, creds: credsPath, scopePath, collectionPath, artifactPath, cloudProvider: cloudProv });
   const jobTarget = body.mode === 'mobile' ? path.basename(artifactPath)
     : body.mode === 'cloud' ? `cloud:${cloudProv}`
     : (body.repo || body.target || '');
@@ -2321,7 +2677,7 @@ const server = http.createServer(async (req, res) => {
       // can keep sending it input while it streams; host/aitest/skills need
       // the onboarding scope picker (an interactive menu that only works on
       // a real TTY), so they stay on the plain one-shot CLI subprocess.
-      const replCapable = ['run', 'whitebox', 'greybox'].includes(body.mode || 'run');
+      const replCapable = ['run', 'whitebox', 'greybox'].includes(body.mode || 'run') && !extraRunArgs(body.extraArgs, body.mode || 'run').length;
       const job = replCapable ? await startJobViaRepl(body) : await startJob(body);
       return sendJson(res, 200, { id: job.id, interactive: !!job.repl });
     }
@@ -2609,6 +2965,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---- kill chain / OWASP / MITRE coverage for a run ----
+    m = p.match(/^\/api\/runs\/([^/]+)\/source$/);
+    if (req.method === 'GET' && m) {
+      const id = decodeURIComponent(m[1]);
+      if (!safeRunDir(id)) return sendJson(res, 404, { error: 'run not found' });
+      const r = await sourceExcerpt(id, u.searchParams.get('file'), u.searchParams.get('line'), u.searchParams.get('context'), u.searchParams.getAll('hint'));
+      return sendJson(res, r.error ? 404 : 200, r);
+    }
     m = p.match(/^\/api\/runs\/([^/]+)\/coverage$/);
     if (req.method === 'GET' && m) {
       const dir = safeRunDir(decodeURIComponent(m[1]));
@@ -3058,6 +3421,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/providers') {
       return sendJson(res, 200, PROVIDERS.map(({ key, label, kind, models }) => ({ key, label, kind, models })));
     }
+    if (req.method === 'GET' && p === '/api/subscriptions') {
+      return sendJson(res, 200, SUB_CLIS.map((c) => ({
+        provider: c.provider, label: c.label, bin: c.bin, login: c.login,
+        installed: binaryOnPath(c.bin), last: subChecks.get(c.provider) || null,
+      })));
+    }
+    if (req.method === 'POST' && p === '/api/subscriptions/check') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+      const body = await readBody(req).catch(() => ({}));
+      const cli = SUB_CLIS.find((c) => c.provider === body.provider);
+      if (!cli) return sendJson(res, 400, { error: 'unknown provider' });
+      const r = { ...(await checkSubscription(cli)), at: Date.now() };
+      subChecks.set(cli.provider, r);
+      return sendJson(res, 200, r);
+    }
     if (req.method === 'GET' && p === '/api/keys') {
       return sendJson(res, 200, PROVIDERS.map((pr) => ({ provider: pr.key, set: apiKeys.has(pr.key) && !!apiKeys.get(pr.key), ...(baseUrls.has(pr.key) ? { baseUrl: baseUrls.get(pr.key) } : {}) })));
     }
@@ -3271,10 +3649,80 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---- Config: guardrails ----
+    if (req.method === 'POST' && p === '/api/authorization/letter') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+      const name = safeUploadName(u.searchParams.get('name'));
+      if (!name || !AUTH_EXT.has(path.extname(name).toLowerCase())) return sendJson(res, 400, { error: 'upload a PDF, image, DOCX or text file' });
+      const chunks = []; let size = 0;
+      for await (const c of req) { size += c.length; if (size > 15_000_000) return sendJson(res, 413, { error: 'file larger than 15 MB' }); chunks.push(c); }
+      const buf = Buffer.concat(chunks);
+      if (!buf.length) return sendJson(res, 400, { error: 'empty file' });
+      const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+      await fsp.mkdir(AUTH_DIR, { recursive: true, mode: 0o700 });
+      const file = `${sha256.slice(0, 12)}-${name}`;
+      await fsp.writeFile(path.join(AUTH_DIR, file), buf, { mode: 0o600 });
+      return sendJson(res, 200, { name, file, size: buf.length, sha256, uploadedAt: new Date().toISOString() });
+    }
+    m = p.match(/^\/api\/authorization\/letter\/([^/]+)$/);
+    if (req.method === 'GET' && m) {
+      const file = safeUploadName(decodeURIComponent(m[1]));
+      const full = path.join(AUTH_DIR, file);
+      if (!full.startsWith(AUTH_DIR + path.sep) || !fs.existsSync(full)) return sendJson(res, 404, { error: 'not found' });
+      const ext = path.extname(file).toLowerCase();
+      const type = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' }[ext] || 'application/octet-stream';
+      res.writeHead(200, { 'Content-Type': type, 'Content-Disposition': `inline; filename="${file.replace(/"/g, '')}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      return fs.createReadStream(full).pipe(res);
+    }
+    if (req.method === 'GET' && p === '/api/continuous') {
+      const token = await contToken();
+      const events = contState.events.slice(0, 100).map((e) => {
+        const j = e.jobId ? jobs.get(e.jobId) : null;
+        return { ...e, runId: e.runId || j?.runId || null, jobState: j ? (j.done ? 'done' : 'running') : null };
+      });
+      return sendJson(res, 200, { repos: contState.repos, events, github: !!token, running: contRunning, queued: contQueue.length });
+    }
+    m = p.match(/^\/api\/continuous\/repos\/([^/]+)$/);
+    if (req.method === 'PUT' && m) {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+      const id = decodeURIComponent(m[1]);
+      const repos = await readConfig('repos');
+      const repo = repos.find((r) => r.id === id);
+      if (!repo) return sendJson(res, 404, { error: 'repository not found' });
+      if (!contOwnerRepo(repo.url)) return sendJson(res, 400, { error: 'only GitHub repositories (owner/repo or a github.com URL) can be monitored' });
+      const body = await readBody(req);
+      const was = contState.repos[id]?.enabled;
+      const next = { prs: true, commits: true, interval: 600, threshold: 30, autoTest: true, comment: false, failOn: '', branch: repo.branch || 'main', ...(contState.repos[id] || {}), ...body };
+      next.interval = Math.max(120, Number(next.interval) || 600);
+      next.threshold = Math.max(0, Math.min(100, Number(next.threshold) || 0));
+      contState.repos[id] = next;
+      // Turning it on: what exists now is the baseline — only new changes are triaged.
+      if (next.enabled && !was) await contScan(repo, { baseline: true }).catch(() => {});
+      await contSave();
+      return sendJson(res, 200, next);
+    }
+    m = p.match(/^\/api\/continuous\/repos\/([^/]+)\/scan$/);
+    if (req.method === 'POST' && m) {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+      const id = decodeURIComponent(m[1]);
+      const repo = (await readConfig('repos')).find((r) => r.id === id);
+      if (!repo) return sendJson(res, 404, { error: 'repository not found' });
+      if (!contState.repos[id]) contState.repos[id] = { enabled: false, prs: true, commits: true, interval: 600, threshold: 30, autoTest: false, branch: repo.branch || 'main' };
+      return sendJson(res, 200, await contScan(repo, { force: true }));
+    }
+    m = p.match(/^\/api\/continuous\/events\/([^/]+)\/test$/);
+    if (req.method === 'POST' && m) {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+      const e = contState.events.find((x) => x.id === decodeURIComponent(m[1]));
+      if (!e) return sendJson(res, 404, { error: 'event not found' });
+      if (e.status === 'testing' || e.status === 'queued') return sendJson(res, 200, e);
+      await contLaunch(e);
+      return sendJson(res, 200, e);
+    }
     if (req.method === 'GET' && p === '/api/config/guardrails') return sendJson(res, 200, await readConfigObj('guardrails'));
     if (req.method === 'PUT' && p === '/api/config/guardrails') {
       const body = await readBody(req);
       await writeConfig('guardrails', body);
+      authzCfg = body;
       return sendJson(res, 200, body);
     }
 

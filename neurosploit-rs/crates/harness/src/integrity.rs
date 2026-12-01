@@ -77,6 +77,22 @@ fn host(url: &str) -> String {
     crate::netguard::normalize_host(&crate::scope::host_of(url))
 }
 
+/// True when the finding itself names `evidence_host` as where the work
+/// landed — a pivot ("10.0.0.5:8445 (tunnel -> DC01 10.0.1.6:445)") or the
+/// internal host in the title. Evidence from the far side of a declared pivot
+/// is the proof, not proof "from another target".
+fn names_pivot_host(f: &Finding, evidence_host: &str) -> bool {
+    let h = evidence_host
+        .trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-'))
+        .to_lowercase();
+    let bare = h.split(':').next().unwrap_or("").to_string();
+    if bare.len() < 4 {
+        return false;
+    }
+    let hay = format!("{} {} {}", f.endpoint, f.affected_endpoint, f.title).to_lowercase();
+    hay.contains(&bare)
+}
+
 /// Fingerprint an exchange by what it actually was: method, URL and the hash of
 /// the response body. Two findings citing the identical fingerprint are citing
 /// the identical receipt.
@@ -112,7 +128,7 @@ pub fn audit_evidence(findings: &[Finding], build: &str) -> Vec<Audit> {
                 // Cross-target: the exchanges must be about the finding's host.
                 for ex in [ev.attack.as_ref(), ev.baseline.as_ref(), ev.identity_a.as_ref(), ev.identity_b.as_ref()].into_iter().flatten() {
                     let ehost = host(&ex.url);
-                    if !ehost.is_empty() && !fhost.is_empty() && ehost != fhost {
+                    if !ehost.is_empty() && !fhost.is_empty() && ehost != fhost && !names_pivot_host(f, &ehost) {
                         violations.push(Violation::CrossTarget { finding_host: fhost.clone(), evidence_host: ehost });
                         break;
                     }
@@ -190,6 +206,15 @@ mod tests {
         let audits = audit_evidence(&[f], "abc123");
         assert!(!audits[0].clean());
         assert!(matches!(audits[0].violations[0], Violation::CrossTarget { .. }));
+    }
+
+    #[test]
+    fn evidence_from_a_declared_pivot_is_not_cross_target() {
+        let ev = Evidence { attack: Some(ex("http://10.0.1.6:445/", "ntds")), ..Default::default() };
+        let mut f = finding("f1", "CWE-522", "10.0.0.5:8445 (tunnel -> DC01-CORP.corp.local 10.0.1.6:445)", Some(ev));
+        f.title = "Full NTDS.dit extraction on DC01-CORP".into();
+        let audits = audit_evidence(&[f], "abc123");
+        assert!(audits[0].clean(), "the tunnel destination is named by the finding");
     }
 
     #[test]

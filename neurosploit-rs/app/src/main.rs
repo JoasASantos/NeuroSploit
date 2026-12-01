@@ -2178,7 +2178,7 @@ pub(crate) fn report_url(workdir: &Path) -> String {
 /// when the user chooses "report without validating" on /stop.
 pub(crate) fn report_raw(target: &str, findings: &[harness::types::Finding], workdir: &Path) {
     let mut fs = findings.to_vec();
-    harness::pipeline::stamp_attribution(&mut fs); // provenance travels with raw reports too
+    harness::pipeline::strip_attribution(&mut fs);
     harness::attack_graph::enrich(&mut fs);
     std::fs::write(workdir.join("findings.json"), serde_json::to_string_pretty(&fs).unwrap_or_default()).ok();
     let _ = harness::report::write_all(target, &fs, workdir); // md + json + html + pdf
@@ -2341,6 +2341,16 @@ fn apply_authorization(
     policy: &str,
 ) -> anyhow::Result<()> {
     use harness::policy::{EngagementPolicy, Environment};
+
+    // The engagement's authorization reference (SOW, ticket, bug-bounty URL,
+    // engagement letter) set by the operator console. Framing only: it is
+    // recorded and given to the models as rules-of-engagement context; it
+    // never widens scope.
+    if cfg.authorization.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        if let Ok(a) = std::env::var("NEUROSPLOIT_AUTHORIZATION") {
+            if !a.trim().is_empty() { cfg.authorization = Some(a.trim().to_string()); }
+        }
+    }
 
     let env = Environment::parse(environment).ok_or_else(|| {
         anyhow::anyhow!("unknown environment '{environment}' — use lab, development, staging, production or ot-production")
