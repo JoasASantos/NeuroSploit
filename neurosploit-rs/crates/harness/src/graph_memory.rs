@@ -432,7 +432,7 @@ struct Anchor { key: String, name: String, ip: Option<String>, hostname: Option<
 fn finding_anchor(f: &Finding, kind: crate::report::TestKind, url_host: &str, target: &str) -> Anchor {
     use crate::report::TestKind;
     let ip_re = regex::Regex::new(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b").expect("static regex");
-    // A hostname: DC01-AUREON.aureon.local, sql01.corp.local, APP-DMZ01.
+    // A hostname: DC01-CORP.corp.local, sql01.corp.local, WEB-DMZ01.
     let host_re = regex::Regex::new(r"\b([A-Za-z][A-Za-z0-9-]*[0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*|[A-Za-z][A-Za-z0-9-]*\.[A-Za-z0-9.-]*[A-Za-z])\b").expect("static regex");
     let find_name = |t: &str| -> Option<String> {
         host_re.captures_iter(t).map(|c| c[1].to_string())
@@ -446,7 +446,7 @@ fn finding_anchor(f: &Finding, kind: crate::report::TestKind, url_host: &str, ta
     }
     let ep = f.endpoint.trim();
     if let Some((before, after)) = ep.split_once("->") {
-        // "10.0.0.5:8445 (tunnel -> DC01-AUREON.aureon.local 10.0.1.6:445)"
+        // "10.0.0.5:8445 (tunnel -> DC01-CORP.corp.local 10.0.1.6:445)"
         let ip = ip_re.captures(after).map(|c| c[1].to_string());
         let hostname = find_name(after);
         let via = ip_re.captures(before).map(|c| c[1].to_string());
@@ -458,7 +458,7 @@ fn finding_anchor(f: &Finding, kind: crate::report::TestKind, url_host: &str, ta
     }
     let key = url_host.to_string();
     let (ip, mut hostname) = if is_ip(url_host) { (Some(url_host.to_string()), None) } else { (None, Some(url_host.to_string())) };
-    // An IP target often names its machine in the title ("… on APP-DMZ01 …").
+    // An IP target often names its machine in the title ("… on WEB-DMZ01 …").
     if hostname.is_none() {
         hostname = find_name(&f.title).filter(|h| h.chars().filter(|c| c.is_ascii_uppercase()).count() >= 2 || h.contains('.'));
     }
@@ -2249,7 +2249,7 @@ impl Neo4j {
 
         // 3. Shortest path to DC/DA if any exist in graph
         for target_label in ["Host", "Identity"] {
-            for target_name in ["DC01-VANGUARD", "DC01-AUREON", "DC01-HELIX", "d.kim", "Administrator"] {
+            for target_name in ["DC01-VANGUARD", "DC01-CORP", "DC01-HELIX", "d.kim", "Administrator"] {
                 let path = self.query_shortest_path("Host", target_label, target_name, engagement).await;
                 if !path.is_empty() {
                     if let Some(arr) = path[0].as_array() {
@@ -2641,18 +2641,18 @@ mod tests {
     #[test]
     fn findings_are_anchored_to_the_real_machine() {
         use crate::report::TestKind;
-        let pivot = Finding { endpoint: "10.0.0.5:8445 (tunnel -> DC01-AUREON.aureon.local 10.0.1.6:445)".into(), ..Default::default() };
+        let pivot = Finding { endpoint: "10.0.0.5:8445 (tunnel -> DC01-CORP.corp.local 10.0.1.6:445)".into(), ..Default::default() };
         let a = super::finding_anchor(&pivot, TestKind::Infra, "10.0.0.5", "10.0.0.5");
         assert_eq!(a.ip.as_deref(), Some("10.0.1.6"));
-        assert_eq!(a.hostname.as_deref(), Some("DC01-AUREON.aureon.local"));
+        assert_eq!(a.hostname.as_deref(), Some("DC01-CORP.corp.local"));
         assert_eq!(a.via.as_deref(), Some("10.0.0.5"));
         let code = Finding { endpoint: "plugins/docker/views.py:95".into(), ..Default::default() };
-        let c = super::finding_anchor(&code, TestKind::Code, "plugins", "/opt/ajenti-audit");
+        let c = super::finding_anchor(&code, TestKind::Code, "plugins", "/srv/myapp");
         assert!(!c.key.contains("plugins"));
-        let named = Finding { title: "SAM/LSA credential dump on APP-DMZ01 — local Administrator".into(), ..Default::default() };
+        let named = Finding { title: "SAM/LSA credential dump on WEB-DMZ01 — local Administrator".into(), ..Default::default() };
         let n = super::finding_anchor(&named, TestKind::Infra, "10.0.0.5", "10.0.0.5");
         assert_eq!(n.ip.as_deref(), Some("10.0.0.5"));
-        assert_eq!(n.hostname.as_deref(), Some("APP-DMZ01"));
+        assert_eq!(n.hostname.as_deref(), Some("WEB-DMZ01"));
     }
 
     use super::*;

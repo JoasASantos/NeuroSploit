@@ -1024,7 +1024,7 @@ async function sourceRootFor(id) {
     const runs = await listRuns();
     for (const r of runs) if (String(r.id).endsWith(slug) && String(r.target || '').startsWith('/')) tries.push(r.target);
   } catch { /* best effort */ }
-  // Last resort: rebuild "/opt/ajenti-audit" from the slug "opt_ajenti_audit".
+  // Last resort: rebuild "/srv/my-app" from the slug "srv_my_app".
   const parts = slug.split('_').filter(Boolean);
   if (parts.length > 1) {
     const head = `/${parts[0]}/`;

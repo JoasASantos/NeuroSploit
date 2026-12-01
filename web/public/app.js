@@ -8089,7 +8089,7 @@ function openProjectSheet(pid) {
 }
 
 // A project target as the wizard should receive it, or null for a label
-// ("CADP") that names the project rather than a machine.
+// ("ACME") that names the project rather than a machine.
 function projTarget(t) {
   const v = String(t || '').trim();
   if (!v) return null;

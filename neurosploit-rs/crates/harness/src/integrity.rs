@@ -211,8 +211,8 @@ mod tests {
     #[test]
     fn evidence_from_a_declared_pivot_is_not_cross_target() {
         let ev = Evidence { attack: Some(ex("http://10.0.1.6:445/", "ntds")), ..Default::default() };
-        let mut f = finding("f1", "CWE-522", "10.0.0.5:8445 (tunnel -> DC01-AUREON.aureon.local 10.0.1.6:445)", Some(ev));
-        f.title = "Full NTDS.dit extraction on DC01-AUREON".into();
+        let mut f = finding("f1", "CWE-522", "10.0.0.5:8445 (tunnel -> DC01-CORP.corp.local 10.0.1.6:445)", Some(ev));
+        f.title = "Full NTDS.dit extraction on DC01-CORP".into();
         let audits = audit_evidence(&[f], "abc123");
         assert!(audits[0].clean(), "the tunnel destination is named by the finding");
     }
