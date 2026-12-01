@@ -78,6 +78,7 @@
         <button class="sb-nav-item" data-view="toolbox"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="7" cy="7" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="17" cy="17" r="1"/></svg></span> Toolbox</button>
         <button class="sb-nav-item" data-view="c2"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5h16v11H4z"/><path d="M8 20h8M12 16v4"/><path d="m7 9 2.5 2L7 13M12 13h4"/></svg></span> C2 &amp; shells</button>
         <button class="sb-nav-item" data-view="phish"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></svg></span> Phishing</button>
+        <button class="sb-nav-item" data-view="mcp"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3v5M15 3v5"/><path d="M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0z"/><path d="M12 17v4"/></svg></span> MCP &amp; C2</button>
       </details>
     </nav>
 
@@ -350,6 +351,19 @@
         <button class="btn btn-ghost btn-sm" id="btnPhishRefresh">Refresh</button>
       </header>
       <div class="page-body" id="phishBody"><div class="empty-state">Loading…</div></div>
+    </section>
+
+    <!-- ============ MCP & C2 ============ -->
+    <section class="page-view" id="mcpView" hidden>
+      <header class="topbar">
+        <div>
+          <div class="topbar-title">MCP &amp; C2</div>
+          <div class="topbar-sub">Connect C2s and advanced MCP tools, reuse their sessions and task them — authorized engagements only</div>
+        </div>
+        <div class="topbar-spacer"></div>
+        <button class="btn btn-ghost btn-sm" id="btnMcpRefresh">Refresh</button>
+      </header>
+      <div class="page-body" id="mcpBody"><div class="empty-state">Loading…</div></div>
     </section>
 
     <!-- ============ GUARDRAILS ============ -->
@@ -1606,6 +1620,82 @@
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" id="btnMcpProfileClose">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ CONNECT A C2 ============ -->
+<div class="modal-overlay" id="c2ConnectModal" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <div class="title">Connect a C2<span class="modal-sub">Sync sessions over its MCP</span></div>
+      <button type="button" class="icon-btn" id="btnCloseC2Connect" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="field-group"><label class="field-label" for="mcpC2Profile">Profile</label><select id="mcpC2Profile"></select></div>
+      <div class="field-group"><label class="field-label" for="mcpC2Server">Or MCP server</label><select id="mcpC2Server"></select></div>
+      <div class="field-group"><label class="field-label" for="mcpC2Http">Or HTTP MCP URL</label><input id="mcpC2Http" placeholder="http://127.0.0.1:8799/mcp" autocomplete="off" /></div>
+      <div class="field-help">Cobalt Strike uses HTTP. Credentials go in the server environment.</div>
+      <div class="field-error" id="c2ConnectError"></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-ghost" id="btnC2ConnectCancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="btnC2ConnectRun">Connect &amp; sync</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ADD MCP SERVER ============ -->
+<div class="modal-overlay" id="mcpServerModal" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <div class="title">Add MCP server<span class="modal-sub">Connect any C2 or advanced MCP tool</span></div>
+      <button type="button" class="icon-btn" id="btnCloseMcpServer" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="field-row">
+        <div class="field-group" style="flex:1 1 220px;"><label class="field-label" for="mcpSrvName">Name</label><input id="mcpSrvName" placeholder="sliver-lab" autocomplete="off" /></div>
+        <div class="field-group" style="flex:0 1 190px;"><label class="field-label" for="mcpSrvTransport">Transport</label>
+          <select id="mcpSrvTransport"><option value="stdio">stdio (command)</option><option value="http">HTTP (url)</option></select>
+        </div>
+      </div>
+      <div id="mcpStdioFields" style="margin-top:16px;">
+        <div class="field-group"><label class="field-label" for="mcpSrvCommand">Command</label><input id="mcpSrvCommand" placeholder="python3" autocomplete="off" /><div class="field-help">Executable launched for a stdio MCP server.</div></div>
+        <div class="field-group"><label class="field-label" for="mcpSrvArgs">Arguments</label><input id="mcpSrvArgs" placeholder="/opt/mcp/server.py --port 8000" autocomplete="off" /><div class="field-help">Space-separated flags and paths.</div></div>
+        <div class="field-group"><label class="field-label" for="mcpSrvEnv">Environment</label><textarea id="mcpSrvEnv" rows="2" placeholder="API_KEY=…  (comma or newline separated)"></textarea></div>
+      </div>
+      <div id="mcpHttpFields" hidden style="margin-top:16px;">
+        <div class="field-group"><label class="field-label" for="mcpSrvUrl">URL</label><input id="mcpSrvUrl" placeholder="http://127.0.0.1:8799/mcp" autocomplete="off" /></div>
+        <div class="field-group"><label class="field-label" for="mcpSrvHeaders">Headers</label><textarea id="mcpSrvHeaders" rows="2" placeholder="Authorization: Bearer …  (one per line)"></textarea></div>
+      </div>
+      <div class="field-error" id="mcpSrvError"></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-ghost" id="btnMcpServerCancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="btnMcpServerSave">Save &amp; test</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ C2 TASK ============ -->
+<div class="modal-overlay" id="c2TaskModal" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <div class="title">Task a session<span class="modal-sub">Run a command through the reused C2 foothold</span></div>
+      <button type="button" class="icon-btn" id="btnCloseC2Task" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="field-row">
+        <div class="field-group" style="flex:1 1 220px;"><label class="field-label" for="c2TaskTarget">Target</label><input id="c2TaskTarget" autocomplete="off" /></div>
+        <div class="field-group" style="flex:1 1 220px;"><label class="field-label" for="c2TaskTool">Exec tool</label><input id="c2TaskTool" placeholder="auto-detect" autocomplete="off" /></div>
+      </div>
+      <div class="field-group" style="margin-top:16px;"><label class="field-label" for="c2TaskCmd">Command</label><input id="c2TaskCmd" placeholder="whoami" autocomplete="off" /><div class="field-help">Runs through the session connected on this page. Destructive commands are blocked by operator checkpoints.</div></div>
+      <div class="field-error" id="c2TaskError"></div>
+      <pre class="c2-output" id="c2TaskOutput" hidden></pre>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-ghost" id="btnC2TaskCancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="btnC2TaskRun">Run</button>
     </div>
   </div>
 </div>

@@ -479,6 +479,7 @@ a.btn:disabled, a.btn[aria-disabled="true"] { pointer-events: none; }
 .field-help { font-size: var(--fs-xs); color: var(--text-faint); }
 .field-error { font-size: var(--fs-xs); color: var(--sev-critical-fg); font-weight: 500; }
 .field-error::before { content: "⚠ "; }
+.field-error:empty { display: none; }
 .field-group:has(.field-error:not([hidden])) input,
 .field-group:has(.field-error:not([hidden])) textarea { border-color: var(--sev-critical-fg); }
 .field-row { display: flex; gap: var(--sp-4); flex-wrap: wrap; align-items: flex-start; }
@@ -494,7 +495,10 @@ input[type="text"], input[type="number"], input[type="password"], select, textar
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 8px 10px;
   background: var(--surface); color: var(--text); width: 100%;
 }
-input:focus-visible, select:focus-visible, textarea:focus-visible { border-color: var(--accent); }
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  border-color: var(--accent); outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
 textarea { resize: vertical; min-height: 72px; }
 .narrow { max-width: 120px; }
 

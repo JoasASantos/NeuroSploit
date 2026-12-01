@@ -41,11 +41,15 @@ recon ─▶ select agents ─▶ exploit in parallel ─▶ wire-check ─▶ c
 
 ## Install
 
-```bash
-# Linux / macOS (x64 & arm64)
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/main/setup.sh | bash
+The installers work on a machine with nothing set up: they ask whether you want the **CLI**, the **web console + CLI**, or **everything** (CLI, web console, recon tools), then install what is missing (git, build tools, Node.js ≥ 18, nmap, typst…), put `neurosploit` and `neurosploit-web` on your PATH and set `NEUROSPLOIT_BASE`. Re-run them to update; config and runs are kept.
 
-# Windows (PowerShell)
+```bash
+# Linux / macOS / WSL (x64 & arm64)
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/main/setup.sh | bash
+./setup.sh --web --yes            # unattended; also --cli / --all, --build, --service, --help
+
+# Windows: double-click setup.bat, or
+setup.bat web /y
 irm https://raw.githubusercontent.com/JoasASantos/NeuroSploit/main/install.ps1 | iex
 
 # From source
@@ -69,7 +73,7 @@ neurosploit whitebox /path/to/repo --subscription --model anthropic:claude-opus-
 neurosploit host 10.0.0.5 --subscription --model anthropic:claude-opus-4-8 -v
 
 # Web console:
-cd web && npm start     # → http://localhost:3000
+neurosploit-web --open  # → http://localhost:4173  (from a checkout: cd web && npm start)
 ```
 
 ---
@@ -201,7 +205,8 @@ Multi-model voting: `--model anthropic:claude-opus-4-8 --model openai:gpt-5.1 --
 ## Web Console
 
 ```bash
-cd web && npm start     # → http://localhost:3000
+neurosploit-web --open            # installed by setup.sh / setup.bat → http://localhost:4173
+cd web && npm start               # from a source checkout
 ```
 
 - **Attack graph** — host → service → finding → credential → impact, with clickable filters

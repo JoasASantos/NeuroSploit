@@ -133,12 +133,18 @@ function normalizeTargets(v) {
 const PUBLIC_DIR = path.join(WEB_DIR, 'public');
 
 function findBinary() {
+  // Repo checkout (cargo build) first, then an installer layout where web/ sits
+  // next to the binary, then an explicit override, then PATH.
+  const exe = process.platform === 'win32' ? 'neurosploit.exe' : 'neurosploit';
   const candidates = [
-    path.join(ROOT, 'neurosploit-rs', 'target', 'release', 'neurosploit'),
-    path.join(ROOT, 'neurosploit-rs', 'target', 'debug', 'neurosploit'),
-  ];
+    process.env.NEUROSPLOIT_BIN,
+    path.join(ROOT, 'neurosploit-rs', 'target', 'release', exe),
+    path.join(ROOT, 'neurosploit-rs', 'target', 'debug', exe),
+    path.join(ROOT, exe),
+    ...String(process.env.PATH || '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, exe)),
+  ].filter(Boolean);
   for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+    try { if (fs.statSync(c).isFile()) return c; } catch { /* next */ }
   }
   return null;
 }
@@ -190,6 +196,189 @@ async function toolsText(args) {
   const out = await runCli(['tools', ...args]);
   if (out.code !== 0) throw new Error(stripAnsi(out.buf || '').trim() || 'tool command failed');
   return stripAnsi(out.buf || '').trim();
+}
+
+// ---------------------------------------------------------------------------
+// Operator tools — generic MCP connection points + C2 reuse (c2x).
+// `c2x` is a thin CLI proxy; the probe performs a real MCP handshake so the
+// console can test ANY stdio/HTTP server (C2s and advanced tools) before a run.
+// ---------------------------------------------------------------------------
+
+const MCP_FILE = path.join(ROOT, 'mcp.servers.json');
+const C2_PROFILE_KEYS = ['sliver', 'havoc', 'mythic', 'adaptix', 'cobaltstrike'];
+
+async function c2xCall(args) {
+  const out = await runCli(['c2x', ...args, '--json']);
+  const text = stripAnsi(out.buf || '').trim();
+  if (out.code !== 0) {
+    let msg = text || 'c2x command failed';
+    try { const v = JSON.parse(text); msg = v.error || msg; } catch { /* keep */ }
+    throw new Error(msg);
+  }
+  try { return JSON.parse(text); }
+  catch {
+    const m = text.match(/\{[\s\S]*\}\s*$/);
+    if (m) { try { return JSON.parse(m[0]); } catch { /* fall through */ } }
+    throw new Error(text || 'c2x returned no JSON');
+  }
+}
+
+function c2xTransportArgs(cfg, mode) {
+  const a = [];
+  if (cfg.url || cfg.transport === 'http') {
+    a.push('--http', String(cfg.url || ''));
+    for (const [k, v] of Object.entries(cfg.headers || {})) a.push('--header', `${k}: ${v}`);
+  } else {
+    if (!cfg.command) return a;
+    const cmdFlag = mode === 'task' ? '--mcp' : '--command';
+    const argFlag = mode === 'task' ? '--mcp-arg' : '--arg';
+    const envFlag = mode === 'task' ? '--mcp-env' : '--env';
+    a.push(cmdFlag, String(cfg.command));
+    for (const x of (cfg.args || [])) a.push(argFlag, String(x));
+    for (const [k, v] of Object.entries(cfg.env || {})) a.push(envFlag, `${k}=${v}`);
+  }
+  return a;
+}
+
+function readMcpFile() {
+  try {
+    const v = JSON.parse(fs.readFileSync(MCP_FILE, 'utf8'));
+    const servers = (v && v.mcpServers && typeof v.mcpServers === 'object')
+      ? v.mcpServers
+      : (v && typeof v === 'object' ? v : {});
+    return { root: v, servers };
+  } catch { return { root: {}, servers: {} }; }
+}
+
+function writeMcpFile(root, servers) {
+  const out = (root && root.mcpServers) ? { ...root, mcpServers: servers } : { mcpServers: servers };
+  fs.writeFileSync(MCP_FILE, JSON.stringify(out, null, 2));
+}
+
+function expandEnv(s) {
+  return String(s).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, name, def) => process.env[name] || def || '');
+}
+
+function sanitizePairs(obj) {
+  const out = {};
+  if (!obj || typeof obj !== 'object') return out;
+  for (const [k, v] of Object.entries(obj)) {
+    const key = String(k).trim();
+    if (/^[A-Za-z0-9_.-]{1,64}$/.test(key) && v !== undefined && v !== null) out[key] = String(v);
+  }
+  return out;
+}
+
+function mcpProbeStdio(cfg, timeoutMs) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      const cmd = expandEnv(cfg.command || '');
+      const argv = (Array.isArray(cfg.args) ? cfg.args : []).map(expandEnv);
+      const env = { ...process.env };
+      for (const [k, v] of Object.entries(cfg.env || {})) env[k] = expandEnv(v);
+      child = spawn(cmd, argv, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (e) {
+      return resolve({ ok: false, transport: 'stdio', detail: e.message, tools: [] });
+    }
+    let buf = '', done = false, tools = [];
+    const finish = (ok, detail) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+      resolve({ ok, transport: 'stdio', detail, tools });
+    };
+    const timer = setTimeout(() => finish(false, `timed out after ${timeoutMs}ms`), timeoutMs);
+    const send = (o) => { try { child.stdin.write(JSON.stringify(o) + '\n'); } catch { /* ignore */ } };
+    child.stdout.on('data', (d) => {
+      buf += d.toString('utf8');
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        let msg;
+        try { msg = JSON.parse(line); } catch { continue; }
+        if (msg.id === 1 && msg.result) {
+          send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+          send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+        } else if (msg.id === 2) {
+          tools = (msg.result?.tools || []).map((t) => t.name).filter(Boolean);
+          finish(true, `${tools.length} tool(s)`);
+        } else if (msg.error) {
+          finish(false, msg.error.message || 'MCP error');
+        }
+      }
+    });
+    child.stderr.on('data', () => { /* drain, a chatty server must not block */ });
+    child.on('error', (e) => finish(false, e.message));
+    child.on('exit', (code) => { if (!done) finish(false, `server exited (${code})`); });
+    send({
+      jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'neurosploit-web', version: VERSION } },
+    });
+  });
+}
+
+async function mcpProbeHttp(cfg, timeoutMs) {
+  try {
+    const url = expandEnv(cfg.url || '');
+    const baseHeaders = {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    };
+    for (const [k, v] of Object.entries(cfg.headers || {})) baseHeaders[k] = expandEnv(v);
+    const call = async (body, extra = {}) => {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { ...baseHeaders, ...extra },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const sid = r.headers.get('mcp-session-id');
+      const text = await r.text();
+      let v;
+      const ctype = r.headers.get('content-type') || '';
+      if (ctype.includes('text/event-stream')) {
+        for (const line of text.split('\n')) {
+          const t = line.trim();
+          if (!t.startsWith('data:')) continue;
+          const p = t.slice(5).trim();
+          if (!p || p === '[DONE]') continue;
+          try { v = JSON.parse(p); } catch { /* keep scanning */ }
+        }
+      } else {
+        v = JSON.parse(text);
+      }
+      return { v, sid, status: r.status };
+    };
+    const init = await call({
+      jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'neurosploit-web', version: VERSION } },
+    });
+    const extra = init.sid ? { 'mcp-session-id': init.sid } : {};
+    const list = await call({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, extra);
+    const tools = (list.v?.result?.tools || []).map((t) => t.name).filter(Boolean);
+    return { ok: list.status < 400, transport: 'http', detail: `${tools.length} tool(s) (HTTP ${list.status})`, tools };
+  } catch (e) {
+    return { ok: false, transport: 'http', detail: e.message, tools: [] };
+  }
+}
+
+async function probeMcp(cfg) {
+  if (cfg.url || cfg.transport === 'http') return mcpProbeHttp(cfg, 8000);
+  return mcpProbeStdio(cfg, 8000);
+}
+
+/// Resolve a server/profile config via `tools mcp json <name>` (no --json flag).
+async function mcpJsonConfig(name) {
+  const out = await runCli(['tools', 'mcp', 'json', name]);
+  if (out.code !== 0) return null;
+  try {
+    const j = JSON.parse(stripAnsi(out.buf || '').trim());
+    return j?.mcpServers?.[name] || null;
+  } catch { return null; }
 }
 
 // ---------------------------------------------------------------------------
@@ -1851,6 +2040,7 @@ const EXTRA_FLAGS = {
   tools: { flag: '--tools', type: 'bool' },
   agentTools: { flag: '--agent-tools', type: 'bool' },
   workerTools: { flag: '--worker-tools', type: 'bool' },
+  evasion: { flag: '--evasion', type: 'bool' },
   provision: { flag: '--provision', type: 'bool' },
   economy: { flag: '--economy', type: 'bool' },
   noValidate: { flag: '--no-validate', type: 'bool' },
@@ -3032,6 +3222,117 @@ const server = http.createServer(async (req, res) => {
 
 
 
+    // ---- Operator tools: generic MCP connection points + C2 reuse ---------
+    if (p.startsWith('/api/operator')) {
+      try {
+        if (req.method === 'GET' && p === '/api/operator/mcp') {
+          const { servers } = readMcpFile();
+          let curated = [];
+          let c2Profiles = [];
+          try { curated = (await toolsCall(['mcp', 'list'])).servers || []; } catch { /* optional */ }
+          try { c2Profiles = (await toolsCall(['mcp', 'profiles'])).profiles || []; } catch { /* optional */ }
+          return sendJson(res, 200, {
+            config_path: MCP_FILE,
+            configured: servers,
+            curated,
+            c2_profiles: c2Profiles.filter((p) => C2_PROFILE_KEYS.includes(p.key)),
+          });
+        }
+        if (req.method === 'POST' && p === '/api/operator/mcp/custom') {
+          const b = await readBody(req);
+          const name = String(b.name || '').trim();
+          if (!/^[A-Za-z0-9_.-]{1,48}$/.test(name)) {
+            return sendJson(res, 400, { error: 'name must match [A-Za-z0-9_.-] (1-48 chars)' });
+          }
+          const transport = b.transport === 'http' ? 'http' : 'stdio';
+          let cfg;
+          if (transport === 'http') {
+            const url = String(b.url || '').trim();
+            if (!/^https?:\/\//i.test(url)) return sendJson(res, 400, { error: 'url must start with http(s)://' });
+            cfg = { transport: 'http', url };
+            const headers = sanitizePairs(b.headers);
+            if (Object.keys(headers).length) cfg.headers = headers;
+          } else {
+            const command = String(b.command || '').trim();
+            if (!command) return sendJson(res, 400, { error: 'command is required for a stdio MCP server' });
+            cfg = { command };
+            const args = Array.isArray(b.args)
+              ? b.args.map(String)
+              : (typeof b.args === 'string' && b.args.trim() ? b.args.trim().split(/\s+/) : []);
+            if (args.length) cfg.args = args;
+            const env = sanitizePairs(b.env);
+            if (Object.keys(env).length) cfg.env = env;
+          }
+          const { root, servers } = readMcpFile();
+          servers[name] = cfg;
+          writeMcpFile(root, servers);
+          return sendJson(res, 200, { ok: true, name, config: cfg });
+        }
+        let om = p.match(/^\/api\/operator\/mcp\/custom\/([A-Za-z0-9_.-]+)$/);
+        if (req.method === 'DELETE' && om) {
+          const { root, servers } = readMcpFile();
+          const existed = Object.prototype.hasOwnProperty.call(servers, om[1]);
+          delete servers[om[1]];
+          writeMcpFile(root, servers);
+          return sendJson(res, 200, { ok: true, removed: existed });
+        }
+        if (req.method === 'POST' && p === '/api/operator/mcp/probe') {
+          const b = await readBody(req);
+          const name = String(b.name || '').trim();
+          let cfg = readMcpFile().servers[name];
+          if (!cfg) cfg = await mcpJsonConfig(name); // curated catalog or built-in C2 profile
+          if (!cfg) return sendJson(res, 404, { error: `unknown MCP server '${name}'` });
+          const r = await probeMcp(cfg);
+          return sendJson(res, 200, { server: name, ...r });
+        }
+        if (req.method === 'GET' && p === '/api/operator/c2/sessions') {
+          return sendJson(res, 200, await c2xCall(['list']));
+        }
+        if (req.method === 'POST' && p === '/api/operator/c2/connect') {
+          const b = await readBody(req);
+          const args = ['sync'];
+          const server = String(b.server || '').trim();
+          const http = String(b.http || '').trim();
+          const profile = String(b.profile || '').trim();
+          if (server) {
+            const cfg = readMcpFile().servers[server];
+            if (!cfg) return sendJson(res, 404, { error: `unknown MCP server '${server}'` });
+            args.push(...c2xTransportArgs(cfg, 'sync'));
+          } else if (http) args.push('--http', http);
+          else if (profile) args.push('--profile', profile);
+          else return sendJson(res, 400, { error: 'server, profile or http is required' });
+          const kind = String(b.kind || server || '').trim();
+          if (kind) args.push('--kind', kind);
+          if (b.tool) args.push('--tool', String(b.tool));
+          return sendJson(res, 200, await c2xCall(args));
+        }
+        if (req.method === 'POST' && p === '/api/operator/c2/task') {
+          const b = await readBody(req);
+          const target = String(b.target || '').trim();
+          const cmd = String(b.cmd || '');
+          if (!target || !cmd) return sendJson(res, 400, { error: 'target and cmd are required' });
+          const args = ['task', '--target', target, '--cmd', cmd];
+          const server = String(b.server || '').trim();
+          const http = String(b.http || '').trim();
+          const profile = String(b.profile || '').trim();
+          if (server) {
+            const cfg = readMcpFile().servers[server];
+            if (!cfg) return sendJson(res, 404, { error: `unknown MCP server '${server}'` });
+            args.push(...c2xTransportArgs(cfg, 'task'));
+          } else if (http) args.push('--http', http);
+          else if (profile) args.push('--profile', profile);
+          else return sendJson(res, 400, { error: 'server, profile or http is required' });
+          const kind = String(b.kind || server || '').trim();
+          if (kind) args.push('--kind', kind);
+          if (b.tool) args.push('--tool', String(b.tool));
+          return sendJson(res, 200, await c2xCall(args));
+        }
+        return sendJson(res, 404, { error: 'not found' });
+      } catch (e) {
+        return sendJson(res, 400, { error: e.message });
+      }
+    }
+
     // ---- Toolbox / MCP tool servers ---------------------------------------
     if (p.startsWith('/api/tools') || p.startsWith('/api/mcp')) {
       try {
@@ -3089,7 +3390,7 @@ const server = http.createServer(async (req, res) => {
         }
         tm = p.match(/^\/api\/mcp\/servers\/([\w.-]+)$/);
         if (req.method === 'GET' && tm) {
-          return sendJson(res, 200, await toolsCall(['mcp', 'json', tm[1]]));
+          return sendJson(res, 200, { mcpServers: { [tm[1]]: await mcpJsonConfig(tm[1]) } });
         }
         return sendJson(res, 404, { error: 'not found' });
       } catch (e) {
@@ -3735,8 +4036,10 @@ const server = http.createServer(async (req, res) => {
 loadPersistedJobs();
 loadKeys();
 
-server.listen(PORT, () => {
-  console.log(`NeuroSploit v${VERSION} web console → http://localhost:${PORT}`);
+// NEUROSPLOIT_WEB_HOST pins the bind address (the installer's launcher uses
+// 127.0.0.1); unset keeps the historical all-interfaces bind.
+server.listen(PORT, process.env.NEUROSPLOIT_WEB_HOST || undefined, () => {
+  console.log(`NeuroSploit v${VERSION} web console → http://${process.env.NEUROSPLOIT_WEB_HOST && process.env.NEUROSPLOIT_WEB_HOST !== '0.0.0.0' ? process.env.NEUROSPLOIT_WEB_HOST : 'localhost'}:${PORT}`);
   console.log(`  binary : ${BIN || '(not found — build neurosploit-rs first)'}`);
   console.log(`  agents : ${AGENTS_DIR}`);
   console.log(`  runs   : ${RUNS_DIR}`);
