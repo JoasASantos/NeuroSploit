@@ -299,55 +299,28 @@ pub struct SyncReport {
     pub total: usize,
 }
 
-/// Discover C2 sessions from any stdio MCP server: initialize, list tools,
-/// pick the session tool (or `tool` override), call it, normalize and persist.
-pub async fn sync_stdio(
-    command: &str,
-    args: &[String],
-    env: &[(String, String)],
+async fn sync_with(
+    t: &mut crate::mcp_client::McpTransport,
     kind: &str,
     tool: Option<&str>,
-    timeout_secs: u64,
+    to: std::time::Duration,
 ) -> Result<SyncReport, String> {
-    use std::time::Duration;
-    let to = Duration::from_secs(timeout_secs.max(1));
-    let mut c = crate::mcp_client::McpStdio::spawn(command, args, env).await?;
-    if let Err(e) = c.initialize(to).await {
-        c.kill();
-        return Err(e);
-    }
-    let tools = match c.tools_list(to).await {
-        Ok(t) => t,
-        Err(e) => {
-            c.kill();
-            return Err(e);
-        }
-    };
+    t.initialize(to).await?;
+    let tools = t.tools_list(to).await?;
     let names: Vec<String> = tools
         .iter()
-        .filter_map(|t| t.get("name").and_then(|x| x.as_str()).map(|s| s.to_string()))
+        .filter_map(|x| x.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
         .collect();
-    let chosen = match tool.map(str::trim).filter(|t| !t.is_empty()) {
-        Some(t) => t.to_string(),
-        None => match find_session_tool(kind, &names) {
-            Some(t) => t,
-            None => {
-                let avail = names.join(", ");
-                c.kill();
-                return Err(format!(
-                    "no session-listing tool found on the MCP server (available: {avail}); pass --tool <name>"
-                ));
-            }
-        },
+    let chosen = match tool.map(str::trim).filter(|x| !x.is_empty()) {
+        Some(x) => x.to_string(),
+        None => find_session_tool(kind, &names).ok_or_else(|| {
+            format!(
+                "no session-listing tool found (available: {}); pass --tool <name>",
+                names.join(", ")
+            )
+        })?,
     };
-    let res = match c.call_tool(&chosen, serde_json::json!({}), to).await {
-        Ok(r) => r,
-        Err(e) => {
-            c.kill();
-            return Err(e);
-        }
-    };
-    c.kill();
+    let res = t.call_tool(&chosen, serde_json::json!({}), to).await?;
     let text = extract_tool_text(&res);
     let parsed = parse_export(kind, &text)
         .map_err(|e| format!("could not parse `{chosen}` output: {e}"))?;
@@ -360,6 +333,236 @@ pub async fn sync_stdio(
         fetched,
         total: all.len(),
     })
+}
+
+/// Discover sessions via a stdio MCP C2 server.
+pub async fn sync_stdio(
+    command: &str,
+    args: &[String],
+    env: &[(String, String)],
+    kind: &str,
+    tool: Option<&str>,
+    timeout_secs: u64,
+) -> Result<SyncReport, String> {
+    let to = std::time::Duration::from_secs(timeout_secs.max(1));
+    let mut t = crate::mcp_client::McpTransport::Stdio(
+        crate::mcp_client::McpStdio::spawn(command, args, env).await?,
+    );
+    let r = sync_with(&mut t, kind, tool, to).await;
+    t.kill();
+    r
+}
+
+/// Discover sessions via an HTTP (Streamable HTTP) MCP server — e.g. Cobalt Strike.
+pub async fn sync_http(
+    url: &str,
+    headers: &[(String, String)],
+    kind: &str,
+    tool: Option<&str>,
+    timeout_secs: u64,
+) -> Result<SyncReport, String> {
+    let to = std::time::Duration::from_secs(timeout_secs.max(1));
+    let mut t = crate::mcp_client::McpTransport::Http(crate::mcp_client::McpHttp::new(
+        url,
+        headers.to_vec(),
+    ));
+    sync_with(&mut t, kind, tool, to).await
+}
+
+/// Preferred command-execution tools per C2.
+pub fn exec_tools_for(kind: &str) -> &'static [&'static str] {
+    match normalize_kind(kind).as_str() {
+        "sliver" => &["sliver_execute", "sliver_shell"],
+        "havoc" => &["havoc_demon_shell"],
+        "mythic" => &["mythic_shell"],
+        "adaptix" => &["powershell", "execute_assembly", "execute_bof"],
+        "cobaltstrike" => &["cs_execute_command"],
+        _ => &[],
+    }
+}
+
+/// Pick an exec tool from an MCP server's tool names (per-C2 preferred, then a
+/// name that looks like command/shell execution).
+pub fn find_exec_tool(kind: &str, names: &[String]) -> Option<String> {
+    for pref in exec_tools_for(kind) {
+        if names.iter().any(|n| n.as_str() == *pref) {
+            return Some((*pref).to_string());
+        }
+    }
+    let good = ["exec", "shell", "command", "powershell"];
+    let bad = [
+        "list", "kill", "stop", "start", "upload", "download", "file", "screenshot", "sleep",
+        "token", "jobs", "bof", "assembly", "inject", "note", "history",
+    ];
+    names
+        .iter()
+        .find(|n| {
+            let l = n.to_ascii_lowercase();
+            good.iter().any(|g| l.contains(g)) && !bad.iter().any(|b| l.contains(b))
+        })
+        .cloned()
+}
+
+/// Build a tool-call argument object from an exec tool's `inputSchema`, mapping
+/// the session id and command into whatever property names the schema declares.
+pub fn build_tool_args(schema: &Value, session_id: &str, command: &str) -> Value {
+    let mut obj = serde_json::Map::new();
+    let (mut sid_set, mut cmd_set) = (false, false);
+    if let Some(props) = schema.get("properties").and_then(|x| x.as_object()) {
+        for key in props.keys() {
+            let l = key.to_ascii_lowercase();
+            let is_sid = l == "session_id"
+                || l == "session"
+                || l == "beacon_id"
+                || l == "demon_id"
+                || l == "callback_id"
+                || l == "agent_id"
+                || l == "id"
+                || (l.ends_with("_id")
+                    && ["session", "beacon", "demon", "callback", "agent"]
+                        .iter()
+                        .any(|k| l.contains(k)));
+            let is_cmd = l == "command"
+                || l == "cmd"
+                || l == "script"
+                || l == "shell"
+                || l == "args"
+                || l == "command_line"
+                || l == "payload";
+            if !sid_set && is_sid {
+                obj.insert(key.clone(), serde_json::json!(session_id));
+                sid_set = true;
+            } else if !cmd_set && is_cmd {
+                obj.insert(key.clone(), serde_json::json!(command));
+                cmd_set = true;
+            }
+        }
+    }
+    if !sid_set {
+        obj.insert("session_id".into(), serde_json::json!(session_id));
+    }
+    if !cmd_set {
+        obj.insert("command".into(), serde_json::json!(command));
+    }
+    Value::Object(obj)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskReport {
+    pub kind: String,
+    pub session_id: String,
+    pub tool: String,
+    pub output: String,
+}
+
+async fn task_with(
+    t: &mut crate::mcp_client::McpTransport,
+    kind: &str,
+    target: &str,
+    command: &str,
+    tool: Option<&str>,
+    to: std::time::Duration,
+) -> Result<TaskReport, String> {
+    let sessions = load();
+    let s = select(&sessions, target)
+        .ok_or_else(|| {
+            format!("no existing external C2 session matches '{target}' (run `c2x sync`/`c2x import` first)")
+        })?
+        .clone();
+    // Same high-impact policy as the worker loop: destructive/lateral commands
+    // are blocked or recorded before they reach the C2.
+    match crate::checkpoint::gate("remote-exec", command) {
+        crate::checkpoint::GateDecision::Block(v) => {
+            return Err(format!("blocked by operator checkpoint: {} (id={})", v.reason, v.id));
+        }
+        crate::checkpoint::GateDecision::Record(v) => {
+            crate::activity::record_step(
+                "checkpoint",
+                &format!("c2x task {command}"),
+                &format!("record:{}", v.id),
+                0,
+                true,
+            );
+        }
+        crate::checkpoint::GateDecision::Allow => {}
+    }
+    t.initialize(to).await?;
+    let tools = t.tools_list(to).await?;
+    let names: Vec<String> = tools
+        .iter()
+        .filter_map(|x| x.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .collect();
+    let chosen = match tool.map(str::trim).filter(|x| !x.is_empty()) {
+        Some(x) => x.to_string(),
+        None => find_exec_tool(kind, &names).ok_or_else(|| {
+            format!(
+                "no exec tool found on the C2 MCP (available: {}); pass --tool <name>",
+                names.join(", ")
+            )
+        })?,
+    };
+    let schema = tools
+        .iter()
+        .find(|x| x.get("name").and_then(|v| v.as_str()) == Some(chosen.as_str()))
+        .and_then(|x| x.get("inputSchema"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let args = build_tool_args(&schema, &s.id, command);
+    let res = t.call_tool(&chosen, args, to).await?;
+    let output = extract_tool_text(&res);
+    crate::activity::record_step(
+        "c2",
+        &format!("{} {} :: {}", s.kind, s.host, command),
+        &output,
+        0,
+        true,
+    );
+    Ok(TaskReport {
+        kind: normalize_kind(kind),
+        session_id: s.id,
+        tool: chosen,
+        output,
+    })
+}
+
+/// Execute a command through the best existing session via a stdio C2 MCP.
+#[allow(clippy::too_many_arguments)]
+pub async fn task_stdio(
+    command: &str,
+    args: &[String],
+    env: &[(String, String)],
+    kind: &str,
+    target: &str,
+    shell_command: &str,
+    tool: Option<&str>,
+    timeout_secs: u64,
+) -> Result<TaskReport, String> {
+    let to = std::time::Duration::from_secs(timeout_secs.max(1));
+    let mut t = crate::mcp_client::McpTransport::Stdio(
+        crate::mcp_client::McpStdio::spawn(command, args, env).await?,
+    );
+    let r = task_with(&mut t, kind, target, shell_command, tool, to).await;
+    t.kill();
+    r
+}
+
+/// Execute a command through the best existing session via an HTTP C2 MCP.
+#[allow(clippy::too_many_arguments)]
+pub async fn task_http(
+    url: &str,
+    headers: &[(String, String)],
+    kind: &str,
+    target: &str,
+    shell_command: &str,
+    tool: Option<&str>,
+    timeout_secs: u64,
+) -> Result<TaskReport, String> {
+    let to = std::time::Duration::from_secs(timeout_secs.max(1));
+    let mut t = crate::mcp_client::McpTransport::Http(crate::mcp_client::McpHttp::new(
+        url,
+        headers.to_vec(),
+    ));
+    task_with(&mut t, kind, target, shell_command, tool, to).await
 }
 
 /// Redacted prompt block: existing footholds a chain step can reuse.
@@ -459,6 +662,35 @@ mod tests {
         assert!(extract_tool_text(&v).contains("\"id\""));
         let s = serde_json::json!({"structuredContent":{"a":1}});
         assert!(extract_tool_text(&s).contains("\"a\""));
+    }
+
+    #[test]
+    fn builds_exec_args_from_schema() {
+        let schema = serde_json::json!({
+            "properties": {"beacon_id": {"type": "string"}, "command_line": {"type": "string"}, "other": {}}
+        });
+        let a = build_tool_args(&schema, "s1", "whoami");
+        assert_eq!(a["beacon_id"], "s1");
+        assert_eq!(a["command_line"], "whoami");
+        assert!(a.get("other").is_none());
+        // No schema → heuristic keys.
+        let a2 = build_tool_args(&Value::Null, "s2", "id");
+        assert_eq!(a2["session_id"], "s2");
+        assert_eq!(a2["command"], "id");
+    }
+
+    #[test]
+    fn picks_exec_tool_per_c2() {
+        let names: Vec<String> = ["sliver_sessions", "sliver_execute"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(find_exec_tool("sliver", &names).as_deref(), Some("sliver_execute"));
+        let custom: Vec<String> = ["list_targets", "run_shell"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(find_exec_tool("custom", &custom).as_deref(), Some("run_shell"));
     }
 
     #[test]

@@ -177,6 +177,174 @@ pub fn expand_vars(s: &str) -> String {
     out
 }
 
+// ---------------------------------------------------------------------------
+// HTTP transport (Streamable HTTP MCP): Cobalt Strike and any HTTP MCP server.
+// ---------------------------------------------------------------------------
+
+pub struct McpHttp {
+    client: reqwest::Client,
+    url: String,
+    headers: Vec<(String, String)>,
+    session_id: Option<String>,
+    next_id: u64,
+}
+
+impl McpHttp {
+    pub fn new(url: &str, headers: Vec<(String, String)>) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            url: url.trim().to_string(),
+            headers,
+            session_id: None,
+            next_id: 1,
+        }
+    }
+
+    fn apply_headers(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let mut req = req;
+        for (k, v) in &self.headers {
+            req = req.header(k, v);
+        }
+        if let Some(sid) = &self.session_id {
+            req = req.header("mcp-session-id", sid);
+        }
+        req
+    }
+
+    async fn rpc(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let body = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let req = self
+            .client
+            .post(&self.url)
+            .header("accept", "application/json, text/event-stream")
+            .header("content-type", "application/json")
+            .timeout(timeout)
+            .json(&body);
+        let resp = self
+            .apply_headers(req)
+            .send()
+            .await
+            .map_err(|e| format!("MCP HTTP request failed: {e}"))?;
+        if let Some(sid) = resp.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()) {
+            self.session_id = Some(sid.to_string());
+        }
+        let status = resp.status();
+        let ctype = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format!(
+                "MCP HTTP {}: {}",
+                status,
+                text.chars().take(200).collect::<String>()
+            ));
+        }
+        let v = if ctype.contains("text/event-stream") {
+            parse_sse_json(&text, id)?
+        } else {
+            serde_json::from_str(&text).map_err(|e| format!("MCP HTTP unparseable body: {e}"))?
+        };
+        if let Some(err) = v.get("error") {
+            return Err(format!("MCP error: {err}"));
+        }
+        Ok(v.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    pub async fn initialize(&mut self, timeout: Duration) -> Result<(), String> {
+        self.rpc(
+            "initialize",
+            json!({
+                "protocolVersion": DEFAULT_PROTOCOL,
+                "capabilities": {},
+                "clientInfo": { "name": "neurosploit", "version": env!("CARGO_PKG_VERSION") }
+            }),
+            timeout,
+        )
+        .await?;
+        // Fire-and-forget initialized notification.
+        let body = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let req = self
+            .client
+            .post(&self.url)
+            .header("content-type", "application/json")
+            .timeout(timeout)
+            .json(&body);
+        let _ = self.apply_headers(req).send().await;
+        Ok(())
+    }
+
+    pub async fn tools_list(&mut self, timeout: Duration) -> Result<Vec<Value>, String> {
+        let r = self.rpc("tools/list", json!({}), timeout).await?;
+        Ok(r.get("tools").and_then(|x| x.as_array()).cloned().unwrap_or_default())
+    }
+
+    pub async fn call_tool(&mut self, name: &str, args: Value, timeout: Duration) -> Result<Value, String> {
+        self.rpc("tools/call", json!({ "name": name, "arguments": args }), timeout)
+            .await
+    }
+}
+
+fn parse_sse_json(text: &str, id: u64) -> Result<Value, String> {
+    let mut fallback: Option<Value> = None;
+    for line in text.lines() {
+        let line = line.trim_start();
+        let Some(payload) = line.strip_prefix("data:") else { continue };
+        let payload = payload.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(payload) {
+            let rid = v.get("id").and_then(|x| x.as_u64());
+            if rid == Some(id) {
+                return Ok(v);
+            }
+            if fallback.is_none() && (v.get("result").is_some() || v.get("error").is_some()) {
+                fallback = Some(v);
+            }
+        }
+    }
+    fallback.ok_or_else(|| "no JSON-RPC response in the SSE body".to_string())
+}
+
+/// Transport-agnostic MCP client so callers (C2 sync/task) work for both stdio
+/// and HTTP servers without duplicating logic.
+pub enum McpTransport {
+    Stdio(McpStdio),
+    Http(McpHttp),
+}
+
+impl McpTransport {
+    pub async fn initialize(&mut self, timeout: Duration) -> Result<(), String> {
+        match self {
+            McpTransport::Stdio(c) => c.initialize(timeout).await,
+            McpTransport::Http(c) => c.initialize(timeout).await,
+        }
+    }
+    pub async fn tools_list(&mut self, timeout: Duration) -> Result<Vec<Value>, String> {
+        match self {
+            McpTransport::Stdio(c) => c.tools_list(timeout).await,
+            McpTransport::Http(c) => c.tools_list(timeout).await,
+        }
+    }
+    pub async fn call_tool(&mut self, name: &str, args: Value, timeout: Duration) -> Result<Value, String> {
+        match self {
+            McpTransport::Stdio(c) => c.call_tool(name, args, timeout).await,
+            McpTransport::Http(c) => c.call_tool(name, args, timeout).await,
+        }
+    }
+    pub fn kill(&mut self) {
+        if let McpTransport::Stdio(c) = self {
+            c.kill();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
