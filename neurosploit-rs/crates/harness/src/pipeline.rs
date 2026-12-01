@@ -3349,6 +3349,15 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
         // --- Pivot: for each seed, check if its target subnet needs a tunnel ---
         let mut pivot_ctx = String::new();
         if pivot_enabled {
+            // Health-sweep existing tunnels up-front so a dead proxy is skipped
+            // (and re-routed) instead of silently failing every tool through it.
+            let health = pivot_mgr.health_check_all().await;
+            let dead = health.iter().filter(|h| !h.alive).count();
+            if dead > 0 {
+                let _ = tx
+                    .send(format!("🔀 pivot: {dead} tunnel(s) unhealthy — re-routing"))
+                    .await;
+            }
             let mut target_ips: Vec<String> = Vec::new();
             for (seed, _) in &seeds {
                 for ip in extract_ips(&seed.endpoint) {
