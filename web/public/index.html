@@ -707,25 +707,32 @@
 
           <div class="review-grid" id="reviewGrid"></div>
 
-          <div class="card form-card">
-            <div class="card-title">Model</div>
-            <div class="field-row">
-              <div class="field-group">
-                <label class="field-label" for="fieldProvider">Provider</label>
-                <select id="fieldProvider"></select>
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="fieldModelSelect">Model</label>
-                <select id="fieldModelSelect"></select>
-              </div>
+          <div class="card form-card ai-card">
+            <div class="ai-summary">
+              <span class="cc-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/></svg></span>
+              <div class="ai-summary-t"><div class="card-title" id="aiModelName">AI model</div><div class="card-desc" id="aiModelSub">Checking your key…</div></div>
+              <button class="btn btn-primary btn-sm" id="btnAiAddKey" hidden>Add AI key</button>
             </div>
-            <div class="field-group">
-              <div class="auth-mode-toggle" id="authModeToggle" role="radiogroup" aria-label="Billing">
-                <button data-mode="api" class="selected">API key</button>
-                <button data-mode="subscription">Subscription login</button>
+            <details class="ai-change">
+              <summary>Change model</summary>
+              <div class="field-row">
+                <div class="field-group">
+                  <label class="field-label" for="fieldProvider">Provider</label>
+                  <select id="fieldProvider"></select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="fieldModelSelect">Model</label>
+                  <select id="fieldModelSelect"></select>
+                </div>
               </div>
-              <div class="field-help" id="authModeHelp"></div>
-            </div>
+              <div class="field-group">
+                <div class="auth-mode-toggle" id="authModeToggle" role="radiogroup" aria-label="Billing">
+                  <button data-mode="api" class="selected">API key</button>
+                  <button data-mode="subscription">Subscription login</button>
+                </div>
+                <div class="field-help" id="authModeHelp"></div>
+              </div>
+            </details>
           </div>
 
           <div class="card form-card">
@@ -1090,6 +1097,7 @@
               <input id="detailCoverageSearch" type="text" placeholder="Filter endpoints" />
             </div>
           </div>
+          <div id="detailFrameworkMap"></div>
           <div class="cv-pills" id="detailCoveragePills"></div>
           <div class="coverage-list" id="detailCoverageList"></div>
           <div class="empty-state" id="detailCoverageEmpty">No endpoint coverage data for this run.</div>
@@ -1132,7 +1140,6 @@
     </div>
     <div class="modal-tabs">
       <button class="modal-tab active" data-mtab="target">Target login</button>
-      <button class="modal-tab" data-mtab="keys">Model keys</button>
       <button class="modal-tab" data-mtab="authz">Scope</button>
       <button class="modal-tab" data-mtab="creds">Files</button>
     </div>

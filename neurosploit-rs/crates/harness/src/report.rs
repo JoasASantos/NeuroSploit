@@ -92,39 +92,133 @@ pub fn with_compliance(html: String, findings: &[Finding], frameworks: &[String]
     html.replacen("<p class=footer>", &format!("{section}<p class=footer>"), 1)
 }
 
+/// Stylesheet of the HTML report. Kept out of the `format!` call so it can be
+/// written as plain CSS (no doubled braces). Light by default, dark when the
+/// reader's system asks for it, and a print layout for "Save as PDF".
+const REPORT_CSS: &str = r#"
+:root{--bg:#f6f6f8;--card:#fff;--line:#e7e7ec;--text:#0f0f14;--dim:#565664;--faint:#8a8a98;--accent:#5b4cf0;--soft:#efedfe;--code:#0f1117;--codefg:#dfe6f3;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#09090b;--card:#111114;--line:#24242a;--text:#ededf0;--dim:#a1a1ad;--faint:#6c6c78;--accent:#8b7dff;--soft:#1b1835;--code:#0b0b0e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.65 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+code,pre{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+.wrap{max-width:920px;margin:0 auto;padding:40px 24px 64px}
+.cover{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px 30px;margin-bottom:20px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em;font-size:14px}
+.brand .b{color:var(--accent)}
+.brand .tag{margin-left:auto;font-size:11px;font-weight:600;color:var(--faint);border:1px solid var(--line);border-radius:99px;padding:2px 10px;text-transform:uppercase;letter-spacing:.06em}
+h1{font-size:30px;line-height:1.15;letter-spacing:-.03em;margin:22px 0 4px}
+.sub{color:var(--dim);margin:0 0 20px;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px;word-break:break-all}
+table.assettbl{border-collapse:collapse;width:100%;font-size:13px}
+table.assettbl td{padding:7px 0;border-top:1px solid var(--line);vertical-align:top}
+table.assettbl td:first-child{color:var(--faint);width:150px}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);margin:34px 0 12px;font-weight:700}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.sevbar{display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--line);margin:4px 0 14px}
+.sevbar span{display:block;height:100%}
+.summary-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.sumbox{border:1px solid var(--line);border-radius:12px;padding:12px 10px;position:relative;overflow:hidden;background:var(--card)}
+.sumbox::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--sc)}
+.sumn{font-size:26px;font-weight:750;letter-spacing:-.03em;line-height:1.1}
+.suml{font-size:10.5px;letter-spacing:.06em;color:var(--faint);font-weight:650;margin-top:2px}
+.sumbox.zero .sumn{color:var(--faint)}
+table.kc{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+table.kc th,table.kc td{padding:10px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+table.kc tr:last-child td{border-bottom:none}
+table.kc th{color:var(--faint);font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.05em;background:color-mix(in srgb,var(--line) 35%,var(--card))}
+table.kc td:first-child{color:var(--faint);width:36px;font-variant-numeric:tabular-nums}
+table.kc a{color:var(--text);font-weight:550}
+.sev{display:inline-flex;align-items:center;gap:6px;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;letter-spacing:.02em;text-transform:capitalize;white-space:nowrap}
+.st-ok{color:#16a34a;font-weight:600}.st-review{color:#9333ea;font-weight:600}
+.finding{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px 24px;margin:14px 0;position:relative;overflow:hidden;break-inside:avoid-page}
+.finding::before{content:"";position:absolute;left:0;top:0;right:0;height:3px;background:var(--sc,#999)}
+.finding h3{margin:0 0 14px;font-size:17px;letter-spacing:-.015em;line-height:1.35;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.finding h3 .num{color:var(--faint);font-weight:600;font-variant-numeric:tabular-nums}
+table.fieldgrid{border-collapse:collapse;width:100%;font-size:12.5px;margin:0 0 6px;background:color-mix(in srgb,var(--line) 25%,var(--card));border-radius:10px;overflow:hidden}
+table.fieldgrid td{padding:6px 12px;border-bottom:1px solid var(--line);word-break:break-word}
+table.fieldgrid tr:last-child td{border-bottom:none}
+.fk{color:var(--faint);white-space:nowrap;width:1%;font-weight:550}
+h4{margin:20px 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--accent);font-weight:700}
+p{margin:0 0 8px}.finding p,.finding td,.finding li{overflow-wrap:anywhere}.where{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;word-break:break-all}
+pre{background:var(--code);color:var(--codefg);padding:12px 14px;border-radius:10px;overflow:auto;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-word;margin:6px 0}
+ol.steps{padding-left:20px;margin:6px 0}ol.steps li{margin:6px 0}ol.steps pre{margin:4px 0}
+.m{font-size:12.5px;border-radius:10px;padding:10px 12px;margin:10px 0;background:color-mix(in srgb,#9333ea 10%,var(--card));border:1px solid color-mix(in srgb,#9333ea 30%,var(--line))}
+.hint{color:var(--faint);font-size:12.5px}
+.shots{display:flex;flex-wrap:wrap;gap:12px;margin:6px 0}
+.shot{margin:0;max-width:100%}.shot img{max-width:100%;border:1px solid var(--line);border-radius:10px;display:block}
+.shot figcaption{color:var(--faint);font-size:11px;margin-top:4px;font-family:ui-monospace,Menlo,monospace}
+.precond{background:color-mix(in srgb,#eab308 10%,var(--card));border:1px solid color-mix(in srgb,#eab308 35%,var(--line));border-radius:10px;padding:10px 12px;margin:10px 0;font-size:12.5px}
+.empty{background:var(--card);border:1px dashed var(--line);border-radius:14px;padding:28px;text-align:center;color:var(--dim)}
+.footer{color:var(--faint);font-size:11.5px;margin-top:40px;border-top:1px solid var(--line);padding-top:14px}
+ol.pathsteps{list-style:none;padding:0;margin:8px 0 0;counter-reset:ps}
+ol.pathsteps li{position:relative;padding:8px 0 8px 34px;border-left:2px solid var(--line);margin-left:10px;counter-increment:ps}
+ol.pathsteps li::before{content:counter(ps);position:absolute;left:-12px;top:7px;width:22px;height:22px;border-radius:50%;background:var(--card);border:2px solid var(--sc);font-size:11px;font-weight:700;display:grid;place-items:center}
+.pk{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--accent);background:var(--soft);border-radius:5px;padding:1px 6px;margin-right:6px}
+.st-rej{color:#dc2626;font-weight:600}
+.vec{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:10.5px;color:var(--faint);margin-top:2px;word-break:break-all}
+.caveat{font-size:12.5px;border-radius:10px;padding:10px 12px;margin:10px 0;background:color-mix(in srgb,#eab308 10%,var(--card));border:1px solid color-mix(in srgb,#eab308 35%,var(--line))}
+ol.receipts{list-style:none;padding:0;margin:6px 0;display:flex;flex-direction:column;gap:6px}
+ol.receipts li{display:flex;gap:10px;align-items:flex-start}
+ol.receipts code{flex:1;font-size:11.5px;background:color-mix(in srgb,var(--line) 30%,var(--card));border:1px solid var(--line);border-radius:8px;padding:6px 9px;overflow-wrap:anywhere;white-space:pre-wrap}
+.eid{flex:none;font-size:10.5px;font-weight:700;color:var(--accent);background:var(--soft);border-radius:5px;padding:2px 6px;margin-top:4px;font-family:"JetBrains Mono",ui-monospace,monospace}
+.codebox{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:6px 0}
+.codehead{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11.5px;padding:7px 12px;background:color-mix(in srgb,var(--line) 35%,var(--card));border-bottom:1px solid var(--line);color:var(--dim)}
+pre.code{margin:0;border-radius:0;background:#1e1e1e;color:#d4d4d4;font-size:12px;line-height:1.6}
+pre.code .tk{color:#569cd6}pre.code .ts{color:#ce9178}pre.code .tc{color:#6a9955;font-style:italic}pre.code .tn{color:#b5cea8}pre.code .td{color:#c586c0}
+.step-t{font-weight:600;font-size:13px;margin:2px 0 4px}
+.toplink{position:fixed;right:20px;bottom:20px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:12px;box-shadow:0 8px 24px -10px rgba(0,0,0,.3)}
+@media (max-width:640px){.summary-grid{grid-template-columns:repeat(3,1fr)}h1{font-size:24px}.cover,.finding{padding:18px}.wrap{padding:20px 14px 48px}}
+@media print{:root{--bg:#fff;--card:#fff;--line:#ddd;--text:#111;--dim:#444;--faint:#777;--accent:#4b3fd1;--code:#f4f4f6;--codefg:#111}
+ body{font-size:11.5px}.wrap{max-width:none;padding:0}.toplink{display:none}.cover{border:none;padding:0 0 18px;border-bottom:2px solid var(--accent);border-radius:0}
+ .finding{break-inside:auto;border-radius:8px}h2{break-after:avoid}pre{white-space:pre-wrap}a{color:inherit}}
+"#;
+
 pub fn html_with_pocs(target: &str, findings: &[Finding], meta: &EngagementMeta, available_pocs: &[String]) -> String {
     let available_pocs = available_pocs.to_vec();
     let mut sorted = findings.to_vec();
     sorted.sort_by_key(|f| sev_rank(&f.severity));
 
     let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+    let mut review_counts: std::collections::BTreeMap<&str, usize> = Default::default();
     for f in &sorted {
         if !needs_review(f) { *counts.entry(f.severity.as_str()).or_default() += 1; }
+        else { *review_counts.entry(f.severity.as_str()).or_default() += 1; }
     }
     // Executive-summary grid: always all 5 severities, zero-count included —
     // matches the Typst template's #grid(columns: 5, ...) exactly.
     let summary_grid: String = ["Critical", "High", "Medium", "Low", "Info"]
         .iter()
         .map(|s| format!(
-            "<div class=sumbox style=border-color:{}><div class=sumn style=color:{}>{}</div><div class=suml>{}</div></div>",
-            sev_color(s), sev_color(s), counts.get(*s).copied().unwrap_or(0), s.to_uppercase()
+            "<div class=\"sumbox{}\" style=--sc:{}><div class=sumn>{}</div><div class=suml>{}</div></div>",
+            if counts.get(*s).copied().unwrap_or(0) == 0 { " zero" } else { "" },
+            sev_color(s), counts.get(*s).copied().unwrap_or(0), s.to_uppercase()
         ))
         .collect();
+
+    // One stacked bar: the shape of the risk at a glance.
+    let confirmed_total: usize = counts.values().sum();
+    let sevbar: String = if confirmed_total == 0 { String::new() } else {
+        ["Critical", "High", "Medium", "Low", "Info"].iter()
+            .filter_map(|s| counts.get(*s).copied().filter(|n| *n > 0).map(|n| format!(
+                "<span style=\"width:{:.2}%;background:{}\" title=\"{} {}\"></span>",
+                n as f64 * 100.0 / confirmed_total as f64, sev_color(s), n, s)))
+            .collect()
+    };
 
     // Vulnerability summary table — numbered, title, severity badge, status, OWASP.
     let vuln_summary: String = if sorted.is_empty() {
         String::new()
     } else {
         let rows: String = sorted.iter().enumerate().map(|(i, f)| format!(
-            "<tr><td>{}</td><td>{}</td><td><span class=sev style=background:{}>{}</span></td>\
+            "<tr><td>{}</td><td><a href=\"#f{}\">{}</a></td><td><span class=sev style=background:{}>{}</span></td>\
              <td>{}</td><td>{}</td></tr>",
-            i + 1, esc(&f.title), sev_color(&f.severity), esc(&f.severity),
-            if needs_review(f) { "<span style=color:#8e44ad>needs-review</span>".to_string() } else { "<span style=color:#27ae60>confirmed</span>".to_string() },
+            i + 1, i + 1, esc(&f.title), sev_color(&f.severity), esc(&f.severity),
+            status_html(f).to_string(),
             esc(&f.owasp),
         )).collect();
         format!(
-            "<h2>Vulnerability Summary</h2>\
-             <table class=kc><tr><th>#</th><th>Vulnerability</th><th>Severity</th><th>Status</th><th>OWASP / CWE</th></tr>{rows}</table>"
+            "<h2>Findings index</h2>\
+             <table class=kc><tr><th>#</th><th>Vulnerability</th><th>Severity</th><th>Status</th><th>OWASP</th></tr>{rows}</table>"
         )
     };
 
@@ -138,42 +232,63 @@ pub fn html_with_pocs(target: &str, findings: &[Finding], meta: &EngagementMeta,
         .enumerate()
         .map(|(i, f)| {
             format!(
-                "<section class=finding style=border-left-color:{sevc}>\
-                 <h3><span class=sev style=background:{sevc}>{sev}</span> {i}. {title}{review}</h3>\
+                "<section class=finding id=f{i} style=--sc:{sevc}>\
+                 <h3><span class=sev style=background:{sevc}>{sev}</span><span class=num>{i}.</span> {title}{review}</h3>\
                  <table class=fieldgrid>\
-                   <tr><td class=fk>Criticality</td><td>{sev}</td><td class=fk>Status</td><td>{status}</td></tr>\
-                   <tr><td class=fk>OWASP / CWE</td><td>{owaspcwe}</td><td class=fk>Confidence</td><td>{confline}</td></tr>\
-                   {source_row}\
+                   <tr><td class=fk>Status</td><td>{status}</td><td class=fk>CVSS</td><td>{cvss}</td></tr>\
+                   <tr><td class=fk>Classification</td><td>{owaspcwe}</td><td class=fk>Confidence</td><td>{confline}</td></tr>\
                    {aff_ep_row}\
-                   <tr><td class=fk>Validation</td><td>{val_level}</td><td class=fk>Detection</td><td>{det_method}</td></tr>\
-                   <tr><td class=fk>Agent</td><td>{agent}</td>{authcell}</tr>\
+                   <tr><td class=fk>Validation</td><td>{val_level}{det_method}</td><td class=fk>Agent</td><td>{agent}</td></tr>\
+                   {authrow}\
                  </table>\
                  {preconditions}\
                  {reviewnote}\
-                 <h4>Where the problem is</h4><p class=where>{where_}</p>\
-                 <h4>What it means</h4><p>{impact}</p>\
+                 {where_block}\
+                 {impact}\
                  <h4>How to fix it</h4><p>{remediation}</p>\
-                 <h4>Proof of concept — step by step</h4>{steps}\
+                 <h4>{steps_title}</h4>{steps}\
                  {payloadblock}\
-                 <h4>Technical evidence</h4><pre>{evidence}</pre>{shots}\
+                 {evidence_block}{shots}\
                  {scripts}</section>",
                 sevc = sev_color(&f.severity), sev = esc(&f.severity), i = i + 1, title = esc(&f.title),
                 agent = esc(&f.agent),
                 owaspcwe = [esc(&f.owasp), esc(&f.cwe)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
-                confline = if f.votes.is_empty() { format!("conf {:.2}", f.confidence) } else { format!("{} · conf {:.2}", esc(&f.votes), f.confidence) },
-                source_row = {
-                    let src = if !f.source_file.is_empty() { &f.source_file }
-                        else if f.endpoint.contains(':') && !f.endpoint.contains("://") { &f.endpoint }
-                        else { "" };
-                    if src.is_empty() { format!("<tr><td class=fk>Endpoint</td><td colspan=3>{}</td></tr>", esc(&f.endpoint)) }
-                    else { format!("<tr><td class=fk>Source Location</td><td colspan=3><code>{}</code></td></tr>", esc(src)) }
+                confline = {
+                    let pct = format!("<b>{:.0}%</b>", (f.confidence * 100.0).clamp(0.0, 100.0));
+                    let votes = f.votes.replace("receipt_missing", "no wire receipt").replace('·', "·");
+                    if votes.trim().is_empty() { pct } else { format!("{pct} · votes {}", esc(votes.trim())) }
                 },
+                cvss = cvss_html(&f.cvss),
                 aff_ep_row = {
-                    let ep = if !f.affected_endpoint.is_empty() { &f.affected_endpoint }
-                        else if f.endpoint.contains("://") || f.endpoint.starts_with('/') { &f.endpoint }
-                        else { "" };
-                    if ep.is_empty() { String::new() }
-                    else { format!("<tr><td class=fk>Affected Endpoint</td><td colspan=3>{}</td></tr>", esc(ep)) }
+                    let kind = finding_kind(f);
+                    let ep = if !f.affected_endpoint.is_empty() { f.affected_endpoint.clone() } else { location_line(f) };
+                    if ep.trim().is_empty() { String::new() }
+                    else { format!("<tr><td class=fk>{}</td><td colspan=3><code>{}</code></td></tr>", kind.location_label(), esc(&ep)) }
+                },
+                where_block = {
+                    let kind = finding_kind(f);
+                    if kind == TestKind::Code {
+                        let code = f.evidence.split("\nPoC:").next().unwrap_or("").trim();
+                        let loc = location_line(f);
+                        if code.is_empty() { format!("<h4>Where the problem is</h4><p class=where>{}</p>", esc(&loc)) }
+                        else { format!("<h4>Vulnerable code</h4><div class=codebox><div class=codehead>{}</div><pre class=code>{}</pre></div>", esc(&loc), highlight_code(code, &loc)) }
+                    } else {
+                        format!("<h4>Where the problem is</h4><p class=where>{}</p>", esc(&location_line(f)))
+                    }
+                },
+                steps_title = match finding_kind(f) {
+                    TestKind::Code => "How to verify",
+                    TestKind::Infra => "Reproduce — commands",
+                    TestKind::Ai => "Reproduce the prompt",
+                    TestKind::Mobile => "Reproduce on the device",
+                    TestKind::Cloud => "Reproduce — cloud CLI",
+                    TestKind::Web => "Proof of concept — requests",
+                },
+                evidence_block = match finding_kind(f) {
+                    // For code the vulnerable snippet above is the evidence.
+                    TestKind::Code => String::new(),
+                    TestKind::Ai => format!("<h4>Model response</h4><pre>{}</pre>", esc(&technical_evidence(f))),
+                    _ => format!("<h4>Technical evidence</h4><pre>{}</pre>", esc(&technical_evidence(f))),
                 },
                 val_level = {
                     let vl = if !f.validation_level.is_empty() { &f.validation_level }
@@ -182,21 +297,25 @@ pub fn html_with_pocs(target: &str, findings: &[Finding], meta: &EngagementMeta,
                         else { "Unconfirmed" };
                     esc(vl)
                 },
-                det_method = if f.detection_method.is_empty() { "—".to_string() } else { esc(&f.detection_method) },
+                det_method = if f.detection_method.is_empty() { String::new() } else { format!(" · {}", esc(&f.detection_method)) },
                 preconditions = if f.preconditions_checked.is_empty() { String::new() }
                     else { format!("<div class=precond><strong>Security preconditions checked:</strong> {}</div>", esc(&f.preconditions_checked)) },
-                where_ = esc(&location_line(f)),
                 steps = {
                     // Numbered, pasteable commands. A reader who cannot
                     // reproduce a finding has to take it on faith, and a report
                     // that must be believed is worth less than one that can be
                     // checked.
                     let items: String = repro_steps(f).iter()
-                        .map(|st| format!("<li><pre class=step>{}</pre></li>", esc(st)))
+                        .map(|st| {
+                            let (head, rest) = st.split_once('\n').unwrap_or((st.as_str(), ""));
+                            let rest = rest.trim();
+                            format!("<li><div class=step-t>{}</div>{}</li>", esc(head.trim_end_matches(':')),
+                                if rest.is_empty() { String::new() } else { format!("<pre class=step>{}</pre>", esc(rest)) })
+                        })
                         .collect();
                     format!("<ol class=steps>{items}</ol>")
                 },
-                payloadblock = if f.payload.trim().is_empty() { String::new() } else {
+                payloadblock = if f.payload.trim().is_empty() || repro_steps(f).join("\n").contains(f.payload.trim().get(..60.min(f.payload.trim().len())).unwrap_or("")) { String::new() } else {
                     format!("<h4>Payload</h4><pre class=payload>{}</pre>", esc(f.payload.trim()))
                 },
                 scripts = {
@@ -208,74 +327,65 @@ pub fn html_with_pocs(target: &str, findings: &[Finding], meta: &EngagementMeta,
                         format!("<h4>Runnable script (extra)</h4><p class=hint>The steps above are the proof; this script automates them.</p><ul class=pocs>{items}</ul>")
                     }
                 },
-                evidence = esc(&technical_evidence(f)),
-                impact = esc(&f.impact), remediation = esc(&f.remediation),
-                status = if needs_review(f) { "<span style=color:#8e44ad>needs-review</span>" } else { "<span style=color:#27ae60>confirmed</span>" },
+                impact = impact_html(&f.impact, finding_kind(f) != TestKind::Code), remediation = esc(&f.remediation),
+                status = status_html(f),
                 shots = if f.screenshots.is_empty() { String::new() } else {
                     let imgs: String = f.screenshots.iter()
                         .map(|p| format!("<figure class=shot><img src=\"{}\" alt=\"proof for {}\"><figcaption>{}</figcaption></figure>",
                             esc(p), esc(&f.title), esc(p))).collect();
                     format!("<h4>Proof screenshots</h4><div class=shots>{imgs}</div>")
                 },
-                review = if needs_review(f) { " <span class=sev style=background:#8e44ad>NEEDS REVIEW</span>" } else { "" },
+                review = "",
                 reviewnote = if needs_review(f) && !f.review_reason.is_empty() {
-                    format!("<div class=m style=color:#8e44ad>⚠ Needs human review — {}</div>", esc(&f.review_reason))
+                    format!("<div class=m><strong>{}</strong> {}</div>",
+                        if f.review_status == "rejected" { "Why validation rejected it:" } else { "Why it needs review:" },
+                        esc(&f.review_reason))
                 } else { String::new() },
-                authcell = {
-                    if f.auth_context.is_empty() && f.account.is_empty() { "<td class=fk></td><td></td>".to_string() }
+                authrow = {
+                    if f.auth_context.is_empty() && f.account.is_empty() { String::new() }
                     else {
                         let ac = if f.auth_context.is_empty() { "—".to_string() } else { esc(&f.auth_context) };
                         let acct = if f.account.is_empty() { String::new() } else { format!(" · {}", esc(&f.account)) };
-                        format!("<td class=fk>Auth context</td><td>{ac}{acct}</td>")
+                        format!("<tr><td class=fk>Auth context</td><td colspan=3>{ac}{acct}</td></tr>")
                     }
                 },
             )
         })
         .collect();
     let body = if rows.is_empty() {
-        "<p><em>No validated findings were produced for this engagement.</em></p>".to_string()
+        "<div class=empty><strong>No validated findings.</strong><br>Nothing in this engagement passed validation.</div>".to_string()
     } else {
         rows
     };
 
     format!(
-        "<!DOCTYPE html><html><head><meta charset=utf-8><title>NeuroSploit Report — {t}</title><style>\
-         :root{{--violet:#7c5cff}}\
-         body{{font:14px/1.6 -apple-system,Segoe UI,Roboto,sans-serif;color:#1a1a1a;max-width:860px;margin:40px auto;padding:0 24px}}\
-         h1{{margin:0;font-size:26px}}h2{{font-size:15px;margin:22px 0 8px}}\
-         .b{{color:var(--violet);font-weight:800}}.sub{{color:#888;font-size:13px;margin:2px 0 16px}}\
-         table.assettbl{{border-collapse:collapse;width:100%;margin:0 0 16px;font-size:12.5px}}\
-         table.assettbl td{{border:0.5pt solid #ddd;padding:6px 9px}}table.assettbl td:first-child{{color:#888;width:160px}}\
-         .summary-grid{{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0 6px}}\
-         .sumbox{{border:1px solid #ddd;border-radius:6px;padding:10px 6px;text-align:center}}\
-         .sumn{{font-size:20px;font-weight:800}}.suml{{font-size:9px;letter-spacing:.4px;color:#888;margin-top:2px}}\
-         table.kc{{border-collapse:collapse;width:100%;margin:8px 0 16px;font-size:12.5px}}\
-         table.kc th,table.kc td{{border:0.5pt solid #ddd;padding:6px 9px;text-align:left}}\
-         table.kc th{{color:#555;font-size:11px;text-transform:uppercase;letter-spacing:.3px}}\
-         .finding{{border:0.5pt solid #ddd;border-left:3pt solid #999;border-radius:6px;padding:14px 18px;margin:14px 0}}\
-         .finding h3{{margin:0 0 8px;font-size:15px}}\
-         table.fieldgrid{{border-collapse:collapse;width:100%;font-size:11.5px;margin-bottom:6px}}\
-         table.fieldgrid td{{padding:3px 6px}}.fk{{color:#888;white-space:nowrap;width:1%}}\
-         .sev{{color:#fff;border-radius:6px;padding:2px 8px;font-size:12px;margin-right:8px}}.m{{color:#666;font-size:12px}}\
-         pre{{background:#0f1117;color:#dfe6f3;padding:11px;border-radius:8px;overflow:auto;font-size:12.5px;white-space:pre-wrap}}\
-         h4{{margin:12px 0 3px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--violet)}}\
-         .shots{{display:flex;flex-wrap:wrap;gap:12px;margin:6px 0}}\
-         .shot{{margin:0;max-width:100%}}.shot img{{max-width:100%;border:0.5pt solid #ddd;border-radius:8px;display:block}}\
-         .shot figcaption{{color:#888;font-size:11px;margin-top:3px;font-family:ui-monospace,Menlo,monospace}}\
-         .precond{{background:#fdf6e3;border:0.5pt solid #e0c97f;border-radius:6px;padding:8px 12px;margin:6px 0;font-size:12px;color:#5a4a1e}}\
-         .footer{{color:#888;font-size:11px;margin-top:24px;border-top:0.5pt solid #ddd;padding-top:10px}}\
-         </style></head><body>\
-         <h1><span class=b>Neuro</span>Sploit</h1><div class=sub>Penetration Test Report</div>\
-         <table class=assettbl>\
-           <tr><td>Asset</td><td><b>{asset}</b></td></tr>\
-           <tr><td>URL / target</td><td>{t}</td></tr>\
-           {techrow}{serverrow}\
-         </table>\
-         <h2>Executive Summary</h2><div class=summary-grid>{summary_grid}</div>\
+        "<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
+         <title>Pentest report — {t}</title><style>{css}</style></head><body><div class=wrap id=top>\
+         <header class=cover>\
+           <div class=brand><span><span class=b>Neuro</span>Sploit</span><span class=tag>Penetration test report</span></div>\
+           <h1>{asset}</h1><p class=sub>{t}</p>\
+           <table class=assettbl>\
+             <tr><td>Target</td><td>{t}</td></tr>\
+             {kindrow}\
+             {techrow}{serverrow}\
+             <tr><td>Findings</td><td><b>{n}</b> total · <b>{confirmed_total}</b> confirmed</td></tr>\
+           </table>\
+         </header>\
+         <h2>Executive summary</h2>\
+         <div class=panel><div class=sevbar>{sevbar}</div><div class=summary-grid>{summary_grid}</div>{unconfirmed}</div>\
          {paths_section}\
          {vuln_summary}\
          <h2>Findings ({n})</h2>{body}\
-         <p class=footer>Authorized testing only. Confirmed findings passed multi-model voting, receipt grounding and adversarial refute; \"needs-review\" are flagged for a human.<br>NeuroSploit v{VER} · by <b>Joas A Santos</b> &amp; <b>Red Team Leaders</b><br><span style=\"font-family:ui-monospace,monospace\">{provenance}</span></p></body></html>",
+         <p class=footer>Authorized testing only. Confirmed findings passed multi-model voting, receipt grounding and adversarial refute; \"needs review\" items are flagged for a human.<br>NeuroSploit v{VER} · by <b>Joas A Santos</b> &amp; <b>Red Team Leaders</b><br><span style=\"font-family:ui-monospace,monospace\">{provenance}</span></p>\
+         </div><a class=toplink href=#top>↑ Top</a></body></html>",
+        css = REPORT_CSS, sevbar = sevbar, confirmed_total = confirmed_total,
+        kindrow = engagement_kind(findings).map(|k| format!("<tr><td>Test type</td><td>{}</td></tr>", k.label())).unwrap_or_default(),
+        unconfirmed = {
+            let n: usize = review_counts.values().sum();
+            if n == 0 { String::new() } else {
+                format!("<p class=hint style=\"margin:12px 0 0\">Counts above are confirmed findings only. {n} more need review or were rejected by validation and are listed below with the reason.</p>")
+            }
+        },
         t = esc(target), n = sorted.len(), body = body, summary_grid = summary_grid, vuln_summary = vuln_summary,
         paths_section = paths_section,
         VER = env!("CARGO_PKG_VERSION"),
@@ -314,7 +424,7 @@ fn attack_paths_html(target: &str, findings: &[Finding]) -> String {
         return String::new();
     }
     let mut s = String::from(
-        "<h2>Attack Paths</h2><p style=\"opacity:.8\">Each path is a proven sequence: a weakness yields \
+        "<h2>Attack paths</h2><p class=hint>Each path is a proven sequence: a weakness yields \
          material — a credential, a token, a session, a foothold — and the next step consumes it. Links are \
          drawn only where that material could travel: host-local access stays on its host, directory and tenant \
          material moves inside its realm, credentials move anywhere.</p>",
@@ -326,8 +436,8 @@ fn attack_paths_html(target: &str, findings: &[Finding]) -> String {
             p.impacts.iter().map(|i| i.as_str()).collect::<Vec<_>>().join(" + ")
         };
         s.push_str(&format!(
-            "<section class=finding style=border-left-color:#c0392b><h3>Path {} — {}</h3>\
-             <p style=\"opacity:.75\">{} exploited weakness(es) · {} domain(s): {} · {} host(s)</p><ol>",
+            "<section class=\"finding path\" style=--sc:#e5484d><h3><span class=num>Path {}</span> {}</h3>\
+             <p class=hint>{} exploited weakness(es) · {} domain(s): {} · {} host(s)</p><ol class=pathsteps>",
             i + 1,
             esc(&ends),
             p.steps,
@@ -340,9 +450,9 @@ fn attack_paths_html(target: &str, findings: &[Finding]) -> String {
             if n.kind == crate::attack_path::NodeKind::Entry {
                 continue;
             }
-            let detail = if n.detail.is_empty() { String::new() } else { format!(" <span style=\"opacity:.6\">({})</span>", esc(&n.detail)) };
+            let detail = if n.detail.is_empty() { String::new() } else { format!(" <span class=hint>({})</span>", esc(&n.detail)) };
             s.push_str(&format!(
-                "<li><b>{}</b> — {}{}</li>",
+                "<li><span class=pk>{}</span> {}{}</li>",
                 esc(n.kind.as_str()),
                 esc(&n.label),
                 detail
@@ -365,7 +475,216 @@ pub fn location_line(f: &Finding) -> String {
 
 /// A curl command that reproduces the request, built from the structured
 /// evidence when the agent recorded it and from the endpoint/payload otherwise.
+/// Light syntax colouring for a code snippet in the HTML report (comments,
+/// strings, decorators, keywords, numbers). No external dependency; good
+/// enough to read a vulnerable line the way an editor shows it.
+pub fn highlight_code(src: &str, file: &str) -> String {
+    let lower = file.to_lowercase();
+    let hash_comments = [".py", ".rb", ".sh", ".yml", ".yaml", ".toml", ".conf", ".tf", ".ps1"].iter().any(|e| lower.split(':').next().unwrap_or("").ends_with(e));
+    let comment = if hash_comments { r"#[^\n]*" } else { r"//[^\n]*|/\*[\s\S]*?\*/" };
+    let pattern = format!(r#"({comment})|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(@[\w.]+)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)"#);
+    let re = match regex::Regex::new(&pattern) { Ok(r) => r, Err(_) => return esc(src) };
+    const KW: &[&str] = &["def", "class", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or", "import", "from", "try", "except",
+        "finally", "with", "as", "raise", "lambda", "None", "True", "False", "self", "function", "const", "let", "var", "new", "this", "public",
+        "private", "protected", "static", "void", "null", "true", "false", "async", "await", "func", "fn", "pub", "impl", "struct", "use", "match", "package", "throw", "catch"];
+    let mut out = String::new();
+    let mut last = 0;
+    for c in re.captures_iter(src) {
+        let m = c.get(0).unwrap();
+        out.push_str(&esc(&src[last..m.start()]));
+        let t = esc(m.as_str());
+        let cls = if c.get(1).is_some() { "c" } else if c.get(2).is_some() { "s" } else if c.get(3).is_some() { "d" } else if c.get(4).is_some() { "n" }
+            else if KW.contains(&m.as_str()) { "k" } else { "" };
+        if cls.is_empty() { out.push_str(&t) } else { out.push_str(&format!("<span class=t{cls}>{t}</span>")) }
+        last = m.end();
+    }
+    out.push_str(&esc(&src[last..]));
+    out
+}
+
+/// What kind of test produced a finding. Each kind is read, reproduced and
+/// reported differently: a white-box finding is a file and a line, an AD
+/// finding is a host and a command, a web finding is a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestKind { Web, Code, Infra, Mobile, Ai, Cloud }
+
+impl TestKind {
+    pub fn as_str(self) -> &'static str {
+        match self { TestKind::Web => "web", TestKind::Code => "code", TestKind::Infra => "infra", TestKind::Mobile => "mobile", TestKind::Ai => "ai", TestKind::Cloud => "cloud" }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            TestKind::Web => "Web application", TestKind::Code => "Source code review", TestKind::Infra => "Infrastructure & Active Directory",
+            TestKind::Mobile => "Mobile application", TestKind::Ai => "AI / LLM application", TestKind::Cloud => "Cloud configuration",
+        }
+    }
+    /// What the "location" of a finding is called for this kind.
+    pub fn location_label(self) -> &'static str {
+        match self { TestKind::Web => "Endpoint", TestKind::Code => "File", TestKind::Infra => "Host / service", TestKind::Mobile => "Component", TestKind::Ai => "Model endpoint", TestKind::Cloud => "Resource" }
+    }
+    fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "web" | "http" | "dast" => Some(TestKind::Web), "code" | "sast" | "whitebox" => Some(TestKind::Code),
+            "infra" | "network" | "ad" | "host" => Some(TestKind::Infra), "mobile" | "android" | "ios" | "binary" => Some(TestKind::Mobile),
+            "ai" | "llm" => Some(TestKind::Ai), "cloud" => Some(TestKind::Cloud), _ => None,
+        }
+    }
+}
+
+fn looks_like_source_path(s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() || t.contains("://") || t.contains(' ') { return false; }
+    let file = t.rsplit_once(':').filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty()).map(|(f, _)| f).unwrap_or(t);
+    const EXT: &[&str] = &[".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".java", ".kt", ".rb", ".php", ".cs", ".rs", ".c", ".cc", ".cpp", ".h",
+        ".swift", ".m", ".scala", ".sql", ".yaml", ".yml", ".json", ".xml", ".tf", ".sh", ".ps1", ".vue", ".erb", ".jsp", ".aspx", ".cshtml", ".gradle", ".toml", ".ini", ".conf", ".dockerfile"];
+    let low = file.to_lowercase();
+    EXT.iter().any(|e| low.ends_with(e)) || low.ends_with("dockerfile")
+}
+
+/// Classify a finding. An explicit `finding_type` wins; otherwise the shape
+/// of what the agent recorded decides.
+pub fn finding_kind(f: &Finding) -> TestKind {
+    if let Some(k) = TestKind::from_str(&f.finding_type) { return k; }
+    let agent = f.agent.to_lowercase();
+    let ep = f.endpoint.trim().to_lowercase();
+    let blob = format!("{} {} {}", ep, f.payload.to_lowercase(), agent);
+    if !f.source_file.is_empty() || agent.starts_with("code_") || agent.starts_with("sast") || f.detection_method.contains("static")
+        || looks_like_source_path(&f.endpoint) || looks_like_source_path(&f.location) {
+        return TestKind::Code;
+    }
+    if f.owasp.to_uppercase().starts_with("LLM") || agent.contains("llm") || agent.contains("prompt_inj") || agent.starts_with("ai_") || agent.contains("mcp_") {
+        return TestKind::Ai;
+    }
+    if blob.contains(".apk") || blob.contains(".ipa") || agent.contains("android") || agent.contains("ios_") || agent.starts_with("mobile")
+        || blob.contains("frida") || blob.contains("adb ") || blob.contains("androidmanifest") {
+        return TestKind::Mobile;
+    }
+    if ep.starts_with("arn:") || ep.starts_with("cloud:") || ep.starts_with("s3://") || ep.starts_with("gs://") || agent.starts_with("cloud")
+        || agent.contains("aws") || agent.contains("gcp") || agent.contains("azure") || blob.contains("aws ") || blob.contains("gcloud ") {
+        return TestKind::Cloud;
+    }
+    let looks_http = |u: &str| { let u = u.trim().to_lowercase(); u.starts_with("http://") || u.starts_with("https://") || u.starts_with('/') };
+    if f.evidence_data.as_ref().and_then(|e| e.attack.as_ref()).map(|a| looks_http(&a.url)).unwrap_or(false)
+        || looks_http(&f.endpoint) || looks_http(&f.affected_endpoint) {
+        return TestKind::Web;
+    }
+    let infra = [":445", ":389", ":636", ":88", ":22", ":3389", ":5985", ":1433", "smb", "ldap", "kerberos", "nxc ", "netexec", "impacket",
+        "secretsdump", "certipy", "evil-winrm", "tunnel", "proxychains", "ntds", "winrm", "rdp", "ad_", "infra_", "host_", "network_"];
+    if infra.iter().any(|k| blob.contains(k)) { return TestKind::Infra; }
+    // A bare host or IP with no protocol hint: a host test.
+    if !ep.is_empty() && !ep.contains(' ') && (ep.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)) { return TestKind::Infra; }
+    TestKind::Web
+}
+
+/// The engagement's kind: what most of its findings are.
+pub fn engagement_kind(findings: &[Finding]) -> Option<TestKind> {
+    let mut n: std::collections::HashMap<&'static str, (usize, TestKind)> = Default::default();
+    for f in findings { let k = finding_kind(f); n.entry(k.as_str()).or_insert((0, k)).0 += 1; }
+    n.into_values().max_by_key(|(c, _)| *c).map(|(_, k)| k)
+}
+
+/// Record each finding's kind so the console, the graph and later rebuilds
+/// read the same classification. Never overwrites an explicit type.
+pub fn stamp_kind(findings: &mut [Finding]) {
+    for f in findings.iter_mut() {
+        if TestKind::from_str(&f.finding_type).is_none() {
+            f.finding_type = finding_kind(f).as_str().to_string();
+        }
+    }
+}
+
+/// Is this finding about HTTP? Only web findings are reproduced with curl.
+pub fn is_http_finding(f: &Finding) -> bool {
+    finding_kind(f) == TestKind::Web
+}
+
+/// Tools whose command lines are the proof for a non-HTTP finding.
+const CLI_TOOLS: &[&str] = &[
+    "nxc ", "netexec ", "crackmapexec ", "impacket-", "secretsdump", "getuserspns", "getnpusers", "psexec", "wmiexec", "smbexec",
+    "smbclient", "rpcclient", "ldapsearch", "ldapdomaindump", "bloodhound", "certipy", "rubeus", "mimikatz", "kerbrute",
+    "evil-winrm", "proxychains", "chisel", "ligolo", "ssh ", "nmap ", "hashcat", "john ", "responder", "ntlmrelayx",
+    "petitpotam", "coercer", "dacledit", "bloodyad", "pywhisker", "gettgt", "getst", "ticketer", "lookupsid", "enum4linux",
+    "aws ", "gcloud ", "az ", "kubectl ", "pacu", "prowler", "scoutsuite", "adb ", "frida", "objection", "apktool", "jadx", "drozer",
+];
+
+/// Command lines found in a free-text field: lines starting with `$ `/`# `,
+/// or naming a known offensive tool.
+fn command_lines(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let l = raw.trim().trim_start_matches("- ").trim();
+        let cmd = l.strip_prefix("$ ").or_else(|| l.strip_prefix("# ")).unwrap_or(l);
+        let low = cmd.to_lowercase();
+        if CLI_TOOLS.iter().any(|t| low.starts_with(t) || low.contains(&format!(" {t}"))) && !out.contains(&cmd.to_string()) {
+            out.push(cmd.to_string());
+        }
+    }
+    out
+}
+
+/// White-box: the file and line, the code at fault, how it is reached.
+fn code_steps(f: &Finding) -> Vec<String> {
+    let loc = if !f.source_file.is_empty() { f.source_file.clone() } else if !f.location.is_empty() { f.location.clone() } else { f.endpoint.clone() };
+    let mut steps = vec![format!("Open the vulnerable code:\n{}", loc.trim())];
+    let code = f.evidence.trim();
+    if !code.is_empty() { steps.push(format!("The code at fault:\n{code}")); }
+    let p = f.payload.trim();
+    if !p.is_empty() {
+        let poc = p.split_whitespace().find(|w| w.contains("pocs/"));
+        if let Some(poc) = poc {
+            let rest = p.split_once("::").map(|(_, r)| r.trim()).unwrap_or("");
+            if !rest.is_empty() { steps.push(format!("How it is reached:\n{rest}")); }
+            steps.push(format!("Proof script: {}", poc.rsplit("runs/").next().unwrap_or(poc).splitn(2, '/').nth(1).unwrap_or(poc)));
+        } else {
+            steps.push(format!("How it is reached:\n{p}"));
+        }
+    }
+    steps
+}
+
+/// AI / LLM: the prompt sent and what the model answered.
+fn ai_steps(f: &Finding) -> Vec<String> {
+    let mut steps = Vec::new();
+    if !f.endpoint.trim().is_empty() { steps.push(format!("Target model endpoint:\n{}", f.endpoint.trim())); }
+    if !f.payload.trim().is_empty() { steps.push(format!("Send this prompt:\n{}", f.payload.trim())); }
+    let resp = f.evidence_data.as_ref().and_then(|e| e.attack.as_ref()).map(|a| a.body.clone()).unwrap_or_else(|| f.evidence.clone());
+    if !resp.trim().is_empty() { steps.push(format!("The model answered:\n{}", clip(resp.trim(), 1200))); }
+    if steps.is_empty() { steps.push("No reproduction steps were recorded for this finding.".into()); }
+    steps
+}
+
+/// Step-by-step for a non-HTTP finding: where to go, what to run, what to see.
+fn command_steps(f: &Finding) -> Vec<String> {
+    let mut steps = Vec::new();
+    let ep = f.endpoint.trim();
+    if ep.contains("->") || ep.to_lowercase().contains("tunnel") || ep.to_lowercase().contains("via ") {
+        steps.push(format!("Reach the target through the pivot used during the test:\n{ep}"));
+    } else if !ep.is_empty() {
+        steps.push(format!("Target service:\n{ep}"));
+    }
+    let mut cmds: Vec<String> = f.payload.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    for c in command_lines(&f.evidence) { if !cmds.contains(&c) { cmds.push(c); } }
+    match cmds.len() {
+        0 => {}
+        1 => steps.push(format!("Run:\n{}", cmds[0])),
+        _ => for (i, c) in cmds.iter().enumerate() { steps.push(format!("Command {}:\n{c}", i + 1)); },
+    }
+    // What the operator should see: the first receipt lines of the evidence.
+    let receipts: Vec<&str> = f.evidence.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("PoC:")).take(4).collect();
+    if !receipts.is_empty() {
+        steps.push(format!("Expected result — the run observed:\n{}", receipts.join("\n")));
+    }
+    if let Some(i) = f.evidence.find("pocs/") {
+        let poc: String = f.evidence[i..].chars().take_while(|c| !c.is_whitespace()).collect();
+        steps.push(format!("Full procedure recorded by the agent: {}", poc.trim_end_matches(['.', ')', ','])));
+    }
+    steps
+}
+
 pub fn curl_command(f: &Finding) -> String {
+    if !is_http_finding(f) {
+        return String::new();
+    }
     if let Some(ev) = &f.evidence_data {
         if let Some(a) = &ev.attack {
             let mut cmd = String::from("curl -i -s");
@@ -405,6 +724,15 @@ fn is_secret_header(k: &str) -> bool {
 pub fn repro_steps(f: &Finding) -> Vec<String> {
     if !f.repro_steps.is_empty() {
         return f.repro_steps.clone();
+    }
+    match finding_kind(f) {
+        TestKind::Code => return code_steps(f),
+        TestKind::Ai => return ai_steps(f),
+        _ => {}
+    }
+    if !is_http_finding(f) {
+        let steps = command_steps(f);
+        return if steps.is_empty() { vec!["No reproduction commands were recorded for this finding.".into()] } else { steps };
     }
     let mut steps = Vec::new();
     let curl = curl_command(f);
@@ -716,7 +1044,78 @@ pub fn typst_report(target: &str, findings: &[Finding], dir: &Path) -> std::io::
 }
 
 /// True if a finding is flagged for human review (kept, not deleted).
-fn needs_review(f: &Finding) -> bool { f.review_status == "needs-review" }
+/// Anything not confirmed: a human must look at it before it is a finding.
+fn needs_review(f: &Finding) -> bool { f.review_status == "needs-review" || f.review_status == "rejected" }
+
+fn status_html(f: &Finding) -> &'static str {
+    match f.review_status.as_str() {
+        "rejected" => "<span class=st-rej>Rejected by validation</span>",
+        "needs-review" => "<span class=st-review>Needs review</span>",
+        _ => "<span class=st-ok>Confirmed</span>",
+    }
+}
+
+/// CVSS "7.5 (CVSS:3.1/…)" → "7.5 · High" with the vector kept for the reader.
+fn cvss_html(cvss: &str) -> String {
+    let c = cvss.trim();
+    if c.is_empty() { return "—".into(); }
+    let score: f64 = c.split_whitespace().next().and_then(|t| t.parse().ok()).unwrap_or(-1.0);
+    let band = match score { s if s >= 9.0 => "Critical", s if s >= 7.0 => "High", s if s >= 4.0 => "Medium", s if s > 0.0 => "Low", s if s == 0.0 => "None", _ => "" };
+    let vector = c.find("CVSS:").map(|i| c[i..].trim_end_matches(')').to_string()).unwrap_or_default();
+    if score < 0.0 { return esc(c); }
+    format!("<b>{score:.1}</b> · {band}{}", if vector.is_empty() { String::new() } else { format!("<div class=vec>{}</div>", esc(&vector)) })
+}
+
+/// The impact text, split into what the reader needs in order: the impact,
+/// what was not demonstrated, and the numbered receipts behind it.
+fn impact_html(raw: &str, show_receipts: bool) -> String {
+    let text = crate::pipeline::strip_attribution_text(raw);
+    if !text.contains("Observed:") {
+        return if text.is_empty() { String::new() } else { format!("<h4>Impact</h4><p>{}</p>", esc(&text)) };
+    }
+    let marks = ["Observed:", "Not demonstrated:", "The assessment could not verify", "Potential impact:"];
+    let mut at: Vec<(usize, &str)> = marks.iter().filter_map(|m| text.find(m).map(|i| (i, *m))).collect();
+    at.sort();
+    let seg = |m: &str| -> String {
+        at.iter().position(|(_, k)| *k == m).map(|p| {
+            let start = at[p].0 + if m == "The assessment could not verify" { 0 } else { m.len() };
+            let end = at.get(p + 1).map(|x| x.0).unwrap_or(text.len());
+            text[start..end].trim().trim_end_matches('.').to_string()
+        }).unwrap_or_default()
+    };
+    let observed = seg("Observed:");
+    let not_demo = seg("Not demonstrated:");
+    let caveat = seg("The assessment could not verify");
+    let potential = seg("Potential impact:");
+
+    let re = regex::Regex::new(r"\[(E\d+)\]").expect("static regex");
+    let mut items: Vec<(String, String)> = Vec::new();
+    let mut last = 0;
+    for m in re.captures_iter(&observed) {
+        let whole = m.get(0).unwrap();
+        let body = observed[last..whole.start()].trim().trim_start_matches('-').trim().to_string();
+        if !body.is_empty() { items.push((m[1].to_string(), body)); }
+        last = whole.end();
+    }
+    let tail = observed[last..].trim().trim_start_matches('-').trim();
+    if !tail.is_empty() { items.push((String::new(), tail.to_string())); }
+
+    let impact = if !potential.is_empty() { potential.clone() } else { not_demo.clone() };
+    let mut out = String::new();
+    if !impact.is_empty() { out.push_str(&format!("<h4>Impact</h4><p>{}.</p>", esc(&impact))); }
+    if !caveat.is_empty() || (!not_demo.is_empty() && !potential.is_empty() && not_demo != potential) {
+        let why = if caveat.is_empty() { format!("Not demonstrated: {not_demo}.") } else { format!("{caveat}.") };
+        out.push_str(&format!("<div class=caveat><strong>Not demonstrated end-to-end.</strong> {}</div>", esc(&why)));
+    }
+    if show_receipts && !items.is_empty() {
+        out.push_str("<h4>Evidence observed</h4><ol class=receipts>");
+        for (id, body) in &items {
+            out.push_str(&format!("<li>{}<code>{}</code></li>", if id.is_empty() { String::new() } else { format!("<span class=eid>{id}</span>") }, esc(body)));
+        }
+        out.push_str("</ol>");
+    }
+    out
+}
 
 /// Strip Markdown emphasis/backticks so prose renders cleanly inside Typst.
 fn strip_md(s: &str) -> String {
@@ -977,7 +1376,8 @@ pub fn write_all(target: &str, findings: &[Finding], dir: &Path) -> std::io::Res
     // findings.json and the vault keep the raw values for re-testing.
     let redactor = crate::redact::Redactor::learn(findings);
     let raw = findings;
-    let shown = redactor.findings(findings);
+    let mut shown = redactor.findings(findings);
+    crate::pipeline::strip_attribution(&mut shown);
     let findings = &shown[..];
     let mut md = markdown(target, findings, &meta);
     md.push_str(&pocs_section(dir));
@@ -1060,6 +1460,38 @@ pub fn rebuild(dir: &Path) -> std::io::Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::types::Finding;
+
+    #[test]
+    fn findings_are_classified_by_test_kind() {
+        let code = Finding { agent: "code_csrf_disabled".into(), endpoint: "plugins/docker/views.py:95".into(), evidence: "def f():\n    pass".into(), ..Default::default() };
+        assert_eq!(finding_kind(&code), TestKind::Code);
+        assert!(curl_command(&code).is_empty());
+        assert!(repro_steps(&code)[0].contains("plugins/docker/views.py:95"));
+        let ad = Finding { endpoint: "10.0.0.5:8445 (tunnel -> DC01 10.0.1.6:445)".into(), payload: "nxc smb 10.0.0.5 --ntds".into(), ..Default::default() };
+        assert_eq!(finding_kind(&ad), TestKind::Infra);
+        let web = Finding { endpoint: "https://app.example.com/login".into(), ..Default::default() };
+        assert_eq!(finding_kind(&web), TestKind::Web);
+        let mut v = vec![code.clone()];
+        stamp_kind(&mut v);
+        assert_eq!(v[0].finding_type, "code");
+        assert!(highlight_code("def f(): return 'x'  # c", "a.py").contains("<span class=tk>def</span>"));
+    }
+
+    #[test]
+    fn ad_findings_get_commands_not_curl() {
+        let f = Finding {
+            endpoint: "10.0.0.5:8445 (tunnel -> DC01.corp.local 10.0.1.6:445)".into(),
+            payload: "nxc smb 10.0.0.5 --port 8445 -u adm -p 'x' -d corp.local --ntds".into(),
+            evidence: "File loot/ntds (29 lines)\nkrbtgt:502:aad3b:a3289:::\nPoC: pocs/ntds.md".into(),
+            ..Default::default()
+        };
+        assert!(!is_http_finding(&f));
+        assert!(curl_command(&f).is_empty());
+        let steps = repro_steps(&f).join("\n");
+        assert!(steps.contains("nxc smb") && steps.contains("pocs/ntds.md") && !steps.contains("curl"));
+        let web = Finding { endpoint: "https://app.example.com/x".into(), ..Default::default() };
+        assert!(is_http_finding(&web));
+    }
 
     #[test]
     fn markdown_separates_confirmed_and_needs_review() {

@@ -1093,34 +1093,43 @@ fn ua_line() -> String {
         ver = env!("CARGO_PKG_VERSION"))
 }
 
-/// Attribution stamped into every finding's impact so the provenance travels
-/// with the finding across the report, findings.json and any copy — making it
-/// hard to silently re-badge NeuroSploit's output as someone else's work.
-const ATTRIBUTION: &str = "Identified and validated by NeuroSploit (multi-model adversarial validation) — https://github.com/JoasASantos/NeuroSploit · by Joas A Santos & Red Team Leaders.";
-
 /// Re-validate a set of candidate findings (N-model voting + adversarial refute)
 /// WITHOUT re-running recon/exploitation — for recovered/interrupted runs, so the
 /// operator can filter false positives on what was already found. Streams
-/// progress and returns the surviving, attribution-stamped findings.
+/// progress and returns the surviving findings.
 pub async fn revalidate(findings: Vec<Finding>, pool: &ModelPool, vote_n: usize, tx: Sender<String>) -> Vec<Finding> {
     pool.set_progress(tx.clone());
     let _ = tx.send(format!("re-validating {} recovered finding(s) by {}-model vote…", findings.len(), vote_n)).await;
     let deduped = dedup_findings(findings);
     let mut v = validate(deduped, pool, VOTE_SYS, vote_n, &tx).await;
     v = refute_pass(v, pool, vote_n, &tx).await;
-    stamp_attribution(&mut v);
+    strip_attribution(&mut v);
     let _ = tx.send(format!("re-validation done — {} finding(s) survived", v.len())).await;
     v
 }
 
-/// Append the NeuroSploit attribution to each finding's impact (idempotent).
-pub fn stamp_attribution(findings: &mut [Finding]) {
+/// Remove the attribution sentence older builds appended to every finding's
+/// impact. Findings carry only what was found; runs written before this
+/// change come out clean when re-validated or re-reported.
+pub fn strip_attribution(findings: &mut [Finding]) {
+    const MARK: &str = "Identified and validated by NeuroSploit";
     for f in findings.iter_mut() {
-        if !f.impact.contains("Identified and validated by NeuroSploit") {
-            let sep = if f.impact.trim().is_empty() { "" } else { "\n\n" };
-            f.impact = format!("{}{sep}{ATTRIBUTION}", f.impact.trim_end());
+        if f.impact.contains(MARK) {
+            f.impact = strip_attribution_text(&f.impact);
         }
     }
+}
+
+/// Remove every copy of the old attribution sentence from a piece of text.
+pub fn strip_attribution_text(text: &str) -> String {
+    const MARK: &str = "Identified and validated by NeuroSploit";
+    const END: &str = "Red Team Leaders.";
+    let mut s = text.to_string();
+    while let Some(i) = s.find(MARK) {
+        let end = s[i..].find(END).map(|j| i + j + END.len()).unwrap_or(s.len());
+        s.replace_range(i..end, "");
+    }
+    s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
 /// If a local proxy is configured (Burp/ZAP), tell agents to route HTTP through
@@ -4708,8 +4717,10 @@ async fn finish(cfg: RunConfig, _lib: &Library, pool: &ModelPool, recon: String,
     // scored in the 0.25..0.4 grey zone and merges the ones it calls the same
     // bug. Deterministic behaviour is unchanged when no backend is set.
     findings = merge_grey_zone_dupes(findings, &tx).await;
-    // Attribution: stamp provenance into each finding (report + json + copies).
-    stamp_attribution(&mut findings);
+    strip_attribution(&mut findings);
+    // Record each finding's test kind (web / code / infra / mobile / ai / cloud)
+    // so the report, console and graph all read it the same way.
+    crate::report::stamp_kind(&mut findings);
     // Map findings to OWASP / MITRE / kill-chain stage for the attack graph.
     crate::attack_graph::enrich(&mut findings);
     // PoC quality gate: lint the scripts the findings cite, so a "proof" that
@@ -5949,7 +5960,16 @@ fn synthesize_pocs_and_evidence(findings: &mut [Finding], workdir: &Path) -> usi
                 "# PoC — {}\n# Severity: {} · CWE: {}\n# Endpoint: {}\n# Synthesized by NeuroSploit from the recorded evidence (no live tool run on this path).\n# Reproduce with the request(s) below; confirm against the observed proof.\n\n",
                 f.title, f.severity, f.cwe, f.endpoint);
             let mut have_cmd = false;
-            if let Some(ed) = &f.evidence_data {
+            if !crate::report::is_http_finding(f) {
+                body.push_str("## Steps\n");
+                for (i, st) in crate::report::repro_steps(f).iter().enumerate() {
+                    let (head, rest) = st.split_once('\n').unwrap_or((st.as_str(), ""));
+                    body.push_str(&format!("{}. {}\n", i + 1, head));
+                    if !rest.trim().is_empty() { body.push_str(&format!("```sh\n{}\n```\n", rest.trim())); }
+                }
+                body.push('\n');
+                have_cmd = true;
+            } else if let Some(ed) = &f.evidence_data {
                 if let Some(a) = &ed.attack {
                     body.push_str("## Attack request\n```sh\n");
                     body.push_str(&curl_for(a));

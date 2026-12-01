@@ -1908,7 +1908,8 @@ async fn run(base: &Path, s: &Session, history: &mut Vec<RunRecord>) {
         }
     };
     cfg.objective = s.objective.clone();
-    cfg.authorization = s.authorization.clone();
+    cfg.authorization = s.authorization.clone()
+        .or_else(|| std::env::var("NEUROSPLOIT_AUTHORIZATION").ok().filter(|a| !a.trim().is_empty()));
     cfg.out_of_scope = s.out_of_scope.clone();
     cfg.scope = s.policy.clone();
     cfg.capability = s.capability.clone();
@@ -1996,7 +1997,8 @@ async fn start_background(base: &Path, s: &Session, reader: &mut Reader,
     cfg.instructions = if s.attachments.is_empty() { s.instructions.clone() }
         else { Some(format!("{}\n\nATTACHED CONTEXT:\n{}", s.instructions.clone().unwrap_or_default(), s.attachments.join("\n\n"))) };
     cfg.objective = s.objective.clone();
-    cfg.authorization = s.authorization.clone();
+    cfg.authorization = s.authorization.clone()
+        .or_else(|| std::env::var("NEUROSPLOIT_AUTHORIZATION").ok().filter(|a| !a.trim().is_empty()));
     cfg.out_of_scope = s.out_of_scope.clone();
     cfg.scope = s.policy.clone();
     cfg.capability = s.capability.clone();

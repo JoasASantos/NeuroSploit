@@ -450,6 +450,8 @@ pub fn cwe_severity_floor(cwe: &str) -> &'static str {
         352 => "Medium",                    // CSRF
         601 => "Medium",                    // open redirect
         79 | 80 | 83 | 87 => "Medium",     // XSS (reflected/stored)
+        // Credential exposure: dumped hashes / keys / secrets are usable as-is.
+        522 | 798 | 256 | 257 | 312 | 321 => "High",
         _ => "Info",
     }
 }

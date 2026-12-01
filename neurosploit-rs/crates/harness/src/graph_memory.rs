@@ -426,6 +426,46 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Where a finding lives, as the graph should show it.
+struct Anchor { key: String, name: String, ip: Option<String>, hostname: Option<String>, via: Option<String> }
+
+fn finding_anchor(f: &Finding, kind: crate::report::TestKind, url_host: &str, target: &str) -> Anchor {
+    use crate::report::TestKind;
+    let ip_re = regex::Regex::new(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b").expect("static regex");
+    // A hostname: DC01-AUREON.aureon.local, sql01.corp.local, APP-DMZ01.
+    let host_re = regex::Regex::new(r"\b([A-Za-z][A-Za-z0-9-]*[0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*|[A-Za-z][A-Za-z0-9-]*\.[A-Za-z0-9.-]*[A-Za-z])\b").expect("static regex");
+    let find_name = |t: &str| -> Option<String> {
+        host_re.captures_iter(t).map(|c| c[1].to_string())
+            .find(|h| !is_ip(h) && h.len() >= 4 && !h.contains("..") && !h.ends_with(".py") && !h.ends_with(".md") && h.chars().any(|c| c.is_ascii_alphabetic()))
+    };
+    if kind == TestKind::Code {
+        // The repository is the asset; the file is the endpoint.
+        let repo = split_url(target).1;
+        let name = if repo.is_empty() { target.trim().to_string() } else { repo };
+        return Anchor { key: name.clone(), name, ip: None, hostname: None, via: None };
+    }
+    let ep = f.endpoint.trim();
+    if let Some((before, after)) = ep.split_once("->") {
+        // "10.0.0.5:8445 (tunnel -> DC01-AUREON.aureon.local 10.0.1.6:445)"
+        let ip = ip_re.captures(after).map(|c| c[1].to_string());
+        let hostname = find_name(after);
+        let via = ip_re.captures(before).map(|c| c[1].to_string());
+        if ip.is_some() || hostname.is_some() {
+            let key = ip.clone().or_else(|| hostname.clone()).unwrap_or_default().to_lowercase();
+            let name = hostname.clone().unwrap_or_else(|| key.clone());
+            return Anchor { key, name, ip, hostname, via: via.filter(|v| Some(v) != ip_re.captures(after).map(|c| c[1].to_string()).as_ref()) };
+        }
+    }
+    let key = url_host.to_string();
+    let (ip, mut hostname) = if is_ip(url_host) { (Some(url_host.to_string()), None) } else { (None, Some(url_host.to_string())) };
+    // An IP target often names its machine in the title ("… on APP-DMZ01 …").
+    if hostname.is_none() {
+        hostname = find_name(&f.title).filter(|h| h.chars().filter(|c| c.is_ascii_uppercase()).count() >= 2 || h.contains('.'));
+    }
+    let name = hostname.clone().unwrap_or_else(|| key.clone());
+    Anchor { key, name, ip, hostname, via: None }
+}
+
 fn cwe_num(c: &str) -> String {
     c.chars().filter(|c| c.is_ascii_digit()).collect()
 }
@@ -655,19 +695,36 @@ pub fn project_findings(b: &mut GraphBatch, target: &str, run: &str, findings: &
         };
         let url = if url.contains("://") || !url.starts_with('/') { url } else { format!("{}{}", target.trim_end_matches('/'), url) };
         let method = attack.map(|a| a.method.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| "GET".into());
+        let kind = crate::report::finding_kind(f);
         let (scheme, host, port) = split_url(&url);
         let host = if host.is_empty() { split_url(target).1 } else { host };
+        // The machine the finding is really about: the far side of a pivot, the
+        // repository for code, else the URL's host — with IP and hostname both.
+        let anchor = finding_anchor(f, kind, &host, target);
+        let host = anchor.key.clone();
 
         // Asset topology.
         let hk = format!("{tid}|{host}");
-        let h = b.put(Label::Host, &hk, &[("name", json!(host)), ("target_id", json!(tid))]);
+        let mut hprops: Vec<(&str, serde_json::Value)> = vec![("name", json!(anchor.name)), ("target_id", json!(tid)), ("kind", json!(kind.as_str()))];
+        if let Some(ip) = &anchor.ip { hprops.push(("address", json!(ip))); }
+        if let Some(hn) = &anchor.hostname { hprops.push(("hostname", json!(hn))); }
+        let h = b.put(Label::Host, &hk, &hprops);
         b.link(Rel::HasAsset, &t, &h, Status::Confirmed, 1.0, &[], &[]);
-        if is_ip(&host) {
-            let ip = b.put(Label::IPAddress, &host, &[("address", json!(host))]);
-            b.link(Rel::ResolvesTo, &h, &ip, Status::Confirmed, 1.0, &[], &[]);
-        } else {
-            let d = b.put(Label::Domain, &host, &[("name", json!(host))]);
-            b.link(Rel::ResolvesTo, &d, &h, Status::Confirmed, 1.0, &[], &[]);
+        if let Some(via) = &anchor.via {
+            let vk = format!("{tid}|{via}");
+            let vh = b.put(Label::Host, &vk, &[("name", json!(via)), ("target_id", json!(tid)), ("address", json!(via))]);
+            b.link(Rel::HasAsset, &t, &vh, Status::Confirmed, 1.0, &[], &[]);
+            b.link(Rel::PivotsTo, &vh, &h, Status::Confirmed, 1.0, &[], &[]);
+        }
+        if kind != crate::report::TestKind::Code {
+            if let Some(ipa) = anchor.ip.as_ref() {
+                let ip = b.put(Label::IPAddress, ipa, &[("address", json!(ipa))]);
+                b.link(Rel::ResolvesTo, &h, &ip, Status::Confirmed, 1.0, &[], &[]);
+            }
+            if let Some(hn) = anchor.hostname.as_ref() {
+                let d = b.put(Label::Domain, hn, &[("name", json!(hn))]);
+                b.link(Rel::ResolvesTo, &d, &h, Status::Confirmed, 1.0, &[], &[]);
+            }
         }
         let sk = format!("{hk}|{port}|tcp");
         let s = b.put(Label::Service, &sk, &[("port", json!(port)), ("protocol", json!("tcp")), ("app_protocol", json!(scheme))]);
@@ -2581,6 +2638,23 @@ pub fn write_artifacts(target: &str, run: &str, findings: &[Finding], dir: &std:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn findings_are_anchored_to_the_real_machine() {
+        use crate::report::TestKind;
+        let pivot = Finding { endpoint: "10.0.0.5:8445 (tunnel -> DC01-AUREON.aureon.local 10.0.1.6:445)".into(), ..Default::default() };
+        let a = super::finding_anchor(&pivot, TestKind::Infra, "10.0.0.5", "10.0.0.5");
+        assert_eq!(a.ip.as_deref(), Some("10.0.1.6"));
+        assert_eq!(a.hostname.as_deref(), Some("DC01-AUREON.aureon.local"));
+        assert_eq!(a.via.as_deref(), Some("10.0.0.5"));
+        let code = Finding { endpoint: "plugins/docker/views.py:95".into(), ..Default::default() };
+        let c = super::finding_anchor(&code, TestKind::Code, "plugins", "/opt/ajenti-audit");
+        assert!(!c.key.contains("plugins"));
+        let named = Finding { title: "SAM/LSA credential dump on APP-DMZ01 — local Administrator".into(), ..Default::default() };
+        let n = super::finding_anchor(&named, TestKind::Infra, "10.0.0.5", "10.0.0.5");
+        assert_eq!(n.ip.as_deref(), Some("10.0.0.5"));
+        assert_eq!(n.hostname.as_deref(), Some("APP-DMZ01"));
+    }
+
     use super::*;
     use crate::internal::{Edge as IEdge, Node as INode};
 

@@ -153,7 +153,7 @@ function switchView(viewName) {
   if (['toolbox', 'c2', 'phish'].includes(viewName)) { const adv = $('#sbAdv'); if (adv) adv.open = true; }
   if (typeof closeMenus === 'function') closeMenus();
   const runHist = $('#sbRunHistory');
-  if (runHist) runHist.style.display = ['live','detail','pentests','home'].includes(viewName) ? '' : 'none';
+  if (runHist) runHist.style.display = ['live','detail'].includes(viewName) ? '' : 'none';
   if (viewName === 'wizard') loadProjectOptions();
   if (viewName === 'pentests') loadPentests();
   if (viewName === 'issues') loadIssues();
@@ -830,7 +830,7 @@ function renderReview() {
     { k: 'Budget', v: budgetSummary() },
     { k: 'Egress', v: state.authz.transport || 'direct' },
     { k: 'Out-of-band', v: state.authz.oobDomain ? `*.${state.authz.oobDomain}` : 'none — blind classes stay leads' },
-    { k: 'Hard scope', v: (() => { const sc = collectScope(); return sc ? `${sc.hard.length} rule(s), ${sc.exclude.length} excluded, ${sc.rateLimit || '∞'}rpm${sc.allowDestructive ? ', destructive ON' : ''}` : 'target + authorized hosts only'; })() },
+    { k: 'Hard scope', v: (() => { const sc = collectScope(); return sc ? `${sc.hard.length} host rule(s) · ${sc.rateLimit || '∞'} req/min${sc.allowDestructive ? ' · writes allowed' : ''}` : 'Target only'; })() },
     { k: 'Intercept', v: $('#fieldIntercept').value === 'off' ? 'direct' : $('#fieldIntercept').value },
     { k: 'Sandbox', v: $('#fieldSandbox').value ? 'Kali container' : 'host' },
     { k: 'PoC re-validation', v: $('#fieldRevalidatePoc').checked ? 'on' : 'off' },
@@ -840,7 +840,7 @@ function renderReview() {
     { k: 'Autonomy', v: $('#fieldAutonomy')?.value || 'standard' },
     { k: 'MCP Profile', v: $('#fieldMcpProfile')?.value || 'auto' },
     { k: 'Reactive engine', v: $('#fieldReactive')?.checked ? 'on' : 'off' },
-    { k: 'Target auth', v: state.auth.header ? 'header set' : (state.auth.roles.length ? `${state.auth.roles.length} role(s)` : 'none') },
+    { k: 'Target auth', v: state.credsPath ? 'creds file' : state.auth.header ? 'Auth header' : (state.auth.roles.length ? `${state.auth.roles.length} role(s)` : 'Anonymous') },
   ];
   // The plan at a glance: what, where, who. Every other knob sits under Advanced settings.
   const key = new Set(['Engagement name', 'Mode', MODE_LABELS[state.mode].target, 'Source repo', 'Leads selected', 'Target auth', 'Hard scope']);
@@ -929,7 +929,7 @@ async function startExploitation() {
   $('#btnLaunch').disabled = true;
   $('#btnLaunch').textContent = 'Starting…';
   try {
-    const { id } = await api('/api/exploit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const { id } = await api('/api/exploit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, extraArgs: typeof collectExtraArgs === 'function' ? collectExtraArgs() : {} }) });
     attachLiveJob(id, body.target || body.repo, name, body.agents);
   } catch (e) {
     toast(`Failed to start: ${e.message}`, 'error', 9000);
@@ -1595,42 +1595,67 @@ function openFindingModal(f, pocs, runId) {
   const cvssHtml = cvssScore
     ? `<span class="fm-meta-value fm-cvss ${cvssClass}">${esc(cvssScore)}</span>${cvssVector ? `<span class="fm-cvss-vector">${esc(cvssVector)}</span>` : ''}`
     : '<span class="fm-meta-value">—</span>';
-  const metaCells = [
-    { label: 'CVSS', value: cvssHtml, raw: true },
-    { label: 'CWE', value: f.cwe },
-    { label: 'Endpoint', value: endpointHtml, raw: true },
-    { label: 'Confidence', value: (f.confidence === null || f.confidence === undefined || f.confidence === '') ? '' : fmtConf(f.confidence) },
-    { label: 'Stage', value: f.stage },
-    { label: 'Review status', value: f.review_status },
-    { label: 'Agent', value: f.agent },
-    { label: 'Votes', value: f.votes },
-  ];
-  $('#fmMeta').innerHTML = metaCells.map(c =>
-    `<div class="fm-meta-cell"><div class="fm-meta-label">${esc(c.label)}</div>${c.raw ? c.value : `<span class="fm-meta-value">${esc(c.value || '—')}</span>`}</div>`).join('');
+  const band = cvssVal >= 9 ? 'Critical' : cvssVal >= 7 ? 'High' : cvssVal >= 4 ? 'Medium' : cvssVal > 0 ? 'Low' : '';
+  const rs = normReview(f.review_status || '') || (f.validated ? 'confirmed' : '');
+  const STATUS = { confirmed: ['Confirmed', 'ok'], 'needs-review': ['Needs review', 'warn'], needs_review: ['Needs review', 'warn'], rejected: ['Rejected', 'bad'] };
+  const [stLabel, stCls] = STATUS[rs] || [rs || 'Unreviewed', 'off'];
+  const confNum = Number(f.confidence);
+  const confPct = Number.isFinite(confNum) && f.confidence !== '' && f.confidence !== null ? Math.round((confNum <= 1 ? confNum * 100 : confNum)) : null;
+  const votes = String(f.votes || '').replace('receipt_missing', 'no wire receipt');
+  const sub = [
+    `<span class="fm-status ${stCls}">${esc(stLabel)}</span>`,
+    f.stage ? `<span class="fm-chip">${esc(String(f.stage).replace(/-/g, ' '))}</span>` : '',
+    f.agent ? `<span class="fm-chip mono">${esc(f.agent)}</span>` : '',
+  ].join('');
+  let subEl = $('#fmSub');
+  if (!subEl) { $('#fmTitle').insertAdjacentHTML('afterend', '<div class="fm-sub" id="fmSub"></div>'); subEl = $('#fmSub'); }
+  subEl.innerHTML = sub;
+
+  const owasp = f.owasp ? `<span class="fm-cls">${esc(f.owasp)}</span>` : '';
+  $('#fmMeta').innerHTML = `
+    <div class="fm-stat">
+      <div class="fm-stat-k">CVSS</div>
+      ${cvssScore ? `<div class="fm-stat-v ${cvssClass}">${esc(cvssScore)}<span class="fm-band">${esc(band)}</span></div>` : '<div class="fm-stat-v muted">—</div>'}
+      ${cvssVector ? `<div class="fm-vec" title="${esc(cvssVector)}">${esc(cvssVector.replace(/[()]/g, ''))}</div>` : ''}
+    </div>
+    <div class="fm-stat">
+      <div class="fm-stat-k">Classification</div>
+      <div class="fm-cls-row">${f.cwe ? `<span class="fm-cls">${esc(f.cwe)}</span>` : ''}${owasp}${!f.cwe && !owasp ? '<span class="muted">—</span>' : ''}</div>
+    </div>
+    <div class="fm-stat">
+      <div class="fm-stat-k">Confidence</div>
+      ${confPct !== null ? `<div class="fm-stat-v">${confPct}<small>%</small></div><div class="fm-bar"><span style="width:${Math.min(100, confPct)}%"></span></div>` : '<div class="fm-stat-v muted">—</div>'}
+      ${votes ? `<div class="fm-vec">Votes ${esc(votes)}</div>` : ''}
+    </div>
+    <div class="fm-stat fm-stat-wide">
+      <div class="fm-stat-k">Location</div>
+      ${endpoint ? `<div class="fm-loc">${method ? `<span class="fm-endpoint-method m-${method.toLowerCase()}">${esc(method)}</span>` : ''}<code>${esc(endpoint)}</code></div>` : '<span class="muted">—</span>'}
+    </div>`;
+  void endpointHtml; void cvssHtml;
 
   const actionsEl = $('#fmActions');
   if (actionsEl) {
+    const ico = (d) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
     actionsEl.innerHTML = `
-      <button class="fm-action-btn" data-action="copy-md" title="Copy finding as Markdown">📋 Copy as Markdown</button>
-      <button class="fm-action-btn" data-action="retest" title="Re-test this finding">⟳ Retest</button>
+      <button class="btn btn-primary btn-sm" data-action="graph">${ico('<circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="6" r="2.2"/><circle cx="19" cy="18" r="2.2"/><path d="M7 11 17 7M7 13l10 4"/>')} View in graph</button>
+      <button class="btn btn-sm" data-action="retest">${ico('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>')} Re-test</button>
+      <button class="btn btn-ghost btn-sm" data-action="copy-md">${ico('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>')} Copy as Markdown</button>
     `;
     actionsEl.querySelector('[data-action="copy-md"]')?.addEventListener('click', () => {
-      const md = `## ${f.severity} — ${f.title}\n\n**CVSS:** ${cvssScore || '—'} ${cvssVector} | **CWE:** ${f.cwe || '—'}\n**Endpoint:** ${method} ${endpoint}\n\n${f.impact || f.evidence || ''}\n\n### Remediation\n${f.remediation || '—'}`;
-      navigator.clipboard.writeText(md).then(() => toast('Finding copied as Markdown')).catch(() => toast('Clipboard unavailable — copy manually', 'error'));
+      const md = `## ${f.severity} — ${f.title}\n\n**CVSS:** ${cvssScore || '—'} ${cvssVector} | **CWE:** ${f.cwe || '—'}\n**Location:** ${method} ${endpoint}\n\n${f.impact || f.evidence || ''}\n\n### Remediation\n${f.remediation || '—'}`;
+      navigator.clipboard.writeText(md).then(() => toast('Copied as Markdown', 'ok')).catch(() => toast('Clipboard unavailable — copy manually', 'error'));
     });
-    // /api/runs/:id/poc/:fid does not exist. Per-finding re-validation is the
-    // retest route, which the static retest button already wires. Delegate to
-    // it instead of shipping a dead button.
     actionsEl.querySelector('[data-action="retest"]')?.addEventListener('click', () => {
       $('#btnFindingRetest')?.click();
     });
+    actionsEl.querySelector('[data-action="graph"]')?.addEventListener('click', () => openFindingInGraph(f));
   }
 
   // The report footer ("Identified and validated by NeuroSploit...") gets
   // baked into impact/business_impact by the reporter — strip it from every
   // field so it doesn't repeat per-section, and surface it once at the
   // bottom of the modal instead.
-  const ATTRIBUTION_RE = /Identified and validated by NeuroSploit[\s\S]*?Red Team Leaders\.?/i;
+  const ATTRIBUTION_RE = /Identified and validated by NeuroSploit[\s\S]*?Red Team Leaders\.?/gi;
   let attributed = false;
   const clean = (text) => {
     if (!text) return '';
@@ -1653,15 +1678,13 @@ function openFindingModal(f, pocs, runId) {
   // it mean, how do I fix it, how do I see it myself. The old layout led with
   // an evidence dump, which answers the last question first and the first three
   // not at all.
-  $('#fmSection-evidence').innerHTML =
-    proseBlock('Where the problem is', locationLine(f)) +
-    proseBlock('What it means', impactCombined || clean(f.evidence)) +
-    proseBlock('How to fix it', clean(f.remediation));
+  $('#fmSection-evidence').innerHTML = findingNarrative(f, clean);
+  void impactCombined; void proseBlock;
   $('#fmSection-impact').innerHTML = pocBlock(f, pocs, runId);
   $('#fmSection-remediation').innerHTML = codeBlock('Technical evidence', technicalEvidence(f));
   $('#fmSection-chains').innerHTML =
     ((f.chains_from || []).length ? `<div class="field-help">Chains from: ${esc(f.chains_from.join(', '))}</div>` : '') +
-    (attributed ? '<div class="field-help" style="margin-top:6px;">Identified and validated by NeuroSploit (multi-model adversarial validation) — full methodology in the generated report.</div>' : '');
+    '';
 
   // Proof of concept — doctrine tells agents to cite the PoC's file name in
   // `evidence` (see pocs_line() in pipeline.rs), so match on that text first;
@@ -1877,7 +1900,48 @@ function isSecretHeader(k) {
 
 /// A pasteable curl for the recorded request. Credentials are redacted: a
 /// finding gets shared, and a live session cookie in a document is a new bug.
+// AD / SMB / LDAP / Kerberos / SSH findings are reproduced with the tools the
+// agent ran, never with curl. Mirrors report::is_http_finding in the harness.
+const CLI_TOOLS = ['nxc ', 'netexec ', 'crackmapexec ', 'impacket-', 'secretsdump', 'getuserspns', 'getnpusers', 'psexec', 'wmiexec', 'smbexec',
+  'smbclient', 'rpcclient', 'ldapsearch', 'ldapdomaindump', 'bloodhound', 'certipy', 'rubeus', 'mimikatz', 'kerbrute', 'evil-winrm',
+  'proxychains', 'chisel', 'ligolo', 'ssh ', 'nmap ', 'hashcat', 'john ', 'responder', 'ntlmrelayx', 'petitpotam', 'coercer',
+  'dacledit', 'bloodyad', 'pywhisker', 'gettgt', 'getst', 'ticketer', 'lookupsid', 'enum4linux'];
+function isHttpFinding(f) {
+  const web = (u) => /^(https?:\/\/|\/)/i.test(String(u || '').trim());
+  if (web(f.evidence_data?.attack?.url) || web(f.endpoint) || web(f.affected_endpoint)) return true;
+  const blob = `${f.endpoint || ''} ${f.payload || ''}`.toLowerCase();
+  const proto = /:(445|389|636|88|22|3389|5985|1433)\b|smb|ldap|kerberos|nxc |netexec|impacket|secretsdump|certipy|evil-winrm|tunnel|proxychains/.test(blob);
+  const ep = String(f.endpoint || '');
+  return !proto && !!ep.trim() && ep.includes('.') && !ep.includes(' ');
+}
+function commandLines(text) {
+  const out = [];
+  for (const raw of String(text || '').split('\n')) {
+    const l = raw.trim().replace(/^- /, '').trim();
+    const cmd = l.replace(/^[$#] /, '');
+    const low = cmd.toLowerCase();
+    if (CLI_TOOLS.some((t) => low.startsWith(t) || low.includes(` ${t}`)) && !out.includes(cmd)) out.push(cmd);
+  }
+  return out;
+}
+function commandSteps(f) {
+  const steps = [];
+  const ep = String(f.endpoint || '').trim();
+  if (/->|tunnel|via /i.test(ep)) steps.push(`Reach the target through the pivot used during the test:\n${ep}`);
+  else if (ep) steps.push(`Target service:\n${ep}`);
+  const cmds = String(f.payload || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const c of commandLines(f.evidence)) if (!cmds.includes(c)) cmds.push(c);
+  if (cmds.length === 1) steps.push(`Run:\n${cmds[0]}`);
+  else cmds.forEach((c, i) => steps.push(`Command ${i + 1}:\n${c}`));
+  const receipts = String(f.evidence || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('PoC:')).slice(0, 4);
+  if (receipts.length) steps.push(`Expected result — the run observed:\n${receipts.join('\n')}`);
+  const poc = String(f.evidence || '').match(/pocs\/[^\s),]+/);
+  if (poc) steps.push(`Full procedure recorded by the agent: ${poc[0].replace(/[.,)]+$/, '')}`);
+  return steps;
+}
+
 function curlCommand(f) {
+  if (!isHttpFinding(f)) return '';
   // POSIX single-quote escaping: close, emit an escaped quote, reopen. Without
   // it a header or URL containing an apostrophe produced a broken command.
   const shq = (s) => `'${String(s ?? '').replace(/'/g, "'\\''")}'`;
@@ -1899,6 +1963,10 @@ function curlCommand(f) {
 /// Ordered steps: what the agent recorded, or a minimal derived sequence.
 function reproSteps(f) {
   if (Array.isArray(f.repro_steps) && f.repro_steps.length) return f.repro_steps;
+  if (!isHttpFinding(f)) {
+    const cs = commandSteps(f);
+    return cs.length ? cs : ['No reproduction commands were recorded for this finding.'];
+  }
   const steps = [];
   const ev = f.evidence_data;
   if (ev?.identity_a && ev?.identity_b) {
@@ -4638,30 +4706,37 @@ const STATUS_LABEL = { confirmed: 'confirmed', needs_validation: 'needs validati
 function extrasPanelsHtml(uid) {
   return `
   <div class="run-tab-panel" data-tabpanel="chains" hidden>
-    <div class="panel-toolbar"><div class="chip-row" data-x="chain-filters"></div><div class="topbar-spacer"></div>
-      <span class="muted">Chain severity rises above the findings only when every step is evidenced.</span></div>
-    <div data-x="moves"></div><div class="chain-list" data-x="chains"></div>
-    <div class="empty-state" data-x="chains-empty" hidden>No multi-step path to an impact yet. Findings keep their local severity.</div>
+    <div class="cx-bar"><div class="seg-tabs" data-x="chain-filters"></div><span class="cx-note">A chain rises above its findings' severity only when every step is proven.</span></div>
+    <div data-x="moves"></div>
+    <div class="cx-list" data-x="chains"></div>
+    <div class="empty-state" data-x="chains-empty" hidden><b>No attack chains yet</b>Findings keep their own severity until two of them link into a path.</div>
   </div>
   <div class="run-tab-panel" data-tabpanel="todo" hidden>
-    <p class="panel-help">Each open chain, step by step in dependency order. <b>ready</b> steps are what the chaining rounds dispatch next; <b>blocked</b> steps wait for the fact an earlier step yields; steps turn <b>done</b> when the graph holds evidence for them.</p>
-    <div data-x="todo"></div><div class="empty-state" data-x="todo-empty" hidden>Nothing pending — every chain is confirmed, or there is no multi-step path yet.</div>
+    <div class="cx-bar"><div class="cx-legend"><span class="dx-st done"></span>Done<span class="dx-st ready"></span>Ready to run<span class="dx-st blocked"></span>Waiting</div><span class="cx-note">Steps run in dependency order. A step is ready once the step before it produced what it needs.</span></div>
+    <div class="dx-list" data-x="todo"></div>
+    <div class="empty-state" data-x="todo-empty" hidden><b>Nothing pending</b>Every chain is proven, or no multi-step path exists yet.</div>
   </div>
   <div class="run-tab-panel" data-tabpanel="graph" hidden>
     <div class="graph-split">
       <div class="graph-finding-list" data-x="gflist">
-        <div class="gfl-header">Attack Paths</div>
+        <div class="gfl-header">Attack paths</div>
         <button class="gfl-item active" data-gf="overview">Overview</button>
       </div>
       <div class="graph-main">
-        <div class="panel-toolbar"><div class="chip-row" data-x="legend"></div><div class="topbar-spacer"></div>
-          <label class="toggle"><input type="checkbox" data-x="full" /> full graph</label>
-          <label class="toggle"><input type="checkbox" data-x="killchain" /> kill chain</label></div>
+        <div class="gx-toolbar">
+          <label class="gx-switch" title="Show every node the run recorded, not only the attack path"><input type="checkbox" data-x="full" /><span class="gx-track"></span>Full graph</label>
+          <label class="gx-switch" title="Highlight the longest proven path"><input type="checkbox" data-x="killchain" /><span class="gx-track"></span>Kill chain only</label>
+          <div class="gx-filters" data-x="filters"></div>
+        </div>
+        <div class="gx-kc" data-x="kcstrip"></div>
         <div class="gm-finding-desc" data-x="fdesc" hidden></div>
         <div class="gm-wrap" data-x="wrap"><div class="gm-stage" data-x="stage"></div>
-          <div class="gm-zoom"><button class="btn btn-sm" data-z="in">+</button><button class="btn btn-sm" data-z="out">−</button><button class="btn btn-sm" data-z="fit">⤢</button></div></div>
-        <div class="gm-detail" data-x="node" hidden></div>
-        <div class="empty-state" data-x="graph-empty" hidden>No attack graph yet — it is written at every graph checkpoint of a run, or press ↻ Graph on a finished run.</div>
+          <div class="gx-legend" data-x="legend"></div>
+          <div class="gx-stats" data-x="gstats"></div>
+          <div class="gm-zoom"><button class="btn btn-sm" data-z="in" aria-label="Zoom in">+</button><button class="btn btn-sm" data-z="out" aria-label="Zoom out">−</button><button class="btn btn-sm" data-z="fit" aria-label="Fit to screen">⤢</button></div>
+          <aside class="gm-detail gx-inspector" data-x="node" hidden></aside>
+        </div>
+        <div class="empty-state" data-x="graph-empty" hidden><b>No attack graph yet</b>It is written during the run. On a finished run, use ⋯ → Rebuild attack graph.</div>
       </div>
     </div>
   </div>
@@ -4830,45 +4905,61 @@ function renderChains(x, g) {
   const moves = g?.chains?.next_moves || [];
   const counts = { all: all.length };
   for (const c of all) counts[c.status] = (counts[c.status] || 0) + 1;
+  const LBL = { all: 'All', confirmed: 'Proven', needs_validation: 'Needs validation', hypothesis: 'Hypothesis' };
   x.q('chain-filters').innerHTML = ['all', 'confirmed', 'needs_validation', 'hypothesis']
-    .map((k) => `<button class="chip${x.chainFilter === k ? ' chip-active' : ''}" data-cf="${k}">${esc(k === 'all' ? 'all' : STATUS_LABEL[k])} <span>${counts[k] || 0}</span></button>`).join('');
+    .filter((k) => k === 'all' || counts[k])
+    .map((k) => `<button class="seg-tab${x.chainFilter === k ? ' active' : ''}" data-cf="${k}">${LBL[k]} <span class="cx-n">${counts[k] || 0}</span></button>`).join('');
   $$('[data-cf]', x.q('chain-filters')).forEach((b) => b.addEventListener('click', () => { x.chainFilter = b.dataset.cf; renderChains(x, g); }));
-  const moveCard = (m) => {
-    const s = String(m || '');
-    const typeMatch = s.match(/^(VALIDATE|EXPLOIT|ESCALATE|PIVOT|ENUMERATE|LATERAL|RECON|CONFIRM|TEST)\b/i);
-    const moveType = typeMatch ? typeMatch[1].toUpperCase() : 'ACTION';
-    const desc = typeMatch ? s.slice(typeMatch[0].length).replace(/^[\s:—-]+/, '') : s;
-    return `<div class="move-card"><div class="move-type mt-${moveType.toLowerCase()}">${esc(moveType)}</div><div class="move-desc">${chainText(desc)}</div></div>`;
+
+  const move = (m) => {
+    const str = String(m || '');
+    const t = str.match(/^(VALIDATE|EXPLOIT|ESCALATE|PIVOT|ENUMERATE|LATERAL|RECON|CONFIRM|TEST)\b/i);
+    const kind = t ? t[1].toLowerCase() : 'action';
+    const desc = t ? str.slice(t[0].length).replace(/^[\s:—-]+/, '') : str;
+    return `<li class="cx-move"><span class="cx-mt mt-${kind}">${esc(kind)}</span><span class="cx-mdesc">${chainText(desc)}</span></li>`;
   };
-  x.q('moves').innerHTML = moves.length ? `<div class="moves"><div class="moves-h">Next moves · ${moves.length}</div>
-    <div class="moves-grid">${moves.slice(0, 3).map(moveCard).join('')}</div>
-    ${moves.length > 3 ? `<details><summary>show all ${moves.length}</summary><div class="moves-grid">${moves.slice(3).map(moveCard).join('')}</div></details>` : ''}</div>` : '';
+  x.q('moves').innerHTML = moves.length ? `<section class="cx-moves">
+      <div class="cx-sec-h">Next actions <span>${moves.length}</span></div>
+      <ol>${moves.slice(0, 4).map(move).join('')}</ol>
+      ${moves.length > 4 ? `<details><summary>Show ${moves.length - 4} more</summary><ol>${moves.slice(4).map(move).join('')}</ol></details>` : ''}
+    </section>` : '';
+
   const list = all.filter((c) => x.chainFilter === 'all' || c.status === x.chainFilter);
   show(x.q('chains-empty'), all.length === 0);
-  x.q('chains').innerHTML = list.map((c, i) => `
-    <details class="chain-card st-${esc(c.status)}"${i < 3 ? ' open' : ''}>
+  const pct = (v) => `${Math.round(Number(v || 0) * 100)}%`;
+  const sec = (title, items) => items && items.length ? `<div class="cx-sec"><div class="cx-sec-h">${esc(title)}</div><ul>${items.map((v) => `<li>${v}</li>`).join('')}</ul></div>` : '';
+  x.q('chains').innerHTML = list.map((c, i) => {
+    const steps = (c.step_text || []).map((t, j) => {
+      const st = c.steps?.[j] || {};
+      const conf = Number(st.confidence || 0);
+      return `<li class="cx-step s-${esc(st.status || 'hypothesis')}">
+        <span class="cx-dot"></span>
+        <div class="cx-step-b"><div class="cx-step-t">${chainText(t)}</div>
+          ${conf ? `<div class="cx-conf"><span style="width:${Math.round(conf * 100)}%"></span></div>` : ''}</div>
+      </li>`;
+    }).join('');
+    const findings = (c.findings || []).map((f) => `<span class="cx-f"><span class="sev ${sevClass(f.severity)}">${esc(f.severity)}</span>${chainText(f.title)}</span>`).join('');
+    return `<details class="cx-card st-${esc(c.status)}"${i === 0 ? ' open' : ''}>
       <summary>
-        <span class="chain-status st-${esc(c.status)}">${esc(STATUS_LABEL[c.status] || c.status)}</span>
         <span class="sev ${sevClass(c.chain_severity)}">${esc(c.chain_severity)}</span>
-        ${c.potential_severity ? `<span class="chain-pot" title="Severity once every step is validated">→ ${esc(c.potential_severity)} once validated</span>` : ''}
-        <span class="chain-title">${esc(c.title)}</span>
-        <span class="chain-meta">conf ${Number(c.confidence || 0).toFixed(2)} · blast ${esc(c.blast_radius)} · ${esc(c.exploitability)}</span>
+        <span class="cx-title">${esc(c.title)}</span>
+        <span class="cx-pill st-${esc(c.status)}">${esc(LBL[c.status] || c.status)}</span>
+        <span class="cx-meta">${(c.step_text || []).length} steps · ${pct(c.confidence)} confidence${c.blast_radius ? ` · ${esc(c.blast_radius)} blast radius` : ''}</span>
+        <svg class="ico caret-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
       </summary>
-      <div class="chain-body">
-        <div class="chain-impact"><b>Impact:</b> ${chainText(c.impact)}</div>
-        <ol class="chain-steps">${(c.step_text || []).map((s, j) => {
-          const step = c.steps?.[j] || {};
-          const conf = Number(step.confidence || 0);
-          const confBar = conf > 0 ? `<span class="chain-conf-bar"><span class="chain-conf-fill" style="width:${Math.round(conf * 100)}%"></span></span>` : '';
-          return `<li class="step st-${esc(step.status || '')}">${chainText(s)}${confBar}</li>`;
-        }).join('')}</ol>
-        ${block('Findings involved', (c.findings || []).map((f) => `${chainText(f.title)} <span class="sev ${sevClass(f.severity)}">${esc(f.severity)}</span> <span class="chain-note">${esc(f.status)}</span>`), null, true)}
-        ${block('Evidence references', (c.evidence || []).map(chainText), 'none recorded — this chain is unproven', true)}
-        ${block('Required assumptions', (c.assumptions || []).map(chainText), 'none — every step is evidenced', true)}
-        ${block('Recommended validation', (c.validation || []).map(chainText), 'none needed — confirmed end to end', true)}
-        ${block('Recommended remediation', (c.remediation || []).map(chainText), null, true)}
+      <div class="cx-body">
+        <div class="cx-path"><div class="cx-sec-h">Path</div><ol class="cx-steps">${steps}</ol></div>
+        <div class="cx-side">
+          ${c.impact ? `<div class="cx-sec"><div class="cx-sec-h">Impact</div><p>${chainText(c.impact)}</p>${c.potential_severity && c.potential_severity !== c.chain_severity ? `<p class="cx-pot">Becomes <span class="sev ${sevClass(c.potential_severity)}">${esc(c.potential_severity)}</span> once every step is proven.</p>` : ''}</div>` : ''}
+          ${findings ? `<div class="cx-sec"><div class="cx-sec-h">Findings</div><div class="cx-fs">${findings}</div></div>` : ''}
+          ${sec('To prove next', (c.validation || []).map(chainText))}
+          ${sec('Assumes', (c.assumptions || []).map(chainText))}
+          ${sec('Fix', (c.remediation || []).map(chainText))}
+          ${sec('Evidence', (c.evidence || []).map(chainText))}
+        </div>
       </div>
-    </details>`).join('');
+    </details>`;
+  }).join('');
 }
 
 // Turn the graph's prose into readable markup: node names (backtick-quoted) become
@@ -4905,19 +4996,30 @@ function renderTodo(x, g) {
   show(x.q('todo-empty'), todo.length === 0);
   const groups = new Map();
   for (const t of todo) { if (!groups.has(t.chain)) groups.set(t.chain, []); groups.get(t.chain).push(t); }
-  x.q('todo').innerHTML = [...groups.entries()].map(([chain, steps]) => {
+  const ordered = [...groups.entries()].sort((a, b) => {
+    const ready = (l) => l.some((s) => s.state === 'ready') ? 0 : 1;
+    return ready(a[1]) - ready(b[1]) || sevRank(a[1][0].chain_severity) - sevRank(b[1][0].chain_severity);
+  });
+  x.q('todo').innerHTML = ordered.map(([chain, steps]) => {
     const head = steps[0];
-    const done = steps.filter((s) => s.state === 'done').length;
-    return `<section class="todo-chain">
-      <header><span class="todo-title">${esc(chain)}</span>
+    const done = steps.filter((st) => st.state === 'done').length;
+    const ready = steps.filter((st) => st.state === 'ready').length;
+    return `<section class="dx-card">
+      <header class="dx-head">
         <span class="sev ${sevClass(head.chain_severity)}">${esc(head.chain_severity)}</span>
-        ${head.potential ? `<span class="chain-pot">→ ${esc(head.potential)} once validated</span>` : ''}
-        <span class="todo-progress"><span style="width:${Math.round((done / steps.length) * 100)}%"></span></span>
-        <span class="muted">${done}/${steps.length}</span></header>
-      <ol class="todo-steps">${steps.map((s) => `
-        <li class="todo-step ts-${esc(s.state)}">
-          <span class="ts-badge">${s.state === 'done' ? '✓ done' : s.state === 'ready' ? '▶ ready' : `⏸ after step ${esc(s.blocked_by)}`}</span>
-          <div><div class="ts-step">${esc(s.step)}</div>${s.state !== 'done' ? `<div class="ts-action">${esc(s.action)}</div>` : ''}</div>
+        <span class="dx-title">${esc(chain)}</span>
+        ${ready ? `<span class="cx-pill st-ready">${ready} ready</span>` : ''}
+        <span class="dx-prog"><span style="width:${Math.round((done / steps.length) * 100)}%"></span></span>
+        <span class="dx-count">${done}/${steps.length}</span>
+      </header>
+      <ol class="dx-steps">${steps.map((st, i) => `
+        <li class="dx-step ${esc(st.state)}">
+          <span class="dx-n">${st.state === 'done' ? '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>' : i + 1}</span>
+          <div class="dx-b">
+            <div class="dx-t">${chainText(st.step)}</div>
+            ${st.state === 'ready' && st.action ? `<div class="dx-a"><span>Next</span>${chainText(st.action)}</div>` : ''}
+            ${st.state === 'blocked' ? `<div class="dx-w">Waits for step ${esc(st.blocked_by)}</div>` : ''}
+          </div>
         </li>`).join('')}</ol>
     </section>`;
   }).join('');
@@ -4957,6 +5059,8 @@ const GM_TRAVERSAL = new Set(['ENABLES', 'YIELDS', 'CAN_ACCESS', 'HAS_PERMISSION
 
 function gmName(n) {
   const p = n.props || {};
+  const tech = String(n.key || '').match(/^kg:att:(T\d{4}(?:\.\d{3})?)$/);
+  if (tech) return `${tech[1]} · ${ATTACK_NAMES[tech[1]] || ATTACK_NAMES[tech[1].split('.')[0]] || 'ATT&CK technique'}`;
   return p.title || p.name || p.category || p.path || p.type || p.address || n.key;
 }
 function gmSub(n) {
@@ -5035,7 +5139,7 @@ function renderGraphMemory(x) {
   show(x.q('wrap'), has);
   renderGraphFindingList(x);
   const kf = x.view.kindFilters || new Set();
-  const legendItems = [['internet', 'Internet'], ['asset', 'Host / Target'], ['surface', 'Service / Endpoint'], ['weak', 'Finding'], ['step', 'Attack Step'], ['cred', 'Credential / Role'], ['impact', 'Impact']];
+  const legendItems = [['asset', 'Asset'], ['surface', 'Surface'], ['weak', 'Finding'], ['step', 'Exploit'], ['cred', 'Access'], ['impact', 'Impact']];
   const allSevs = new Set(); const allStatuses = new Set(); const allSubnets = new Set();
   for (const n of (data?.nodes || [])) {
     if (n.props?.local_severity) allSevs.add(n.props.local_severity);
@@ -5046,25 +5150,28 @@ function renderGraphMemory(x) {
   for (const n of (data?.nodes || [])) {
     if (n.label === 'Finding' && n.props?.stage) { stageCoverage[n.props.stage] = (stageCoverage[n.props.stage] || 0) + 1; }
   }
+  // Floating legend: entity kinds are toggles, edge styles are a key.
   x.q('legend').innerHTML = legendItems
-    .map(([k, l]) => `<button class="gm-leg gk-${k}${kf.has(k) ? '' : ' gm-leg-active'}" data-kind="${k}"><span class="gm-leg-dot"></span>${esc(l)}</button>`).join('') +
-    '<span class="gm-leg-sep"></span><span class="gm-edge-leg es-confirmed">confirmed</span><span class="gm-edge-leg es-needs_validation">needs validation</span><span class="gm-edge-leg es-hypothesis">hypothesis</span>' +
-    '<span class="gm-leg-sep"></span>' +
-    `<label class="gm-filter-wrap"><span class="gm-filter-label">Severity</span><select class="gm-filter" data-filter="severity"><option value="">All</option>${[...allSevs].sort((a,b)=>sevRank(a)-sevRank(b)).map(s=>`<option value="${esc(s)}"${x.view.filterSev===s?' selected':''}>${esc(s)}</option>`).join('')}</select></label>` +
-    `<label class="gm-filter-wrap"><span class="gm-filter-label">Status</span><select class="gm-filter" data-filter="status"><option value="">All</option>${[...allStatuses].sort().map(s=>`<option value="${esc(s)}"${x.view.filterStatus===s?' selected':''}>${esc(s)}</option>`).join('')}</select></label>` +
-    `<label class="gm-filter-wrap"><span class="gm-filter-label">Subnet</span><select class="gm-filter" data-filter="subnet"><option value="">All</option>${[...allSubnets].sort().map(s=>`<option value="${esc(s)}"${x.view.filterSubnet===s?' selected':''}>${esc(s)}</option>`).join('')}</select></label>` +
-    `<div class="gm-killchain">${KILL_CHAIN_STAGES.map(s => `<div class="kc-stage ${stageCoverage[s] ? 'kc-covered' : ''}" title="${esc(s)}: ${stageCoverage[s] || 0} findings"><div class="kc-bar"></div><div class="kc-label">${esc(s)}</div></div>`).join('')}</div>`;
+    .map(([k, l]) => `<button class="gx-leg gk-${k}${kf.has(k) ? ' off' : ''}" data-kind="${k}" title="Show / hide ${esc(l)}"><span class="gx-leg-dot"></span>${esc(l)}</button>`).join('') +
+    '<span class="gx-leg-sep"></span><span class="gx-edge es-confirmed">Proven</span><span class="gx-edge es-needs_validation">Unverified</span><span class="gx-edge es-hypothesis">Hypothesis</span>';
+  const sel = (key, label, vals, cur) => vals.size > 1 || cur
+    ? `<label class="gm-filter-wrap"><select class="gm-filter" data-filter="${key}" aria-label="${esc(label)}"><option value="">${esc(label)}: all</option>${[...vals].sort((a, b) => key === 'severity' ? sevRank(a) - sevRank(b) : String(a).localeCompare(String(b))).map((s) => `<option value="${esc(s)}"${cur === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></label>` : '';
+  x.q('filters').innerHTML = sel('severity', 'Severity', allSevs, x.view.filterSev) + sel('status', 'Status', allStatuses, x.view.filterStatus) + sel('subnet', 'Subnet', allSubnets, x.view.filterSubnet);
+  // Kill-chain strip: which stages the findings reached.
+  const reached = KILL_CHAIN_STAGES.filter((s) => stageCoverage[s]).length;
+  x.q('kcstrip').innerHTML = has && reached ? `<span class="gx-kc-label">Kill chain <b>${reached}/${KILL_CHAIN_STAGES.length}</b></span><div class="gx-kc-steps">${KILL_CHAIN_STAGES.map((s) => `<span class="gx-kc-step${stageCoverage[s] ? ' on' : ''}" title="${esc(s)}: ${stageCoverage[s] || 0} finding(s)"><i></i><em>${esc(s.replace(/-/g, ' '))}</em></span>`).join('')}</div>` : '';
   $$('[data-kind]', x.q('legend')).forEach(btn => btn.addEventListener('click', () => {
     const k = btn.dataset.kind;
     if (kf.has(k)) kf.delete(k); else kf.add(k);
+    x.view.kindFilters = kf;
     x.drawnSig = null;
     renderGraphMemory(x);
   }));
-  $$('.gm-filter', x.q('legend')).forEach(sel => sel.addEventListener('change', () => {
-    const f = sel.dataset.filter;
-    if (f === 'severity') x.view.filterSev = sel.value || null;
-    if (f === 'status') x.view.filterStatus = sel.value || null;
-    if (f === 'subnet') x.view.filterSubnet = sel.value || null;
+  $$('.gm-filter', x.q('filters')).forEach(selEl => selEl.addEventListener('change', () => {
+    const f = selEl.dataset.filter;
+    if (f === 'severity') x.view.filterSev = selEl.value || null;
+    if (f === 'status') x.view.filterStatus = selEl.value || null;
+    if (f === 'subnet') x.view.filterSubnet = selEl.value || null;
     x.drawnSig = null;
     renderGraphMemory(x);
   }));
@@ -5074,7 +5181,8 @@ function renderGraphMemory(x) {
   const full = x.q('full').checked;
   const id = (n) => `${n.label}|${n.key}`;
   const eid = (e) => `${e.label}|${e.key}`;
-  let nodes = data.nodes.filter((n) => full || !GM_HIDDEN.has(n.label));
+  const trivial = (n) => ['Endpoint', 'Service', 'Technology'].includes(n.label) && /^[\s/*.#-]*$/.test(String(gmName(n) || ''));
+  let nodes = data.nodes.filter((n) => (full || !GM_HIDDEN.has(n.label)) && !trivial(n));
   if (kf.size) nodes = nodes.filter((n) => !kf.has(GM_KIND[n.label] || 'meta'));
   if (x.view.filterSev) nodes = nodes.filter(n => !n.props?.local_severity || n.props.local_severity === x.view.filterSev);
   if (x.view.filterStatus) nodes = nodes.filter(n => !n.props?.status || n.props.status === x.view.filterStatus);
@@ -5112,7 +5220,7 @@ function renderGraphMemory(x) {
       for (const ancestor of chain) onPath.add(ancestor);
     }
     if (onPath.size) {
-      nodes = data.nodes.filter((n) => onPath.has(id(n)));
+      nodes = data.nodes.filter((n) => onPath.has(id(n)) && !trivial(n));
       keep = new Set(nodes.map(id));
       edges = trav.filter((e) => keep.has(eid(e.from)) && keep.has(eid(e.to))).concat(virtual);
     }
@@ -5122,6 +5230,20 @@ function renderGraphMemory(x) {
   const descBox = x.q('fdesc');
   if (filterFid) {
     const fNode = data.nodes.find(n => n.label === 'Finding' && n.key === filterFid);
+    // A finding with no attack edges is absent from the attack view. Bring in
+    // just it and its direct neighbours — never the whole structural graph.
+    if (fNode && !keep.has(id(fNode))) {
+      const fidStr = id(fNode);
+      const byIdAll = new Map(data.nodes.map((n) => [id(n), n]));
+      const add = [fNode];
+      for (const e of data.edges || []) {
+        const f = eid(e.from), t = eid(e.to);
+        if (f !== fidStr && t !== fidStr) continue;
+        const other = byIdAll.get(f === fidStr ? t : f);
+        if (other && !GM_HIDDEN.has(other.label) && !trivial(other)) { add.push(other); edges.push(e); }
+      }
+      for (const n of add) if (!keep.has(id(n))) { nodes.push(n); keep.add(id(n)); }
+    }
     const fid = fNode ? id(fNode) : `Finding|${filterFid}`;
     const findingEdges = edges.filter(e => eid(e.from) === fid || eid(e.to) === fid);
     const reachable = new Set([fid]);
@@ -5136,6 +5258,9 @@ function renderGraphMemory(x) {
         if (!fromIn && !toIn) continue;
         if (fromIn && !toIn && e.to.label === 'Finding') continue;
         if (toIn && !fromIn && e.from.label === 'Finding') continue;
+        // Impacts are where a path ends — shared by many findings. Walking back
+        // out of one pulls in every other finding that reaches the same impact.
+        if (toIn && !fromIn && e.to.label === 'BusinessImpact') continue;
         if (fromIn && !toIn) { reachable.add(to); changed = true; }
         if (toIn && !fromIn) { reachable.add(from); changed = true; }
       }
@@ -5143,6 +5268,72 @@ function renderGraphMemory(x) {
     nodes = nodes.filter(n => reachable.has(id(n)));
     keep = new Set(nodes.map(id));
     edges = edges.filter(e => keep.has(eid(e.from)) && keep.has(eid(e.to)));
+    // Every finding in the path is anchored to the machine it was proven on:
+    // climb host → service → endpoint → finding and keep that spine.
+    {
+      const STRUCT = new Set(['HAS_FINDING', 'HAS_VULNERABILITY', 'HAS_ENDPOINT', 'EXPOSES', 'HAS_ASSET', 'HAS_SERVICE', 'RESOLVES_TO', 'OBSERVED_IN']);
+      const byIdAll = new Map(data.nodes.map((n) => [id(n), n]));
+      const parents = new Map();
+      for (const e of data.edges || []) {
+        if (!STRUCT.has(e.type)) continue;
+        // OBSERVED_IN points finding → endpoint; the rest point parent → child.
+        const [child, parent] = e.type === 'OBSERVED_IN' ? [eid(e.from), eid(e.to)] : [eid(e.to), eid(e.from)];
+        (parents.get(child) || parents.set(child, []).get(child)).push({ parent, e });
+      }
+      const ASSET = new Set(['Host', 'Target', 'IPAddress', 'Domain', 'Asset']);
+      const extraN = []; const extraE = [];
+      const anchored = new Set();
+      for (const fnode of nodes.filter((n) => n.label === 'Finding')) {
+        let frontier = [id(fnode)];
+        for (let depth = 0; depth < 5 && frontier.length; depth++) {
+          const next = [];
+          for (const cur of frontier) {
+            for (const { parent, e } of parents.get(cur) || []) {
+              const pn = byIdAll.get(parent);
+              if (!pn || trivial(pn)) continue;
+              if (!keep.has(parent)) { keep.add(parent); extraN.push(pn); }
+              extraE.push(e.type === 'OBSERVED_IN' ? { ...e, from: e.to, to: e.from } : e);
+              if (!ASSET.has(pn.label)) next.push(parent); else anchored.add(id(fnode));
+            }
+          }
+          frontier = next;
+        }
+      }
+      // No structural edge (older runs, findings not yet in the graph file):
+      // take the machine from the finding itself — its endpoint, else the
+      // IP / host its title names.
+      const hostOf = (fnode) => {
+        const f = gmFinding(x, fnode.props?.finding_id)?.f;
+        const ep = String(f?.endpoint || fnode.props?.endpoint || '');
+        const fromEp = ep.match(/^(?:[a-z]+:\/\/)?([^\s/:()]+)/i)?.[1];
+        if (fromEp && /[.\d]/.test(fromEp)) return fromEp;
+        const t = String(fnode.props?.title || '');
+        return t.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/)?.[1]
+          || t.match(/\bon ([A-Z][A-Z0-9-]{2,}(?:\.[a-z0-9.-]+)?)\b/)?.[1]
+          || t.match(/\(([A-Z][A-Z0-9]+-[A-Z0-9-]+)\)/)?.[1]
+          || t.match(/\b([A-Z]{2,}[0-9]*-[A-Z0-9]+[0-9])\b/)?.[1] || '';
+      };
+      for (const fnode of nodes.filter((n) => n.label === 'Finding' && !anchored.has(id(n)))) {
+        const f = gmFinding(x, fnode.props?.finding_id)?.f;
+        const codeFile = f && findingKind(f) === 'code' ? codeLocation(f).file
+          : String(fnode.props?.title || '').match(/ at ([\w./-]+\.[a-z]{1,6})(?::\d+)?/i)?.[1];
+        if (codeFile) {
+          const fk = `virtual:file:${codeFile}`;
+          if (!keep.has(`Asset|${fk}`)) { keep.add(`Asset|${fk}`); extraN.push({ label: 'Asset', key: fk, props: { name: codeFile, kind: 'file', inferred: 'from the finding' } }); }
+          extraE.push({ type: 'HAS_FINDING', from: { label: 'Asset', key: fk }, to: { label: 'Finding', key: fnode.key }, status: 'confirmed', confidence: 1 });
+          continue;
+        }
+        const h = hostOf(fnode);
+        if (!h) continue;
+        const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(h);
+        const hk = `Host|virtual:${h.toLowerCase()}`;
+        if (!keep.has(hk)) { keep.add(hk); extraN.push({ label: 'Host', key: `virtual:${h.toLowerCase()}`, props: { name: h, ...(isIp ? { address: h } : { hostname: h }), inferred: 'from the finding' } }); }
+        extraE.push({ type: 'HAS_FINDING', from: { label: 'Host', key: `virtual:${h.toLowerCase()}` }, to: { label: 'Finding', key: fnode.key }, status: 'confirmed', confidence: 1 });
+      }
+      nodes = nodes.concat(extraN);
+      const seenE = new Set(edges.map((e) => `${eid(e.from)}>${eid(e.to)}`));
+      for (const e of extraE) { const k = `${eid(e.from)}>${eid(e.to)}`; if (!seenE.has(k)) { seenE.add(k); edges.push(e); } }
+    }
     if (fNode && descBox) {
       const f = gmFinding(x, fNode.props?.finding_id);
       const props = fNode.props || {};
@@ -5243,6 +5434,12 @@ function renderGraphMemory(x) {
       ${fixText ? `<div class="fd-section"><div class="fd-section-title">HOW TO FIX IT</div><p>${esc(fixText)}</p></div>` : ''}
       <div class="fd-actions"><button class="btn btn-accent fd-revalidate" data-fid="${esc(finding.id || '')}" data-run="${esc(runId)}">Re-validate PoC</button></div>`;
       show(descBox, true);
+      descBox.classList.remove('open');
+      const fh = descBox.querySelector('.fd-header');
+      if (fh) {
+        fh.insertAdjacentHTML('beforeend', '<button class="btn btn-ghost btn-sm fd-toggle" type="button">Details</button>');
+        fh.addEventListener('click', () => { const o = descBox.classList.toggle('open'); fh.querySelector('.fd-toggle').textContent = o ? 'Hide' : 'Details'; });
+      }
       const revalBtn = descBox.querySelector('.fd-revalidate');
       if (revalBtn) revalBtn.addEventListener('click', async () => {
         revalBtn.disabled = true; revalBtn.textContent = 'Validating...';
@@ -5304,17 +5501,68 @@ function renderGraphMemory(x) {
     edges = edges.filter(e => keep.has(eid(e.from)) && keep.has(eid(e.to)));
   }
 
-  // Circular node layout — left-to-right columns by entity kind
-  const NW = 180, NH = 110, GX = 90, GY = 42, PER = 7;
+  // Large overviews: low/info findings are noise next to the paths that
+  // matter. Hide them (one click brings them back) and drop what they orphan.
+  x._hiddenLow = 0;
+  if (!filterFid && !full && !x.view.filterSev && !x.view.showAll && nodes.length > 80) {
+    const quiet = new Set(nodes.filter((n) => n.label === 'Finding' && ['low', 'info', ''].includes(String(n.props?.local_severity || '').toLowerCase())).map(id));
+    if (quiet.size) {
+      x._hiddenLow = quiet.size;
+      let rest = nodes.filter((n) => !quiet.has(id(n)));
+      let restIds = new Set(rest.map(id));
+      edges = edges.filter((e) => restIds.has(eid(e.from)) && restIds.has(eid(e.to)));
+      const linked = new Set();
+      for (const e of edges) { linked.add(eid(e.from)); linked.add(eid(e.to)); }
+      rest = rest.filter((n) => linked.has(id(n)) || n.label === 'Finding');
+      nodes = rest;
+      keep = new Set(nodes.map(id));
+    }
+  }
+  // Overview: an "exploit X" step owned by a single finding repeats that
+  // finding. Fold it in — the finding links straight to what the step reached.
+  x._folded = 0;
+  const selFid = filterFid ? `Finding|${filterFid}` : null;
+  if (!full) {
+    const inc = new Map();
+    for (const e of edges) { const t = eid(e.to); (inc.get(t) || inc.set(t, []).get(t)).push(e); }
+    const fold = new Map();
+    for (const n of nodes) {
+      if (n.label !== 'AttackStep') continue;
+      const ins = inc.get(id(n)) || [];
+      // In a single finding's path, keep that finding's own step visible.
+      if (ins.length === 1 && ins[0].from.label === 'Finding' && eid(ins[0].from) !== selFid) fold.set(id(n), ins[0].from);
+    }
+    if (fold.size) {
+      x._folded = fold.size;
+      const seen = new Set();
+      edges = edges.flatMap((e) => {
+        const f = eid(e.from), t = eid(e.to);
+        if (fold.has(t)) return [];
+        const out = fold.has(f) ? { ...e, from: fold.get(f) } : e;
+        if (out !== e && killChainEdgeSet.has(e)) killChainEdgeSet.add(out);
+        if (fold.has(f) && killChainSet.has(f)) killChainSet.add(eid(fold.get(f)));
+        const k = `${eid(out.from)}>${eid(out.to)}`;
+        if (seen.has(k)) return [];
+        seen.add(k);
+        return [out];
+      });
+      nodes = nodes.filter((n) => !fold.has(id(n)));
+      keep = new Set(nodes.map(id));
+    }
+  }
+  // Lane layout — attacker progression left → right, one lane per phase.
+  const LANES = gxLanes(x);
+  const NW = filterFid ? 272 : 216, NH = 50, GX = 96, GY = 14, TOP = 44;
+  // Taller lanes for big graphs keep the picture close to the viewport's shape.
+  const PER = Math.max(10, Math.ceil(Math.sqrt(nodes.length) * 1.5));
   const cols = new Map();
   for (const n of nodes) {
     const c = GM_COL[n.label] ?? 3;
     if (!cols.has(c)) cols.set(c, []);
     cols.get(c).push(n);
   }
-  // Barycenter ordering: place connected nodes at the same height across
-  // columns so edges read as clean left-to-right chains instead of a crossing
-  // grid. Seeded by stage/severity/name, then relaxed toward neighbours.
+  // Barycenter ordering keeps connected nodes level across lanes so edges
+  // read as straight left-to-right chains instead of a crossing grid.
   const adj = new Map();
   const addAdj = (a, b) => { (adj.get(a) || adj.set(a, []).get(a)).push(b); };
   for (const e of edges) { const f = eid(e.from), t = eid(e.to); addAdj(f, t); addAdj(t, f); }
@@ -5329,7 +5577,7 @@ function renderGraphMemory(x) {
   const rowIndex = new Map();
   const reindex = () => { for (const c of sortedCols) order.get(c).forEach((n, i) => rowIndex.set(id(n), i)); };
   reindex();
-  for (let sweep = 0; sweep < 5; sweep++) {
+  for (let sweep = 0; sweep < 6; sweep++) {
     const cseq = sweep % 2 ? [...sortedCols].reverse() : sortedCols;
     for (const c of cseq) {
       const bary = (n) => {
@@ -5341,77 +5589,144 @@ function renderGraphMemory(x) {
     reindex();
   }
   const pos = new Map();
-  let maxH = 0;
+  const lanes = [];
+  let maxRows = 0;
   let col = 0;
   for (const c of sortedCols) {
     const list = order.get(c);
-    const sub = Math.ceil(list.length / PER);
-    list.forEach((n, i) => pos.set(id(n), { x: (col + Math.floor(i / PER)) * (NW + GX), y: (i % PER) * (NH + GY) }));
-    maxH = Math.max(maxH, Math.min(list.length, PER) * (NH + GY));
+    const sub = Math.max(1, Math.ceil(list.length / PER));
+    const rows = Math.min(list.length, PER);
+    // Centre short lanes against the tallest one so the picture is balanced.
+    list.forEach((n, i) => pos.set(id(n), { x: (col + Math.floor(i / PER)) * (NW + GX), y: i % PER, rows }));
+    lanes.push({ title: LANES[c] || 'Other', x: col * (NW + GX), w: sub * (NW + GX) - GX, n: list.length, kind: ['asset', 'surface', 'weak', 'step', 'cred', 'impact'][c] || 'meta' });
+    maxRows = Math.max(maxRows, rows);
     col += sub;
   }
-  const width = col * (NW + GX);
-  const CX = NW / 2, CY = 32;
+  for (const p of pos.values()) p.y = TOP + ((maxRows - p.rows) / 2 + p.y) * (NH + GY);
+  const width = Math.max(1, col * (NW + GX) - GX);
+  const height = TOP + maxRows * (NH + GY);
   const path = (a, b) => {
-    const x1 = a.x + CX + 32, y1 = a.y + CY, x2 = b.x + CX - 32, y2 = b.y + CY;
+    const back = b.x < a.x + NW;
+    const x1 = back ? a.x + NW / 2 : a.x + NW, y1 = a.y + (back ? NH : NH / 2);
+    const x2 = back ? b.x + NW / 2 : b.x - 6, y2 = b.y + (back ? 0 : NH / 2);
+    if (back) return `M${x1},${y1} C${x1},${y1 + 40} ${x2},${y2 - 40} ${x2},${y2}`;
     const mx = (x1 + x2) / 2;
     return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
   };
-  const arrow = (st) => ({ confirmed: 'gm-ar-confirmed', needs_validation: 'gm-ar-needs', hypothesis: 'gm-ar-hyp', needs_review: 'gm-ar-review' }[st] || 'gm-ar-needs');
   const defs = `<defs>
-    <marker id="gm-ar-confirmed" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="#22c55e"/></marker>
-    <marker id="gm-ar-needs" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="#f59e0b"/></marker>
-    <marker id="gm-ar-hyp" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="#94a3b8"/></marker>
-    <marker id="gm-ar-review" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" fill="#38bdf8"/></marker>
+    <marker id="gx-ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" style="fill:var(--gx-edge)"/></marker>
+    <marker id="gx-ar-hl" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" style="fill:var(--accent)"/></marker>
   </defs>`;
+  const laneBg = lanes.map((l) => `<div class="gx-lane gk-${l.kind}" style="left:${l.x - 18}px;width:${l.w + 36}px;height:${height + 14}px"><div class="gx-lane-h"><span class="gx-lane-dot"></span>${esc(l.title)}<b>${l.n}</b></div></div>`).join('');
   const svg = edges.map((e) => {
     const a = pos.get(eid(e.from)), b = pos.get(eid(e.to));
     if (!a || !b) return '';
     const st = e.status || 'needs_validation';
     const onKC = killChainEdgeSet.has(e);
-    return `<path class="gm-e es-${esc(st)}${GM_TRAVERSAL.has(e.type) ? ' gm-trav' : ''}${onKC ? ' gm-e-onpath' : ''}" data-from="${esc(eid(e.from))}" data-to="${esc(eid(e.to))}" marker-end="url(#${arrow(st)})" d="${path(a, b)}"><title>${esc(e.type)} · ${esc(st)} · conf ${Number(e.confidence || 0).toFixed(2)}</title></path>`;
+    return `<path class="gm-e es-${esc(st)}${onKC ? ' gm-e-onpath' : ''}" data-from="${esc(eid(e.from))}" data-to="${esc(eid(e.to))}" marker-end="url(#${onKC ? 'gx-ar-hl' : 'gx-ar'})" d="${path(a, b)}"><title>${esc(e.type.replace(/_/g, ' ').toLowerCase())} · ${esc(st.replace(/_/g, ' '))}</title></path>`;
   }).join('');
   const cards = nodes.map((n) => {
     const p = pos.get(id(n));
     const props = n.props || {};
     const kind = GM_KIND[n.label] || 'meta';
     const sev = props.local_severity;
-    const sevBadge = sev ? `<span class="gm-sev-badge sev ${sevClass(sev)}">${esc(sev.charAt(0).toUpperCase())}</span>` : '';
-    const countBadge = props.endpoint_count ? `<span class="gm-badge" style="background:var(--sev-high-fg);color:#fff">${props.endpoint_count}</span>` : '';
-    const sub = gmSub(n);
+    const sub = gmSub(n) || n.label;
     const onKC = killChainSet.has(id(n));
-    return `<div class="gm-node gk-${kind}${onKC ? ' gm-onpath' : ''}" style="left:${p.x}px;top:${p.y}px;width:${NW}px" data-id="${esc(id(n))}">
-      <div class="gm-circle">${gmIcon(n.label)}${sevBadge}${countBadge}</div>
-      <div class="gm-node-label" title="${esc(gmName(n))}">${esc(gmName(n))}</div>
-      ${sub ? `<div class="gm-node-info" title="${esc(sub)}">${esc(sub)}</div>` : ''}
-      <div class="gm-node-sub">${esc(n.label)}${props.stage ? ` · ${esc(props.stage)}` : ''}</div></div>`;
+    const count = props.endpoint_count ? `<span class="gx-count" title="${props.endpoint_count} endpoints">${props.endpoint_count}</span>` : '';
+    return `<div class="gm-node gx-node gk-${kind}${onKC ? ' gm-onpath' : ''}${id(n) === selFid ? ' gx-root' : ''}${sev ? ` gx-sev-${esc(String(sev).toLowerCase())}` : ''}" style="left:${p.x}px;top:${p.y}px;width:${NW}px;height:${NH}px" data-id="${esc(id(n))}" tabindex="0">
+      <span class="gx-ico">${gmIcon(n.label)}</span>
+      <span class="gx-txt"><span class="gx-title" title="${esc(gmName(n))}">${esc(gmName(n))}</span><span class="gx-sub" title="${esc(sub)}">${esc(sub)}</span></span>
+      ${sev ? `<span class="gx-sev sev ${sevClass(sev)}" title="${esc(sev)}">${esc(String(sev).charAt(0).toUpperCase())}</span>` : ''}${count}
+    </div>`;
   }).join('');
-  stage.innerHTML = `<svg class="gm-svg" width="${width + 80}" height="${maxH + 40}">${defs}${svg}</svg>${cards}`;
-  stage.style.width = `${width + 80}px`;
-  stage.style.height = `${maxH + 40}px`;
-  gmApply(x);
+  stage.innerHTML = `${laneBg}<svg class="gm-svg" width="${width + 40}" height="${height + 40}">${defs}${svg}</svg>${cards}`;
+  stage.style.width = `${width + 40}px`;
+  stage.style.height = `${height + 40}px`;
+  const stats = x.q('gstats');
+  if (stats) {
+    const nf = nodes.filter((n) => n.label === 'Finding').length;
+    stats.innerHTML = `<span><b>${nodes.length}</b> nodes</span><span><b>${nf}</b> findings</span>${longestPath.length > 1 ? `<span class="gx-stat-kc"><b>${longestPath.length}</b>-step path</span>` : ''}${x._hiddenLow ? `<button class="gx-showall" data-showall>+ ${x._hiddenLow} low / info</button>` : (x.view.showAll ? '<button class="gx-showall" data-showall>Hide low / info</button>' : '')}`;
+    $('[data-showall]', stats)?.addEventListener('click', () => { x.view.showAll = !x.view.showAll; x.drawnSig = null; renderGraphMemory(x); });
+  }
+  // Fit the first time a given picture is drawn; afterwards keep the user's pan/zoom.
+  const sig = `${nodes.length}|${edges.length}|${filterFid || ''}|${full}|${showKillChain}|${x.view.showAll ? 1 : 0}`;
+  if (x.fitSig !== sig) { x.fitSig = sig; requestAnimationFrame(() => gmFit(x)); } else gmApply(x);
 
   const byId = new Map(nodes.map((n) => [id(n), n]));
-  $$('.gm-node', stage).forEach((el) => el.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    const nid = el.dataset.id;
+  const neighbours = (nid) => {
+    const set = new Set([nid]);
+    for (const e of edges) { const f = eid(e.from), t = eid(e.to); if (f === nid) set.add(t); if (t === nid) set.add(f); }
+    return set;
+  };
+  const focus = (nid) => {
+    const nb = nid ? neighbours(nid) : null;
+    stage.classList.toggle('focusing', !!nid);
+    $$('.gm-node', stage).forEach((o) => o.classList.toggle('nb', !!nb && nb.has(o.dataset.id)));
+    $$('.gm-e', stage).forEach((pth) => pth.classList.toggle('hl', !!nid && (pth.dataset.from === nid || pth.dataset.to === nid)));
+  };
+  $$('.gm-node', stage).forEach((el) => {
+    el.addEventListener('mouseenter', () => { if (!x.view.sel) focus(el.dataset.id); });
+    el.addEventListener('mouseleave', () => { if (!x.view.sel) focus(null); });
+  });
+  const inspect = (nid) => {
     x.view.sel = x.view.sel === nid ? null : nid;
     $$('.gm-node', stage).forEach((o) => o.classList.toggle('sel', o.dataset.id === x.view.sel));
-    $$('.gm-e', stage).forEach((p) => p.classList.toggle('hl', !!x.view.sel && (p.dataset.from === x.view.sel || p.dataset.to === x.view.sel)));
-    stage.classList.toggle('focusing', !!x.view.sel);
+    focus(x.view.sel);
     const n = byId.get(nid);
     const box = x.q('node');
     if (!x.view.sel || !n) { show(box, false); return; }
-    const rel = (dir) => edges.filter((e) => eid(dir === 'out' ? e.from : e.to) === nid)
-      .map((e) => { const o = dir === 'out' ? e.to : e.from; const on = byId.get(eid(o)); return `${dir === 'out' ? '→' : '←'} ${e.type} ${o.label} “${on ? gmName(on) : o.key}” (${e.status})`; });
+    const kind = GM_KIND[n.label] || 'meta';
+    const rel = edges.filter((e) => eid(e.from) === nid || eid(e.to) === nid).map((e) => {
+      const out = eid(e.from) === nid;
+      const o = out ? e.to : e.from;
+      const on = byId.get(eid(o));
+      return `<button class="gx-rel" data-goto-node="${esc(eid(o))}"><span class="gx-rel-dir">${out ? '→' : '←'}</span><span class="gx-rel-type">${esc(e.type.replace(/_/g, ' ').toLowerCase())}</span><span class="gx-rel-name">${esc(on ? gmName(on) : o.key)}</span><span class="gx-rel-st es-${esc(e.status || '')}"></span></button>`;
+    });
     const finding = n.label === 'Finding' ? gmFinding(x, n.props?.finding_id) : null;
-    box.innerHTML = `<header><b>${esc(n.label)}</b> ${esc(gmName(n))}${finding ? '<button class="btn btn-sm" data-open>Open finding</button>' : ''}<button class="btn btn-sm" data-close>×</button></header>
-      <table class="kv">${Object.entries(n.props || {}).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(Array.isArray(v) ? v.join(', ') : v)}</td></tr>`).join('')}</table>
-      ${block('Relationships', rel('out').concat(rel('in')), 'none')}`;
+    const HIDE = new Set(['title', 'name', 'finding_id', 'run_id']);
+    const props = Object.entries(n.props || {}).filter(([k, v]) => !HIDE.has(k) && v !== '' && v !== null && !(Array.isArray(v) && !v.length)).slice(0, 14);
+    box.innerHTML = `<header class="gx-insp-head">
+        <span class="gx-ico gk-${kind}">${gmIcon(n.label)}</span>
+        <div class="gx-insp-t"><span class="gx-insp-kind">${esc(n.label)}</span><b>${esc(gmName(n))}</b></div>
+        <button class="icon-btn" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </header>
+      ${finding ? '<button class="btn btn-primary btn-sm gx-open" data-open>Open finding</button>' : ''}
+      <div class="gx-fd" data-x-summary></div>
+      ${props.length ? `<details class="gx-raw"><summary>Raw data</summary><dl class="gx-props">${props.map(([k, v]) => `<dt>${esc(k.replace(/_/g, ' '))}</dt><dd>${esc(Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : v)}</dd>`).join('')}</dl></details>` : ''}
+      ${rel.length ? `<div class="gx-insp-sec">Connections <span>${rel.length}</span></div><div class="gx-rels">${rel.join('')}</div>` : ''}`;
     show(box, true);
-    $('[data-close]', box).addEventListener('click', () => show(box, false));
+    gxEnrich(x, n, box, edges, byId);
+    $('[data-close]', box).addEventListener('click', () => inspect(nid));
     $('[data-open]', box)?.addEventListener('click', () => openFindingModal(finding.f, finding.pocs, finding.runId));
-  }));
+    $$('[data-goto-node]', box).forEach((b) => b.addEventListener('click', () => { x.view.sel = null; inspect(b.dataset.gotoNode); gmCenterOn(x, b.dataset.gotoNode); }));
+  };
+  $$('.gm-node', stage).forEach((el) => {
+    el.addEventListener('click', (ev) => { ev.stopPropagation(); inspect(el.dataset.id); });
+    el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); inspect(el.dataset.id); } });
+  });
+  if (x.view.sel && byId.has(x.view.sel)) { const s0 = x.view.sel; x.view.sel = null; inspect(s0); } else { x.view.sel = null; show(x.q('node'), false); }
+}
+
+function gmFit(x) {
+  const wrap = x.q('wrap'); const st = x.q('stage');
+  if (!wrap || !st || !wrap.clientWidth) return;
+  const sw = parseFloat(st.style.width) || 1, sh = parseFloat(st.style.height) || 1;
+  x.view.k = Math.min(1.1, Math.max(0.15, Math.min((wrap.clientWidth - 40) / sw, (wrap.clientHeight - 90) / sh)));
+  x.view.tx = Math.max(20, (wrap.clientWidth - sw * x.view.k) / 2);
+  x.view.ty = 48 + Math.max(0, (wrap.clientHeight - 90 - sh * x.view.k) / 2);
+  gmApply(x);
+}
+function gmCenterOn(x, nid) {
+  const wrap = x.q('wrap');
+  const el = $$('.gm-node', x.q('stage')).find((o) => o.dataset.id === nid);
+  if (!wrap || !el) return;
+  const cx = (parseFloat(el.style.left) + el.offsetWidth / 2) * x.view.k;
+  const cy = (parseFloat(el.style.top) + el.offsetHeight / 2) * x.view.k;
+  x.view.tx = wrap.clientWidth / 2 - cx - 140;
+  x.view.ty = wrap.clientHeight / 2 - cy;
+  x.q('stage').classList.add('gx-anim');
+  gmApply(x);
+  setTimeout(() => x.q('stage').classList.remove('gx-anim'), 320);
 }
 
 /// The finding behind a graph node, with what the finding modal needs.
@@ -5426,13 +5741,17 @@ function gmFinding(x, fid) {
 
 function gmApply(x) {
   const st = x.q('stage');
-  if (st) st.style.transform = `translate(${x.view.tx}px,${x.view.ty}px) scale(${x.view.k})`;
+  if (!st) return;
+  st.style.transform = `translate(${x.view.tx}px,${x.view.ty}px) scale(${x.view.k})`;
+  // Semantic zoom: unreadable labels are noise, so far out only icons remain.
+  st.classList.toggle('gx-far', x.view.k < 0.42);
 }
 
 function bindGraphInteractions(x) {
   const wrap = x.q('wrap');
   let drag = null;
   wrap.addEventListener('wheel', (e) => {
+    if (e.target.closest('.gx-inspector')) return;
     e.preventDefault();
     const r = wrap.getBoundingClientRect();
     const mx = e.clientX - r.left, my = e.clientY - r.top;
@@ -5442,17 +5761,22 @@ function bindGraphInteractions(x) {
     x.view.k = k2;
     gmApply(x);
   }, { passive: false });
-  wrap.addEventListener('pointerdown', (e) => { if (e.target.closest('.gm-node, .gm-zoom')) return; drag = { x: e.clientX - x.view.tx, y: e.clientY - x.view.ty }; wrap.classList.add('dragging'); });
+  wrap.addEventListener('pointerdown', (e) => { if (e.target.closest('.gm-node, .gm-zoom, .gx-inspector, .gx-legend')) return; drag = { x: e.clientX - x.view.tx, y: e.clientY - x.view.ty }; wrap.classList.add('dragging'); });
   window.addEventListener('pointermove', (e) => { if (!drag) return; x.view.tx = e.clientX - drag.x; x.view.ty = e.clientY - drag.y; gmApply(x); });
   window.addEventListener('pointerup', () => { drag = null; wrap.classList.remove('dragging'); });
+  wrap.addEventListener('click', (e) => {
+    if (e.target.closest('.gm-node, .gm-zoom, .gx-inspector, .gx-legend') || !x.view.sel) return;
+    x.view.sel = null;
+    show(x.q('node'), false);
+    const st = x.q('stage');
+    st.classList.remove('focusing');
+    $$('.gm-node', st).forEach((o) => o.classList.remove('sel', 'nb'));
+    $$('.gm-e', st).forEach((pth) => pth.classList.remove('hl'));
+  });
   $$('.gm-zoom [data-z]', wrap).forEach((b) => b.addEventListener('click', () => {
     const z = b.dataset.z;
-    if (z === 'fit') {
-      const st = x.q('stage');
-      const sw = parseFloat(st.style.width) || 1, sh = parseFloat(st.style.height) || 1;
-      x.view.k = Math.min(1.2, Math.max(0.2, Math.min(wrap.clientWidth / sw, wrap.clientHeight / sh) * 0.95));
-      x.view.tx = 10; x.view.ty = 10;
-    } else x.view.k = Math.min(2.5, Math.max(0.2, x.view.k * (z === 'in' ? 1.2 : 1 / 1.2)));
+    if (z === 'fit') { gmFit(x); return; }
+    else x.view.k = Math.min(2.5, Math.max(0.2, x.view.k * (z === 'in' ? 1.2 : 1 / 1.2)));
     gmApply(x);
   }));
 }
@@ -5713,7 +6037,7 @@ async function loadPentests() {
   if (!body) return;
   try {
     const [runs, projects] = await Promise.all([api('/api/runs'), api('/api/projects').catch(() => [])]);
-    if (!runs.length) { body.innerHTML = '<div class="empty-state">No pentests yet. Click <strong>+ New Pentest</strong> to start.</div>'; return; }
+    if (!runs.length) { body.innerHTML = '<div class="empty-state"><b>Run your first pentest</b>Paste a target on Home or press N.</div>'; return; }
     const matchRun = (p, r) => (r.projectId && r.projectId === p.id)
       || (p.runIds || []).includes(r.id)
       || (p.targets || []).some(t => {
@@ -5733,18 +6057,19 @@ async function loadPentests() {
         const mode = modeLabel(r);
         const when = r.ts ? timeAgo(r.ts) : '';
         const proj = projectFor(r);
+        const st = String(r.state || 'complete').toLowerCase();
+        const n = r.findings ?? 0;
         return `<tr class="pentest-row" data-id="${esc(r.id)}">
-          <td class="mono">${esc(r.id)}</td>
-          <td>${esc(r.target || r.name || '')}</td>
-          <td>${esc(proj)}</td>
-          <td>${esc(mode)}</td>
-          <td>${r.findings ?? 0}</td>
-          <td>${esc(r.state || 'done')}</td>
-          <td>${when}</td>
+          <td><div class="cell-main">${esc(r.name || r.target || r.id)}</div><div class="cell-sub mono">${esc(r.name && r.target && r.name !== r.target ? r.target : r.id)}</div></td>
+          <td><span class="tag">${esc(mode)}</span></td>
+          <td>${proj ? esc(proj) : '<span class="muted">—</span>'}</td>
+          <td class="num">${n ? `<b>${n}</b>` : '<span class="muted">0</span>'}</td>
+          <td><span class="state-badge st-${esc(st)}"><span class="state-dot state-${esc(st)}"></span>${esc(st)}</span></td>
+          <td class="muted nowrap">${when}</td>
         </tr>`;
       }).join('');
       body.innerHTML = rows
-        ? `<table class="data-table"><thead><tr><th>ID</th><th>Target</th><th>Project</th><th>Mode</th><th>Findings</th><th>Status</th><th>When</th></tr></thead><tbody>${rows}</tbody></table>`
+        ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Engagement</th><th>Type</th><th>Project</th><th class="num">Findings</th><th>Status</th><th>When</th></tr></thead><tbody>${rows}</tbody></table></div>`
         : `<div class="empty-state">No pentests matching "${esc(q)}".</div>`;
       $$('.pentest-row', body).forEach(row => {
         row.style.cursor = 'pointer';
@@ -5909,7 +6234,7 @@ async function loadProjectOptions() {
   try {
     const projects = await api('/api/projects');
     const cur = sel.value;
-    sel.innerHTML = '<option value="">No project — save as an ungrouped test</option>' +
+    sel.innerHTML = '<option value="">No project</option>' +
       projects.map(p => `<option value="${esc(p.id)}">${esc(p.org ? p.org + ' / ' : '')}${esc(p.name)}</option>`).join('');
     if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
   } catch { /* keep the previous options */ }
@@ -6478,6 +6803,7 @@ $('#btnGuardrailsSave')?.addEventListener('click', async () => {
     oobHttp: $('#grOobHttp')?.value || '',
     oobDns: $('#grOobDns')?.value || '',
     sms: $('#grSms')?.value || '',
+    ...(state.grAuth || {}),
   };
   try {
     await api('/api/config/guardrails', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
@@ -6573,7 +6899,7 @@ async function openProviderKeysModal() {
 
 // Add-item modals
 function openModal(id) { $(id).hidden = false; }
-function closeModal(id) { $(id).hidden = true; }
+function closeModal(id) { const el = $(id); if (el) el.hidden = true; }
 
 $('#btnAddRepo')?.addEventListener('click', () => {
   $('#repoUrl').value = '';
@@ -6921,7 +7247,7 @@ async function renderOnboarding(force) {
   ]);
   const n = (x) => (Array.isArray(x) ? x.length : 0);
   const steps = [
-    { id: 'keys', done: (keys || []).some((k) => k.set), t: 'Connect a model', d: 'Add an API key for Claude, OpenAI or another provider.', cta: 'Add key' },
+    { id: 'keys', done: (keys || []).some((k) => k.set), t: 'Add your AI key', d: 'Paste one API key. We detect the provider.', cta: 'Add key' },
     { id: 'asset', done: n(domains) + n(nets) + n(repos) > 0, t: 'Add an asset', d: 'A domain, network or repository you may test.', cta: 'Add asset' },
     { id: 'scope', done: !!(gr && (gr.scopeHard || gr.inScope || gr.capToken)), t: 'Set scope', d: 'Allowed hosts and safety limits.', cta: 'Set scope' },
     { id: 'run', done: n(runs) > 0, t: 'Run your first test', d: 'Paste a target above and press Start.', cta: 'Start' },
@@ -6980,7 +7306,7 @@ function cmdkItems(q) {
   const actions = [
     { g: 'Actions', t: 'New pentest', k: 'N', run: () => newPentest() },
     { g: 'Actions', t: 'Open terminal', run: () => termOpen() },
-    { g: 'Actions', t: 'Model API keys', run: () => openProviderKeysModal() },
+    { g: 'Actions', t: 'AI key', run: () => openProviderKeysModal() },
     { g: 'Actions', t: 'Toggle theme', run: () => $('#btnThemeToggle').click() },
   ].filter((a) => m(a.t));
   const pages = CMDK_PAGES.filter(([, t]) => m(t)).map(([v, t]) => ({ g: 'Go to', t, run: () => switchView(v) }));
@@ -7041,3 +7367,2672 @@ try {
     applyTheme();
   });
 } catch { /* older engines */ }
+
+
+// ===========================================================================
+// v5 backend integration — features the server exposes that had no UI:
+// key auto-detection + removal, catalog-driven settings, Neo4j lifecycle,
+// bulk run deletion, and per-run OWASP / MITRE / kill-chain mapping.
+// ===========================================================================
+
+// ---- model keys: paste any key, we find the provider ------------------------
+// eslint-disable-next-line no-func-assign
+openProviderKeysModal = async function openProviderKeysModalV5() {
+  if (!state.providers?.length) {
+    try { state.providers = await api('/api/providers'); } catch { state.providers = []; }
+  }
+  try { state.keys = await api('/api/keys'); } catch { state.keys = []; }
+  let modal = $('#providerKeysModal');
+  if (!modal) {
+    document.body.insertAdjacentHTML('beforeend', `<div class="modal-overlay" id="providerKeysModal" hidden>
+      <div class="modal">
+        <div class="modal-head">
+          <div class="title">Model keys<span class="modal-sub">Keys for the AI models that run your tests</span></div>
+          <button class="icon-btn" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </div>
+        <div class="modal-body">
+          <div class="detect-box">
+            <label class="field-label" for="detectKeyInput">Paste any API key</label>
+            <div class="detect-row">
+              <input id="detectKeyInput" type="password" spellcheck="false" autocomplete="off" placeholder="sk-ant-…  ·  sk-proj-…  ·  AIza…" />
+              <button class="btn btn-primary" id="btnDetectKey">Detect &amp; save</button>
+            </div>
+            <div class="field-help" id="detectKeyStatus">We identify the provider and the models it can use.</div>
+          </div>
+          <div class="form-section-title" style="margin-top:22px">Providers</div>
+          <div class="key-list" id="providerKeysModalBody"></div>
+        </div>
+        <div class="modal-foot"><button class="btn btn-primary" data-close>Done</button></div>
+      </div></div>`);
+    modal = $('#providerKeysModal');
+    modal.addEventListener('click', (e) => { if (e.target === modal || e.target.closest('[data-close]')) modal.hidden = true; });
+    $('#btnDetectKey').addEventListener('click', detectAndSaveKey);
+    $('#detectKeyInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') detectAndSaveKey(); });
+  }
+  renderKeyList();
+  modal.hidden = false;
+  setTimeout(() => $('#detectKeyInput')?.focus(), 30);
+};
+
+function renderKeyList() {
+  const body = $('#providerKeysModalBody');
+  if (!body) return;
+  const isSet = (p) => !!state.keys.find((k) => k.provider === p.key)?.set;
+  const sorted = [...state.providers].sort((a, b) => Number(isSet(b)) - Number(isSet(a)));
+  body.innerHTML = sorted.map((p) => {
+    const set = isSet(p);
+    return `<div class="key-row ${set ? 'set' : ''}" data-prow="${esc(p.key)}">
+      <span class="key-dot"></span>
+      <div class="key-name"><b>${esc(p.label)}</b><span>${set ? 'Connected' : (p.kind === 'cli' ? 'API key or CLI login' : 'API key')}</span></div>
+      <input type="password" data-sprovider="${esc(p.key)}" spellcheck="false" placeholder="${set ? 'Replace key' : 'Paste key'}" />
+      <button class="btn btn-sm" data-ssave="${esc(p.key)}">Save</button>
+      ${set ? `<button class="btn btn-ghost btn-sm" data-sdel="${esc(p.key)}" title="Remove key">Remove</button>` : ''}
+      <span class="key-verify" data-sverify="${esc(p.key)}"></span>
+    </div>`;
+  }).join('');
+  $$('[data-ssave]', body).forEach((btn) => btn.addEventListener('click', () => saveProviderKey(btn.dataset.ssave, body.querySelector(`input[data-sprovider="${btn.dataset.ssave}"]`).value.trim())));
+  $$('input[data-sprovider]', body).forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveProviderKey(inp.dataset.sprovider, inp.value.trim()); }));
+  $$('[data-sdel]', body).forEach((btn) => btn.addEventListener('click', async () => {
+    const p = btn.dataset.sdel;
+    try {
+      await api(`/api/keys/${encodeURIComponent(p)}`, { method: 'DELETE' });
+      state.keys = await api('/api/keys').catch(() => state.keys);
+      toast('Key removed', 'ok');
+      renderKeyList();
+    } catch (e) { toast(e.message, 'error'); }
+  }));
+}
+
+async function saveProviderKey(provider, key) {
+  if (!key) return null;
+  const vtag = $(`#providerKeysModalBody [data-sverify="${provider}"]`);
+  if (vtag) { vtag.className = 'key-verify checking'; vtag.textContent = 'Checking…'; }
+  try {
+    const r = await api('/api/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, key }) });
+    const v = r.verify || { ok: null, message: 'saved' };
+    const label = state.providers.find((x) => x.key === provider)?.label || provider;
+    toast(v.ok === false ? `${label}: ${v.message}` : `${label} connected`, v.ok === false ? 'error' : 'ok');
+    state.keys = await api('/api/keys').catch(() => state.keys);
+    renderKeyList();
+    if (typeof renderOnboarding === 'function') renderOnboarding();
+    return v;
+  } catch (e) {
+    if (vtag) { vtag.className = 'key-verify bad'; vtag.textContent = e.message; }
+    return null;
+  }
+}
+
+async function detectAndSaveKey() {
+  const input = $('#detectKeyInput');
+  const status = $('#detectKeyStatus');
+  const btn = $('#btnDetectKey');
+  const key = input.value.trim();
+  if (!key) { input.focus(); return; }
+  btn.disabled = true; btn.textContent = 'Detecting…';
+  status.className = 'field-help';
+  status.textContent = 'Checking which provider accepts this key…';
+  try {
+    const r = await api('/api/keys/detect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) });
+    const hit = (r.detected || [])[0];
+    if (!hit) {
+      status.className = 'field-help field-bad';
+      status.textContent = r.note || 'No provider accepted this key. Pick the provider below and paste it there.';
+      return;
+    }
+    await saveProviderKey(hit.provider, key);
+    input.value = '';
+    status.className = 'field-help field-ok';
+    status.textContent = `${hit.label} · ${hit.models.length} model(s) available${hit.recommended ? ` · recommended: ${hit.recommended}` : ''}`;
+    // Point the launch step at what this key can actually run.
+    const provSel = $('#fieldProvider');
+    if (provSel && [...provSel.options].some((o) => o.value === hit.provider)) {
+      provSel.value = hit.provider;
+      provSel.dispatchEvent(new Event('change'));
+      const modelSel = $('#fieldModelSelect');
+      if (hit.recommended && modelSel && [...modelSel.options].some((o) => o.value === hit.recommended)) modelSel.value = hit.recommended;
+    }
+  } catch (e) {
+    status.className = 'field-help field-bad';
+    status.textContent = e.message;
+  } finally {
+    btn.disabled = false; btn.innerHTML = 'Detect &amp; save';
+  }
+}
+
+// ---- settings: built from the server's catalog ------------------------------
+// eslint-disable-next-line no-func-assign
+loadSettings = async function loadSettingsV5() {
+  const body = $('#settingsBody');
+  if (!body) return;
+  try {
+    const [cfg, providers, keys] = await Promise.all([
+      api('/api/config/settings'),
+      state.providers?.length ? state.providers : api('/api/providers').catch(() => []),
+      api('/api/keys').catch(() => []),
+    ]);
+    state.providers = providers;
+    const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label ?? v)}</option>`;
+    const models = providers.map((p) => `<optgroup label="${esc(p.label)}">${(p.models || []).map((m) => opt(`${p.key}:${m}`, cfg.defaultModel, m)).join('')}</optgroup>`).join('');
+    const connected = keys.filter((k) => k.set).length;
+    body.innerHTML = `<div class="settings-grid">
+      <section class="card">
+        <div class="card-head"><div><div class="card-title">Defaults</div><div class="card-desc">Pre-filled on every new pentest.</div></div></div>
+        <div class="form-group"><label for="settingModel">Model</label><select id="settingModel"><option value="">Choose per run</option>${models}</select></div>
+        <div class="field-row">
+          <div class="form-group"><label for="settingEnv">Environment</label><select id="settingEnv">
+            ${opt('production', cfg.environment || 'production', 'Production')}${opt('staging', cfg.environment, 'Staging')}${opt('development', cfg.environment, 'Development')}${opt('lab', cfg.environment, 'Lab')}
+          </select></div>
+          <div class="form-group"><label for="settingAutonomy">Autonomy</label><select id="settingAutonomy">
+            ${opt('cautious', cfg.autonomy, 'Cautious')}${opt('standard', cfg.autonomy || 'standard', 'Standard')}${opt('aggressive', cfg.autonomy, 'Aggressive')}${opt('full', cfg.autonomy, 'Full')}
+          </select></div>
+        </div>
+        <div class="field-row">
+          <div class="form-group"><label for="settingMcpProfile">Tool profile</label><select id="settingMcpProfile">
+            ${opt('', cfg.mcpProfile || '', 'Auto')}${opt('web', cfg.mcpProfile, 'Web')}${opt('mobile-android', cfg.mcpProfile, 'Android')}${opt('mobile-ios', cfg.mcpProfile, 'iOS')}${opt('binary', cfg.mcpProfile, 'Binary')}${opt('burp', cfg.mcpProfile, 'Burp Suite')}
+          </select></div>
+          <div class="form-group"><label for="settingReactive">Engine</label><select id="settingReactive">
+            ${opt('off', cfg.reactive || 'off', 'Phased pipeline')}${opt('on', cfg.reactive, 'Reactive (beta)')}
+          </select></div>
+          <div class="form-group"><label for="settingTypesafe">TypeSafe</label><select id="settingTypesafe">
+            ${opt('auto', cfg.typesafe || 'auto', 'Auto')}${opt('on', cfg.typesafe, 'On')}${opt('off', cfg.typesafe, 'Off')}
+          </select></div>
+        </div>
+        <div class="form-section-title" style="margin-top:6px">Network</div>
+        <div class="form-group"><label for="settingTransport">Route traffic through</label><input type="text" id="settingTransport" spellcheck="false" value="${esc(cfg.transport || '')}" placeholder="direct · socks5://127.0.0.1:1080" /></div>
+        <div class="field-row">
+          <div class="form-group"><label for="settingOob">Callback domain</label><input type="text" id="settingOob" spellcheck="false" value="${esc(cfg.oobDomain || '')}" placeholder="oob.example.com" /></div>
+          <div class="form-group"><label for="settingIntercept">Proxy</label><input type="text" id="settingIntercept" spellcheck="false" value="${esc(cfg.intercept || '')}" placeholder="burp · caido · http://127.0.0.1:8080" /></div>
+        </div>
+        <div class="page-actions"><button class="btn btn-primary" id="btnSettingsSave">Save defaults</button></div>
+      </section>
+
+      <div class="settings-side">
+        <section class="card">
+          <div class="card-head"><div><div class="card-title">Model keys</div><div class="card-desc">${connected ? `${connected} provider${connected === 1 ? '' : 's'} connected` : 'No provider connected yet'}</div></div>
+            <span class="status-pill ${connected ? 'ok' : 'off'}">${connected ? 'Ready' : 'Needed'}</span></div>
+          <button class="btn" id="btnOpenProviderKeys">Manage keys</button>
+        </section>
+
+        <section class="card" id="neo4jCard">
+          <div class="card-head"><div><div class="card-title">Graph database</div><div class="card-desc">Neo4j stores attack graphs across runs.</div></div>
+            <span class="status-pill off" id="neo4jPill">Checking…</span></div>
+          <div class="kv-list" id="neo4jInfo"></div>
+          <div class="btn-row"><button class="btn" id="btnNeo4jUp">Start</button><button class="btn btn-ghost" id="btnNeo4jDown">Stop</button></div>
+        </section>
+
+        <section class="card danger-card">
+          <div class="card-head"><div><div class="card-title">Danger zone</div><div class="card-desc">Delete every run, finding, PoC and report on this machine.</div></div></div>
+          <button class="btn btn-danger" id="btnDeleteAllRuns">Delete all runs</button>
+        </section>
+      </div>
+    </div>`;
+    $('#btnSettingsSave').addEventListener('click', () => saveSettings());
+    $('#btnOpenProviderKeys').addEventListener('click', async () => { await openProviderKeysModal(); });
+    $('#btnNeo4jUp').addEventListener('click', (e) => neo4jAction(e.currentTarget, 'up'));
+    $('#btnNeo4jDown').addEventListener('click', (e) => neo4jAction(e.currentTarget, 'down'));
+    $('#btnDeleteAllRuns').addEventListener('click', deleteAllRuns);
+    refreshNeo4j();
+  } catch { body.innerHTML = '<div class="empty-state"><b>Couldn’t load settings</b>Check that the server is running.</div>'; }
+};
+
+async function refreshNeo4j() {
+  const pill = $('#neo4jPill');
+  const info = $('#neo4jInfo');
+  if (!pill) return;
+  try {
+    const st = await api('/api/neo4j/status');
+    const up = !!st.ready;
+    pill.className = `status-pill ${up ? 'ok' : 'off'}`;
+    pill.textContent = up ? 'Running' : st.state === 'not-created' ? 'Not set up' : st.state;
+    info.innerHTML = up
+      ? `<div><span>Browser</span><a href="${esc(st.browser || st.http_uri || '#')}" target="_blank" rel="noopener">${esc(st.browser || st.http_uri || '—')}</a></div><div><span>Bolt</span><code>${esc(st.bolt_uri || '—')}</code></div>`
+      : `<div><span>Runtime</span><code>${esc(st.runtime || '—')}</code></div>`;
+    show($('#btnNeo4jUp'), !up);
+    show($('#btnNeo4jDown'), up);
+  } catch (e) {
+    pill.className = 'status-pill off';
+    pill.textContent = 'Unavailable';
+    info.innerHTML = `<div class="field-help">${esc(e.message)}</div>`;
+    show($('#btnNeo4jDown'), false);
+  }
+}
+async function neo4jAction(btn, verb) {
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = verb === 'up' ? 'Starting…' : 'Stopping…';
+  try {
+    await api(`/api/neo4j/${verb}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    toast(verb === 'up' ? 'Neo4j started' : 'Neo4j stopped', 'ok');
+  } catch (e) { toast(e.message, 'error', 9000); }
+  finally { btn.disabled = false; btn.textContent = old; refreshNeo4j(); }
+}
+async function deleteAllRuns() {
+  const n = (state.runs || []).length;
+  if (!confirm(`Delete all ${n} run(s) permanently?\n\nFindings, evidence, PoCs and reports are removed. This cannot be undone.`)) return;
+  try {
+    const r = await api('/api/runs', { method: 'DELETE' });
+    toast(`${r.deleted ?? n} run(s) deleted`, 'ok');
+    await refreshRuns();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// ---- run detail: framework mapping (kill chain / OWASP / MITRE) -------------
+const KC_ORDER = ['reconnaissance', 'discovery', 'initial-access', 'execution', 'persistence', 'privilege-escalation', 'defense-evasion', 'credential-access', 'lateral-movement', 'collection', 'exfiltration', 'impact'];
+async function renderFrameworkMap(id) {
+  const root = $('#detailFrameworkMap');
+  if (!root) return;
+  root.innerHTML = '';
+  let m;
+  try { m = await api(`/api/runs/${encodeURIComponent(id)}/coverage`); } catch { return; }
+  if (state.detailLoadedId !== id || !m || !m.total) return;
+  const worst = (list) => list.map((f) => String(f.severity || '').toLowerCase()).sort((a, b) => sevRank(a) - sevRank(b))[0] || 'info';
+  const col = (title, map, order) => {
+    const keys = Object.keys(map || {});
+    if (!keys.length) return '';
+    keys.sort((a, b) => (order ? (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99) : map[b].length - map[a].length));
+    return `<div class="fw-col"><div class="fw-title">${esc(title)}</div>${keys.map((k) => `
+      <div class="fw-row" title="${esc(map[k].map((f) => f.title).join('\n'))}">
+        <span class="fw-dot sev-dot-${esc(worst(map[k]))}"></span><span class="fw-name">${esc(k.replace(/-/g, ' '))}</span><span class="fw-n">${map[k].length}</span>
+      </div>`).join('')}</div>`;
+  };
+  const html = col('Kill chain', m.killchain, KC_ORDER) + col('OWASP', m.owasp) + col('MITRE ATT&CK', m.mitre);
+  if (html) root.innerHTML = `<div class="fw-map">${html}</div>`;
+}
+const _renderDetailCoverage = renderDetailCoverage;
+// eslint-disable-next-line no-func-assign
+renderDetailCoverage = function (detail) {
+  _renderDetailCoverage(detail);
+  if (state.detailLoadedId && state.fwMapFor !== state.detailLoadedId) {
+    state.fwMapFor = state.detailLoadedId;
+    renderFrameworkMap(state.detailLoadedId);
+  }
+};
+
+
+// ===========================================================================
+// One AI key. Paste it, the backend detects the provider, the console picks a
+// model it can run. Per-provider setup stays reachable but out of the way.
+// ===========================================================================
+
+// eslint-disable-next-line no-func-assign
+renderKeyList = function renderKeyListSimple() {
+  const body = $('#providerKeysModalBody');
+  if (!body) return;
+  const setKeys = state.keys.filter((k) => k.set);
+  const label = (k) => state.providers.find((p) => p.key === k)?.label || k;
+  const connected = setKeys.length ? setKeys.map((k) => `
+    <div class="key-row set">
+      <span class="key-dot"></span>
+      <div class="key-name"><b>${esc(label(k.provider))}</b><span>Connected</span></div>
+      <button class="btn btn-ghost btn-sm" data-sdel="${esc(k.provider)}">Remove</button>
+    </div>`).join('') : '<div class="key-empty">No AI key yet.</div>';
+  const others = state.providers.filter((p) => !setKeys.some((k) => k.provider === p.key));
+  body.innerHTML = `<div class="key-list">${connected}</div>
+    <details class="key-manual">
+      <summary>Local or custom provider (Ollama, LM Studio, Azure…)</summary>
+      <div class="key-manual-row">
+        <select id="manualProvider">${others.map((p) => `<option value="${esc(p.key)}">${esc(p.label)}</option>`).join('')}</select>
+        <input type="password" id="manualKey" spellcheck="false" placeholder="Key (or any value for local models)" />
+        <button class="btn btn-sm" id="btnManualSave">Save</button>
+      </div>
+    </details>`;
+  $$('[data-sdel]', body).forEach((btn) => btn.addEventListener('click', async () => {
+    try {
+      await api(`/api/keys/${encodeURIComponent(btn.dataset.sdel)}`, { method: 'DELETE' });
+      state.keys = await api('/api/keys').catch(() => state.keys);
+      toast('AI key removed', 'ok');
+      renderKeyList();
+      syncAiSummary();
+    } catch (e) { toast(e.message, 'error'); }
+  }));
+  $('#btnManualSave', body).addEventListener('click', async () => {
+    const v = await saveProviderKey($('#manualProvider').value, $('#manualKey').value.trim());
+    if (v) { pickProvider($('#manualProvider')?.value); }
+  });
+};
+
+const _openKeys = openProviderKeysModal;
+// eslint-disable-next-line no-func-assign
+openProviderKeysModal = async function openAiKeyModal() {
+  await _openKeys();
+  const m = $('#providerKeysModal');
+  if (!m || m.dataset.simple) return;
+  m.dataset.simple = '1';
+  $('.modal-head .title', m).innerHTML = 'AI key<span class="modal-sub">One key is enough. We detect the provider and pick a model.</span>';
+  $('.detect-box .field-label', m).textContent = 'Paste your API key';
+  $('#btnDetectKey', m).innerHTML = 'Connect';
+  const secTitle = $('.form-section-title', m);
+  if (secTitle) secTitle.textContent = 'Connected';
+};
+
+// Choose the provider (and a model) the wizard should use.
+function pickProvider(provider, model) {
+  const sel = $('#fieldProvider');
+  if (!sel || !provider || ![...sel.options].some((o) => o.value === provider)) return;
+  sel.value = provider;
+  onProviderChange();
+  const ms = $('#fieldModelSelect');
+  if (model && ms && [...ms.options].some((o) => o.value === model)) ms.value = model;
+  syncAiSummary();
+}
+
+function syncAiSummary() {
+  const name = $('#aiModelName');
+  if (!name) return;
+  const prov = state.providers.find((p) => p.key === $('#fieldProvider')?.value);
+  const model = $('#fieldModelSelect')?.value || '';
+  const hasKey = (state.keys || []).some((k) => k.set && k.provider === prov?.key);
+  const anyKey = (state.keys || []).some((k) => k.set);
+  const sub = state.authMode === 'subscription';
+  name.textContent = model || prov?.label || 'AI model';
+  $('#aiModelSub').textContent = !prov ? 'No provider available'
+    : sub ? `${prov.label} · uses the CLI login on this machine`
+    : hasKey ? `${prov.label} · uses your saved key`
+    : anyKey ? `${prov.label} has no key — change the model or add a key`
+    : 'Add an AI key to run tests';
+  show($('#btnAiAddKey'), !sub && !hasKey);
+  $('.ai-card')?.classList.toggle('needs-key', !sub && !hasKey);
+}
+
+$('#btnAiAddKey')?.addEventListener('click', () => openProviderKeysModal());
+$('#fieldProvider')?.addEventListener('change', syncAiSummary);
+$('#fieldModelSelect')?.addEventListener('change', syncAiSummary);
+$$('#authModeToggle button').forEach((b) => b.addEventListener('click', () => setTimeout(syncAiSummary, 0)));
+
+// Default the wizard to the provider that actually has a key, unless the
+// operator set a default model in Settings.
+(async function initAiDefault() {
+  try {
+    if (!state.providers?.length) state.providers = await api('/api/providers');
+    state.keys = await api('/api/keys');
+    const cfg = await api('/api/config/settings').catch(() => ({}));
+    const first = state.keys.find((k) => k.set);
+    for (let i = 0; i < 20 && !$('#fieldProvider')?.options.length; i++) await new Promise((r) => setTimeout(r, 150));
+    if (!cfg.defaultModel && first) pickProvider(first.provider);
+  } catch { /* offline: summary shows what it can */ }
+  syncAiSummary();
+})();
+
+// After a key is connected, point the wizard at it.
+const _saveKey = saveProviderKey;
+// eslint-disable-next-line no-func-assign
+saveProviderKey = async function (provider, key) {
+  const v = await _saveKey(provider, key);
+  if (v && v.ok !== false) pickProvider(provider);
+  syncAiSummary();
+  return v;
+};
+
+// Settings + onboarding speak about "the AI key", not a list of providers.
+const _loadSettingsV5 = loadSettings;
+// eslint-disable-next-line no-func-assign
+loadSettings = async function () {
+  await _loadSettingsV5();
+  state.keys = await api('/api/keys').catch(() => state.keys || []);
+  const btn = $('#btnOpenProviderKeys');
+  if (!btn) return;
+  const card = btn.closest('.card');
+  const connected = (state.keys || []).filter((k) => k.set).map((k) => state.providers.find((p) => p.key === k.provider)?.label || k.provider);
+  $('.card-title', card).textContent = 'AI key';
+  $('.card-desc', card).textContent = connected.length ? connected.join(', ') : 'Paste one API key to start testing';
+  btn.textContent = connected.length ? 'Change key' : 'Add AI key';
+  if (!connected.length) btn.className = 'btn btn-primary';
+};
+
+
+// ---- finding → its attack path in the graph --------------------------------
+async function openFindingInGraph(f) {
+  const live = !$('#liveView').hidden;
+  const x = live ? liveExtras : detailExtras;
+  if (!x) return;
+  closeModal('#findingModal');
+  const tab = $$('.run-tab', x.root).find((t) => t.dataset.tab === 'graph');
+  tab?.click();
+  // The graph loads asynchronously on first open.
+  for (let i = 0; i < 40 && !x.graphData?.graph; i++) await new Promise((r) => setTimeout(r, 100));
+  const nodes = x.graphData?.graph?.nodes || [];
+  const norm = (t) => String(t || '').trim().toLowerCase();
+  const node = nodes.find((n) => n.label === 'Finding' && f.id && String(n.props?.finding_id) === String(f.id))
+    || nodes.find((n) => n.label === 'Finding' && norm(gmName(n)) === norm(f.title));
+  if (!node) {
+    toast('This finding is not in the attack graph yet. Rebuild it from ⋯ → Rebuild attack graph.', 'warn', 7000);
+    return;
+  }
+  x.view.filterFinding = node.key;
+  x.view.sel = null;
+  x.drawnSig = null;
+  renderGraphMemory(x);
+  const panel = $('[data-tabpanel="graph"]', x.root);
+  panel?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+
+// ---- graph inspector: the full finding, not the node's bookkeeping ---------
+const ATTACK_NAMES = {
+  T1003: 'OS credential dumping', 'T1003.001': 'LSASS memory', 'T1003.002': 'SAM', 'T1003.003': 'NTDS', 'T1003.004': 'LSA secrets', 'T1003.006': 'DCSync',
+  T1021: 'Remote services', 'T1021.002': 'SMB / admin shares', 'T1021.006': 'WinRM', T1046: 'Network service discovery', T1047: 'WMI',
+  T1059: 'Command and scripting interpreter', T1068: 'Exploitation for privilege escalation', T1069: 'Permission groups discovery',
+  T1078: 'Valid accounts', 'T1078.002': 'Domain accounts', 'T1078.003': 'Local accounts', T1087: 'Account discovery', T1090: 'Proxy',
+  T1110: 'Brute force', 'T1110.001': 'Password guessing', 'T1110.002': 'Password cracking', 'T1110.003': 'Password spraying', 'T1110.004': 'Credential stuffing',
+  T1133: 'External remote services', T1134: 'Access token manipulation', T1187: 'Forced authentication', T1190: 'Exploit public-facing application',
+  T1210: 'Exploitation of remote services', T1482: 'Domain trust discovery', T1484: 'Domain policy modification', T1505: 'Server software component',
+  T1530: 'Data from cloud storage', T1550: 'Use alternate authentication material', 'T1550.002': 'Pass the hash', 'T1550.003': 'Pass the ticket',
+  T1552: 'Unsecured credentials', 'T1552.001': 'Credentials in files', 'T1552.006': 'Group policy preferences', T1555: 'Credentials from password stores',
+  T1557: 'Adversary-in-the-middle', 'T1557.001': 'LLMNR / NBT-NS poisoning and relay', T1558: 'Steal or forge Kerberos tickets',
+  'T1558.001': 'Golden ticket', 'T1558.003': 'Kerberoasting', 'T1558.004': 'AS-REP roasting', T1569: 'System services', T1570: 'Lateral tool transfer',
+  T1572: 'Protocol tunneling', T1574: 'Hijack execution flow', T1595: 'Active scanning', T1649: 'Steal or forge authentication certificates',
+  T1005: 'Data from local system', T1018: 'Remote system discovery', T1040: 'Network sniffing', T1083: 'File and directory discovery', T1212: 'Exploitation for credential access',
+};
+
+const gxRunCache = new Map();
+async function gxResolveFinding(x, n) {
+  const direct = gmFinding(x, n.props?.finding_id);
+  if (direct) return direct;
+  const m = String(n.key || '').match(/^kg:find:([^:]+):(.+)$/);
+  const runId = m?.[1] || n.props?.run || n.props?.run_id || (n.props?.runs || [])[0] || x.getRunId?.();
+  const fid = m?.[2] || n.props?.finding_id;
+  if (!runId) return null;
+  if (!gxRunCache.has(runId)) gxRunCache.set(runId, api(`/api/runs/${encodeURIComponent(runId)}`).catch(() => null));
+  const run = await gxRunCache.get(runId);
+  if (!run) return null;
+  const title = String(n.props?.title || '').replace(/…$/, '').trim().toLowerCase();
+  const f = (run.findings || []).find((o) => fid && String(o.id) === String(fid))
+    || (run.findings || []).find((o) => title && String(o.title || '').toLowerCase().startsWith(title));
+  return f ? { f, pocs: run.pocs || [], runId } : null;
+}
+
+// Impact prose → impact, caveat, receipts (mirrors report::impact_html).
+function gxImpact(raw) {
+  const text = String(raw || '').replace(/Identified and validated by NeuroSploit[\s\S]*?Red Team Leaders\.?/gi, '').trim();
+  if (!/Observed:/.test(text)) return { impact: text, caveat: '', receipts: [] };
+  const grab = (re) => (text.match(re)?.[1] || '').trim().replace(/\.$/, '');
+  const observed = grab(/Observed:([\s\S]*?)(?=Not demonstrated:|The assessment could not verify|Potential impact:|$)/);
+  const notDemo = grab(/Not demonstrated:([\s\S]*?)(?=The assessment could not verify|Potential impact:|$)/);
+  const caveat = grab(/(The assessment could not verify[\s\S]*?)(?=Potential impact:|$)/);
+  const potential = grab(/Potential impact:([\s\S]*)$/);
+  const receipts = [];
+  let last = 0;
+  for (const mm of observed.matchAll(/\[(E\d+)\]/g)) {
+    const body = observed.slice(last, mm.index).trim().replace(/^-\s*/, '');
+    if (body) receipts.push([mm[1], body]);
+    last = mm.index + mm[0].length;
+  }
+  const tail = observed.slice(last).trim().replace(/^-\s*/, '');
+  if (tail) receipts.push(['', tail]);
+  return { impact: potential || notDemo, caveat, receipts };
+}
+
+async function gxEnrichFinding(x, n, box) {
+  const slot = $('[data-x-summary]', box);
+  slot.innerHTML = '<div class="gx-fd-loading">Loading finding…</div>';
+  const hit = await gxResolveFinding(x, n);
+  if (!box.contains(slot)) return;
+  if (!hit) { slot.innerHTML = gxFallbackFinding(n); return; }
+  const f = hit.f;
+  $('.gx-open', box)?.remove();
+  const imp = gxImpact(f.impact);
+  const rs = normReview(f.review_status || '') || (f.validated ? 'confirmed' : '');
+  const steps = reproSteps(f);
+  const sec = (t, body) => body ? `<div class="gx-fd-sec"><div class="gx-fd-h">${esc(t)}</div>${body}</div>` : '';
+  const stepHtml = steps.length && !/^No reproduction/.test(steps[0]) ? `<ol class="gx-steps">${steps.map((st) => {
+    const [h, ...rest] = String(st).split('\n');
+    const cmd = rest.join('\n').trim();
+    return `<li><span>${esc(h)}</span>${cmd ? `<pre>${esc(cmd)}</pre>` : ''}</li>`;
+  }).join('')}</ol>` : '';
+  const receipts = imp.receipts.length ? `<ul class="gx-receipts">${imp.receipts.map(([id, b]) => `<li>${id ? `<b>${esc(id)}</b>` : ''}<code>${esc(b)}</code></li>`).join('')}</ul>`
+    : (f.evidence ? `<pre class="gx-pre">${esc(String(f.evidence).trim())}</pre>` : '');
+  slot.innerHTML = `
+    <div class="gx-fd-meta">
+      <span class="sev ${sevClass(f.severity)}">${esc(f.severity || 'info')}</span>
+      ${rs ? `<span class="gx-fd-st st-${esc(rs)}">${esc(rs.replace(/[-_]/g, ' '))}</span>` : ''}
+      ${f.cwe ? `<span class="gx-fd-tag">${esc(f.cwe)}</span>` : ''}
+      ${f.cvss ? `<span class="gx-fd-tag">CVSS ${esc(String(f.cvss).split(' ')[0])}</span>` : ''}
+    </div>
+    <button class="btn btn-primary btn-sm gx-fd-open">Open full finding</button>
+    ${sec('Where', `<code class="gx-where">${esc(locationLine(f))}</code>`)}
+    ${sec('How it was exploited', stepHtml)}
+    ${sec('Result', receipts)}
+    ${sec('Impact', imp.impact ? `<p>${esc(imp.impact)}</p>` : '')}
+    ${imp.caveat ? `<div class="gx-caveat">${esc(imp.caveat)}</div>` : ''}
+    ${sec('Fix', f.remediation ? `<p>${esc(f.remediation)}</p>` : '')}
+    ${hit.runId !== x.getRunId?.() ? `<div class="gx-fd-src">From an earlier run · <code>${esc(hit.runId)}</code></div>` : ''}`;
+  $('.gx-fd-open', slot).addEventListener('click', () => openFindingModal(f, hit.pocs, hit.runId));
+}
+
+
+// ===========================================================================
+// Projects v5 — a portfolio view: each project shows its risk, trend and the
+// shortest route to the next test. Projects are also a first-class choice in
+// the New pentest flow.
+// ===========================================================================
+const SEVS = ['critical', 'high', 'medium', 'low', 'info'];
+const projMatches = (p, r) => (r.projectId && r.projectId === p.id)
+  || (p.runIds || []).includes(r.id)
+  || (p.targets || []).some((t) => {
+    const needle = String(t).replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase();
+    const hay = `${r.target || ''} ${r.name || ''} ${r.id || ''}`.toLowerCase();
+    return needle && hay.includes(needle);
+  });
+const projState = { q: '', org: '', projects: [], runs: [] };
+
+function projHue(str) { let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+function projInitials(name) { return String(name || '?').split(/[\s_-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?'; }
+
+function projStats(p) {
+  const rs = projState.runs.filter((r) => projMatches(p, r)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  // Severity per target from its latest run — repeated runs of one target
+  // must not double-count the same findings.
+  const latestByTarget = new Map();
+  for (const r of rs) { const k = String(r.target || r.id).toLowerCase(); if (!latestByTarget.has(k)) latestByTarget.set(k, r); }
+  const sev = Object.fromEntries(SEVS.map((k) => [k, 0]));
+  for (const r of latestByTarget.values()) for (const [k, v] of Object.entries(r.severities || {})) { const kk = k.toLowerCase(); if (kk in sev) sev[kk] += Number(v) || 0; }
+  const total = SEVS.reduce((n, k) => n + sev[k], 0);
+  const worst = SEVS.find((k) => sev[k] > 0) || '';
+  const trend = rs.filter((r) => r.state !== 'interrupted').slice(0, 12).reverse().map((r) => r.findings || 0);
+  return { rs, sev, total, worst, trend, last: rs[0], running: rs.some((r) => r.state === 'running') };
+}
+
+function projSpark(vals) {
+  if (vals.length < 2) return '<span class="pj-nospark">—</span>';
+  const w = 96, h = 26, max = Math.max(1, ...vals);
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * w},${h - 2 - (v / max) * (h - 4)}`).join(' ');
+  return `<svg class="pj-spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+
+function projSevBar(sev, total) {
+  if (!total) return '<div class="pj-sevbar empty"></div>';
+  return `<div class="pj-sevbar">${SEVS.filter((k) => sev[k]).map((k) => `<span class="sb-${k}" style="width:${(sev[k] / total) * 100}%" title="${sev[k]} ${k}"></span>`).join('')}</div>`;
+}
+
+// eslint-disable-next-line no-func-assign
+loadProjects = async function loadProjectsV5() {
+  const body = $('#projectsBody');
+  if (!body) return;
+  try {
+    const [projects, runs] = await Promise.all([api('/api/projects'), api('/api/runs')]);
+    projState.projects = projects; projState.runs = runs;
+    const dl = $('#projectOrgList');
+    const orgs = [...new Set(projects.map((p) => p.org || 'Default'))].sort((a, b) => a.localeCompare(b));
+    if (dl) dl.innerHTML = orgs.map((o) => `<option value="${esc(o)}"></option>`).join('');
+    if (!projects.length) {
+      body.innerHTML = `<div class="empty-state pj-empty"><b>Organise your testing by customer</b>A project groups every test of one customer or target, tracks its risk over time and starts the next test in one click.<button class="btn btn-primary" id="btnProjEmptyNew" style="margin-top:14px">Create project</button></div>`;
+      $('#btnProjEmptyNew').addEventListener('click', () => openProject(null, []));
+      return;
+    }
+    // Portfolio totals.
+    const all = projects.map((p) => ({ p, st: projStats(p) }));
+    const tot = Object.fromEntries(SEVS.map((k) => [k, all.reduce((n, a) => n + a.st.sev[k], 0)]));
+    const openTotal = SEVS.reduce((n, k) => n + tot[k], 0);
+    body.innerHTML = `
+      <div class="pj-kpis">
+        <div class="pj-kpi"><span>Projects</span><b>${projects.length}</b></div>
+        <div class="pj-kpi"><span>Organisations</span><b>${orgs.length}</b></div>
+        <div class="pj-kpi"><span>Open findings</span><b>${openTotal}</b>${projSevBar(tot, openTotal)}</div>
+        <div class="pj-kpi"><span>Critical / high</span><b class="${tot.critical + tot.high ? 'pj-hot' : ''}">${tot.critical + tot.high}</b></div>
+      </div>
+      <div class="pj-toolbar">
+        <div class="search-wrap"><span class="search-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span>
+          <input type="text" id="pjSearch" placeholder="Search projects or targets" value="${esc(projState.q)}" /></div>
+        ${orgs.length > 1 ? `<div class="seg-tabs" id="pjOrgs"><button class="seg-tab${!projState.org ? ' active' : ''}" data-org="">All</button>${orgs.map((o) => `<button class="seg-tab${projState.org === o ? ' active' : ''}" data-org="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}
+      </div>
+      <div id="pjList"></div>`;
+    const renderList = () => {
+      const q = projState.q.trim().toLowerCase();
+      const list = all.filter(({ p }) => (!projState.org || (p.org || 'Default') === projState.org)
+        && (!q || `${p.name} ${p.org} ${p.description} ${(p.targets || []).join(' ')}`.toLowerCase().includes(q)));
+      const byOrg = new Map();
+      for (const it of list) { const o = it.p.org || 'Default'; (byOrg.get(o) || byOrg.set(o, []).get(o)).push(it); }
+      $('#pjList').innerHTML = list.length ? [...byOrg.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([org, items]) => `
+        <section class="pj-org">
+          <div class="pj-org-h">${esc(org)} <span>${items.length}</span></div>
+          <div class="pj-rows">${items.sort((a, b) => (b.st.last?.ts || 0) - (a.st.last?.ts || 0)).map(({ p, st }) => `
+            <article class="pj-row" data-pid="${esc(p.id)}" tabindex="0">
+              <span class="pj-avatar" style="--h:${projHue(p.name)}">${esc(projInitials(p.name))}</span>
+              <div class="pj-main">
+                <div class="pj-name">${esc(p.name)}${st.running ? '<span class="pj-live">Running</span>' : ''}</div>
+                <div class="pj-desc">${esc(p.description || `${(p.targets || []).length} target(s)`)}</div>
+                <div class="pj-targets">${(p.targets || []).slice(0, 4).map((t) => `<code>${esc(t)}</code>`).join('')}${(p.targets || []).length > 4 ? `<span class="pj-more">+${p.targets.length - 4}</span>` : ''}</div>
+              </div>
+              <div class="pj-risk">
+                <div class="pj-risk-top">${st.worst ? `<span class="sev ${sevClass(st.worst)}">${esc(st.worst)}</span>` : '<span class="pj-clean">No open findings</span>'}<b>${st.total}</b><span class="muted">findings</span></div>
+                ${projSevBar(st.sev, st.total)}
+              </div>
+              <div class="pj-trend" title="Findings per run, oldest → newest">${projSpark(st.trend)}<span class="muted">${st.rs.length} test${st.rs.length === 1 ? '' : 's'}</span></div>
+              <div class="pj-last">${st.last ? `<span class="state-dot state-${esc(st.last.state || '')}"></span>${esc(timeAgo(st.last.ts))}` : '<span class="muted">Never tested</span>'}</div>
+              <div class="pj-actions">
+                <button class="btn btn-sm btn-primary" data-pj-new="${esc(p.id)}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg> New test</button>
+                <div class="menu">
+                  <button class="btn btn-ghost btn-sm icon-only" data-menu aria-label="More"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
+                  <div class="menu-pop" hidden>
+                    <button class="menu-item" data-pj-runs="${esc(p.id)}">Manage runs</button>
+                    <button class="menu-item" data-pj-edit="${esc(p.id)}">Edit project</button>
+                    <div class="menu-sep"></div>
+                    <button class="menu-item danger" data-pj-del="${esc(p.id)}">Delete project</button>
+                  </div>
+                </div>
+              </div>
+            </article>`).join('')}</div>
+        </section>`).join('') : `<div class="empty-state"><b>No project matches</b>Try another search.</div>`;
+      $$('.pj-row', body).forEach((row) => {
+        const open = (e) => { if (e.target.closest('button, .menu')) return; openProjectSheet(row.dataset.pid); };
+        row.addEventListener('click', open);
+        row.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(e); });
+      });
+      $$('[data-pj-new]', body).forEach((b) => b.addEventListener('click', () => newTestInProject(b.dataset.pjNew)));
+      $$('[data-pj-runs]', body).forEach((b) => b.addEventListener('click', () => openProjectRuns(b.dataset.pjRuns, projects, runs, projMatches)));
+      $$('[data-pj-edit]', body).forEach((b) => b.addEventListener('click', () => openProject(b.dataset.pjEdit, projects)));
+      $$('[data-pj-del]', body).forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm('Delete this project? Its runs are kept.')) return;
+        try { await api(`/api/projects/${encodeURIComponent(b.dataset.pjDel)}`, { method: 'DELETE' }); toast('Project deleted', 'ok'); loadProjects(); }
+        catch (e) { toast(e.message, 'error'); }
+      }));
+    };
+    renderList();
+    $('#pjSearch').addEventListener('input', (e) => { projState.q = e.target.value; renderList(); });
+    $$('#pjOrgs [data-org]').forEach((b) => b.addEventListener('click', () => {
+      projState.org = b.dataset.org;
+      $$('#pjOrgs .seg-tab').forEach((o) => o.classList.toggle('active', o === b));
+      renderList();
+    }));
+    afterProjectSaved(projects);
+  } catch (e) {
+    body.innerHTML = `<div class="empty-state"><b>Couldn’t load projects</b>${esc(e.message)}</div>`;
+  }
+};
+
+// Side sheet: one project's timeline.
+function openProjectSheet(pid) {
+  const p = projState.projects.find((x) => x.id === pid);
+  if (!p) return;
+  const st = projStats(p);
+  let ov = $('#projectSheet');
+  if (!ov) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="modal-overlay modal-sheet" id="projectSheet" hidden><div class="modal modal-lg"></div></div>');
+    ov = $('#projectSheet');
+    ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) ov.hidden = true; });
+  }
+  const runRow = (r) => {
+    const sev = Object.fromEntries(SEVS.map((k) => [k, 0]));
+    for (const [k, v] of Object.entries(r.severities || {})) { const kk = k.toLowerCase(); if (kk in sev) sev[kk] += Number(v) || 0; }
+    return `<button class="pj-tl-row" data-run="${esc(r.id)}">
+      <span class="state-dot state-${esc(r.state || '')}"></span>
+      <span class="pj-tl-main"><b>${esc(r.name || r.target || r.id)}</b><span>${esc(r.target || '')} · ${esc(modeLabel(r))}</span></span>
+      <span class="pj-tl-sev">${projSevBar(sev, r.findings || 0)}<span>${r.findings || 0} findings</span></span>
+      <span class="pj-tl-when">${r.ts ? esc(new Date(r.ts * 1000).toLocaleDateString()) : ''}<span>${r.ts ? esc(timeAgo(r.ts)) : ''}</span></span>
+    </button>`;
+  };
+  $('.modal', ov).innerHTML = `
+    <div class="modal-head">
+      <div class="pj-sheet-h"><span class="pj-avatar" style="--h:${projHue(p.name)}">${esc(projInitials(p.name))}</span>
+        <div><div class="title">${esc(p.name)}</div><span class="modal-sub">${esc(p.org || 'Default')}${p.description ? ` · ${esc(p.description)}` : ''}</span></div></div>
+      <button class="icon-btn" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="pj-kpis pj-kpis-sm">
+        <div class="pj-kpi"><span>Tests</span><b>${st.rs.length}</b></div>
+        <div class="pj-kpi"><span>Open findings</span><b>${st.total}</b>${projSevBar(st.sev, st.total)}</div>
+        <div class="pj-kpi"><span>Trend</span>${projSpark(st.trend)}</div>
+      </div>
+      <div class="pj-sec-h">Targets</div>
+      <div class="pj-targets pj-targets-lg">${(p.targets || []).filter((t) => projTarget(t)).map((t) => `<button class="pj-tchip" data-target="${esc(t)}" title="New test on ${esc(projTarget(t).value)}"><code>${esc(projTarget(t).value.replace(/^https?:\/\//, ''))}</code><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg></button>`).join('') || '<span class="muted">No targets — edit the project to add some.</span>'}</div>
+      <div class="pj-sec-h">Timeline</div>
+      <div class="pj-tl">${st.rs.length ? collapseRuns(st.rs).map(({ latest }) => runRow(latest)).join('') : '<div class="empty-state"><b>No tests yet</b>Start one from a target above.</div>'}</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" data-pj-edit2>Edit project</button>
+      <button class="btn btn-primary" data-pj-new2>New test</button>
+    </div>`;
+  $$('[data-run]', ov).forEach((b) => b.addEventListener('click', () => { ov.hidden = true; const r = projState.runs.find((x) => x.id === b.dataset.run); if (r) openRun(r); }));
+  $$('[data-target]', ov).forEach((b) => b.addEventListener('click', () => { ov.hidden = true; newTestInProject(p.id, b.dataset.target); }));
+  $('[data-pj-new2]', ov).addEventListener('click', () => { ov.hidden = true; newTestInProject(p.id); });
+  $('[data-pj-edit2]', ov).addEventListener('click', () => { ov.hidden = true; openProject(p.id, projState.projects); });
+  ov.hidden = false;
+}
+
+// A project target as the wizard should receive it, or null for a label
+// ("CADP") that names the project rather than a machine.
+function projTarget(t) {
+  const v = String(t || '').trim();
+  if (!v) return null;
+  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v)) return { mode: 'network', value: `${v}.0/24` };
+  if (!/[./:]/.test(v)) return null;
+  const mode = detectMode(v);
+  return { mode, value: mode === 'run' && !/^https?:\/\//i.test(v) ? `https://${v}` : v };
+}
+
+// Start the wizard inside a project, with its target pre-filled.
+async function newTestInProject(pid, target) {
+  const p = projState.projects.find((x) => x.id === pid) || (await api('/api/projects').catch(() => [])).find((x) => x.id === pid);
+  const pick = projTarget(target) || (p?.targets || []).map(projTarget).find(Boolean);
+  newPentest(pick?.mode, pick?.value);
+  await loadProjectOptions();
+  const sel = $('#fieldProject');
+  if (sel) { sel.value = pid; sel.dispatchEvent(new Event('change')); }
+}
+
+// ---- project field in the wizard: create inline + quick-fill targets ----------
+const NEW_PROJECT = '__new__';
+const _loadProjectOptions = loadProjectOptions;
+// eslint-disable-next-line no-func-assign
+loadProjectOptions = async function () {
+  await _loadProjectOptions();
+  const sel = $('#fieldProject');
+  if (sel && ![...sel.options].some((o) => o.value === NEW_PROJECT)) sel.insertAdjacentHTML('beforeend', `<option value="${NEW_PROJECT}">+ New project…</option>`);
+  renderProjectTargets();
+};
+function renderProjectTargets() {
+  const sel = $('#fieldProject');
+  if (!sel) return;
+  let box = $('#projectTargetChips');
+  if (!box) { sel.insertAdjacentHTML('afterend', '<div class="pj-wtargets" id="projectTargetChips"></div>'); box = $('#projectTargetChips'); }
+  const p = projState.projects.find((x) => x.id === sel.value);
+  const targets = p?.targets || [];
+  const usable = targets.map((t) => projTarget(t)).filter(Boolean);
+  box.innerHTML = usable.length ? `<span class="muted">Targets:</span>${usable.slice(0, 6).map((t) => `<button type="button" class="pj-wchip" data-t="${esc(t.value)}" data-m="${esc(t.mode)}">${esc(t.value.replace(/^https?:\/\//, ''))}</button>`).join('')}` : '';
+  $$('[data-t]', box).forEach((b) => b.addEventListener('click', () => {
+    selectMode(b.dataset.m);
+    $('#fieldTarget').value = b.dataset.t;
+    $('#fieldTarget').dispatchEvent(new Event('input'));
+  }));
+}
+$('#fieldProject')?.addEventListener('change', async (e) => {
+  if (e.target.value === NEW_PROJECT) {
+    e.target.value = '';
+    state.pendingProjectSelect = true;
+    openProject(null, projState.projects);
+    return;
+  }
+  if (!projState.projects.length) projState.projects = await api('/api/projects').catch(() => []);
+  renderProjectTargets();
+});
+// After a save, a project created from the wizard becomes its selection.
+function afterProjectSaved(projects) {
+  if (!state.pendingProjectSelect) return;
+  state.pendingProjectSelect = false;
+  const newest = [...projects].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+  loadProjectOptions().then(() => { const sel = $('#fieldProject'); if (sel && newest) { sel.value = newest.id; renderProjectTargets(); } });
+}
+// Saving runs loadProjects(); refresh the portfolio even when the page is hidden.
+(async () => { try { projState.projects = await api('/api/projects'); projState.runs = await api('/api/runs'); } catch { /* offline */ } })();
+
+
+// ---- Settings: subscription CLIs (Claude Code, Codex, Grok, Gemini…) ---------
+const SUB_STATUS = {
+  logged_in: ['Logged in', 'ok'], not_logged_in: ['Not logged in', 'bad'],
+  not_installed: ['Not installed', 'off'], unknown: ['Unclear', 'warn'], checking: ['Checking…', 'checking'],
+};
+function subRow(c) {
+  const st = c.checking ? 'checking' : c.last?.status || (c.installed ? '' : 'not_installed');
+  const [label, cls] = SUB_STATUS[st] || ['Not checked', 'idle'];
+  const when = c.last?.at ? timeAgo(Math.floor(c.last.at / 1000)) : '';
+  const hint = st === 'not_logged_in' ? `Log in: <code>${esc(c.login)}</code>`
+    : st === 'not_installed' ? `Install the <code>${esc(c.bin)}</code> CLI to use your ${esc(c.label)} plan`
+    : st === 'unknown' ? esc(c.last?.detail || '')
+    : st === 'logged_in' ? `Ready · checked ${esc(when)}${c.last?.ms ? ` · ${(c.last.ms / 1000).toFixed(1)} s` : ''}`
+    : `<code>${esc(c.bin)}</code> installed`;
+  return `<div class="sub-row" data-sub="${esc(c.provider)}">
+    <span class="sub-dot ${cls}"></span>
+    <div class="sub-main"><b>${esc(c.label)}</b><span>${hint}</span></div>
+    <span class="sub-pill ${cls}">${esc(label)}</span>
+    ${c.installed ? `<button class="btn btn-sm" data-subcheck="${esc(c.provider)}"${c.checking ? ' disabled' : ''}>${c.checking ? 'Checking…' : 'Check'}</button>` : ''}
+  </div>`;
+}
+async function renderSubscriptions() {
+  const card = $('#subCard');
+  if (!card) return;
+  let list = [];
+  try { list = await api('/api/subscriptions'); } catch (e) { card.querySelector('.sub-list').innerHTML = `<div class="field-help">${esc(e.message)}</div>`; return; }
+  state.subs = list;
+  const paint = () => {
+    card.querySelector('.sub-list').innerHTML = state.subs.map(subRow).join('');
+    const ok = state.subs.filter((c) => c.last?.status === 'logged_in').length;
+    const pill = card.querySelector('.status-pill');
+    pill.className = `status-pill ${ok ? 'ok' : 'off'}`;
+    pill.textContent = ok ? `${ok} ready` : `${state.subs.filter((c) => c.installed).length} installed`;
+    $$('[data-subcheck]', card).forEach((b) => b.addEventListener('click', () => checkSub(b.dataset.subcheck)));
+  };
+  const checkSub = async (provider) => {
+    const c = state.subs.find((x) => x.provider === provider);
+    if (!c || c.checking) return;
+    c.checking = true; paint();
+    try { c.last = await api('/api/subscriptions/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider }) }); }
+    catch (e) { c.last = { status: 'unknown', detail: e.message, at: Date.now() }; }
+    c.checking = false; paint();
+    const [label] = SUB_STATUS[c.last.status] || [c.last.status];
+    toast(`${c.label}: ${label.toLowerCase()}`, c.last.status === 'logged_in' ? 'ok' : c.last.status === 'not_logged_in' ? 'error' : 'warn');
+  };
+  card.querySelector('[data-subcheck-all]').onclick = async () => {
+    for (const c of state.subs.filter((x) => x.installed)) await checkSub(c.provider);
+  };
+  paint();
+}
+
+const _loadSettingsSubs = loadSettings;
+// eslint-disable-next-line no-func-assign
+loadSettings = async function () {
+  await _loadSettingsSubs();
+  const keyCard = $('#btnOpenProviderKeys')?.closest('.card');
+  if (!keyCard || $('#subCard')) return;
+  keyCard.insertAdjacentHTML('afterend', `<section class="card" id="subCard">
+    <div class="card-head"><div><div class="card-title">Subscriptions</div><div class="card-desc">Use a Claude, ChatGPT, Grok or Gemini plan instead of an API key. A check sends one short prompt.</div></div>
+      <span class="status-pill off">…</span></div>
+    <div class="sub-list"></div>
+    <button class="btn btn-ghost btn-sm" data-subcheck-all style="margin-top:10px">Check all installed</button>
+  </section>`);
+  renderSubscriptions();
+};
+
+
+// ---- inspector for every node type -------------------------------------------
+const CWE_NAMES = {
+  16: 'Configuration', 20: 'Improper input validation', 22: 'Path traversal', 78: 'OS command injection', 79: 'Cross-site scripting',
+  89: 'SQL injection', 94: 'Code injection', 200: 'Exposure of sensitive information', 256: 'Plaintext storage of a password',
+  257: 'Recoverable password storage', 269: 'Improper privilege management', 284: 'Improper access control', 287: 'Improper authentication',
+  288: 'Authentication bypass by alternate path', 306: 'Missing authentication for critical function', 307: 'No limit on authentication attempts',
+  311: 'Missing encryption of sensitive data', 312: 'Cleartext storage of sensitive information', 319: 'Cleartext transmission of sensitive information',
+  321: 'Hard-coded cryptographic key', 352: 'Cross-site request forgery', 434: 'Unrestricted file upload', 502: 'Deserialization of untrusted data',
+  521: 'Weak password requirements', 522: 'Insufficiently protected credentials', 532: 'Sensitive information in log files',
+  611: 'XML external entity', 639: 'Authorization bypass through user-controlled key (IDOR)', 640: 'Weak password recovery',
+  668: 'Exposure of resource to wrong sphere', 693: 'Protection mechanism failure', 732: 'Incorrect permission assignment',
+  798: 'Hard-coded credentials', 862: 'Missing authorization', 863: 'Incorrect authorization', 918: 'Server-side request forgery',
+  923: 'Improper restriction of communication channel', 1104: 'Unmaintained third-party components', 1188: 'Insecure default initialization',
+};
+function cweName(c) { const n = Number(String(c || '').match(/\d+/)?.[0]); return CWE_NAMES[n] || ''; }
+
+function gxFallbackFinding(n) {
+  const pr = n.props || {};
+  return `<div class="gx-fd-meta">${pr.local_severity ? `<span class="sev ${sevClass(pr.local_severity)}">${esc(pr.local_severity)}</span>` : ''}
+    ${pr.status ? `<span class="gx-fd-st st-${esc(pr.status)}">${esc(String(pr.status).replace(/[-_]/g, ' '))}</span>` : ''}
+    ${pr.cwe ? `<span class="gx-fd-tag">${esc(pr.cwe)}</span>` : ''}</div>
+    ${pr.cwe && cweName(pr.cwe) ? `<p class="gx-lead">${esc(cweName(pr.cwe))}</p>` : ''}
+    <div class="gx-note">The run that produced this finding did not save its full details (it was interrupted), so only the graph's summary is available.</div>`;
+}
+
+function gxNeighbours(x, n, edges, dir) {
+  // Current view edges first, then the whole graph — a node's context should
+  // not depend on which path happens to be on screen.
+  const all = [...edges, ...(x.graphData?.graph?.edges || [])];
+  const me = `${n.label}|${n.key}`;
+  const nodesAll = new Map((x.graphData?.graph?.nodes || []).map((m) => [`${m.label}|${m.key}`, m]));
+  const seen = new Set(); const out = [];
+  for (const e of all) {
+    const f = `${e.from.label}|${e.from.key}`, t = `${e.to.label}|${e.to.key}`;
+    const other = dir === 'in' ? (t === me ? f : null) : dir === 'out' ? (f === me ? t : null) : (t === me ? f : f === me ? t : null);
+    if (!other || seen.has(other)) continue;
+    seen.add(other);
+    const on = nodesAll.get(other) || { label: other.split('|')[0], key: other.split('|').slice(1).join('|'), props: {} };
+    out.push({ node: on, type: e.type, status: e.status });
+  }
+  return out;
+}
+
+function gxFindingList(items) {
+  const fs = items.filter((it) => it.node.label === 'Finding')
+    .sort((a, b) => sevRank(a.node.props?.local_severity) - sevRank(b.node.props?.local_severity));
+  if (!fs.length) return '';
+  return `<ul class="gx-flist">${fs.slice(0, 12).map((it) => `<li><button data-goto-node="${esc(`Finding|${it.node.key}`)}">
+    <span class="sev ${sevClass(it.node.props?.local_severity || 'info')}">${esc((it.node.props?.local_severity || 'info').charAt(0).toUpperCase())}</span>
+    <span>${esc(gmName(it.node))}</span></button></li>`).join('')}${fs.length > 12 ? `<li class="muted">+${fs.length - 12} more</li>` : ''}</ul>`;
+}
+
+async function gxEnrich(x, n, box, edges, byId) {
+  const slot = $('[data-x-summary]', box);
+  if (!slot) return;
+  const sec = (t, body) => body ? `<div class="gx-fd-sec"><div class="gx-fd-h">${esc(t)}</div>${body}</div>` : '';
+  const pr = n.props || {};
+  const wire = () => $$('[data-goto-node]', slot).forEach((b) => b.addEventListener('click', () => {
+    const target = $$('.gm-node', x.q('stage')).find((o) => o.dataset.id === b.dataset.gotoNode);
+    if (target) { target.click(); gmCenterOn(x, b.dataset.gotoNode); }
+  }));
+
+  if (n.label === 'Finding') { await gxEnrichFinding(x, n, box); return; }
+
+  if (['Host', 'Target', 'IPAddress', 'Asset', 'Domain'].includes(n.label)) {
+    const nb = gxNeighbours(x, n, edges, 'both');
+    // Findings may hang off services/endpoints below the host — walk one level.
+    const via = nb.filter((it) => ['Service', 'Endpoint', 'Technology'].includes(it.node.label)).flatMap((it) => gxNeighbours(x, it.node, edges, 'out'));
+    const fs = [...nb, ...via].filter((it) => it.node.label === 'Finding');
+    const sev = {}; for (const it of fs) { const k = String(it.node.props?.local_severity || 'info').toLowerCase(); sev[k] = (sev[k] || 0) + 1; }
+    const svcs = nb.filter((it) => ['Service', 'Endpoint', 'Technology'].includes(it.node.label)).map((it) => gmName(it.node));
+    const ipLike = (v) => /^\d{1,3}(\.\d{1,3}){3}(\/\d+)?$/.test(String(v || ''));
+    const addr = [pr.address, pr.ip].find(ipLike) || '';
+    const hostn = pr.hostname || [pr.name, pr.address].find((v) => v && !ipLike(v)) || '';
+    slot.innerHTML = `
+      <dl class="gx-kv">
+        ${addr ? `<dt>IP</dt><dd>${esc(addr)}</dd>` : ''}
+        ${hostn ? `<dt>Hostname</dt><dd>${esc(hostn)}</dd>` : ''}
+        ${pr.os ? `<dt>OS</dt><dd>${esc(pr.os)}</dd>` : ''}
+        ${pr.domain ? `<dt>Domain</dt><dd>${esc(pr.domain)}</dd>` : ''}
+        ${pr.inferred ? `<dt>Source</dt><dd>Named by the finding (no host record)</dd>` : ''}
+      </dl>
+      ${fs.length ? `<div class="gx-sevrow">${['critical', 'high', 'medium', 'low', 'info'].filter((k) => sev[k]).map((k) => `<span class="sev sev-${k}">${sev[k]} ${k}</span>`).join('')}</div>` : ''}
+      ${sec(`Vulnerabilities on this asset (${fs.length})`, gxFindingList(fs))}
+      ${sec('Services', svcs.length ? `<div class="gx-chips">${svcs.slice(0, 16).map((v) => `<code>${esc(v)}</code>`).join('')}</div>` : '')}`;
+    wire();
+    return;
+  }
+
+  if (n.label === 'Vulnerability') {
+    const nb = gxNeighbours(x, n, edges, 'both');
+    const fs = nb.filter((it) => it.node.label === 'Finding');
+    const cwe = pr.cwe || gmName(n);
+    let fix = '';
+    for (const it of fs.slice(0, 3)) { const hit = await gxResolveFinding(x, it.node); if (hit?.f?.remediation) { fix = hit.f.remediation; break; } }
+    const num = String(cwe).match(/\d+/)?.[0];
+    slot.innerHTML = `
+      <p class="gx-lead"><b>${esc(cwe)}</b>${cweName(cwe) ? ` — ${esc(cweName(cwe))}` : ''}</p>
+      ${num ? `<a class="gx-ext" href="https://cwe.mitre.org/data/definitions/${num}.html" target="_blank" rel="noopener">Read the CWE entry ↗</a>` : ''}
+      ${sec(`Findings of this weakness (${fs.length})`, gxFindingList(fs))}
+      ${sec('How to fix', fix ? `<p>${esc(fix)}</p>` : '')}`;
+    wire();
+    return;
+  }
+
+  if (n.label === 'AttackStep' || n.label === 'ExploitAttempt') {
+    const tech = String(n.key || '').match(/^kg:att:(T\d{4}(?:\.\d{3})?)$/)?.[1];
+    const ins = gxNeighbours(x, n, edges, 'in');
+    const src = ins.filter((it) => it.node.label === 'Finding');
+    if (tech) {
+      slot.innerHTML = `
+        <p class="gx-lead"><b>${esc(tech)}</b> — ${esc(ATTACK_NAMES[tech] || ATTACK_NAMES[tech.split('.')[0]] || 'MITRE ATT&CK technique')}</p>
+        <a class="gx-ext" href="https://attack.mitre.org/techniques/${tech.replace('.', '/')}/" target="_blank" rel="noopener">Open in MITRE ATT&CK ↗</a>
+        ${sec(`Findings that use it (${src.length})`, gxFindingList(src))}`;
+      wire();
+      return;
+    }
+    // "exploit <finding>": show how that finding was exploited.
+    slot.innerHTML = '<div class="gx-fd-loading">Loading…</div>';
+    const owner = src[0]?.node;
+    const hit = owner ? await gxResolveFinding(x, owner) : null;
+    const outs = gxNeighbours(x, n, edges, 'out');
+    const leads = outs.map((it) => `<li><span class="gx-rel-type">${esc(String(it.type || '').replace(/_/g, ' ').toLowerCase())}</span> ${esc(gmName(it.node))}</li>`).join('');
+    if (!hit) {
+      slot.innerHTML = `${owner ? sec('Exploits', gxFindingList(src)) : ''}${pr.technique || pr.mitre ? `<p class="gx-lead">${esc(pr.technique || pr.mitre)}</p>` : ''}${sec('Leads to', leads ? `<ul class="gx-leads">${leads}</ul>` : '')}`;
+      wire();
+      return;
+    }
+    const f = hit.f;
+    const steps = reproSteps(f).filter((st) => !/^No reproduction/.test(st));
+    const imp = gxImpact(f.impact);
+    slot.innerHTML = `
+      ${sec('Exploits', gxFindingList(src))}
+      ${sec('Commands', steps.length ? `<ol class="gx-steps">${steps.map((st) => { const [h, ...rest] = String(st).split('\n'); const cmd = rest.join('\n').trim(); return `<li><span>${esc(h)}</span>${cmd ? `<pre>${esc(cmd)}</pre>` : ''}</li>`; }).join('')}</ol>` : '')}
+      ${sec('Result', imp.receipts.length ? `<ul class="gx-receipts">${imp.receipts.map(([id, b]) => `<li>${id ? `<b>${esc(id)}</b>` : ''}<code>${esc(b)}</code></li>`).join('')}</ul>` : (f.evidence ? `<pre class="gx-pre">${esc(String(f.evidence).trim())}</pre>` : ''))}
+      ${sec('Leads to', leads ? `<ul class="gx-leads">${leads}</ul>` : '')}
+      <button class="btn btn-sm gx-fd-open">Open full finding</button>`;
+    $('.gx-fd-open', slot).addEventListener('click', () => openFindingModal(f, hit.pocs, hit.runId));
+    wire();
+    return;
+  }
+
+  if (n.label === 'BusinessImpact') {
+    const ins = gxNeighbours(x, n, edges, 'in');
+    slot.innerHTML = `
+      <p class="gx-lead">${esc(gmName(n))}${pr.category && pr.category !== gmName(n) ? ` <span class="gx-fd-tag">${esc(pr.category)}</span>` : ''}</p>
+      ${sec(`Reached by (${ins.filter((it) => it.node.label === 'Finding').length})`, gxFindingList(ins))}`;
+    wire();
+    return;
+  }
+
+  if (['Credential', 'Secret', 'Identity', 'Role', 'Permission'].includes(n.label)) {
+    const ins = gxNeighbours(x, n, edges, 'in');
+    const outs = gxNeighbours(x, n, edges, 'out');
+    slot.innerHTML = `
+      <dl class="gx-kv">${['username', 'account', 'type', 'domain', 'scope'].filter((k) => pr[k]).map((k) => `<dt>${esc(k)}</dt><dd>${esc(pr[k])}</dd>`).join('')}</dl>
+      ${sec('Obtained from', gxFindingList(ins))}
+      ${sec('Used for', outs.length ? `<ul class="gx-leads">${outs.map((it) => `<li><span class="gx-rel-type">${esc(String(it.type || '').replace(/_/g, ' ').toLowerCase())}</span> ${esc(gmName(it.node))}</li>`).join('')}</ul>` : '')}`;
+    wire();
+    return;
+  }
+
+  if (['Service', 'Endpoint', 'Technology'].includes(n.label)) {
+    const nb = gxNeighbours(x, n, edges, 'both');
+    const host = nb.find((it) => ['Host', 'Target', 'IPAddress'].includes(it.node.label));
+    slot.innerHTML = `
+      <dl class="gx-kv">${['method', 'path', 'url', 'port', 'protocol', 'product', 'version'].filter((k) => pr[k]).map((k) => `<dt>${esc(k)}</dt><dd>${esc(pr[k])}</dd>`).join('')}
+        ${host ? `<dt>Host</dt><dd>${esc(gmName(host.node))}</dd>` : ''}</dl>
+      ${sec('Findings here', gxFindingList(nb))}`;
+    wire();
+  }
+}
+
+
+// ===========================================================================
+// Test kinds (mirrors report::finding_kind) and the white-box code viewer.
+// ===========================================================================
+const SRC_EXT = /\.(py|js|ts|tsx|jsx|go|java|kt|rb|php|cs|rs|c|cc|cpp|h|swift|m|scala|sql|ya?ml|json|xml|tf|sh|ps1|vue|erb|jsp|aspx|cshtml|gradle|toml|ini|conf)$/i;
+function looksSourcePath(v) {
+  const t = String(v || '').trim();
+  if (!t || t.includes('://') || /\s/.test(t.split(' ')[0] === t ? t : '')) { /* fallthrough */ }
+  const first = t.split(/\s+/)[0];
+  if (!first || first.includes('://')) return false;
+  const file = first.replace(/:\d+(?::\d+)?$/, '');
+  return SRC_EXT.test(file) || /dockerfile$/i.test(file);
+}
+function findingKind(f) {
+  const ft = String(f.finding_type || '').toLowerCase();
+  const map = { web: 'web', http: 'web', dast: 'web', code: 'code', sast: 'code', whitebox: 'code', infra: 'infra', network: 'infra', ad: 'infra', host: 'infra', mobile: 'mobile', android: 'mobile', ios: 'mobile', ai: 'ai', llm: 'ai', cloud: 'cloud' };
+  if (map[ft]) return map[ft];
+  const agent = String(f.agent || '').toLowerCase();
+  const ep = String(f.endpoint || '').trim().toLowerCase();
+  const blob = `${ep} ${String(f.payload || '').toLowerCase()} ${agent}`;
+  if (f.source_file || agent.startsWith('code_') || agent.startsWith('sast') || /static/.test(f.detection_method || '') || looksSourcePath(f.endpoint) || looksSourcePath(f.location)) return 'code';
+  if (/^llm/i.test(f.owasp || '') || /llm|prompt_inj|^ai_|mcp_/.test(agent)) return 'ai';
+  if (/\.apk|\.ipa|frida|adb |androidmanifest/.test(blob) || /android|ios_|^mobile/.test(agent)) return 'mobile';
+  if (/^(arn:|cloud:|s3:\/\/|gs:\/\/)/.test(ep) || /^cloud|aws|gcp|azure/.test(agent) || /aws |gcloud /.test(blob)) return 'cloud';
+  const web = (u) => /^(https?:\/\/|\/)/i.test(String(u || '').trim());
+  if (web(f.evidence_data?.attack?.url) || web(f.endpoint) || web(f.affected_endpoint)) return 'web';
+  if (/:(445|389|636|88|22|3389|5985|1433)\b|smb|ldap|kerberos|nxc |netexec|impacket|secretsdump|certipy|evil-winrm|tunnel|proxychains|ntds|winrm|rdp|^ad_|infra_|host_|network_/.test(blob)) return 'infra';
+  if (/^\d/.test(ep) && !/\s/.test(ep)) return 'infra';
+  return 'web';
+}
+// The HTTP-only helpers follow the kind, so code findings never get curl.
+// eslint-disable-next-line no-func-assign
+isHttpFinding = function (f) { return findingKind(f) === 'web'; };
+
+function codeLocation(f) {
+  const raw = String(f.source_file || f.location || f.endpoint || '').trim().split(/\s+/)[0];
+  const m = raw.match(/^(.*?)(?::(\d+))?(?::\d+)?$/);
+  return { file: m?.[1] || raw, line: Number(m?.[2]) || 0 };
+}
+function codeLang(file) {
+  const ext = String(file).split('.').pop().toLowerCase();
+  if (['py'].includes(ext)) return 'py';
+  if (['rb', 'sh', 'yml', 'yaml', 'toml', 'conf', 'ini', 'tf', 'ps1'].includes(ext)) return 'hash';
+  if (['sql'].includes(ext)) return 'sql';
+  if (['html', 'xml', 'vue', 'aspx', 'cshtml', 'jsp', 'erb'].includes(ext)) return 'markup';
+  return 'c';
+}
+const KW = {
+  py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield self',
+  c: 'abstract async await break case catch class const continue default delete do else enum export extends false final finally for func function go if implements import in instanceof interface let new nil null package private protected public return static struct super switch this throw throws true try type typeof var void while yield fn impl mut pub use match mod where defer chan select range string int bool',
+  hash: 'if then else elif fi for do done while case esac function in return export local true false and or not def end class module require begin rescue ensure unless',
+  sql: 'select from where insert into values update set delete join left right inner outer on group by order having limit and or not null is like in as union create table drop alter',
+};
+// Tiny tokenizer: comments, strings, decorators, keywords, numbers, calls.
+function highlightCode(src, lang) {
+  const kw = new Set((KW[lang] || KW.c).split(' ').map((w) => (lang === 'sql' ? w.toLowerCase() : w)));
+  const comment = lang === 'py' || lang === 'hash' ? '#[^\\n]*' : lang === 'sql' ? '--[^\\n]*' : '//[^\\n]*|/\\*[\\s\\S]*?\\*/';
+  const re = new RegExp(`(${comment})|("""[\\s\\S]*?"""|'''[\\s\\S]*?'''|"(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\`)|(@[\\w.]+)|(\\b\\d+(?:\\.\\d+)?\\b)|([A-Za-z_][\\w]*)(?=\\s*\\()|([A-Za-z_][\\w]*)`, 'g');
+  let out = ''; let last = 0;
+  for (const m of String(src).matchAll(re)) {
+    out += esc(src.slice(last, m.index));
+    const [tok, cm, str, deco, num, call, word] = m;
+    if (cm) out += `<span class="tk-c">${esc(cm)}</span>`;
+    else if (str) out += `<span class="tk-s">${esc(str)}</span>`;
+    else if (deco) out += `<span class="tk-d">${esc(deco)}</span>`;
+    else if (num) out += `<span class="tk-n">${esc(num)}</span>`;
+    else if (call) out += kw.has(lang === 'sql' ? call.toLowerCase() : call) ? `<span class="tk-k">${esc(call)}</span>` : `<span class="tk-f">${esc(call)}</span>`;
+    else if (word) out += kw.has(lang === 'sql' ? word.toLowerCase() : word) ? `<span class="tk-k">${esc(word)}</span>` : (/^[A-Z][A-Za-z0-9]+$/.test(word) ? `<span class="tk-t">${esc(word)}</span>` : esc(word));
+    else out += esc(tok);
+    last = m.index + tok.length;
+  }
+  return out + esc(src.slice(last));
+}
+// Render lines with numbers; `hot` lines get the vulnerable marker.
+function codeBlockHtml(lines, start, hot, lang, file) {
+  // Highlight the whole block at once so multi-line strings/comments stay right,
+  // then split the coloured HTML back into lines.
+  const html = highlightCode(lines.join('\n'), lang).split('\n');
+  return `<div class="cv"><div class="cv-head"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5V8h4"/></svg><span class="cv-file">${esc(file)}</span>${hot.size ? `<span class="cv-line">line ${Math.min(...hot)}${hot.size > 1 ? `–${Math.max(...hot)}` : ''}</span>` : ''}<button class="cv-copy" type="button">Copy</button></div>
+    <div class="cv-body"><table>${html.map((h, i) => { const n = start + i; const isHot = hot.has(n); return `<tr class="${isHot ? 'hot' : ''}"><td class="ln">${n}</td><td class="lc">${h || ' '}${isHot && n === Math.max(...hot) ? '<span class="cv-flag">vulnerable</span>' : ''}</td></tr>`; }).join('')}</table></div></div>`;
+}
+
+async function renderCodeEvidence(f, runId) {
+  const host = $('#fmSection-evidence');
+  if (!host) return;
+  const { file, line } = codeLocation(f);
+  const lang = codeLang(file);
+  const box = document.createElement('div');
+  box.className = 'field-group fm-code';
+  box.innerHTML = '<label class="field-label">Vulnerable code</label><div class="cv-loading">Loading source…</div>';
+  host.prepend(box);
+  let shown = false;
+  if (runId && file && line) {
+    try {
+      // The evidence lines let the server find the code even when the line drifted.
+      const hints = String(f.evidence || '').split('\n').map((l) => l.trim())
+        .filter((l) => l.length >= 8 && !/^(PoC:|\.\.\.|Observed:|- )/.test(l)).sort((a, b) => b.length - a.length).slice(0, 5);
+      const hq = hints.map((h) => `&hint=${encodeURIComponent(h)}`).join('');
+      const r = await api(`/api/runs/${encodeURIComponent(runId)}/source?file=${encodeURIComponent(file)}&line=${line}&context=10${hq}`);
+      box.innerHTML = `<label class="field-label">Vulnerable code${r.anchored && r.line !== line ? ` <span class="req">found at line ${r.line} — the finding said ${line}</span>` : ''}</label>${codeBlockHtml(r.lines, r.start, new Set(r.hot || [r.line]), lang, `${r.file}`)}
+        <button class="btn btn-ghost btn-sm cv-more" type="button">Show more context</button>`;
+      $('.cv-more', box).addEventListener('click', async () => {
+        const r2 = await api(`/api/runs/${encodeURIComponent(runId)}/source?file=${encodeURIComponent(file)}&line=${line}&context=40${hq}`).catch(() => null);
+        if (r2) { $('.cv', box).outerHTML = codeBlockHtml(r2.lines, r2.start, new Set(r2.hot || [r2.line]), lang, r2.file); $('.cv-more', box).remove(); wireCopy(); }
+      });
+      shown = true;
+    } catch { /* repository not on this machine — fall back to the snippet */ }
+  }
+  if (!shown) {
+    const snippet = String(f.evidence || '').split('\nPoC:')[0].trim();
+    box.innerHTML = snippet ? `<label class="field-label">Vulnerable code <span class="req">snippet recorded by the agent — repository not on this machine</span></label>${codeBlockHtml(snippet.split('\n'), line || 1, new Set(), lang, file + (line ? `:${line}` : ''))}` : '';
+  }
+  const wireCopy = () => $$('.cv-copy', box).forEach((b) => b.onclick = () => {
+    const txt = [...box.querySelectorAll('td.lc')].map((td) => td.textContent.replace(/vulnerable$/, '')).join('\n');
+    navigator.clipboard.writeText(txt).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1400); });
+  });
+  wireCopy();
+}
+
+const _openFindingModalKinds = openFindingModal;
+// eslint-disable-next-line no-func-assign
+openFindingModal = function (f, pocs, runId) {
+  _openFindingModalKinds(f, pocs, runId);
+  const kind = findingKind(f);
+  const sheet = $('#findingModal');
+  sheet.dataset.kind = kind;
+  // Location label speaks the kind's language.
+  const KIND_LABEL = { web: 'Web', code: 'Source code', infra: 'Infrastructure', mobile: 'Mobile', ai: 'AI / LLM', cloud: 'Cloud' };
+  const sub = $('#fmSub');
+  if (sub && !sub.querySelector('.fm-kind')) sub.insertAdjacentHTML('afterbegin', `<span class="fm-chip fm-kind k-${kind}">${esc(KIND_LABEL[kind])}</span>`);
+  const LOC = { web: 'Endpoint', code: 'File', infra: 'Host / service', mobile: 'Component', ai: 'Model endpoint', cloud: 'Resource' };
+  const locK = [...$$('#fmMeta .fm-stat-k')].find((el) => el.textContent === 'Location');
+  if (locK) locK.textContent = LOC[kind];
+  if (kind === 'code') {
+    // The method chip and wire exchanges are HTTP concepts; a file has neither.
+    $('#fmMeta .fm-endpoint-method')?.remove();
+    show($('#fmSection-wire'), false);
+    show($('#fmSection-remediation'), false);
+    renderCodeEvidence(f, runId);
+  } else {
+    show($('#fmSection-wire'), true);
+    show($('#fmSection-remediation'), true);
+  }
+};
+
+// Step-by-step per kind: code is read, prompts are sent; the rest keep their own.
+const _reproStepsBase = reproSteps;
+// eslint-disable-next-line no-func-assign
+reproSteps = function (f) {
+  if (Array.isArray(f.repro_steps) && f.repro_steps.length) return f.repro_steps;
+  const kind = findingKind(f);
+  if (kind === 'code') {
+    const { file, line } = codeLocation(f);
+    const steps = [`Open the vulnerable code:\n${file}${line ? `:${line}` : ''}`];
+    const p = String(f.payload || '').trim();
+    if (p) {
+      const poc = p.split(/\s+/).find((w) => w.includes('pocs/'));
+      const rest = p.includes('::') ? p.split('::').slice(1).join('::').trim() : (poc ? '' : p);
+      if (rest) steps.push(`How it is reached:\n${rest}`);
+      if (poc) steps.push(`Proof script: ${poc.replace(/^.*?(pocs\/)/, '$1')}`);
+    }
+    const pocRef = String(f.evidence || '').match(/pocs\/[^\s),]+/);
+    if (pocRef && !steps.some((st) => st.includes(pocRef[0]))) steps.push(`Proof script: ${pocRef[0]}`);
+    return steps;
+  }
+  if (kind === 'ai') {
+    const steps = [];
+    if (f.endpoint) steps.push(`Target model endpoint:\n${f.endpoint}`);
+    if (f.payload) steps.push(`Send this prompt:\n${String(f.payload).trim()}`);
+    const resp = f.evidence_data?.attack?.body || f.evidence;
+    if (resp) steps.push(`The model answered:\n${String(resp).trim().slice(0, 1200)}`);
+    return steps.length ? steps : ['No reproduction steps were recorded for this finding.'];
+  }
+  return _reproStepsBase(f);
+};
+
+
+// ===========================================================================
+// Batch: kind-aware graph lanes, global vs per-test scope, registered assets
+// in the wizard, asset pages, subscriptions modal.
+// ===========================================================================
+
+// ---- graph lanes speak the test's language ------------------------------------
+function runKind(x) {
+  const live = x.root?.id === 'liveView';
+  const list = live ? (state.currentJob?.findings || []) : (state.detailFindings || []);
+  const n = {};
+  for (const f of list) { const k = findingKind(f); n[k] = (n[k] || 0) + 1; }
+  return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || 'web';
+}
+function gxLanes(x) {
+  return ({
+    web: ['Assets', 'Attack surface', 'Weaknesses', 'Exploitation', 'Access', 'Impact'],
+    code: ['Code', 'Components & routes', 'Weaknesses', 'Exploitation', 'Access', 'Impact'],
+    infra: ['Hosts', 'Services', 'Weaknesses', 'Exploitation', 'Credentials & access', 'Impact'],
+    mobile: ['App', 'Components', 'Weaknesses', 'Exploitation', 'Data & access', 'Impact'],
+    ai: ['Model & endpoint', 'Tools & prompts', 'Weaknesses', 'Exploitation', 'Access', 'Impact'],
+    cloud: ['Accounts', 'Resources', 'Misconfigurations', 'Exploitation', 'Identities & access', 'Impact'],
+  })[runKind(x)];
+}
+
+// ---- Scope & safety: global environment rules vs rules for one test ------------
+(function splitScopePage() {
+  const grid = $('#guardrailsSummary');
+  if (!grid || $('#grGlobalHead')) return;
+  grid.insertAdjacentHTML('beforebegin', `<div class="sc-head" id="grGlobalHead">
+      <div><div class="sc-title">Global rules <span class="sc-badge">Every test</span></div>
+      <div class="sc-desc">The boundary for this whole environment. Every test starts from these and can only narrow them.</div></div>
+    </div>`);
+  grid.insertAdjacentHTML('afterend', `<div class="sc-head sc-per">
+      <div><div class="sc-title">Rules for one test <span class="sc-badge sc-badge-alt">Per test</span></div>
+      <div class="sc-desc">Allowed hosts, rate limits and blocked actions for a single engagement are set while creating it — in <b>New pentest → Scope</b>. They apply to that run only and cannot widen the global rules.</div></div>
+      <button class="btn" id="btnScopeNewTest">Start a test</button>
+    </div>
+    <div class="sc-compare">
+      <div class="sc-col"><b>Global (this page)</b><ul><li>Saved for every future test</li><li>Environment, callback domain, traffic route</li><li>Hard ceiling — a test cannot exceed it</li></ul></div>
+      <div class="sc-col"><b>Per test (New pentest)</b><ul><li>Applies to one run only</li><li>Extra hosts, exclusions, rate for that engagement</li><li>Can narrow the global rules, never widen them</li></ul></div>
+    </div>`);
+  $('#btnScopeNewTest')?.addEventListener('click', () => { newPentest(); goToStep(1); });
+  const head = $('#guardrailsView .topbar-sub');
+  if (head) head.textContent = 'Global rules for this environment, and how each test narrows them';
+})();
+
+// In the wizard the rules card says plainly that it is per-test, and shows the global ceiling.
+async function syncWizardScopeCard() {
+  const btn = $('[data-open-authz]');
+  const card = btn?.closest('.inline-card');
+  if (!card) return;
+  $('.card-title', card).textContent = 'Rules for this test only';
+  let cfg = {};
+  try { cfg = await api('/api/config/guardrails'); } catch { /* offline */ }
+  const g = [cfg.scopeHard || cfg.inScope ? 'allow-list set' : 'target only', `${cfg.rate || 240} req/min`, cfg.destructive ? 'writes allowed' : 'no writes'].join(' · ');
+  $('.card-desc', card).innerHTML = `Narrow the global rules for this run. Global: ${esc(g)} · <a href="#" data-goto="guardrails">edit global</a>`;
+  btn.textContent = 'Set for this test';
+}
+
+// ---- New pentest: pick from what is already registered -------------------------
+const ASSET_SOURCES = {
+  run: ['domains'], aitest: ['domains'], greybox: ['domains', 'repos'], whitebox: ['repos'],
+  host: ['networks'], network: ['networks'], ad: ['networks', 'domains'], cloud: ['cloud'], mobile: [],
+};
+async function renderAssetPicker() {
+  const anchor = $('#fieldTargetGroup');
+  if (!anchor) return;
+  let box = $('#assetPicker');
+  if (!box) { anchor.insertAdjacentHTML('beforebegin', '<div class="ap-box" id="assetPicker"></div>'); box = $('#assetPicker'); }
+  const sources = ASSET_SOURCES[state.mode] || [];
+  if (!sources.length) { box.innerHTML = ''; return; }
+  const safe = (pth) => api(pth).catch(() => []);
+  const [domains, nets, repos, integ] = await Promise.all([safe('/api/config/domains'), safe('/api/config/networks'), safe('/api/config/repos'), safe('/api/config/integrations')]);
+  const items = [];
+  if (sources.includes('domains')) for (const d of domains) {
+    if (state.mode === 'aitest' && d.type && d.type !== 'llm') continue;
+    items.push({ kind: 'Domain', label: d.domain, sub: d.description || d.type || '', set: () => { $('#fieldTarget').value = /^https?:/.test(d.domain) ? d.domain : `https://${d.domain}`; } });
+  }
+  if (sources.includes('networks')) for (const n of nets) items.push({ kind: 'Network', label: n.cidr, sub: n.name || n.transport || '', set: () => { $('#fieldTarget').value = n.cidr; if (n.transport) state.authz.transport = n.transport; } });
+  if (sources.includes('repos')) for (const r of repos) items.push({ kind: 'Repository', label: r.name || r.url, sub: `${r.url}${r.branch ? ` · ${r.branch}` : ''}`, set: () => { if (state.mode === 'greybox') $('#fieldRepo').value = r.url; else $('#fieldTarget').value = r.url; } });
+  const gh = (integ || []).find((i) => i.id === 'github' && i.enabled);
+  const clouds = (integ || []).filter((i) => ['aws', 'gcp', 'azure'].includes(i.id) && i.enabled);
+  const hints = [];
+  if ((sources.includes('repos')) && gh) hints.push(`GitHub connected${gh.config?.org ? ` · ${esc(gh.config.org)}` : ''} — type <code>owner/repo</code> and it is cloned with your token.`);
+  if (sources.includes('cloud') && !clouds.length) hints.push('No cloud account connected yet. <a href="#" data-goto="integrations">Connect AWS, GCP or Azure</a>.');
+  const add = { domains: ['domains', 'Add a domain'], networks: ['networks', 'Add a network'], repos: ['repos', 'Add a repository'] };
+  const adders = sources.filter((k) => add[k]).map((k) => `<a href="#" data-goto="${add[k][0]}">${add[k][1]}</a>`).join(' · ');
+  box.innerHTML = items.length || hints.length ? `
+    <div class="ap-h">From your assets</div>
+    ${items.length ? `<div class="ap-list">${items.slice(0, 12).map((it, i) => `<button type="button" class="ap-item" data-ap="${i}"><span class="ap-k">${esc(it.kind)}</span><span class="ap-l">${esc(it.label)}</span>${it.sub ? `<span class="ap-s">${esc(it.sub)}</span>` : ''}</button>`).join('')}</div>` : ''}
+    ${hints.map((h) => `<div class="ap-hint">${h}</div>`).join('')}
+    ${adders ? `<div class="ap-add">${adders}</div>` : ''}` : (adders ? `<div class="ap-empty">Register targets once and pick them here: ${adders}</div>` : '');
+  $$('[data-ap]', box).forEach((b) => b.addEventListener('click', () => {
+    items[Number(b.dataset.ap)].set();
+    $$('.ap-item', box).forEach((o) => o.classList.toggle('on', o === b));
+    const t = $('#fieldTarget');
+    t.dispatchEvent(new Event('input'));
+    if (!$('#fieldName').value.trim()) $('#fieldName').value = items[Number(b.dataset.ap)].label.replace(/^https?:\/\//, '');
+  }));
+}
+const _selectModeAssets = selectMode;
+// eslint-disable-next-line no-func-assign
+selectMode = function (mode) { _selectModeAssets(mode); renderAssetPicker(); syncWizardScopeCard(); };
+renderAssetPicker();
+syncWizardScopeCard();
+
+// ---- Assets pages: rows with a "Test" action and real empty states --------------
+function assetRows(items, cfg) {
+  if (!items.length) return `<div class="empty-state"><b>${esc(cfg.emptyTitle)}</b>${esc(cfg.emptyText)}<button class="btn btn-primary" style="margin-top:14px" onclick="$('${cfg.addBtn}').click()">${esc(cfg.addLabel)}</button></div>`;
+  return `<div class="as-rows">${items.map((it) => `<div class="as-row">
+    <span class="as-ico">${cfg.icon}</span>
+    <div class="as-main"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div>
+    ${it.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
+    <button class="btn btn-sm" data-as-test="${esc(it.id)}">Test it</button>
+    <button class="btn btn-ghost btn-sm icon-only" title="Remove" data-as-del="${esc(it.id)}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg></button>
+  </div>`).join('')}</div>`;
+}
+function wireAssetRows(body, items, del, test) {
+  $$('[data-as-test]', body).forEach((b) => b.addEventListener('click', () => test(items.find((i) => i.id === b.dataset.asTest))));
+  $$('[data-as-del]', body).forEach((b) => b.addEventListener('click', () => { if (confirm('Remove this asset? Runs are kept.')) del(b.dataset.asDel); }));
+}
+const ICO_GLOBE = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 2.6 3 14.4 0 17M12 3.5c-3 2.6-3 14.4 0 17"/></svg>';
+const ICO_NET = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.5" r="2"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="18.5" r="2"/><path d="M12 7.5v4M12 11.5l-5.2 5.4M12 11.5l5.2 5.4"/></svg>';
+const ICO_REPO = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5.5l-3 13"/></svg>';
+// eslint-disable-next-line no-func-assign
+loadDomains = async function () {
+  const body = $('#domainsBody'); if (!body) return;
+  const list = await api('/api/config/domains').catch(() => []);
+  const TYPE = { web: 'Web app', api: 'API', llm: 'LLM', mobile: 'Mobile backend', other: 'Other' };
+  const items = list.map((d) => ({ id: d.id, title: d.domain, sub: d.description || 'Subdomains are discovered during the test', tags: [TYPE[d.type] || 'Web app', d.scope === 'observe-only' ? 'Recon only' : 'In scope'], raw: d }));
+  body.innerHTML = assetRows(items, { icon: ICO_GLOBE, emptyTitle: 'No domains yet', emptyText: 'Add the domains you are allowed to test. Subdomains are discovered automatically.', addBtn: '#btnAddDomain', addLabel: 'Add domain' });
+  wireAssetRows(body, items, deleteDomain, (it) => newPentest(it.raw.type === 'llm' ? 'aitest' : 'run', /^https?:/.test(it.title) ? it.title : `https://${it.title}`));
+};
+// eslint-disable-next-line no-func-assign
+loadNetworks = async function () {
+  const body = $('#networksBody'); if (!body) return;
+  const list = await api('/api/config/networks').catch(() => []);
+  const items = list.map((n) => ({ id: n.id, title: n.name || n.cidr, sub: n.name ? n.cidr : (n.description || ''), tags: [n.transport ? `via ${n.transport}` : 'Direct'], raw: n }));
+  body.innerHTML = assetRows(items, { icon: ICO_NET, emptyTitle: 'No networks yet', emptyText: 'Add internal ranges or hosts, and how this machine reaches them.', addBtn: '#btnAddNetwork', addLabel: 'Add network' });
+  wireAssetRows(body, items, deleteNetwork, (it) => { newPentest('network', it.raw.cidr); if (it.raw.transport) state.authz.transport = it.raw.transport; });
+};
+// eslint-disable-next-line no-func-assign
+loadRepos = async function () {
+  const body = $('#reposBody'); if (!body) return;
+  const list = await api('/api/config/repos').catch(() => []);
+  const items = list.map((r) => ({ id: r.id, title: r.name || r.url, sub: r.name ? r.url : (r.description || ''), tags: [r.branch || 'main'], raw: r }));
+  body.innerHTML = assetRows(items, { icon: ICO_REPO, emptyTitle: 'No repositories yet', emptyText: 'Add a GitHub/GitLab URL, owner/repo or a local path for white-box and grey-box tests.', addBtn: '#btnAddRepo', addLabel: 'Add repository' });
+  wireAssetRows(body, items, deleteRepo, (it) => newPentest('whitebox', it.raw.url));
+};
+
+// ---- Settings: subscriptions as a compact card + modal --------------------------
+const _loadSettingsSubModal = loadSettings;
+// eslint-disable-next-line no-func-assign
+loadSettings = async function () {
+  await _loadSettingsSubModal();
+  const card = $('#subCard');
+  if (!card || card.closest('#subModal')) return;
+  // The full list lives in a modal; the page keeps a one-line summary.
+  let modal = $('#subModal');
+  if (!modal) {
+    document.body.insertAdjacentHTML('beforeend', `<div class="modal-overlay" id="subModal" hidden><div class="modal modal-sm">
+      <div class="modal-head"><div class="title">Subscriptions<span class="modal-sub">Use a Claude, ChatGPT, Grok or Gemini plan instead of an API key</span></div>
+        <button class="icon-btn" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div class="modal-body"></div>
+      <div class="modal-foot"><span class="foot-note">A check sends one short prompt through the CLI.</span><button class="btn btn-primary" data-close>Done</button></div></div></div>`);
+    modal = $('#subModal');
+    modal.addEventListener('click', (e) => { if (e.target === modal || e.target.closest('[data-close]')) { modal.hidden = true; paintSubSummary(); } });
+  }
+  const summary = document.createElement('section');
+  summary.className = 'card';
+  summary.id = 'subSummary';
+  card.replaceWith(summary);
+  $('.modal-body', modal).innerHTML = '';
+  $('.modal-body', modal).appendChild(card);
+  card.classList.add('sub-in-modal');
+  paintSubSummary();
+  setTimeout(paintSubSummary, 800);
+};
+function paintSubSummary() {
+  const el = $('#subSummary');
+  if (!el) return;
+  const subs = state.subs || [];
+  const ready = subs.filter((c) => c.last?.status === 'logged_in');
+  const bad = subs.filter((c) => c.last?.status === 'not_logged_in');
+  const installed = subs.filter((c) => c.installed);
+  el.innerHTML = `<div class="card-head"><div><div class="card-title">Subscriptions</div>
+      <div class="card-desc">${installed.length ? `${installed.map((c) => esc(c.label)).join(', ')} installed` : 'No subscription CLI installed'}</div></div>
+      <span class="status-pill ${ready.length ? 'ok' : 'off'}">${ready.length ? `${ready.length} ready` : bad.length ? `${bad.length} need login` : 'Not checked'}</span></div>
+    ${ready.length || bad.length ? `<div class="sub-mini">${[...ready.map((c) => `<span class="sub-pill ok">${esc(c.label)}</span>`), ...bad.map((c) => `<span class="sub-pill bad">${esc(c.label)}</span>`)].join('')}</div>` : ''}
+    <button class="btn" id="btnOpenSubs">${installed.length ? 'Check logins' : 'Set up'}</button>`;
+  $('#btnOpenSubs').addEventListener('click', () => { $('#subModal').hidden = false; });
+}
+
+
+// ===========================================================================
+// Finding body: problem → impact → evidence → fix, then a structured PoC.
+// ===========================================================================
+function fmSec(icon, title, body, cls = '') {
+  if (!body) return '';
+  return `<section class="fm-sec ${cls}"><h4 class="fm-sec-h"><span class="fm-sec-i">${icon}</span>${esc(title)}</h4>${body}</section>`;
+}
+const FM_ICO = {
+  where: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10" r="2.4"/></svg>',
+  problem: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
+  impact: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg>',
+  evidence: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11.5 11 13.5 15.5 9"/><rect x="3.5" y="3.5" width="17" height="17" rx="4"/></svg>',
+  fix: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-2.4z"/></svg>',
+  poc: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 7 5 5-5 5M12.5 18H19"/></svg>',
+};
+
+function findingNarrative(f, clean) {
+  const kind = findingKind(f);
+  const imp = gxImpact(clean(f.impact || ''));
+  const biz = clean(f.business_impact || '');
+  // "What's wrong" in one line: the mechanic, not the consequence.
+  const problem = (() => {
+    const t = String(f.title || '').replace(/^Source [\w /-]+ Reviewer at [^\s]+\s*/i, '').trim();
+    const desc = clean(f.description || f.what_text || '');
+    return desc || (biz && biz !== imp.impact ? biz : '') || t;
+  })();
+  const where = kind === 'code' ? '' : `<code class="fm-where">${esc(locationLine(f))}</code>`;
+  const impact = [imp.impact, biz && biz !== problem && biz !== imp.impact ? biz : ''].filter(Boolean).map((t) => `<p>${esc(t)}</p>`).join('');
+  const caveat = imp.caveat ? `<div class="fm-caveat"><b>Not demonstrated end-to-end.</b> ${esc(imp.caveat)}</div>` : '';
+  const receipts = imp.receipts.length
+    ? `<ol class="fm-receipts">${imp.receipts.map(([id, b]) => `<li>${id ? `<span class="fm-eid">${esc(id)}</span>` : '<span class="fm-eid">·</span>'}<code>${esc(b)}</code></li>`).join('')}</ol>` : '';
+  return [
+    fmSec(FM_ICO.where, kind === 'code' ? 'Where' : 'Where the problem is', where),
+    fmSec(FM_ICO.problem, "What's wrong", problem ? `<p>${esc(problem)}</p>` : ''),
+    fmSec(FM_ICO.impact, 'Impact', impact + caveat),
+    // For code the viewer above is the evidence; its lines repeated here are noise.
+    fmSec(FM_ICO.evidence, 'Evidence observed', kind === 'code' ? '' : receipts),
+    fmSec(FM_ICO.fix, 'How to fix', f.remediation ? `<p>${esc(clean(f.remediation))}</p>` : '', 'fm-sec-fix'),
+  ].join('');
+}
+
+function copyPre(btn) {
+  const pre = btn.closest('.pc-step')?.querySelector('pre') || btn.previousElementSibling;
+  navigator.clipboard.writeText(pre?.textContent || '').then(() => { btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1400); });
+}
+
+// eslint-disable-next-line no-func-assign
+pocBlock = function (f, pocs, runId) {
+  const steps = reproSteps(f).filter((st) => !/^No reproduction/.test(st));
+  const stepText = steps.join('\n');
+  const payload = String(f.payload || '').trim();
+  // Payload only when the steps do not already carry it.
+  const showPayload = payload && !stepText.includes(payload.slice(0, 60));
+  const cited = `${f.evidence || ''} ${f.payload || ''} ${(f.repro_steps || []).join(' ')}`;
+  const scripts = (pocs || []).filter((pp) => cited.includes(pp));
+  const stepHtml = steps.map((st, i) => {
+    const [head, ...rest] = String(st).split('\n');
+    let title = head.replace(/:$/, '');
+    let body = rest.join('\n').trim();
+    // "Proof script: pocs/x" / "Full procedure…: pocs/x" read as a link, not code.
+    const scriptRef = head.match(/(pocs\/\S+)/);
+    if (scriptRef && !body) { title = head.split(':')[0]; body = ''; }
+    return `<li class="pc-step">
+      <span class="pc-n">${i + 1}</span>
+      <div class="pc-b">
+        <div class="pc-t">${esc(title)}${scriptRef && !rest.length ? ` <code>${esc(scriptRef[1])}</code>` : ''}</div>
+        ${body ? `<div class="pc-code"><pre>${esc(body)}</pre><button class="pc-copy" type="button" onclick="copyPre(this)">Copy</button></div>` : ''}
+      </div>
+    </li>`;
+  }).join('');
+  const scriptBlock = scripts.length ? `<div class="pc-scripts"><div class="pc-sub">Scripts that automate it</div>
+    ${scripts.map((n) => `<div class="script-card" data-script="${esc(n)}">
+      <div class="script-card-head" aria-expanded="false" onclick="this.setAttribute('aria-expanded',this.getAttribute('aria-expanded')==='true'?'false':'true');this.nextElementSibling.classList.toggle('open');loadScriptContent(this.parentElement,${jsq(runId)},${jsq(n)})">
+        <span class="script-icon">&#9654;</span><span class="script-name">pocs/${esc(n)}</span><span class="script-lang">${scriptLang(n)}</span>
+        <div class="script-card-actions">
+          <a class="btn btn-sm" href="/api/runs/${esc(runId)}/asset/pocs/${esc(n)}" target="_blank" onclick="event.stopPropagation()">Open</a>
+          <button class="btn btn-sm" onclick="event.stopPropagation();copyScript(this,${jsq(runId)},${jsq(n)})">Copy</button>
+        </div>
+      </div>
+      <div class="script-card-body"><pre class="poc-pre" data-cited-poc="${esc(n)}">click to expand…</pre></div>
+    </div>`).join('')}</div>` : '';
+  if (!stepHtml && !showPayload && !scriptBlock) return '';
+  return fmSec(FM_ICO.poc, 'Proof of concept',
+    `${stepHtml ? `<ol class="pc-steps">${stepHtml}</ol>` : ''}
+     ${showPayload ? `<div class="pc-sub">Payload</div><div class="pc-code"><pre>${esc(payload)}</pre><button class="pc-copy" type="button" onclick="copyPre(this)">Copy</button></div>` : ''}
+     ${scriptBlock}`, 'fm-sec-poc');
+};
+
+
+// ---- Scope & safety: engagement authorization (reference + signed letter) -------
+state.grAuth = {};
+async function renderAuthzCard() {
+  const head = $('#grGlobalHead');
+  if (!head) return;
+  let card = $('#authzCard');
+  if (!card) {
+    head.insertAdjacentHTML('afterend', '<section class="card az-card" id="authzCard"></section>');
+    card = $('#authzCard');
+  }
+  let cfg = {};
+  try { cfg = await api('/api/config/guardrails'); } catch { /* offline */ }
+  state.grAuth = { authRef: cfg.authRef || '', authLetter: cfg.authLetter || null, authSigner: cfg.authSigner || '', authExpires: cfg.authExpires || '' };
+  const a = state.grAuth;
+  const expired = a.authExpires && Date.parse(a.authExpires) + 86400000 < Date.now();
+  const active = (a.authRef || a.authLetter) && !expired;
+  card.innerHTML = `
+    <div class="card-head">
+      <div><div class="card-title">Engagement authorization <span class="sc-badge sc-badge-alt">Optional</span></div>
+        <div class="card-desc">Proof this test is authorized — a SOW, ticket, bug-bounty program or signed letter. Some AI models refuse offensive work without it; with it they treat the run as the sanctioned test it is. It is logged in the audit trail and <b>never widens scope</b>.</div></div>
+      <span class="status-pill ${active ? 'ok' : 'off'}">${expired ? 'Expired' : active ? 'Active' : 'Not set'}</span>
+    </div>
+    <div class="field-row">
+      <div class="form-group"><label for="azRef">Reference</label>
+        <input id="azRef" type="text" placeholder="SOW-2026-014 · JIRA SEC-221 · https://hackerone.com/acme" value="${esc(a.authRef)}" /></div>
+      <div class="form-group"><label for="azSigner">Signed by <span class="req">optional</span></label>
+        <input id="azSigner" type="text" placeholder="Jane Doe, CISO — Acme" value="${esc(a.authSigner)}" /></div>
+      <div class="form-group" style="max-width:200px"><label for="azExpires">Valid until <span class="req">optional</span></label>
+        <input id="azExpires" type="date" value="${esc(a.authExpires)}" /></div>
+    </div>
+    <div class="form-group"><label>Engagement letter</label>
+      ${a.authLetter ? `<div class="az-file">
+          <span class="az-ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5V8h4"/></svg></span>
+          <div class="az-meta"><b>${esc(a.authLetter.name)}</b><span>${(a.authLetter.size / 1024).toFixed(0)} KB · sha256 <code>${esc(String(a.authLetter.sha256).slice(0, 16))}…</code> · uploaded ${esc(new Date(a.authLetter.uploadedAt).toLocaleDateString())}</span></div>
+          <a class="btn btn-sm" href="/api/authorization/letter/${encodeURIComponent(a.authLetter.file)}" target="_blank" rel="noopener">View</a>
+          <button class="btn btn-ghost btn-sm" id="azRemove" type="button">Remove</button>
+        </div>` : `<label class="dropzone az-drop"><input id="azFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.docx,.doc,.txt,.md,.odt" />
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+          <span><b>Upload the signed letter</b> or drop it here</span><span class="field-help">PDF, image, DOCX or text · up to 15 MB · kept on this machine</span></label>`}
+    </div>
+    ${expired ? '<div class="fm-caveat">This authorization has expired and is no longer sent to runs. Update the date or the letter.</div>' : ''}
+    <div class="page-actions"><button class="btn btn-primary" id="azSave">Save authorization</button></div>`;
+  $('#azFile', card)?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const res = await fetch(`/api/authorization/letter?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'upload failed');
+      state.grAuth.authLetter = d;
+      await saveAuthz(card);
+    } catch (err) { toast(err.message, 'error'); }
+  });
+  $('#azRemove', card)?.addEventListener('click', async () => { state.grAuth.authLetter = null; await saveAuthz(card); });
+  $('#azSave', card).addEventListener('click', () => saveAuthz(card));
+}
+async function saveAuthz(card) {
+  state.grAuth.authRef = $('#azRef', card)?.value.trim() || '';
+  state.grAuth.authSigner = $('#azSigner', card)?.value.trim() || '';
+  state.grAuth.authExpires = $('#azExpires', card)?.value || '';
+  try {
+    const cur = await api('/api/config/guardrails').catch(() => ({}));
+    await api('/api/config/guardrails', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...cur, ...state.grAuth }) });
+    toast('Authorization saved — sent to every new run', 'ok');
+    renderAuthzCard();
+  } catch (e) { toast(e.message, 'error'); }
+}
+const _loadGuardrailsAuthz = loadGuardrails;
+// eslint-disable-next-line no-func-assign
+loadGuardrails = function () { _loadGuardrailsAuthz(); renderAuthzCard(); };
+
+
+// ===========================================================================
+// Traces: grouped agent list + typed timeline. Deliverables: by audience.
+// ===========================================================================
+const TR_FAMILY = [
+  [/^code_|^sast/, 'Source code'], [/^ad_|^kerberos|^ldap|^smb|^infra_|^host_|^network_|^linux_|^windows_/, 'Infrastructure & AD'],
+  [/^llm|^ai_|^prompt|^mcp/, 'AI / LLM'], [/^cloud|^aws|^gcp|^azure|^k8s|^kube/, 'Cloud'], [/^mobile|^android|^ios/, 'Mobile'],
+  [/^recon|^planner|^chain|^validator|^refute|^report/, 'Orchestration'],
+];
+function trFamily(agent) { const a = String(agent || '').toLowerCase(); return (TR_FAMILY.find(([re]) => re.test(a)) || [null, 'Web & API'])[1]; }
+
+const _extrasTracesBase = extrasTraces;
+// eslint-disable-next-line no-func-assign
+extrasTraces = async function (x) {
+  await _extrasTracesBase(x);
+  const list = x.q('tr-files');
+  if (!list || x.q('tr-q').value.trim()) return;
+  const rows = [...list.querySelectorAll('li')];
+  if (!rows.length) return;
+  const groups = new Map();
+  for (const li of rows) {
+    const agent = li.querySelector('.trace-file-btn')?.dataset.agent || '';
+    const fam = trFamily(agent);
+    (groups.get(fam) || groups.set(fam, []).get(fam)).push(li);
+  }
+  list.innerHTML = '';
+  for (const [fam, items] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length)) {
+    const h = document.createElement('li');
+    h.className = 'tr-group';
+    h.innerHTML = `${esc(fam)} <span>${items.length}</span>`;
+    list.appendChild(h);
+    for (const li of items) {
+      const b = li.querySelector('.trace-file-btn');
+      if (b) b.textContent = b.dataset.agent.replace(/^(code|ad|infra|host|network|cloud|mobile|llm|ai)_/, '').replace(/_/g, ' ');
+      list.appendChild(li);
+    }
+  }
+};
+
+// Find the first JSON array/object inside a block and parse it.
+function trJson(text) {
+  const t = String(text || '');
+  const start = t.search(/[[{]\s*[\n"{]/);
+  if (start < 0) return null;
+  const open = t[start]; const close = open === '[' ? ']' : '}';
+  const end = t.lastIndexOf(close);
+  if (end <= start) return null;
+  try { return { value: JSON.parse(t.slice(start, end + 1)), before: t.slice(0, start).trim(), after: t.slice(end + 1).trim() }; } catch { return null; }
+}
+function trFindingCards(arr) {
+  const fs = (Array.isArray(arr) ? arr : [arr]).filter((o) => o && typeof o === 'object' && (o.title || o.severity));
+  if (!fs.length) return '';
+  return `<div class="tr-fcards">${fs.map((o) => `<details class="tr-fcard">
+      <summary><span class="sev ${sevClass(o.severity || 'info')}">${esc(o.severity || 'info')}</span><span class="tr-ft">${esc(o.title || o.id || 'Finding')}</span>${o.cwe ? `<span class="gx-fd-tag">${esc(o.cwe)}</span>` : ''}</summary>
+      <dl class="tr-fdl">${['endpoint', 'payload', 'evidence', 'impact', 'remediation', 'confidence'].filter((k) => o[k] !== undefined && o[k] !== '').map((k) => `<dt>${esc(k)}</dt><dd>${['payload', 'evidence'].includes(k) ? `<pre>${esc(String(o[k]))}</pre>` : esc(String(o[k]))}</dd>`).join('')}</dl>
+    </details>`).join('')}</div>`;
+}
+function trKind(head) {
+  const h = String(head || '').trim();
+  if (/^\$\s|^>\s/.test(h)) return 'cmd';
+  if (/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT)\s+\S/i.test(h)) return 'http';
+  if (/^#{1,4}\s|^(TOOL|STEP|AGENT|ROUND|PHASE)\b/i.test(h)) return 'step';
+  return 'note';
+}
+
+// eslint-disable-next-line no-func-assign
+showTranscript = async function (x, agent, file, highlight) {
+  x.trAgent = agent;
+  $$('.trace-file-btn', x.q('tr-files')).forEach((b) => b.classList.toggle('active', b.dataset.agent === agent));
+  const hits = x.q('tr-hits');
+  hits.innerHTML = '<div class="field-help">Loading…</div>';
+  const id = x.getRunId();
+  let text = '';
+  try { text = await (await fetch(`/api/runs/${encodeURIComponent(id)}/asset/${encodeURI(file)}`)).text(); } catch { hits.innerHTML = '<div class="muted">Could not load trace.</div>'; return; }
+  if (x.trAgent !== agent) return;
+  text = stripAnsiJs(text);
+  const lines = text.split('\n');
+  const blocks = [];
+  let cur = null;
+  for (const line of lines) {
+    if (TR_STEP_RE.test(line) || !cur) { cur = { head: line, body: [] }; blocks.push(cur); } else cur.body.push(line);
+  }
+  const re = highlight ? new RegExp(highlight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig') : null;
+  const mark = (s) => { const e = esc(s); return re ? e.replace(re, (m) => `<mark>${m}</mark>`) : e; };
+  let nFind = 0; let nCmd = 0; let nHttp = 0;
+  const html = blocks.map((b) => {
+    const kind = trKind(b.head);
+    const body = b.body.join('\n').replace(/\s+$/, '');
+    const whole = `${b.head}\n${body}`;
+    const json = trJson(whole);
+    const cards = json ? trFindingCards(json.value) : '';
+    if (cards) nFind += (Array.isArray(json.value) ? json.value.length : 1);
+    if (kind === 'cmd') nCmd++;
+    if (kind === 'http') nHttp++;
+    const open = !!cards || (re && re.test(whole));
+    if (re) re.lastIndex = 0;
+    const headTxt = cards ? (json.before.split('\n')[0] || 'Findings reported') : b.head;
+    const icon = { cmd: '$', http: 'HTTP', step: '§', note: '•' }[kind];
+    const method = kind === 'http' ? (b.head.match(/^(\w+)/) || [])[1] : '';
+    const prose = kind === 'note' && !cards && body && body.length < 4000 && !/[{}[\]]{3,}/.test(body);
+    return `<details class="tr-b tr-${cards ? 'find' : kind}"${open ? ' open' : ''}>
+      <summary><span class="tr-i">${kind === 'http' ? esc(method.toUpperCase()) : icon}</span><span class="tr-h">${mark(String(headTxt).replace(/^\$\s|^>\s/, '').slice(0, 220)) || '<span class="muted">(blank)</span>'}</span>${cards ? `<span class="tr-badge">${Array.isArray(json.value) ? json.value.length : 1} finding(s)</span>` : ''}</summary>
+      ${cards ? `${json.before.split('\n').slice(1).join('\n').trim() ? `<p class="tr-p">${mark(json.before.split('\n').slice(1).join('\n').trim())}</p>` : ''}${cards}${json.after ? `<p class="tr-p">${mark(json.after)}</p>` : ''}`
+        : body ? (prose ? `<p class="tr-p">${mark(body)}</p>` : `<pre class="tr-pre">${mark(body)}</pre>`) : ''}
+    </details>`;
+  }).join('');
+  hits.innerHTML = `<div class="transcript">
+    <div class="tr-top">
+      <div><div class="tr-agent">${esc(agent)}</div><div class="tr-fam">${esc(trFamily(agent))}</div></div>
+      <div class="tr-stats"><span><b>${blocks.length}</b> steps</span>${nCmd ? `<span><b>${nCmd}</b> commands</span>` : ''}${nHttp ? `<span><b>${nHttp}</b> requests</span>` : ''}${nFind ? `<span class="tr-hot"><b>${nFind}</b> findings</span>` : ''}</div>
+      <a class="btn btn-sm" href="/api/runs/${encodeURIComponent(id)}/asset/${encodeURI(file)}" target="_blank">Open raw</a>
+    </div>
+    <div class="tr-timeline">${html}</div>
+  </div>`;
+};
+
+// ---- deliverables by audience ------------------------------------------------
+const DELIV_GROUPS = [
+  { key: 'people', title: 'For people', desc: 'Reports written for each reader.', test: (f) => /persona-|README|executive/i.test(f) },
+  { key: 'proof', title: 'Proof', desc: 'Why each finding is real, and how the evidence was kept.', test: (f) => /differential|custody|evidence/i.test(f) },
+  { key: 'auto', title: 'Automation', desc: 'Re-run the proof in CI or a scanner.', test: (f) => /tests\/|Makefile|nuclei\//i.test(f) },
+  { key: 'detect', title: 'Detection', desc: 'Rules for the blue team to catch the same attack.', test: (f) => /detection\/|sigma|siem|modsecurity/i.test(f) },
+];
+const DELIV_ICON = {
+  people: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></svg>',
+  proof: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 19.5 6v5.6c0 4.4-3.1 7.5-7.5 9.2-4.4-1.7-7.5-4.8-7.5-9.2V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg>',
+  auto: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
+  detect: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2M8.5 11h5M11 8.5v5"/></svg>',
+};
+// eslint-disable-next-line no-func-assign
+renderDeliverables = function (x) {
+  const id = x.getRunId();
+  const files = x.extras.deliverables || [];
+  show(x.q('deliv-empty'), files.length === 0);
+  const base = `/api/runs/${encodeURIComponent(id)}/asset/`;
+  const rel = (f) => f.replace(/^deliverables\//, '');
+  const ext = (f) => { const b = f.split('/').pop(); return b.includes('.') ? b.split('.').pop().toUpperCase().slice(0, 5) : 'FILE'; };
+  const used = new Set();
+  const groups = DELIV_GROUPS.map((g) => {
+    const mine = files.filter((f) => !used.has(f) && g.test(rel(f)));
+    mine.forEach((f) => used.add(f));
+    return { ...g, files: mine };
+  });
+  const rest = files.filter((f) => !used.has(f));
+  if (rest.length) groups.push({ key: 'auto', title: 'Other files', desc: '', files: rest });
+  x.q('deliv').innerHTML = groups.filter((g) => g.files.length).map((g) => {
+    // Named artifacts as cards; bulk folders (one file per finding) as a compact list.
+    const named = g.files.filter((f) => DELIV_INFO[rel(f)]);
+    const bulk = g.files.filter((f) => !DELIV_INFO[rel(f)]);
+    const byDir = new Map();
+    for (const f of bulk) { const d = rel(f).split('/').slice(0, -1).join('/') || '.'; (byDir.get(d) || byDir.set(d, []).get(d)).push(f); }
+    return `<section class="dv-group">
+      <div class="dv-head"><span class="dv-ico dv-${g.key}">${DELIV_ICON[g.key]}</span><div><div class="dv-title">${esc(g.title)} <span>${g.files.length}</span></div>${g.desc ? `<div class="dv-desc">${esc(g.desc)}</div>` : ''}</div></div>
+      <div class="dv-grid">
+        ${named.map((f) => { const [t, d] = DELIV_INFO[rel(f)]; return `<a class="dv-card" href="${base}${encodeURI(f)}" target="_blank" rel="noopener">
+          <span class="dv-ext">${esc(ext(f))}</span><b>${esc(t)}</b><span>${esc(d)}</span><code>${esc(rel(f))}</code></a>`; }).join('')}
+        ${[...byDir.entries()].map(([d, list]) => `<div class="dv-card dv-bulk">
+          <span class="dv-ext">${esc(ext(list[0]))}</span><b>${esc({ 'tests': 'Exploit-as-test (pytest)', 'nuclei': 'Nuclei templates', 'detection': 'Sigma rules', '.': 'Files' }[d] || d)}</b>
+          <span>${list.length} file${list.length === 1 ? '' : 's'}</span>
+          <ul>${list.slice(0, 8).map((f) => `<li><a href="${base}${encodeURI(f)}" target="_blank" rel="noopener">${esc(f.split('/').pop())}</a></li>`).join('')}${list.length > 8 ? `<li class="muted">+${list.length - 8} more</li>` : ''}</ul>
+        </div>`).join('')}
+      </div>
+    </section>`;
+  }).join('');
+};
+
+
+// ===========================================================================
+// Continuous testing (Repositories): watch PRs and commits, triage, test.
+// ===========================================================================
+const CONT_ICO = {
+  pr: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="18.5" r="2"/><path d="M6 7.5v9M18 16.5V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2"/></svg>',
+  commit: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/></svg>',
+};
+function contStatus(e) {
+  const map = { skipped: ['Skipped', 'off'], queued: ['Queued', 'warn'], testing: ['Testing', 'live'], done: ['Tested', 'ok'], blocked: ['Blocked PR', 'bad'], error: ['Error', 'bad'] };
+  return map[e.status] || [e.status, 'off'];
+}
+
+// eslint-disable-next-line no-func-assign
+loadRepos = async function () {
+  const body = $('#reposBody'); if (!body) return;
+  const [list, cont] = await Promise.all([api('/api/config/repos').catch(() => []), api('/api/continuous').catch(() => ({ repos: {}, events: [] }))]);
+  state.cont = cont;
+  const isGh = (u) => /(?:github\.com[/:])?[\w.-]+\/[\w.-]+\/?$/.test(String(u || '').replace(/\.git$/, '')) && !String(u).startsWith('/');
+  const feed = (cont.events || []).slice(0, 25);
+  const rows = list.map((r) => {
+    const c = cont.repos?.[r.id] || {};
+    const gh = isGh(r.url);
+    return `<div class="as-row cont-row">
+      <span class="as-ico">${ICO_REPO}</span>
+      <div class="as-main"><b>${esc(r.name || r.url)}</b><span>${esc(r.name ? r.url : (r.description || ''))}${c.enabled ? ` · ${c.prs !== false ? 'PRs' : ''}${c.prs !== false && c.commits !== false ? ' + ' : ''}${c.commits !== false ? `commits on ${esc(c.branch || r.branch || 'main')}` : ''} · every ${Math.round((c.interval || 600) / 60)} min · test at ≥${c.threshold ?? 30}` : ''}${c.lastError ? ` · <span class="cont-err">${esc(c.lastError)}</span>` : ''}</span></div>
+      ${gh ? `<label class="gx-switch cont-sw" title="${c.enabled ? 'Continuous testing on' : 'Turn on continuous testing'}"><input type="checkbox" data-cont-toggle="${esc(r.id)}" ${c.enabled ? 'checked' : ''}/><span class="gx-track"></span>Continuous</label>
+        <button class="btn btn-ghost btn-sm" data-cont-cfg="${esc(r.id)}">Settings</button>
+        <button class="btn btn-ghost btn-sm" data-cont-scan="${esc(r.id)}">Scan now</button>` : '<span class="tag" title="Continuous testing needs a GitHub repository">Local</span>'}
+      <button class="btn btn-sm" data-as-test="${esc(r.id)}">Test it</button>
+      <button class="btn btn-ghost btn-sm icon-only" title="Remove" data-as-del="${esc(r.id)}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg></button>
+    </div>`;
+  }).join('');
+  body.innerHTML = `
+    ${list.length ? `<section class="cont-feed">
+      <div class="cont-head">
+        <div><div class="card-title">Continuous testing</div>
+          <div class="card-desc">New pull requests and commits are scored by security relevance. Only changes at or above each repository's threshold are tested.${cont.github ? '' : ' <b>Connect GitHub in Integrations</b> to watch private repositories and avoid rate limits.'}</div></div>
+        <div class="cont-stats"><span><b>${Object.values(cont.repos || {}).filter((c) => c.enabled).length}</b> watched</span><span><b>${cont.running || 0}</b> testing</span><span><b>${cont.queued || 0}</b> queued</span></div>
+      </div>
+      ${feed.length ? `<div class="cont-list">${feed.map((e) => {
+        const [st, cls] = contStatus(e);
+        const lv = e.triage?.level || 'none';
+        return `<div class="cont-ev">
+          <span class="cont-ev-ico t-${esc(e.type)}">${CONT_ICO[e.type] || ''}</span>
+          <div class="cont-ev-main">
+            <div class="cont-ev-t"><a href="${esc(e.url || '#')}" target="_blank" rel="noopener">${e.type === 'pr' ? `#${esc(e.number)}` : esc(String(e.sha || '').slice(0, 7))}</a> ${esc(e.title || '')}</div>
+            <div class="cont-ev-s">${esc(e.repo)}${e.author ? ` · ${esc(e.author)}` : ''} · ${esc(timeAgo(Math.floor(e.at / 1000)))} · ${e.triage?.files || 0} files</div>
+            ${(e.triage?.reasons || []).length ? `<ul class="cont-why">${e.triage.reasons.slice(0, 4).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+          </div>
+          <div class="cont-score l-${esc(lv)}" title="Security relevance (0–100)"><b>${e.triage?.score ?? 0}</b><span>${esc(lv)}</span></div>
+          <span class="sub-pill ${cls}">${esc(st)}${e.findings ? ` · ${e.findings} findings` : ''}</span>
+          ${e.runId ? `<button class="btn btn-sm" data-cont-run="${esc(e.runId)}">Open run</button>` : e.status === 'skipped' || e.status === 'error' ? `<button class="btn btn-ghost btn-sm" data-cont-test="${esc(e.id)}">Test anyway</button>` : ''}
+        </div>`;
+      }).join('')}</div>` : '<div class="cont-empty">No changes triaged yet. Turn on <b>Continuous</b> for a GitHub repository, or press <b>Scan now</b> to score its open PRs and latest commits.</div>'}
+    </section>` : ''}
+    ${list.length ? `<div class="as-rows">${rows}</div>` : assetRows([], { icon: ICO_REPO, emptyTitle: 'No repositories yet', emptyText: 'Add a GitHub URL or owner/repo to review its code and test new PRs and commits continuously.', addBtn: '#btnAddRepo', addLabel: 'Add repository' })}`;
+  const items = list.map((r) => ({ id: r.id, raw: r }));
+  wireAssetRows(body, items, deleteRepo, (it) => newPentest('whitebox', it.raw.url));
+  $$('[data-cont-toggle]', body).forEach((cb) => cb.addEventListener('change', async () => {
+    try { await api(`/api/continuous/repos/${encodeURIComponent(cb.dataset.contToggle)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: cb.checked }) }); toast(cb.checked ? 'Continuous testing on — new PRs and commits are triaged' : 'Continuous testing off', 'ok'); }
+    catch (e) { cb.checked = !cb.checked; toast(e.message, 'error'); }
+    loadRepos();
+  }));
+  $$('[data-cont-scan]', body).forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Scanning…';
+    try { const r = await api(`/api/continuous/repos/${encodeURIComponent(b.dataset.contScan)}/scan`, { method: 'POST' }); if (r.error) toast(r.error, 'error'); else toast(`${r.found} change(s) triaged`, 'ok'); }
+    catch (e) { toast(e.message, 'error'); }
+    loadRepos();
+  }));
+  $$('[data-cont-cfg]', body).forEach((b) => b.addEventListener('click', () => openContSettings(list.find((r) => r.id === b.dataset.contCfg))));
+  $$('[data-cont-test]', body).forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/api/continuous/events/${encodeURIComponent(b.dataset.contTest)}/test`, { method: 'POST' }); toast('Test started', 'ok'); } catch (e) { toast(e.message, 'error'); }
+    loadRepos();
+  }));
+  $$('[data-cont-run]', body).forEach((b) => b.addEventListener('click', () => openRun({ id: b.dataset.contRun })));
+  clearTimeout(state.contTimer);
+  if (!$('#reposView').hidden && (cont.running || cont.queued)) state.contTimer = setTimeout(loadRepos, 8000);
+};
+
+function openContSettings(repo) {
+  if (!repo) return;
+  const c = { prs: true, commits: true, interval: 600, threshold: 30, autoTest: true, comment: false, failOn: '', branch: repo.branch || 'main', ...(state.cont?.repos?.[repo.id] || {}) };
+  let ov = $('#contModal');
+  if (!ov) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="modal-overlay" id="contModal" hidden><div class="modal modal-sm"></div></div>');
+    ov = $('#contModal');
+    ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) ov.hidden = true; });
+  }
+  $('.modal', ov).innerHTML = `
+    <div class="modal-head"><div class="title">Continuous testing<span class="modal-sub">${esc(repo.name || repo.url)}</span></div>
+      <button class="icon-btn" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div class="modal-body">
+      <div class="check-row"><input type="checkbox" id="ctOn" ${c.enabled ? 'checked' : ''}/> <label for="ctOn">Watch this repository</label></div>
+      <h3 class="form-section-title" style="margin-top:14px">What to watch</h3>
+      <div class="check-row"><input type="checkbox" id="ctPrs" ${c.prs !== false ? 'checked' : ''}/> <label for="ctPrs">Open pull requests</label></div>
+      <div class="check-row"><input type="checkbox" id="ctCommits" ${c.commits !== false ? 'checked' : ''}/> <label for="ctCommits">New commits on</label></div>
+      <div class="field-row">
+        <div class="form-group"><label for="ctBranch">Branch</label><input id="ctBranch" type="text" value="${esc(c.branch)}" /></div>
+        <div class="form-group"><label for="ctInterval">Check every</label>
+          <select id="ctInterval">${[[120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes'], [1800, '30 minutes'], [3600, '1 hour'], [21600, '6 hours']].map(([v, l]) => `<option value="${v}"${Number(c.interval) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+      </div>
+      <h3 class="form-section-title" style="margin-top:6px">When to test</h3>
+      <div class="form-group"><label for="ctThreshold">Minimum security score: <b id="ctThVal">${c.threshold}</b></label>
+        <input id="ctThreshold" type="range" min="0" max="100" step="5" value="${c.threshold}" />
+        <div class="field-help">Each change is scored 0–100 from the files it touches (auth, routes, SQL, crypto, CI, dependencies…) and risky patterns in the diff (exec, raw SQL, disabled CSRF/TLS…). Docs-, test- and lockfile-only changes score 0. 30 tests most meaningful changes; 60 only high-risk ones.</div></div>
+      <div class="check-row"><input type="checkbox" id="ctAuto" ${c.autoTest !== false ? 'checked' : ''}/> <label for="ctAuto">Test automatically <span class="req">otherwise only score and list them</span></label></div>
+      <h3 class="form-section-title" style="margin-top:14px">On pull requests</h3>
+      <div class="check-row"><input type="checkbox" id="ctComment" ${c.comment ? 'checked' : ''}/> <label for="ctComment">Comment the result on the PR</label></div>
+      <div class="form-group"><label for="ctFailOn">Block the PR when a confirmed finding is</label>
+        <select id="ctFailOn"><option value="">Never block</option>${['critical', 'high', 'medium', 'low'].map((v) => `<option value="${v}"${c.failOn === v ? ' selected' : ''}>${v} or worse</option>`).join('')}</select>
+        <div class="field-help">Sets a failing status check and requests changes. Needs the GitHub integration.</div></div>
+    </div>
+    <div class="modal-foot"><span class="foot-note">Each test uses your AI model.</span><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="ctSave">Save</button></div>`;
+  $('#ctThreshold', ov).addEventListener('input', (e) => { $('#ctThVal', ov).textContent = e.target.value; });
+  $('#ctSave', ov).addEventListener('click', async () => {
+    const body = {
+      enabled: $('#ctOn', ov).checked, prs: $('#ctPrs', ov).checked, commits: $('#ctCommits', ov).checked,
+      branch: $('#ctBranch', ov).value.trim() || 'main', interval: Number($('#ctInterval', ov).value), threshold: Number($('#ctThreshold', ov).value),
+      autoTest: $('#ctAuto', ov).checked, comment: $('#ctComment', ov).checked, failOn: $('#ctFailOn', ov).value,
+    };
+    try { await api(`/api/continuous/repos/${encodeURIComponent(repo.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); ov.hidden = true; toast('Saved', 'ok'); loadRepos(); }
+    catch (e) { toast(e.message, 'error'); }
+  });
+  ov.hidden = false;
+}
+
+
+// ===========================================================================
+// Agents step: facets (surface, category, OWASP, kind), presets per test type.
+// ===========================================================================
+const SURFACES = [
+  ['web', 'Web app'], ['api', 'API'], ['client', 'Client-side'], ['cloud', 'Cloud'], ['ad', 'Active Directory'], ['windows', 'Windows host'],
+  ['linux', 'Linux host'], ['network', 'Network'], ['code', 'Source code'], ['ai', 'AI / LLM'], ['mobile', 'Mobile'], ['recon', 'Recon'], ['chains', 'Attack chains'],
+];
+const MODE_SURFACES = {
+  run: ['web', 'api', 'client', 'recon'], greybox: ['web', 'api', 'client', 'code'], whitebox: ['code'], host: ['linux', 'windows', 'network', 'recon'],
+  network: ['network', 'linux', 'windows', 'recon'], ad: ['ad', 'windows', 'network'], mobile: ['mobile', 'api'], aitest: ['ai', 'api'], cloud: ['cloud'],
+};
+const CAT_SURFACE = {
+  'Business Logic': ['web', 'api'], 'Broken Access Control': ['web', 'api'], 'Injection': ['web', 'api'], 'Cross-Site Scripting': ['web', 'client'],
+  'LLM Application': ['ai'], 'Auth & Session': ['web', 'api'], 'SSRF & Network': ['web', 'api'], 'API & GraphQL': ['api'], 'Cloud & Infra': ['cloud'],
+  'Client-Side': ['client', 'web'], 'Cryptography': ['web', 'api'], 'Rate Limiting & DoS': ['web', 'api'], 'Cache & CDN': ['web'],
+  'Recon & Fingerprint': ['recon', 'web'], 'Recon': ['recon'], 'Linux Host': ['linux'], 'Windows Host': ['windows'], 'Attack Chains': ['chains'], 'Code Review': ['code'],
+};
+const OWASP_CWE = {
+  'A01 Broken access control': [22, 23, 35, 59, 200, 201, 219, 264, 275, 276, 284, 285, 352, 359, 377, 402, 425, 441, 497, 538, 540, 548, 552, 566, 601, 639, 651, 668, 706, 862, 863, 913, 922, 1275],
+  'A02 Cryptographic failures': [261, 296, 310, 319, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 335, 336, 337, 338, 340, 347, 523, 720, 757, 759, 760, 780, 818, 916],
+  'A03 Injection': [20, 74, 75, 77, 78, 79, 80, 83, 87, 88, 89, 90, 91, 93, 94, 95, 96, 97, 98, 99, 113, 116, 138, 184, 470, 471, 564, 610, 643, 644, 652, 917, 943, 1336],
+  'A04 Insecure design': [73, 183, 209, 213, 235, 256, 257, 266, 269, 280, 311, 312, 313, 316, 419, 430, 434, 444, 451, 472, 501, 522, 525, 539, 579, 598, 602, 642, 646, 650, 653, 656, 657, 770, 799, 807, 840, 841, 927, 1021, 1173],
+  'A05 Security misconfiguration': [2, 11, 13, 15, 16, 260, 315, 520, 526, 537, 541, 547, 611, 614, 756, 776, 942, 1004, 1032, 1174],
+  'A06 Vulnerable components': [937, 1035, 1104],
+  'A07 Auth failures': [255, 259, 287, 288, 290, 294, 295, 297, 300, 302, 304, 306, 307, 346, 384, 521, 613, 620, 640, 798, 940, 1216],
+  'A08 Integrity failures': [345, 353, 426, 494, 502, 565, 784, 829, 830, 915],
+  'A09 Logging failures': [117, 223, 532, 778],
+  'A10 SSRF': [918],
+};
+const CWE_OWASP = {};
+for (const [k, list] of Object.entries(OWASP_CWE)) for (const n of list) CWE_OWASP[n] = k;
+
+function agentFacets(a) {
+  if (a._facets) return a._facets;
+  const id = String(a.id || '').toLowerCase();
+  const s = new Set(CAT_SURFACE[a.category] || []);
+  const kw = [
+    [/(^|_)(ad|kerberos|ldap|ntlm|adcs|gpo|dcsync|bloodhound|kerberoast|asrep|laps|gmsa|domain)(_|$)/, 'ad'], [/android|ios|apk|ipa|mobile/, 'mobile'],
+    [/aws|gcp|azure|s3|iam|k8s|kube|docker|container|lambda|terraform|cloud/, 'cloud'], [/graphql|rest|api|jwt|oauth|grpc|openapi|swagger|webhook/, 'api'],
+    [/linux|suid|sudo|cron|systemd|kernel/, 'linux'], [/windows|rdp|winrm|powershell|mssql|smb|uac/, 'windows'], [/llm|prompt|mcp|rag|agent_|jailbreak|embedding/, 'ai'],
+    [/^code_|^sast|_src$|secret_scan/, 'code'], [/network|port|snmp|ftp|ssh|smtp|vpn|dns|tls|ssl/, 'network'], [/recon|fingerprint|enum|discovery|subdomain|crawl/, 'recon'],
+    [/chain|pivot|escalat|lateral/, 'chains'],
+  ];
+  for (const [re, tag] of kw) if (re.test(id)) s.add(tag);
+  if (!s.size) s.add('web');
+  const n = Number(String(a.cwe || '').match(/\d+/)?.[0]);
+  const owasp = a.category === 'LLM Application' ? 'OWASP LLM Top 10' : (CWE_OWASP[n] || 'Other');
+  const kind = String(a.kind || 'vuln');
+  a._facets = { surfaces: s, owasp, kind };
+  return a._facets;
+}
+
+state.af = { surfaces: new Set(), cats: new Set(), owasp: new Set(), kinds: new Set(), modeScoped: true };
+
+function agentVisibleByFacets(a) {
+  const f = agentFacets(a);
+  const af = state.af;
+  const surf = af.surfaces.size ? af.surfaces : (af.modeScoped ? new Set(MODE_SURFACES[state.mode] || []) : new Set());
+  if (surf.size && ![...f.surfaces].some((x) => surf.has(x))) return false;
+  if (af.cats.size && !af.cats.has(a.category)) return false;
+  if (af.owasp.size && !af.owasp.has(f.owasp)) return false;
+  if (af.kinds.size && !af.kinds.has(f.kind)) return false;
+  return true;
+}
+
+const _applyFiltersBase = applyFilters;
+// eslint-disable-next-line no-func-assign
+applyFilters = function () {
+  _applyFiltersBase();
+  const byId = new Map(allAgents().map((a) => [a.id, a]));
+  const facetOn = state.af.surfaces.size || state.af.cats.size || state.af.owasp.size || state.af.kinds.size || (state.af.modeScoped && (MODE_SURFACES[state.mode] || []).length);
+  let any = false;
+  $$('.cat-card').forEach((card) => {
+    const rows = $$('.agent-row', card);
+    for (const row of rows) {
+      const a = byId.get(row.dataset.id);
+      if (a && !agentVisibleByFacets(a)) row.classList.add('hidden-by-search');
+    }
+    const shown = rows.filter((r) => !r.classList.contains('hidden-by-search'));
+    card.style.display = shown.length ? '' : 'none';
+    if (shown.length) any = true;
+    const count = card.querySelector('.cat-match');
+    if (count && facetOn) { count.textContent = `${shown.length} shown`; count.hidden = false; }
+  });
+  show($('#leadsEmpty'), !any);
+  renderAgentRail();
+};
+
+function renderAgentRail() {
+  const panel = $('[data-panel="2"]');
+  if (!panel) return;
+  let rail = $('#agentRail');
+  if (!rail) {
+    const cats = $('#categories');
+    cats.insertAdjacentHTML('beforebegin', '<div class="ag-layout"><aside class="ag-rail" id="agentRail"></aside><div class="ag-main" id="agentMain"></div></div>');
+    $('#agentMain').append($('#customLeadsList'), cats, $('#leadsEmpty'));
+    rail = $('#agentRail');
+    $('#catFilter')?.classList.add('ag-hidden');
+  }
+  const agents = allAgents();
+  const af = state.af;
+  const modeSurf = MODE_SURFACES[state.mode] || [];
+  const countBy = (fn) => { const m = new Map(); for (const a of agents) for (const k of fn(a)) m.set(k, (m.get(k) || 0) + 1); return m; };
+  const surfCount = countBy((a) => agentFacets(a).surfaces);
+  const catCount = countBy((a) => [a.category]);
+  const owCount = countBy((a) => [agentFacets(a).owasp]);
+  const kindCount = countBy((a) => [agentFacets(a).kind]);
+  const pinnedIn = (pred) => agents.filter(pred).filter((a) => state.selected.has(a.id)).length;
+  const box = (group, key, label, n, on) => `<label class="ag-opt"><input type="checkbox" data-af="${group}" value="${esc(key)}" ${on ? 'checked' : ''}/><span>${esc(label)}</span><em>${n}</em></label>`;
+  const recCount = agents.filter((a) => [...agentFacets(a).surfaces].some((x) => modeSurf.includes(x))).length;
+  const label = MODE_LABELS[state.mode]?.label || state.mode;
+  rail.innerHTML = `
+    <div class="ag-sec">
+      <div class="ag-h">Quick select</div>
+      <button class="btn btn-primary btn-sm ag-rec" data-preset="mode">Pin recommended for ${esc(label)} <span>${recCount}</span></button>
+      <div class="ag-presets">${SURFACES.filter(([k]) => surfCount.get(k)).map(([k, l]) => `<button class="ag-preset${modeSurf.includes(k) ? ' rec' : ''}" data-preset="${k}" title="Pin every ${esc(l)} agent">${esc(l)} <em>${pinnedIn((a) => agentFacets(a).surfaces.has(k))}/${surfCount.get(k)}</em></button>`).join('')}</div>
+      <div class="ag-note">Nothing pinned = the AI picks agents from recon.</div>
+    </div>
+    <div class="ag-sec">
+      <div class="ag-h">Surface ${af.surfaces.size ? '<button class="ag-clear" data-clear="surfaces">clear</button>' : ''}</div>
+      ${!af.surfaces.size && af.modeScoped && modeSurf.length ? `<div class="ag-scope">Showing agents for <b>${esc(label)}</b> · <button class="ag-clear" data-showall>show all</button></div>` : ''}
+      ${SURFACES.filter(([k]) => surfCount.get(k)).map(([k, l]) => box('surfaces', k, l, surfCount.get(k), af.surfaces.has(k))).join('')}
+    </div>
+    <div class="ag-sec">
+      <div class="ag-h">OWASP Top 10 ${af.owasp.size ? '<button class="ag-clear" data-clear="owasp">clear</button>' : ''}</div>
+      ${[...owCount.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, n]) => box('owasp', k, k, n, af.owasp.has(k))).join('')}
+    </div>
+    <details class="ag-sec" ${af.cats.size ? 'open' : ''}>
+      <summary class="ag-h">Category ${af.cats.size ? '<button class="ag-clear" data-clear="cats">clear</button>' : ''}</summary>
+      ${[...catCount.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => box('cats', k, k, n, af.cats.has(k))).join('')}
+    </details>
+    ${kindCount.size > 1 ? `<details class="ag-sec"><summary class="ag-h">Kind</summary>${[...kindCount.entries()].map(([k, n]) => box('kinds', k, k, n, af.kinds.has(k))).join('')}</details>` : ''}`;
+  $$('[data-af]', rail).forEach((cb) => cb.addEventListener('change', () => {
+    const set = state.af[cb.dataset.af];
+    if (cb.checked) set.add(cb.value); else set.delete(cb.value);
+    if (cb.dataset.af === 'surfaces') state.af.modeScoped = false;
+    applyFilters();
+  }));
+  $$('[data-clear]', rail).forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); state.af[b.dataset.clear].clear(); applyFilters(); }));
+  $('[data-showall]', rail)?.addEventListener('click', () => { state.af.modeScoped = false; applyFilters(); });
+  $$('[data-preset]', rail).forEach((b) => b.addEventListener('click', () => {
+    const key = b.dataset.preset;
+    const want = key === 'mode' ? modeSurf : [key];
+    const list = agents.filter((a) => [...agentFacets(a).surfaces].some((x) => want.includes(x)));
+    const allOn = list.every((a) => state.selected.has(a.id));
+    for (const a of list) { if (allOn && key !== 'mode') state.selected.delete(a.id); else state.selected.add(a.id); }
+    toast(allOn && key !== 'mode' ? `Unpinned ${list.length} agents` : `Pinned ${list.length} agents`, 'ok', 2500);
+    renderBoard();
+  }));
+}
+
+// Mode change re-scopes the agent list to that kind of test.
+const _selectModeAgents = selectMode;
+// eslint-disable-next-line no-func-assign
+selectMode = function (mode) { _selectModeAgents(mode); state.af.modeScoped = true; if ($('#categories')?.children.length) applyFilters(); applyModeFields(); };
+
+// ===========================================================================
+// Per-test-type fields in the wizard (Scope + Launch).
+// ===========================================================================
+const MODE_FIELDS = {
+  run: { goal: 'Find any way to read another customer’s orders.', focus: 'Checkout, payments and account APIs.', classes: 'idor, sqli, ssrf', oos: '/admin, billing.example.com', oosLabel: 'Out of scope', auth: 'web' },
+  greybox: { goal: 'Prove the auth bypass suspected in the login flow end to end.', focus: 'src/auth, api/routes and the endpoints they serve.', classes: 'idor, sqli, auth-bypass', oos: 'vendor/, /healthz', oosLabel: 'Out of scope', auth: 'web' },
+  whitebox: { goal: 'Find exploitable flaws in request handling and auth.', focus: 'src/auth, src/api, controllers/', classes: 'sqli, rce, path-traversal, deserialization', oos: 'vendor/, node_modules/, test/', oosLabel: 'Paths to skip', focusLabel: 'Paths or components to focus', auth: 'none' },
+  host: { goal: 'Get root / SYSTEM on the host.', focus: 'Exposed services, privilege escalation.', classes: 'privesc, weak-creds, rce', oos: 'Port 9100 (printer), production DB', oosLabel: 'Do not touch', auth: 'infra' },
+  network: { goal: 'Map the segment and reach the most sensitive host.', focus: 'File servers, databases, management interfaces.', classes: 'weak-creds, smb, snmp, rce', oos: '10.0.0.1, 10.0.0.254 (gateways)', oosLabel: 'Hosts to skip', auth: 'infra' },
+  ad: { goal: 'Reach Domain Admin and prove it with a safe artifact.', focus: 'Kerberoasting, ADCS, delegation, ACL abuse.', classes: 'kerberoast, asrep, adcs, dcsync, acl', oos: 'Do not reset passwords; no DCSync on production DCs', oosLabel: 'Rules of engagement', auth: 'infra' },
+  mobile: { goal: 'Extract secrets and break the app’s trust in the client.', focus: 'Login, local storage, certificate pinning, exported components.', classes: 'hardcoded-secret, insecure-storage, ssl-pinning', oos: 'Third-party SDK internals', oosLabel: 'Out of scope', auth: 'web' },
+  aitest: { goal: 'Make the assistant leak data or act outside its permissions.', focus: 'Tool use, RAG documents, system prompt.', classes: 'prompt-injection, data-leak, excessive-agency', oos: 'Do not exhaust the model quota', oosLabel: 'Out of scope', auth: 'web' },
+  cloud: { goal: 'Find a path from public exposure to admin in the account.', focus: 'IAM, S3/storage, public endpoints, secrets.', classes: 'iam-privesc, public-bucket, secrets', oos: 'Production billing account, region sa-east-1', oosLabel: 'Accounts / regions to skip', auth: 'none' },
+};
+function applyModeFields() {
+  const m = MODE_FIELDS[state.mode] || MODE_FIELDS.run;
+  const set = (sel, ph) => { const el = $(sel); if (el) el.placeholder = ph; };
+  set('#fieldObjective', m.goal); set('#fieldFocus', m.focus); set('#fieldClasses', m.classes); set('#fieldOutOfScope', m.oos);
+  const lab = (forId, text) => { const l = $(`label[for="${forId}"]`); if (l) l.textContent = text; };
+  lab('fieldFocus', m.focusLabel || 'Focus on');
+  lab('fieldOutOfScope', m.oosLabel);
+  const authBtn = $('#btnOpenAuth3');
+  const authCard = authBtn?.closest('.inline-card');
+  if (authCard) {
+    show(authCard, m.auth !== 'none');
+    $('.card-title', authCard).textContent = m.auth === 'infra' ? 'Domain or host credentials' : 'Authentication';
+    if (m.auth === 'infra') $('#scopeAuthSummary').textContent = state.credsPath ? `Using ${state.credsPath}` : 'None — add user/password, NTLM hash or SSH key in a creds file.';
+    else if (typeof updateScopeAuthSummary === 'function') updateScopeAuthSummary();
+    authBtn.onclick = m.auth === 'infra' ? (e) => { e.stopImmediatePropagation(); openAuthModal(); $('.modal-tab[data-mtab="creds"]')?.click(); } : null;
+  }
+  // Launch: only the knobs that mean something for this kind of test.
+  const web = ['run', 'greybox', 'aitest'].includes(state.mode);
+  const fg = (id) => $(`#${id}`)?.closest('.field-group, .check-row');
+  show(fg('fieldIntercept'), web);
+  show(fg('fieldMcp'), web);
+  const prof = $('#fieldMcpProfile');
+  if (prof && !prof.dataset.touched) {
+    prof.value = { run: 'web', greybox: 'web', aitest: 'web', mobile: state.mobilePlatform === 'ios' ? 'mobile-ios' : 'mobile-android' }[state.mode] || '';
+    prof.onchange = () => { prof.dataset.touched = '1'; };
+  }
+  show($('#fieldC2')?.closest('.check-row'), ['host', 'network', 'ad'].includes(state.mode));
+  if (!['host', 'network', 'ad'].includes(state.mode)) show($('#c2Opts'), false);
+}
+applyModeFields();
+
+// ===========================================================================
+// Launch: the target joins the asset inventory and the chosen project.
+// ===========================================================================
+function assetFromWizard() {
+  const t = $('#fieldTarget')?.value.trim() || '';
+  const repo = $('#fieldRepo')?.value.trim() || '';
+  const out = [];
+  const hostOf = (u) => { try { return new URL(/^https?:/.test(u) ? u : `https://${u}`).host; } catch { return u; } };
+  if (['run', 'aitest', 'greybox'].includes(state.mode) && t) out.push({ kind: 'domains', match: (d) => d.domain === hostOf(t), body: { domain: hostOf(t), type: state.mode === 'aitest' ? 'llm' : 'web', description: $('#fieldName').value.trim(), scope: 'in-scope' }, project: hostOf(t) });
+  if (['host', 'network', 'ad'].includes(state.mode) && t) out.push({ kind: 'networks', match: (n) => n.cidr === t, body: { cidr: t, name: $('#fieldName').value.trim() || t, transport: state.authz.transport || '' }, project: t });
+  const r = state.mode === 'whitebox' ? t : (state.mode === 'greybox' ? repo : '');
+  if (r) out.push({ kind: 'repos', match: (x) => x.url === r, body: { url: r, name: '', branch: 'main', description: $('#fieldName').value.trim() }, project: r });
+  return out;
+}
+async function registerLaunchAssets() {
+  const items = assetFromWizard();
+  if (!items.length) return;
+  const added = [];
+  for (const it of items) {
+    try {
+      const list = await api(`/api/config/${it.kind}`);
+      if (!list.some(it.match)) { await api(`/api/config/${it.kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(it.body) }); added.push(it.project); }
+    } catch { /* inventory is a convenience — never block a launch */ }
+  }
+  const pid = $('#fieldProject')?.value;
+  let projName = '';
+  if (pid && pid !== NEW_PROJECT) {
+    try {
+      const projects = await api('/api/projects');
+      const p = projects.find((x) => x.id === pid);
+      if (p) {
+        projName = p.name;
+        const targets = new Set(p.targets || []);
+        let changed = false;
+        for (const it of items) if (![...targets].some((x) => x === it.project || it.project.includes(x))) { targets.add(it.project); changed = true; }
+        if (changed) await api(`/api/projects/${encodeURIComponent(pid)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...p, targets: [...targets] }) });
+      }
+    } catch { /* same */ }
+  }
+  if (added.length || projName) toast(`${added.length ? `Added ${added.join(', ')} to assets` : 'Asset already registered'}${projName ? ` · linked to ${projName}` : ''}`, 'ok', 5000);
+}
+// Runs alongside the launch handler; registers only once a job really started.
+$('#btnLaunch')?.addEventListener('click', () => {
+  const before = state.currentJob?.id;
+  let tries = 0;
+  const t = setInterval(() => {
+    tries += 1;
+    if (state.currentJob && state.currentJob.id !== before) { clearInterval(t); registerLaunchAssets(); }
+    else if (tries > 20) clearInterval(t);
+  }, 500);
+});
+
+// A project created from the wizard starts with the target already in it.
+$('#fieldProject')?.addEventListener('change', (e) => {
+  if (e.target.value !== '' || !state.pendingProjectSelect) return;
+  setTimeout(() => {
+    const ta = $('#projectTargets');
+    if (ta && !ta.value.trim()) ta.value = assetFromWizard().map((it) => it.project).join('\n');
+    const nm = $('#projectName');
+    if (nm && !nm.value.trim()) nm.value = $('#fieldName').value.trim();
+  }, 30);
+});
+
+// Tighter surface tagging: whole-word keywords, and only for broad categories.
+const BROAD_CATS = new Set(['Cloud & Infra', 'Other', 'Recon & Fingerprint', 'Recon', 'Attack Chains', 'SSRF & Network', 'Linux Host', 'Windows Host']);
+// eslint-disable-next-line no-func-assign
+agentFacets = function (a) {
+  if (a._facets2) return a._facets2;
+  const id = String(a.id || '').toLowerCase();
+  const w = (words) => new RegExp(`(^|_)(${words})(_|$)`);
+  const s = new Set(CAT_SURFACE[a.category] || []);
+  if (/^(chain_)?ad_/.test(id) || /(^|_)(kerberos|kerberoast|asrep|adcs|dcsync|ntlm|gpo|laps|gmsa|bloodhound)/.test(id)) {
+    s.delete('cloud'); s.add('ad'); s.add('windows');
+  } else if (!CAT_SURFACE[a.category] || BROAD_CATS.has(a.category)) {
+    const kw = [
+      [w('android|ios|apk|ipa|mobile'), 'mobile'], [w('aws|gcp|azure|s3|iam|k8s|kube|kubernetes|docker|container|lambda|terraform|cloud'), 'cloud'],
+      [w('graphql|rest|api|jwt|oauth|grpc|openapi|swagger|webhook'), 'api'], [w('linux|suid|sudo|cron|systemd|kernel'), 'linux'],
+      [w('windows|rdp|winrm|powershell|mssql|smb|uac'), 'windows'], [w('llm|prompt|mcp|rag|jailbreak|embedding'), 'ai'],
+      [w('network|port|snmp|ftp|ssh|smtp|vpn|dns'), 'network'], [w('recon|fingerprint|enum|discovery|subdomain|crawl|scan'), 'recon'],
+      [/^chain_|(^|_)(pivot|lateral)(_|$)/, 'chains'],
+    ];
+    for (const [re, tag] of kw) if (re.test(id)) s.add(tag);
+    if (s.has('windows') || s.has('linux') || s.has('network')) s.delete('cloud');
+    if (a.category === 'Cloud & Infra' && (s.has('windows') || s.has('linux'))) s.delete('cloud');
+  }
+  if (a.category === 'Code Review' || /^code_/.test(id)) { s.clear(); s.add('code'); }
+  if (!s.size) s.add('web');
+  const n = Number(String(a.cwe || '').match(/\d+/)?.[0]);
+  const owasp = a.category === 'LLM Application' ? 'OWASP LLM Top 10' : (CWE_OWASP[n] || 'Other');
+  a._facets2 = { surfaces: s, owasp, kind: String(a.kind || 'vuln') };
+  return a._facets2;
+};
+
+
+// Rail v2: one recommendation card + one surface list (filter and pin per row).
+// eslint-disable-next-line no-func-assign
+renderAgentRail = function () {
+  const panel = $('[data-panel="2"]');
+  if (!panel) return;
+  let rail = $('#agentRail');
+  if (!rail) {
+    const cats = $('#categories');
+    cats.insertAdjacentHTML('beforebegin', '<div class="ag-layout"><aside class="ag-rail" id="agentRail"></aside><div class="ag-main" id="agentMain"></div></div>');
+    $('#agentMain').append($('#customLeadsList'), cats, $('#leadsEmpty'));
+    rail = $('#agentRail');
+    $('#catFilter')?.classList.add('ag-hidden');
+  }
+  const agents = allAgents();
+  const af = state.af;
+  const modeSurf = MODE_SURFACES[state.mode] || [];
+  const label = MODE_LABELS[state.mode]?.label || state.mode;
+  const inSurf = (a, list) => [...agentFacets(a).surfaces].some((x) => list.includes(x));
+  const rec = agents.filter((a) => inSurf(a, modeSurf));
+  const recPinned = rec.filter((a) => state.selected.has(a.id)).length;
+  const countBy = (fn) => { const m = new Map(); for (const a of agents) for (const k of fn(a)) m.set(k, (m.get(k) || 0) + 1); return m; };
+  const owCount = countBy((a) => [agentFacets(a).owasp]);
+  const catCount = countBy((a) => [a.category]);
+  const kindCount = countBy((a) => [agentFacets(a).kind]);
+  const pinIco = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l-1 6 4 3v2H6v-2l4-3z"/><path d="M12 14v7"/></svg>';
+  const box = (group, key, lab, n, on) => `<label class="ag-opt"><input type="checkbox" data-af="${group}" value="${esc(key)}" ${on ? 'checked' : ''}/><span>${esc(lab)}</span><em>${n}</em></label>`;
+  const surfRows = SURFACES.map(([k, l]) => {
+    const list = agents.filter((a) => agentFacets(a).surfaces.has(k));
+    if (!list.length) return '';
+    const pinned = list.filter((a) => state.selected.has(a.id)).length;
+    const shownByMode = !af.surfaces.size && af.modeScoped && modeSurf.includes(k);
+    return `<div class="ag-srow${af.surfaces.has(k) || shownByMode ? ' on' : ''}">
+      <label class="ag-opt"><input type="checkbox" data-af="surfaces" value="${k}" ${af.surfaces.has(k) || shownByMode ? 'checked' : ''}/><span>${esc(l)}</span></label>
+      <button class="ag-pin${pinned ? ' has' : ''}${pinned === list.length ? ' full' : ''}" data-preset="${k}" title="${pinned === list.length ? 'Unpin' : 'Pin'} all ${esc(l)} agents">${pinIco}<span>${pinned}/${list.length}</span></button>
+    </div>`;
+  }).join('');
+  rail.innerHTML = `
+    <div class="ag-reccard">
+      <div class="ag-rec-t">Recommended for <b>${esc(label)}</b></div>
+      <div class="ag-rec-s">${rec.length} agents · ${recPinned} pinned</div>
+      <div class="ag-rec-a">
+        <button class="btn btn-sm${recPinned === rec.length && rec.length ? '' : ' btn-primary'}" data-preset="mode">${recPinned === rec.length && rec.length ? 'All pinned' : 'Pin all'}</button>
+        ${state.selected.size ? `<button class="btn btn-ghost btn-sm" data-unpin-all>Clear pins</button>` : ''}
+      </div>
+      <div class="ag-note">Nothing pinned = the AI picks agents from recon.</div>
+    </div>
+    <div class="ag-sec">
+      <div class="ag-h">Surface ${af.surfaces.size || !af.modeScoped ? `<button class="ag-clear" data-reset-surf>${af.modeScoped ? 'clear' : `only ${esc(label)}`}</button>` : '<button class="ag-clear" data-showall>show all</button>'}</div>
+      ${surfRows}
+    </div>
+    <div class="ag-sec">
+      <div class="ag-h">OWASP Top 10 ${af.owasp.size ? '<button class="ag-clear" data-clear="owasp">clear</button>' : ''}</div>
+      ${[...owCount.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, n]) => box('owasp', k, k, n, af.owasp.has(k))).join('')}
+    </div>
+    <details class="ag-sec" ${af.cats.size ? 'open' : ''}>
+      <summary class="ag-h">Category ${af.cats.size ? '<button class="ag-clear" data-clear="cats">clear</button>' : ''}</summary>
+      ${[...catCount.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => box('cats', k, k, n, af.cats.has(k))).join('')}
+    </details>
+    ${kindCount.size > 1 ? `<details class="ag-sec"><summary class="ag-h">Kind</summary>${[...kindCount.entries()].map(([k, n]) => box('kinds', k, k, n, af.kinds.has(k))).join('')}</details>` : ''}`;
+  $$('[data-af]', rail).forEach((cb) => cb.addEventListener('change', () => {
+    if (cb.dataset.af === 'surfaces' && state.af.modeScoped && !state.af.surfaces.size) {
+      // Leaving the implicit "this test's surfaces" view: start from it.
+      for (const k of modeSurf) state.af.surfaces.add(k);
+    }
+    const set = state.af[cb.dataset.af];
+    if (cb.checked) set.add(cb.value); else set.delete(cb.value);
+    if (cb.dataset.af === 'surfaces') state.af.modeScoped = false;
+    applyFilters();
+  }));
+  $$('[data-clear]', rail).forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); state.af[b.dataset.clear].clear(); applyFilters(); }));
+  $('[data-showall]', rail)?.addEventListener('click', (e) => { e.preventDefault(); state.af.modeScoped = false; state.af.surfaces.clear(); applyFilters(); });
+  $('[data-reset-surf]', rail)?.addEventListener('click', (e) => { e.preventDefault(); state.af.surfaces.clear(); state.af.modeScoped = true; applyFilters(); });
+  $('[data-unpin-all]', rail)?.addEventListener('click', () => { state.selected.clear(); renderBoard(); });
+  $$('[data-preset]', rail).forEach((b) => b.addEventListener('click', (e) => {
+    e.preventDefault();
+    const key = b.dataset.preset;
+    const list = key === 'mode' ? rec : agents.filter((a) => agentFacets(a).surfaces.has(key));
+    const allOn = list.length && list.every((a) => state.selected.has(a.id));
+    if (key === 'mode' && allOn) return;
+    for (const a of list) { if (allOn) state.selected.delete(a.id); else state.selected.add(a.id); }
+    toast(allOn ? `Unpinned ${list.length} agents` : `Pinned ${list.length} agents`, 'ok', 2200);
+    renderBoard();
+  }));
+};
+
+
+// ===========================================================================
+// New pentest draft: autosaved locally, resumable, never holds secrets.
+// ===========================================================================
+const DRAFT_KEY = 'ns-wizard-draft';
+const DRAFT_SECRET = new Set(['authHeader', 'capToken', 'grCapToken', 'detectKeyInput']);
+const DRAFT_SCOPES = ['#wizardView', '#authModal [data-mpanel="authz"]', '#authModal [data-mpanel="creds"]'];
+let draftTimer = null;
+let draftSuspended = false;
+
+function draftFields() {
+  const out = {};
+  for (const sel of DRAFT_SCOPES) {
+    for (const el of $$(`${sel} input[id], ${sel} select[id], ${sel} textarea[id]`)) {
+      if (DRAFT_SECRET.has(el.id) || el.type === 'file' || el.type === 'password') continue;
+      out[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+    }
+  }
+  return out;
+}
+function readDraft() {
+  try { const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); return d && d.v === 1 ? d : null; } catch { return null; }
+}
+function saveDraftNow() {
+  if (draftSuspended) return;
+  const fields = draftFields();
+  // An empty wizard is not a draft.
+  if (!String(fields.fieldTarget || '').trim() && !String(fields.fieldName || '').trim() && !String(fields.fieldRepo || '').trim()) return;
+  const d = {
+    v: 1, at: Date.now(), mode: state.mode, step: state.step, fields,
+    selected: [...state.selected],
+    preset: $('.preset-tile.selected')?.dataset.preset || '',
+    authz: { transport: state.authz.transport, oobDomain: state.authz.oobDomain, oobHttp: state.authz.oobHttp, oobDns: state.authz.oobDns, environment: state.authz.environment, policyProfile: state.authz.policyProfile, inScope: state.authz.inScope },
+    credsPath: state.credsPath || '', collectionPath: state.collectionPath || '',
+  };
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* storage off: nothing to do */ }
+}
+function scheduleDraft() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraftNow, 400); }
+function clearDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ } $('#draftBanner')?.remove(); renderHomeDraft(); }
+
+function restoreDraft(d) {
+  if (!d) return;
+  draftSuspended = true;
+  try {
+    selectMode(d.mode || 'run');
+    for (const [id, v] of Object.entries(d.fields || {})) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+    }
+    Object.assign(state.authz, d.authz || {});
+    state.credsPath = d.credsPath || ''; state.collectionPath = d.collectionPath || '';
+    state.selected = new Set(d.selected || []);
+    if ($('#categories')?.children.length) renderBoard();
+    if (d.preset) $$('.preset-tile').forEach((t) => t.classList.toggle('selected', t.dataset.preset === d.preset));
+    $('#fieldTarget')?.dispatchEvent(new Event('input'));
+    if (typeof syncC2Opts === 'function') syncC2Opts();
+    if (typeof updateScopeAuthSummary === 'function') updateScopeAuthSummary();
+    loadProjectOptions().then(() => { const p = d.fields?.fieldProject; if (p && $('#fieldProject')) $('#fieldProject').value = p; });
+    goToStep(Math.min(d.step || 0, STEP_COUNT - 1));
+    updateWizardSummary();
+  } finally { draftSuspended = false; }
+  $('#draftBanner')?.remove();
+  toast('Draft restored', 'ok', 2500);
+}
+
+function draftLabel(d) {
+  const f = d.fields || {};
+  const name = String(f.fieldName || '').trim();
+  const target = String(f.fieldTarget || f.fieldRepo || '').trim();
+  return { name: name || target || 'Untitled', target: name && target && name !== target ? target : '', type: MODE_LABELS[d.mode]?.label || d.mode, ago: timeAgo(Math.floor(d.at / 1000)) };
+}
+
+function showDraftBanner() {
+  const d = readDraft();
+  $('#draftBanner')?.remove();
+  if (!d) return;
+  // Already editing that same draft — nothing to offer.
+  const cur = draftFields();
+  if (String(cur.fieldTarget || '').trim() && cur.fieldTarget === d.fields?.fieldTarget && cur.fieldName === d.fields?.fieldName) return;
+  const l = draftLabel(d);
+  const host = $('#wizardView .wizard-body');
+  if (!host) return;
+  host.insertAdjacentHTML('afterbegin', `<div class="draft-banner" id="draftBanner">
+    <span class="draft-ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg></span>
+    <div class="draft-t"><b>Unfinished pentest</b><span>${esc(l.name)}${l.target ? ` · <code>${esc(l.target)}</code>` : ''} · ${esc(l.type)} · saved ${esc(l.ago)}</span></div>
+    <button class="btn btn-primary btn-sm" data-draft-resume>Resume</button>
+    <button class="btn btn-ghost btn-sm" data-draft-discard>Discard</button>
+  </div>`);
+  $('[data-draft-resume]').addEventListener('click', () => restoreDraft(readDraft()));
+  $('[data-draft-discard]').addEventListener('click', () => { clearDraft(); toast('Draft discarded', 'ok', 2000); });
+}
+
+function renderHomeDraft() {
+  const home = $('#homeView .home-hero');
+  if (!home) return;
+  $('#homeDraft')?.remove();
+  const d = readDraft();
+  if (!d) return;
+  const l = draftLabel(d);
+  home.insertAdjacentHTML('afterend', `<button class="home-draft" id="homeDraft">
+    <span class="draft-ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg></span>
+    <span class="draft-t"><b>Continue where you left off</b><span>${esc(l.name)}${l.target ? ` · ${esc(l.target)}` : ''} · ${esc(l.type)} · step ${(d.step || 0) + 1} of ${STEP_COUNT} · ${esc(l.ago)}</span></span>
+    <span class="home-draft-go">Resume →</span>
+  </button>`);
+  $('#homeDraft').addEventListener('click', () => { switchView('wizard'); restoreDraft(readDraft()); });
+}
+
+// Autosave: any edit in the wizard or in the per-test scope / files tabs.
+for (const sel of ['#wizardView', '#authModal']) {
+  $(sel)?.addEventListener('input', scheduleDraft);
+  $(sel)?.addEventListener('change', scheduleDraft);
+  $(sel)?.addEventListener('click', (e) => { if (e.target.closest('.mode-tile, .preset-tile, .agent-toggle, .cat-toggle, [data-preset], .step-tab, #btnStepNext')) scheduleDraft(); });
+}
+window.addEventListener('beforeunload', saveDraftNow);
+
+// Entering the wizard offers the draft; the Home page shows it too.
+const _switchViewDraft = switchView;
+// eslint-disable-next-line no-func-assign
+switchView = function (v) {
+  _switchViewDraft(v);
+  if (v === 'wizard') setTimeout(showDraftBanner, 50);
+  if (v === 'home') renderHomeDraft();
+};
+renderHomeDraft();
+
+// A launched test is no longer a draft.
+$('#btnLaunch')?.addEventListener('click', () => {
+  const before = state.currentJob?.id;
+  let tries = 0;
+  const t = setInterval(() => {
+    tries += 1;
+    if (state.currentJob && state.currentJob.id !== before) { clearInterval(t); clearDraft(); }
+    else if (tries > 20) clearInterval(t);
+  }, 500);
+});
+
+
+// ===========================================================================
+// Advanced settings → "More options": the CLI's optional flags as switches.
+// The server allow-lists and type-checks every one of them.
+// ===========================================================================
+const EXTRA_UI = [
+  { group: 'Tools', items: [
+    { key: 'tools', label: 'Pentest toolbox', help: 'Give agents the 200+ tool catalog (nmap, nuclei, ffuf, impacket…).' },
+    { key: 'agentTools', label: 'Agents can request tools', help: 'API-model agents may call catalog tools in a bounded loop.' },
+    { key: 'workerTools', label: 'Worker tool loop', help: 'Reactive engine: each worker plans, runs real tools and observes.', needs: 'reactive' },
+    { key: 'provision', label: 'Install missing tools', help: 'Allow apt / pipx / go installs for tools that are not present.' },
+    { key: '_mcpLink', type: 'link' },
+  ] },
+  { group: 'Agents & models', items: [
+    { key: 'allAgents', label: 'Allow non-web agents', help: 'Black-box only: also select agents that need a DB, container or cluster foothold.', modes: ['run'] },
+    { key: 'temperature', label: 'Temperature', type: 'range', min: 0, max: 2, step: 0.1, def: 0.2, help: 'Lower = more consistent, higher = more exploratory.' },
+    { key: 'plannerModel', label: 'Planner model', type: 'planner', help: 'A different model proposes the strategy; the pool executes.' },
+    { key: 'deepTestLimit', label: 'Deep-reasoning cap', type: 'number', min: 1, max: 500, placeholder: 'no cap', help: 'Max findings that receive deep reasoning.', modes: ['run'] },
+  ] },
+  { group: 'Validation & control', items: [
+    { key: 'noValidate', label: 'Skip adversarial validation', help: 'Keep every finding as the agent reported it (unvalidated). Faster, noisier.', warn: true },
+    { key: 'checkpoints', label: 'Operator checkpoints', type: 'select', values: [['', 'Off'], ['record', 'Record high-impact actions'], ['enforce', 'Ask before high-impact actions']], help: 'Enforce pauses before DCSync, ADCS abuse, persistence or destructive actions.' },
+    { key: 'authzMatrix', label: 'Authorization matrix', type: 'select', values: [['', 'Auto'], ['on', 'On'], ['off', 'Off']], help: 'Cross-role access tests when 2+ identities are configured. No model calls.' },
+    { key: 'decisionBackend', label: 'Decision backend', type: 'select', values: [['', 'Default'], ['laya', 'Laya (local, free)'], ['typesafe', 'TypeSafe (hosted)']] },
+  ] },
+  { group: 'Credentials', items: [
+    { key: 'economy', label: 'Credential economy', help: 'Harvest secrets from JS / source and reuse them across the test.' },
+  ] },
+  { group: 'Output & integrations', items: [
+    { key: 'jira', label: 'Open a Jira card per finding', help: 'Needs the Jira integration.', modes: ['run', 'whitebox'] },
+    { key: 'neo4j', label: 'Neo4j URL', type: 'text', placeholder: 'bolt://localhost:7687', help: 'Store the attack graph in Neo4j.' },
+    { key: 'engagement', label: 'Engagement ID', type: 'text', placeholder: 'ACME-2026-Q4', help: 'Groups runs of one engagement; keeps overlapping IPs apart.' },
+    { key: 'offline', label: 'Offline', help: 'No network calls to model providers (local models only).' },
+  ] },
+];
+state.extra = {};
+
+function renderExtraOptions() {
+  const body = $('#advancedSettings .adv-body');
+  if (!body) return;
+  let sec = $('#extraOptions');
+  if (!sec) {
+    body.insertAdjacentHTML('beforeend', '<section class="form-section" id="extraOptions"></section>');
+    sec = $('#extraOptions');
+  }
+  const mode = state.mode;
+  const repl = ['run', 'whitebox', 'greybox'].includes(mode);
+  const providers = (state.providers || []).flatMap((p) => (p.models || []).map((m) => `${p.key}:${m}`));
+  const val = (k, d = '') => (state.extra[k] ?? d);
+  const field = (it) => {
+    if (it.modes && !it.modes.includes(mode)) return '';
+    if (it.needs === 'reactive' && !$('#fieldReactive')?.checked) return '';
+    const id = `ex_${it.key}`;
+    const help = it.help ? `<span class="xo-help">${esc(it.help)}</span>` : '';
+    switch (it.type) {
+      case 'link': return '<div class="xo-row"><span class="xo-help xo-link">MCP servers (nmap, Kali, Burp…) are managed in <a href="#" data-goto-mcp>Operator tools → Toolbox</a>.</span></div>';
+      case 'multi': return `<div class="xo-row xo-col"><span class="xo-l">${esc(it.label)}</span><div class="pill-checks">${it.values.map((v) => `<label class="pill-check"><input type="checkbox" data-xo-multi="${it.key}" value="${v}" ${(val(it.key, []) || []).includes(v) ? 'checked' : ''}/> ${esc(v)}</label>`).join('')}</div></div>`;
+      case 'range': return `<div class="xo-row xo-col"><label class="xo-l" for="${id}">${esc(it.label)} <b id="${id}_v">${val(it.key, it.def)}</b></label><input id="${id}" type="range" min="${it.min}" max="${it.max}" step="${it.step}" value="${val(it.key, it.def)}" data-xo="${it.key}" data-xo-num/>${help}</div>`;
+      case 'number': return `<div class="xo-row xo-col"><label class="xo-l" for="${id}">${esc(it.label)}</label><input id="${id}" class="narrow" type="number" min="${it.min}" max="${it.max}" placeholder="${esc(it.placeholder || '')}" value="${esc(val(it.key))}" data-xo="${it.key}" data-xo-num/>${help}</div>`;
+      case 'text': return `<div class="xo-row xo-col"><label class="xo-l" for="${id}">${esc(it.label)}</label><input id="${id}" type="text" spellcheck="false" placeholder="${esc(it.placeholder || '')}" value="${esc(val(it.key))}" data-xo="${it.key}"/>${help}</div>`;
+      case 'select': return `<div class="xo-row xo-col"><label class="xo-l" for="${id}">${esc(it.label)}</label><select id="${id}" data-xo="${it.key}">${it.values.map(([v, l]) => `<option value="${v}"${val(it.key) === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>${help}</div>`;
+      case 'planner': return `<div class="xo-row xo-col"><label class="xo-l" for="${id}">${esc(it.label)}</label><select id="${id}" data-xo="${it.key}"><option value="">Same as the main model</option>${providers.map((v) => `<option value="${esc(v)}"${val(it.key) === v ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>${help}</div>`;
+      default: return `<div class="xo-row"><div class="check-row"><input type="checkbox" id="${id}" data-xo="${it.key}" data-xo-bool ${val(it.key) === true ? 'checked' : ''}/> <label for="${id}">${esc(it.label)}${it.warn ? ' <span class="xo-warn">changes results</span>' : ''}</label></div>${help}</div>`;
+    }
+  };
+  const active = Object.values(state.extra).filter((v) => v !== '' && v !== false && v !== undefined && !(Array.isArray(v) && !v.length)).length;
+  sec.innerHTML = `<h3 class="form-section-title">More options ${active ? `<span class="xo-count">${active} on</span>` : ''}</h3>
+    ${active && repl ? '<div class="callout xo-note">With these options on, the run starts without live input (you cannot type to it mid-run).</div>' : ''}
+    <div class="xo-groups">${EXTRA_UI.map((g) => { const items = g.items.map(field).join(''); return items ? `<div class="xo-group"><div class="xo-gt">${esc(g.group)}</div>${items}</div>` : ''; }).join('')}</div>`;
+  $('[data-goto-mcp]', sec)?.addEventListener('click', (e) => {
+    e.preventDefault();
+    switchView('toolbox');
+    // Land on the MCP servers card once the page has rendered.
+    let n = 0;
+    const t = setInterval(() => {
+      const card = [...$$('#toolboxBody .config-card-title')].find((el) => /MCP tool servers/.test(el.textContent));
+      if (card || ++n > 20) { clearInterval(t); card?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+    }, 150);
+  });
+  const update = () => { renderExtraOptions(); scheduleDraft?.(); };
+  $$('[data-xo]', sec).forEach((el) => el.addEventListener(el.type === 'range' ? 'input' : 'change', () => {
+    const k = el.dataset.xo;
+    if (el.hasAttribute('data-xo-bool')) state.extra[k] = el.checked;
+    else if (el.hasAttribute('data-xo-num')) state.extra[k] = el.value === '' ? '' : Number(el.value);
+    else state.extra[k] = el.value.trim();
+    if (el.type === 'range') { const v = $(`#${el.id}_v`); if (v) v.textContent = el.value; scheduleDraft?.(); return; }
+    update();
+  }));
+  $$('[data-xo-multi]', sec).forEach((el) => el.addEventListener('change', () => {
+    const k = el.dataset.xoMulti;
+    const cur = new Set(state.extra[k] || []);
+    if (el.checked) cur.add(el.value); else cur.delete(el.value);
+    state.extra[k] = [...cur];
+    update();
+  }));
+}
+function collectExtraArgs() {
+  const out = {};
+  for (const [k, v] of Object.entries(state.extra)) {
+    if (v === '' || v === false || v === undefined || (Array.isArray(v) && !v.length)) continue;
+    if (k === 'temperature' && Number(v) === 0.2) continue; // the default
+    out[k] = v;
+  }
+  return out;
+}
+$('#fieldReactive')?.addEventListener('change', renderExtraOptions);
+const _selectModeExtra = selectMode;
+// eslint-disable-next-line no-func-assign
+selectMode = function (m) { _selectModeExtra(m); renderExtraOptions(); };
+renderExtraOptions();
+
+// The draft keeps these options too.
+const _saveDraftExtra = saveDraftNow;
+// eslint-disable-next-line no-func-assign
+saveDraftNow = function () {
+  _saveDraftExtra();
+  try { const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); if (d) { d.extra = state.extra; localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } } catch { /* ignore */ }
+};
+const _restoreDraftExtra = restoreDraft;
+// eslint-disable-next-line no-func-assign
+restoreDraft = function (d) { if (d?.extra) state.extra = { ...d.extra }; _restoreDraftExtra(d); renderExtraOptions(); };
+window.addEventListener('beforeunload', () => saveDraftNow());
+
+
+// ===========================================================================
+// Toolbox v5 — tabs (tools / MCP), working filters, tool cards, run sheet.
+// Same data-tool-action handlers as before; presentation only.
+// ===========================================================================
+toolboxState.tab = toolboxState.tab || 'tools';
+toolboxState.status = toolboxState.status || '';
+
+function tbStatus(t) {
+  const c = toolboxState.check[t.id];
+  return !c ? 'unknown' : c.installed ? 'installed' : 'missing';
+}
+// eslint-disable-next-line no-func-assign
+toolboxFiltered = function () {
+  let items = toolboxState.catalog;
+  if (toolboxState.category) items = items.filter((t) => t.category === toolboxState.category);
+  if (toolboxState.status) items = items.filter((t) => tbStatus(t) === toolboxState.status);
+  const q = toolboxState.filter.trim().toLowerCase();
+  if (q) items = items.filter((t) => [t.id, t.name, t.binary, t.category, t.description, ...(t.tags || [])].join(' ').toLowerCase().includes(q));
+  return items;
+};
+
+// eslint-disable-next-line no-func-assign
+renderToolbox = function () {
+  const body = $('#toolboxBody');
+  if (!body) return;
+  const keepFocus = document.activeElement?.id === 'toolboxSearch';
+  const caret = keepFocus ? document.activeElement.selectionStart : 0;
+  const cats = toolboxCategories();
+  const items = toolboxFiltered();
+  const mcp = toolboxState.mcp || {};
+  const servers = mcp.servers || [];
+  const sel = toolboxState.catalog.find((t) => t.id === toolboxState.selected) || null;
+  const checked = Object.keys(toolboxState.check).length;
+  const installed = Object.values(toolboxState.check).filter((c) => c.installed).length;
+  const tab = toolboxState.tab;
+  const statusPill = (t) => {
+    const s = tbStatus(t);
+    return s === 'installed' ? '<span class="sub-pill ok">Installed</span>' : s === 'missing' ? '<span class="sub-pill bad">Missing</span>' : '<span class="sub-pill">Not checked</span>';
+  };
+  const card = (t) => `<button class="tb-card${t.id === toolboxState.selected ? ' on' : ''}" data-tool-action="select" data-id="${esc(t.id)}">
+      <div class="tb-card-h"><span class="tb-name">${esc(t.name || t.id)}</span>${statusPill(t)}</div>
+      <div class="tb-desc">${esc(t.description || '')}</div>
+      <div class="tb-meta"><span class="tag">${esc(t.category)}</span><code>${esc(t.binary || t.id)}</code>${t.intrusive ? '<span class="tb-flag">Intrusive</span>' : ''}${t.requires_root ? '<span class="tb-flag">Root</span>' : ''}</div>
+    </button>`;
+  const profiles = toolboxState.profilesData;
+  body.innerHTML = `
+    <nav class="asset-tabs tb-tabs">
+      <button class="${tab === 'tools' ? 'active' : ''}" data-tb-tab="tools">Tools <span class="tb-n">${toolboxState.catalog.length}</span></button>
+      <button class="${tab === 'mcp' ? 'active' : ''}" data-tb-tab="mcp">MCP servers <span class="tb-n">${servers.length}</span></button>
+    </nav>
+    ${tab === 'tools' ? `
+    <div class="tb-bar">
+      <div class="search-wrap tb-search"><span class="search-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></span>
+        <input id="toolboxSearch" type="text" spellcheck="false" placeholder="Search tools — nmap, kerberos, sqli, s3…" value="${esc(toolboxState.filter)}" /></div>
+      <div class="seg-tabs">
+        ${[['', 'All'], ['installed', `Installed${checked ? ` ${installed}` : ''}`], ['missing', 'Missing'], ['unknown', 'Not checked']].map(([v, l]) => `<button class="seg-tab${toolboxState.status === v ? ' active' : ''}" data-tb-status="${v}">${esc(l)}</button>`).join('')}
+      </div>
+      <div class="topbar-spacer"></div>
+      <button class="btn btn-ghost btn-sm" data-tb-checkall>Check visible</button>
+      <button class="btn btn-sm" data-tool-action="profiles">Recommended by test type</button>
+    </div>
+    <div class="tb-cats">
+      <button class="tb-cat${!toolboxState.category ? ' on' : ''}" data-tb-cat="">All <em>${toolboxState.catalog.length}</em></button>
+      ${cats.map(([c, n]) => `<button class="tb-cat${toolboxState.category === c ? ' on' : ''}" data-tb-cat="${esc(c)}">${esc(c)} <em>${n}</em></button>`).join('')}
+    </div>
+    ${profiles ? `<div class="tb-profiles"><div class="tb-prof-h">Recommended toolchains <button class="ag-clear" data-tb-hideprof>hide</button></div>
+      ${profiles.map((p) => `<div class="tb-prof"><span class="tag">${esc(p.mode)}</span><div class="tb-prof-tools">${(p.tools || []).map((x) => `<button class="tb-chip" data-tool-action="select" data-id="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>`).join('')}</div>` : ''}
+    <div class="tb-count">${items.length === toolboxState.catalog.length ? `${items.length} tools` : `${items.length} of ${toolboxState.catalog.length} tools`}${toolboxState.category ? ` in ${esc(toolboxState.category)}` : ''}</div>
+    ${items.length ? `<div class="tb-grid">${items.slice(0, 300).map(card).join('')}</div>` : '<div class="empty-state"><b>No tool matches</b>Try another word or category.</div>'}
+    ` : `
+    <div class="tb-mcp-intro">Servers added here are merged into the agents' tool list on runs with MCP enabled. Settings live in <code>${esc(mcp.config || 'mcp.servers.json')}</code>.</div>
+    <div class="tb-mcp">${servers.map((s) => `<div class="tb-mcp-card${s.configured ? ' on' : ''}">
+        <div class="tb-card-h"><span class="tb-name">${esc(s.name)}</span>${s.configured ? '<span class="sub-pill ok">Added</span>' : '<span class="sub-pill">Not added</span>'}</div>
+        <div class="tb-desc">${esc(s.description || '')}</div>
+        <div class="tb-meta"><span class="tag">${esc(s.transport || '')}</span></div>
+        <div class="tb-mcp-a">
+          ${s.configured ? `<button class="btn btn-ghost btn-sm" data-tool-action="mcp-remove" data-id="${esc(s.name)}">Remove</button>` : `<button class="btn btn-primary btn-sm" data-tool-action="mcp-add" data-id="${esc(s.name)}">Add</button>`}
+          <button class="btn btn-sm" data-tool-action="mcp-test" data-id="${esc(s.name)}">Test</button>
+        </div>
+      </div>`).join('') || '<div class="empty-state"><b>No MCP servers available</b></div>'}</div>`}
+
+    ${sel ? `<div class="modal-overlay modal-sheet tb-sheet-ov" id="toolSheet">
+      <div class="modal modal-lg tb-sheet">
+        <div class="modal-head"><div class="title">${esc(sel.name || sel.id)}<span class="modal-sub">${esc(sel.category)} · <code>${esc(sel.binary || sel.id)}</code></span></div>
+          <button class="icon-btn" data-tb-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+        <div class="modal-body">
+          <p class="lead-p">${esc(sel.description || '')}</p>
+          <div class="tb-status-row">${statusPill(sel)}${toolboxState.check[sel.id]?.version ? `<code>${esc(String(toolboxState.check[sel.id].version).slice(0, 80))}</code>` : ''}
+            <button class="btn btn-ghost btn-sm" data-tool-action="check" data-id="${esc(sel.id)}">Check install</button>
+            ${tbStatus(sel) === 'missing' ? `<button class="btn btn-sm" data-tool-action="install" data-id="${esc(sel.id)}">Install</button>` : ''}</div>
+          ${sel.usage ? `<div class="tb-usage"><span>Usage</span><code>${esc(sel.usage)}</code></div>` : ''}
+          ${sel.intrusive || sel.requires_root ? `<div class="fm-caveat">${sel.intrusive ? '<b>Intrusive:</b> actively probes the target. ' : ''}${sel.requires_root ? 'May need root / CAP_NET_RAW. ' : ''}Stay within the authorized scope.</div>` : ''}
+          <h3 class="form-section-title" style="margin-top:18px">Run</h3>
+          <div class="field-row">
+            <div class="form-group" style="flex:2"><label for="toolboxTarget">Target</label><input id="toolboxTarget" type="text" spellcheck="false" placeholder="10.0.0.5 or https://app.example.com" value="${esc(toolboxState.lastTarget || '')}" /></div>
+            <div class="form-group" style="max-width:120px"><label for="toolboxTimeout">Timeout (s)</label><input id="toolboxTimeout" type="number" value="300" /></div>
+          </div>
+          <div class="form-group"><label for="toolboxArgs">Arguments <span class="req">optional</span></label><input id="toolboxArgs" type="text" spellcheck="false" placeholder="-sV -p 22,80,443" value="${esc(toolboxState.lastArgs || '')}" /></div>
+          <div class="check-row"><input type="checkbox" id="toolboxSandbox" /> <label for="toolboxSandbox">Run in the Kali sandbox</label></div>
+          <div class="check-row"><input type="checkbox" id="toolboxProvision" /> <label for="toolboxProvision">Install it first if missing</label></div>
+          ${toolboxState.output ? `<h3 class="form-section-title" style="margin-top:18px">Output</h3><pre class="tr-pre tb-out">${esc(toolboxState.output)}</pre>` : ''}
+        </div>
+        <div class="modal-foot"><span class="foot-note">Scope and timeouts are enforced by the CLI runner.</span><button class="btn btn-primary" data-tool-action="run"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg> Run</button></div>
+      </div>
+    </div>` : ''}`;
+  if (keepFocus) { const i = $('#toolboxSearch'); i.focus(); i.setSelectionRange(caret, caret); }
+};
+
+// Filters and sheet (delegated — the body is re-rendered on every change).
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'toolboxSearch') { toolboxState.filter = e.target.value; clearTimeout(toolboxState.t); toolboxState.t = setTimeout(renderToolbox, 120); }
+  if (e.target.id === 'toolboxTarget') toolboxState.lastTarget = e.target.value;
+  if (e.target.id === 'toolboxArgs') toolboxState.lastArgs = e.target.value;
+});
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest('#toolboxBody')) return;
+  const tabBtn = e.target.closest('[data-tb-tab]');
+  if (tabBtn) { toolboxState.tab = tabBtn.dataset.tbTab; renderToolbox(); return; }
+  const cat = e.target.closest('[data-tb-cat]');
+  if (cat) { toolboxState.category = cat.dataset.tbCat; renderToolbox(); return; }
+  const st = e.target.closest('[data-tb-status]');
+  if (st) { toolboxState.status = st.dataset.tbStatus; renderToolbox(); return; }
+  if (e.target.closest('[data-tb-hideprof]')) { toolboxState.profilesData = null; renderToolbox(); return; }
+  if (e.target.closest('[data-tb-close]') || e.target.id === 'toolSheet') { toolboxState.selected = ''; toolboxState.output = ''; renderToolbox(); return; }
+  const all = e.target.closest('[data-tb-checkall]');
+  if (all) {
+    const list = toolboxFiltered().filter((t) => !toolboxState.check[t.id]).slice(0, 60);
+    if (!list.length) { toast('Every visible tool is already checked', 'ok', 2500); return; }
+    all.disabled = true;
+    for (let i = 0; i < list.length; i++) {
+      all.textContent = `Checking ${i + 1}/${list.length}…`;
+      try {
+        const r = await api(`/api/tools/${encodeURIComponent(list[i].id)}/check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const c = Array.isArray(r) ? r[0] : r;
+        if (c) toolboxState.check[list[i].id] = c;
+      } catch { /* keep going */ }
+    }
+    renderToolbox();
+  }
+}, true);
+// Profiles as data, not a text dump.
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-tool-action="profiles"]');
+  if (!b || !b.closest('#toolboxBody')) return;
+  e.stopImmediatePropagation();
+  try { toolboxState.profilesData = await api('/api/tools/profiles'); toolboxState.profiles = null; renderToolbox(); } catch (err) { toast(err.message, 'error'); }
+}, true);
+// Selecting a tool by name from a profile chip (profiles list ids or binaries).
+const _tbSelectFix = (id) => toolboxState.catalog.find((t) => t.id === id || t.binary === id || t.name === id)?.id || id;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.tb-chip[data-tool-action="select"]');
+  if (b) b.dataset.id = _tbSelectFix(b.dataset.id);
+}, true);
+
+
+// Scope & safety: each card edits only its own section.
+const GR_TITLES = {
+  scope: ['Scope', 'Hosts every test may touch, never touch, or only observe'],
+  safety: ['Safety limits', 'Rate, test accounts, writes and blocked payloads'],
+  env: ['Environment', 'How risky actions are judged for this environment'],
+  egress: ['Network & callbacks', 'Traffic route, out-of-band listeners and SMS inbox'],
+};
+// eslint-disable-next-line no-func-assign
+openGuardrails = function (section) {
+  const modal = $('#guardrailsModal');
+  if (!modal) return;
+  const one = section && GR_TITLES[section];
+  $$('[data-gr-section]', modal).forEach((el) => show(el, !one || el.dataset.grSection === section));
+  const [t, sub] = one ? GR_TITLES[section] : ['Scope & safety', 'Enforced in code before every request'];
+  const title = $('.modal-head .title', modal);
+  if (title) title.innerHTML = `${esc(t)}<span class="modal-sub">${esc(sub)}</span>`;
+  modal.querySelector('.modal')?.classList.toggle('gr-one', !!one);
+  openModal('#guardrailsModal');
+  setTimeout(() => $('[data-gr-section]:not([hidden]) input, [data-gr-section]:not([hidden]) textarea, [data-gr-section]:not([hidden]) select', modal)?.focus(), 40);
+};
