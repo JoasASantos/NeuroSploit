@@ -217,9 +217,48 @@ pub fn facts_from_run(workdir: Option<&str>) -> Vec<String> {
             );
         }
     }
+    // Facts recorded by the phased pipeline live in their own small file (it
+    // does not maintain a dual graph during the run).
+    if let Ok(raw) = std::fs::read_to_string(graphs.join("ad-facts.json")) {
+        if let Ok(list) = serde_json::from_str::<Vec<String>>(&raw) {
+            out.extend(list);
+        }
+    }
     out.sort();
     out.dedup();
     out
+}
+
+/// Merge classified receipts into the run's `graphs/ad-facts.json` and return
+/// how many were new. Both engines and the phased pipeline read this file, so
+/// the recipe chain is engine-independent.
+pub fn record(workdir: Option<&str>, receipts: &[crate::ad_evidence::AdReceipt]) -> usize {
+    let Some(wd) = workdir else { return 0 };
+    if receipts.is_empty() {
+        return 0;
+    }
+    let dir = std::path::Path::new(wd).join("graphs");
+    let path = dir.join("ad-facts.json");
+    let mut facts: BTreeSet<String> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let before = facts.len();
+    for r in receipts {
+        facts.insert(r.fact());
+    }
+    let total = facts.len();
+    if total == before {
+        return 0;
+    }
+    if std::fs::create_dir_all(&dir).is_err() {
+        return 0;
+    }
+    let list: Vec<String> = facts.into_iter().collect();
+    if let Ok(body) = serde_json::to_vec_pretty(&list) {
+        let _ = std::fs::write(&path, body);
+    }
+    total.saturating_sub(before)
 }
 
 /// Prompt block with the next fact-gated AD/host steps. The harness injects
@@ -314,6 +353,20 @@ mod tests {
         assert!(got.contains(&"kernel-exploit"));
         let got = ids(&["ad:system:-@-"]);
         assert!(got.contains(&"dump-local"));
+    }
+
+    #[test]
+    fn record_merges_into_ad_facts_and_is_idempotent() {
+        let dir = std::env::temp_dir().join(format!("ns-adrec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let receipts = crate::ad_evidence::classify_auto(
+            "SMB 10.0.0.5 445 DC01 [+] CORP\\alice:Passw0rd (Pwn3d!)",
+        );
+        assert_eq!(record(Some(dir.to_str().unwrap()), &receipts), receipts.len());
+        assert_eq!(record(Some(dir.to_str().unwrap()), &receipts), 0);
+        let facts = facts_from_run(Some(dir.to_str().unwrap()));
+        assert!(facts.iter().any(|f| f.starts_with("ad:smbadmin:")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

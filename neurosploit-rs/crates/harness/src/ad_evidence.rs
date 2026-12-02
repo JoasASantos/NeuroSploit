@@ -177,12 +177,41 @@ pub fn classify(tool: &str, output: &str) -> Vec<AdReceipt> {
     c.out
 }
 
+/// Run every tool-family classifier over the text and merge the receipts. Use
+/// when the tool name is not known (e.g. a full agent transcript or the combined
+/// recon/tool output). Family-gated checks run once per family; host-privesc
+/// checks are family-independent and dedupe on their fact string.
+pub fn classify_auto(output: &str) -> Vec<AdReceipt> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for tool in ["netexec", "impacket", "certipy", "ldap"] {
+        for r in classify(tool, output) {
+            if seen.insert(r.fact()) {
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn kinds(tool: &str, out: &str) -> Vec<String> {
         classify(tool, out).into_iter().map(|r| r.kind).collect()
+    }
+
+    #[test]
+    fn auto_classifier_merges_tool_families() {
+        let out = "\
+SMB         10.0.0.5   445  DC01  [+] CORP\\alice:Passw0rd (Pwn3d!)
+[*] Dumping Domain Credentials (domain\\uid:rid:lmhash:nthash)
+[+] DRSUAPI approach worked
+";
+        let k: Vec<String> = classify_auto(out).into_iter().map(|r| r.kind).collect();
+        assert!(k.contains(&"smbadmin".to_string()));
+        assert!(k.contains(&"dcsync".to_string()));
     }
 
     #[test]

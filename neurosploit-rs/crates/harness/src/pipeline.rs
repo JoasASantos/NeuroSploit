@@ -1635,6 +1635,16 @@ async fn authz_matrix_pass(cfg: &RunConfig, recon: &str, tx: &Sender<String>) ->
     .await
 }
 
+/// Classify agent transcripts for deterministic AD/host receipts and record
+/// them so the fact-gated recipe chain advances in the phased pipeline too.
+fn record_ad_receipts(workdir: Option<&str>, raw: &[(String, String, Vec<Finding>)]) -> usize {
+    let mut receipts = Vec::new();
+    for (_, text, _) in raw {
+        receipts.extend(crate::ad_evidence::classify_auto(text));
+    }
+    crate::ad_recipe::record(workdir, &receipts)
+}
+
 pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender<String>) -> RunOutput {
     pool.set_progress(tx.clone());
     pool.set_token_limit(cfg.budget.token_limit);
@@ -2022,6 +2032,16 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
             .await;
     }
     let probe_facts = format!("{probe_facts}{cve_block}");
+
+    // Deterministic AD/host receipts from recon + tool output, recorded so the
+    // recipe chain works in the phased pipeline too (shared with reactive).
+    let recon_receipts = crate::ad_evidence::classify_auto(&probe_facts);
+    let ad_new = crate::ad_recipe::record(cfg.workdir.as_deref(), &recon_receipts);
+    if ad_new > 0 {
+        let _ = tx
+            .send(format!("🧾 AD/host receipts from recon: {ad_new} new fact(s)"))
+            .await;
+    }
 
     // Inject Cloudflare/WAF bypass context when a challenge was detected.
     let probe_facts = if waf_challenge {
@@ -2505,6 +2525,7 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
         crate::resilience::load_salvaged(wd)
     } else { Vec::new() };
 
+    let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = transcript_of(&raw);
     let mut all_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
@@ -2753,6 +2774,7 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
         .collect()
         .await;
 
+    let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = transcript_of(&raw);
     let mut candidates: Vec<Finding> = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
@@ -2968,6 +2990,7 @@ pub async fn run_greybox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Se
         .buffer_unordered(cfg.concurrency)
         .collect::<Vec<_>>().await;
 
+    let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = format!("{}\n{}", code_leads, transcript_of(&raw));
     let mut candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
@@ -3443,6 +3466,16 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
                 if !loot.iter().any(|x| x.eq_ignore_ascii_case(&l)) { loot.push(l); }
             }
             round_cands.extend(fs);
+        }
+        // Receipts from this round's loot/evidence gate the next round's steps.
+        {
+            let mut text = loot.join("\n");
+            for f in &round_cands {
+                text.push_str(&f.evidence);
+                text.push_str(&f.endpoint);
+            }
+            let rec = crate::ad_evidence::classify_auto(&text);
+            let _ = crate::ad_recipe::record(cfg.workdir.as_deref(), &rec);
         }
         // Keep only genuinely NEW findings (unseen key).
         let fresh: Vec<Finding> = dedup_findings(round_cands)
@@ -6437,6 +6470,7 @@ pub async fn run_container(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: 
         .buffer_unordered(cfg.concurrency)
         .collect::<Vec<_>>().await;
 
+    let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = transcript_of(&raw);
     let candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
@@ -6641,6 +6675,7 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
         .buffer_unordered(cfg.concurrency)
         .collect::<Vec<_>>().await;
 
+    let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = transcript_of(&raw);
     let candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
@@ -6839,6 +6874,7 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
         .buffer_unordered(cfg.concurrency)
         .collect::<Vec<_>>().await;
 
+    let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = transcript_of(&raw);
     let mut candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
@@ -7750,6 +7786,7 @@ pub async fn run_ai(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender<
         .collect()
         .await;
 
+    let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = transcript_of(&raw);
     let mut candidates: Vec<Finding> = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
@@ -7821,6 +7858,7 @@ pub async fn run_skills_audit(cfg: RunConfig, lib: &Library, pool: &ModelPool, t
         .buffer_unordered(cfg.concurrency)
         .collect()
         .await;
+    let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = transcript_of(&raw);
     let candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
