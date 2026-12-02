@@ -205,6 +205,10 @@ struct Cli {
     /// never auto-enabled.
     #[arg(long = "no-auto-config", global = true)]
     no_auto_config: bool,
+    /// Disable the reactive engine and use the phased pipeline. Overrides the
+    /// auto-config default (same as NEUROSPLOIT_NO_REACTIVE=1).
+    #[arg(long = "no-reactive", global = true)]
+    no_reactive: bool,
 }
 
 /// Flags shared by the infrastructure-style engagements (network · ad · cloud).
@@ -1169,6 +1173,9 @@ async fn main() -> anyhow::Result<()> {
     if cli.no_auto_config {
         std::env::set_var("NEUROSPLOIT_NO_AUTO", "1");
     }
+    if cli.no_reactive {
+        std::env::set_var("NEUROSPLOIT_NO_REACTIVE", "1");
+    }
     // Auto-configuration (early env): enable tools/economy when detected.
     harness::autoconfig::apply_early();
     let base = ensure_agents(&find_base()).await;
@@ -1569,7 +1576,7 @@ async fn main() -> anyhow::Result<()> {
             if !models.is_empty() {
                 cfg.models = models;
             }
-            cfg.reactive = reactive;
+            cfg.reactive = reactive && !cli.no_reactive;
             cfg.mcp_profile = mcp_profile;
             cfg.autonomy = autonomy;
             cfg.stealth = cli.stealth;

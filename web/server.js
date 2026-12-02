@@ -665,6 +665,7 @@ function autoOptOutEnv(body) {
   if (body.revalidatePoc === false) env.NEUROSPLOIT_NO_REVALIDATE = '1';
   if (body.evasion === false) env.NEUROSPLOIT_NO_EVASION = '1';
   if (body.sandbox === 'host') env.NEUROSPLOIT_NO_SANDBOX = '1';
+  if (body.reactive === false) env.NEUROSPLOIT_NO_REACTIVE = '1';
   return env;
 }
 

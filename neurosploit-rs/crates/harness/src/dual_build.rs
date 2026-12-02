@@ -41,15 +41,22 @@ fn clip(s: &str, n: usize) -> String { s.trim().chars().take(n).collect() }
 
 /// Add recon-discovered assets. Returns how many assets were new.
 pub fn add_recon(dg: &mut DualGraph, target: &str, recon: &str, in_scope: &dyn Fn(&str) -> bool) -> usize {
-    let (Some(s), Some(e)) = (recon.find('{'), recon.rfind('}')) else { return 0 };
-    if e <= s { return 0; }
-    let Ok(v) = serde_json::from_str::<Value>(&recon[s..=e]) else { return 0 };
     let thost = host_of(target);
-    let mut added = 0usize;
-
+    if thost.is_empty() {
+        return 0;
+    }
     let kind = if is_ip(&thost) { AssetKind::IpAddress } else { AssetKind::Domain };
-    added += dg.assets.upsert(kind, &thost, BTreeMap::new(), "target") as usize;
+    // Always seed the target. Recon is best-effort: even when the model answers
+    // in prose (no JSON), the planner still needs a root asset to schedule.
+    let mut added = dg.assets.upsert(kind, &thost, BTreeMap::new(), "target") as usize;
     let root_id = dg.assets.find(kind, &thost).map(|a| a.id.clone());
+    added += add_recon_text(dg, recon, &thost, &root_id, in_scope);
+
+    let (Some(s), Some(e)) = (recon.find('{'), recon.rfind('}')) else { return added };
+    if e <= s {
+        return added;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(&recon[s..=e]) else { return added };
 
     for key in ["hosts", "subdomains"] {
         for raw in strings(&v, key) {
@@ -79,6 +86,77 @@ pub fn add_recon(dg: &mut DualGraph, target: &str, recon: &str, in_scope: &dyn F
         added += dg.assets.upsert(AssetKind::Parameter, &raw, BTreeMap::new(), "recon") as usize;
     }
     added
+}
+
+/// Pull URLs and in-scope subdomains out of free-text recon (models often reply
+/// in prose instead of the requested JSON). Never invents assets: only absolute
+/// URLs whose host is in scope and subdomains of the target.
+fn add_recon_text(
+    dg: &mut DualGraph,
+    recon: &str,
+    thost: &str,
+    root_id: &Option<String>,
+    in_scope: &dyn Fn(&str) -> bool,
+) -> usize {
+    let mut added = 0usize;
+    let mut seen = std::collections::BTreeSet::new();
+    for raw in recon.split(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '(' | ')' | '[' | ']' | '<' | '>' | '`')
+    }) {
+        let tok = raw.trim().trim_end_matches(['.', ';', ':', ')', ']', '}', '"', '\'']);
+        if tok.is_empty() || tok.len() > 300 || !seen.insert(tok.to_string()) {
+            continue;
+        }
+        if added >= MAX_NEW_ASSETS {
+            break;
+        }
+        if tok.starts_with("http://") || tok.starts_with("https://") {
+            if !in_scope(tok) {
+                continue;
+            }
+            added += dg
+                .assets
+                .upsert(AssetKind::Endpoint, tok, BTreeMap::new(), "recon-text") as usize;
+            if let (Some(root), Some(ep)) = (
+                root_id,
+                dg.assets.find(AssetKind::Endpoint, tok).map(|a| a.id.clone()),
+            ) {
+                dg.assets.relate(&ep, root, AssetRelation::HostedOn);
+            }
+        } else if looks_like_host(tok) {
+            let host = tok.trim_start_matches("*.").to_lowercase();
+            if host == thost || !host.ends_with(&format!(".{thost}")) {
+                continue;
+            }
+            if !in_scope(&format!("https://{host}")) {
+                continue;
+            }
+            added += dg
+                .assets
+                .upsert(AssetKind::Subdomain, &host, BTreeMap::new(), "recon-text") as usize;
+            if let (Some(root), Some(sub)) = (
+                root_id,
+                dg.assets.find(AssetKind::Subdomain, &host).map(|a| a.id.clone()),
+            ) {
+                dg.assets.relate(root, &sub, AssetRelation::ParentOf);
+            }
+        }
+    }
+    added
+}
+
+fn looks_like_host(s: &str) -> bool {
+    if s.is_empty() || s.len() > 253 || s.contains('/') || !s.contains('.') {
+        return false;
+    }
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return false;
+    }
+    let tld = s.rsplit('.').next().unwrap_or("");
+    tld.len() >= 2 && tld.chars().any(|c| c.is_ascii_alphabetic())
 }
 
 /// Record findings as intent -> finding with anchors. Returns (new, updated).
@@ -163,6 +241,24 @@ mod tests {
         assert!(!vals.iter().any(|v| v.contains("other.org")));
         assert_eq!(add_recon(&mut dg, "https://t.com", RECON, &scope), 0, "re-run adds nothing");
         assert!(dg.assets.edges.iter().any(|e| e.kind == AssetRelation::ParentOf));
+    }
+
+    #[test]
+    fn prose_recon_still_seeds_target_and_endpoints() {
+        let mut dg = DualGraph::default();
+        let any = |_u: &str| true;
+        let n = add_recon(
+            &mut dg,
+            "http://127.0.0.1:8765/",
+            "Found http://127.0.0.1:8765/login then api.t.com",
+            &any,
+        );
+        assert!(n >= 1);
+        assert!(dg.assets.find(AssetKind::IpAddress, "127.0.0.1").is_some());
+        assert!(dg
+            .assets
+            .find(AssetKind::Endpoint, "http://127.0.0.1:8765/login")
+            .is_some());
     }
 
     #[test]
