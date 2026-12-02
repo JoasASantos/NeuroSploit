@@ -165,7 +165,8 @@ pub fn mcp_configured() -> bool {
 }
 
 fn set_env_once(key: &str, val: &str, label: &str) {
-    if std::env::var(key).ok().as_deref() == Some(val) {
+    // An explicitly-set value (including "0") always wins over auto-config.
+    if env_present(key) {
         return;
     }
     std::env::set_var(key, val);
