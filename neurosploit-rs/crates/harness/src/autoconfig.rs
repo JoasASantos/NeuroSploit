@@ -233,7 +233,7 @@ pub fn apply(cfg: &mut RunConfig, mcp: &mut bool, reactive_default: bool) {
             "OPSEC evasion enabled — scan header dropped (disable: NEUROSPLOIT_NO_EVASION=1)",
         );
     }
-    if cfg.sandbox.is_none() {
+    if cfg.sandbox.is_none() && !env_present("NEUROSPLOIT_NO_SANDBOX") {
         if let Some(rt) = sandbox_ready() {
             cfg.sandbox = Some(String::new());
             eprintln!("  [auto] sandbox enabled ({rt}: kalilinux/kali-rolling already present)");

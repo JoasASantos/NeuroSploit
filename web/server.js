@@ -657,6 +657,17 @@ function envOverrides() {
   return env;
 }
 
+// The backend auto-enables revalidation / evasion / an already-present sandbox.
+// When the operator explicitly turns one off in the wizard, translate that into
+// the matching NEUROSPLOIT_NO_* opt-out for the child run.
+function autoOptOutEnv(body) {
+  const env = {};
+  if (body.revalidatePoc === false) env.NEUROSPLOIT_NO_REVALIDATE = '1';
+  if (body.evasion === false) env.NEUROSPLOIT_NO_EVASION = '1';
+  if (body.sandbox === 'host') env.NEUROSPLOIT_NO_SANDBOX = '1';
+  return env;
+}
+
 async function cloudEnvOverrides(cloudProvider) {
   if (!cloudProvider) return {};
   const integs = await readConfig('integrations');
@@ -2216,8 +2227,10 @@ function buildArgs(body) {
   if (body.sms) args.push('--sms', body.sms);
   if (body.typesafe) args.push('--typesafe', body.typesafe);
   if (body.intercept && body.intercept !== 'off') args.push('--intercept', body.intercept);
-  if (body.sandbox) args.push('--sandbox', body.sandbox === 'default' ? '' : body.sandbox);
+  if (body.sandbox === 'default') args.push('--sandbox', '');
+  else if (body.sandbox && !['auto', 'host'].includes(body.sandbox)) args.push('--sandbox', body.sandbox);
   if (runOnly && body.revalidatePoc) args.push('--revalidate-poc');
+  if (body.evasion) args.push('--evasion');
   if (runOnly) for (const fw of body.compliance || []) args.push('--compliance', fw);
   // Authorization: the signed grant caps the scope, the extra in-scope entries
   // can only narrow within it, and the environment scales every risk score.
@@ -2266,7 +2279,7 @@ async function startJob(body) {
   jobs.set(id, job);
 
   const cloudEnv = cloudProv ? await cloudEnvOverrides(cloudProv) : {};
-  const child = spawn(BIN, args, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...cloudEnv } });
+  const child = spawn(BIN, args, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...cloudEnv, ...autoOptOutEnv(body) } });
   job.child = child;
   let buf = '';
   const onData = (chunk) => {
@@ -2324,7 +2337,9 @@ function authArgs(body) {
   if (body.typesafe) args.push('--typesafe', body.typesafe);
   if (body.decisionBackend) args.push('--decision-backend', body.decisionBackend);
   if (body.intercept && body.intercept !== 'off') args.push('--intercept', body.intercept);
-  if (body.sandbox) args.push('--sandbox', body.sandbox === 'default' ? '' : body.sandbox);
+  if (body.sandbox === 'default') args.push('--sandbox', '');
+  else if (body.sandbox && !['auto', 'host'].includes(body.sandbox)) args.push('--sandbox', body.sandbox);
+  if (body.evasion) args.push('--evasion');
   // C2 is global (launcher-level), like the authorization ceiling.
   if (body.c2) {
     if (body.c2Authorization) args.push('--c2-authorization', body.c2Authorization);
@@ -2434,7 +2449,7 @@ async function startJobViaRepl(body) {
 
   // The REPL session inherits the engagement's authorization from argv, so the
   // ceiling is set before the first command is scripted into it.
-  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(body.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}) } });
+  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(body.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}), ...autoOptOutEnv(body) } });
   job.child = child;
   let buf = '';
   const onData = (chunk) => {
