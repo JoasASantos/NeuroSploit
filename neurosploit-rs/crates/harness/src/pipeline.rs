@@ -353,6 +353,8 @@ fn operator_directives(cfg: &RunConfig) -> String {
     s.push_str(&crate::activity::prompt_block(cfg.workdir.as_deref(), None));
     // Existing external C2 footholds to reuse instead of re-establishing.
     s.push_str(&crate::c2_reuse::context());
+    // Automatic fact-gated AD/host chain (privesc, ADCS, delegation, DCSync…).
+    s.push_str(&crate::ad_recipe::prompt_block(cfg.workdir.as_deref()));
     // Adaptive payload intelligence: WAF bypass history, target stack, parameter profiles.
     if let Some(ref workdir) = cfg.workdir {
         let adapt_path = std::path::Path::new(workdir).join("adaptive-engine.json");
@@ -2010,6 +2012,16 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     };
 
     let probe_facts = format!("{probe_facts}{subdomains}{tool_recon}{agent_tools}");
+
+    // Automatic fingerprint → CVE enrichment, folded straight into the recon
+    // the agents receive (no flag / no separate command).
+    let (cve_block, cve_n) = crate::cve_lookup::enrich(&probe_facts).await;
+    if cve_n > 0 {
+        let _ = tx
+            .send(format!("🧬 CVE lookup: {cve_n} known CVE(s) from service fingerprints"))
+            .await;
+    }
+    let probe_facts = format!("{probe_facts}{cve_block}");
 
     // Inject Cloudflare/WAF bypass context when a challenge was detected.
     let probe_facts = if waf_challenge {

@@ -262,13 +262,98 @@ pub async fn lookup_online(fp: &Fingerprint, timeout_secs: u64) -> Result<Vec<Cv
     Ok(parse_nvd(&v, fp))
 }
 
-/// Offline plus (optionally) online lookups, de-duplicated by CVE id.
-pub async fn lookup(fps: &[Fingerprint], online: bool, timeout_secs: u64) -> Vec<CveHit> {
+#[derive(Serialize, Deserialize)]
+struct CacheEntry {
+    ts: i64,
+    hits: Vec<CveHit>,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn cache_path() -> std::path::PathBuf {
+    std::env::current_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join(".neurosploit")
+        .join("cve-cache.json")
+}
+
+fn cache_get(key: &str) -> Option<Vec<CveHit>> {
+    let raw = std::fs::read_to_string(cache_path()).ok()?;
+    let map: std::collections::BTreeMap<String, CacheEntry> = serde_json::from_str(&raw).ok()?;
+    let e = map.get(key)?;
+    // 7-day TTL
+    if now_ms() - e.ts < 7 * 24 * 3600 * 1000 {
+        Some(e.hits.clone())
+    } else {
+        None
+    }
+}
+
+fn cache_put(key: &str, hits: &[CveHit]) {
+    let path = cache_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut map: std::collections::BTreeMap<String, CacheEntry> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    map.insert(
+        key.to_string(),
+        CacheEntry { ts: now_ms(), hits: hits.to_vec() },
+    );
+    if let Ok(body) = serde_json::to_vec_pretty(&map) {
+        let _ = std::fs::write(&path, body);
+    }
+}
+
+/// Online is the default; `NEUROSPLOIT_OFFLINE=1` (or `NEUROSPLOIT_CVE_ONLINE=0`)
+/// keeps the lookup offline. The operator configures this once via env, not a
+/// per-command flag.
+pub fn online_enabled() -> bool {
+    if matches!(
+        std::env::var("NEUROSPLOIT_OFFLINE").ok().as_deref(),
+        Some("1") | Some("true")
+    ) {
+        return false;
+    }
+    !matches!(
+        std::env::var("NEUROSPLOIT_CVE_ONLINE").ok().as_deref(),
+        Some("0") | Some("false")
+    )
+}
+
+/// Automatic lookup: embedded index first, then NVD for fingerprints the index
+/// did not cover (cached, capped, circuit-broken on network failure).
+pub async fn lookup(fps: &[Fingerprint]) -> Vec<CveHit> {
     let mut out = lookup_offline(fps);
-    if online {
-        for fp in fps.iter().take(5) {
-            if let Ok(mut hits) = lookup_online(fp, timeout_secs).await {
-                out.append(&mut hits);
+    if online_enabled() {
+        let mut tried = 0;
+        for fp in fps {
+            if out.iter().any(|h| h.product == fp.product && h.version == fp.version) {
+                continue; // already covered offline
+            }
+            let key = format!("{}/{}", fp.product, fp.version);
+            if let Some(cached) = cache_get(&key) {
+                out.extend(cached);
+                continue;
+            }
+            if tried >= 2 {
+                break;
+            }
+            tried += 1;
+            match lookup_online(fp, 6).await {
+                Ok(hits) => {
+                    cache_put(&key, &hits);
+                    out.extend(hits);
+                }
+                // Network down / rate-limited: stop hammering NVD for this call.
+                Err(_) => break,
             }
         }
     }
@@ -277,8 +362,39 @@ pub async fn lookup(fps: &[Fingerprint], online: bool, timeout_secs: u64) -> Vec
     out
 }
 
+/// Enrich recon text with known CVEs found from its fingerprints. The harness
+/// calls this automatically — it is not a separate command the operator runs.
+/// Returns the prompt block and how many CVEs were found.
+pub async fn enrich(text: &str) -> (String, usize) {
+    let fps = extract(text);
+    if fps.is_empty() {
+        return (String::new(), 0);
+    }
+    let hits = lookup(&fps).await;
+    if hits.is_empty() {
+        return (String::new(), 0);
+    }
+    let rows: Vec<String> = hits
+        .iter()
+        .take(30)
+        .map(|h| {
+            format!(
+                "- {} {}/{} [{}] — {}",
+                h.id, h.product, h.version, h.severity, h.summary
+            )
+        })
+        .collect();
+    (
+        format!(
+            "\n\nKNOWN CVEs (automatic from fingerprints — verify with a nuclei template/PoC before exploiting):\n{}\n",
+            rows.join("\n")
+        ),
+        hits.len(),
+    )
+}
+
 pub fn doctrine() -> &'static str {
-    "CVE LOOKUP: when you fingerprint a concrete product+version, look up its known CVEs immediately: `neurosploit cve lookup --product <p> --version <v> --online` (or `neurosploit cve fingerprint --file <banner>`). Treat hits as leads and verify with a nuclei template / PoC before reporting."
+    "CVE LOOKUP is automatic: the harness fingerprints services and injects known CVEs into recon. Treat them as leads and verify each with a nuclei template or PoC before reporting; prefer targeted nuclei runs over blind scans."
 }
 
 #[cfg(test)]

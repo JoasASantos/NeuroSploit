@@ -740,6 +740,11 @@
                 </div>
               </div>
               <div class="field-group">
+                <label class="field-label" for="fieldModelCustom">Custom model id</label>
+                <input id="fieldModelCustom" placeholder="any id, e.g. deepseek/deepseek-v4.1-flash" autocomplete="off" />
+                <div class="field-help">Type any model the provider accepts. The provider's full catalog loads automatically when a key is set.</div>
+              </div>
+              <div class="field-group">
                 <div class="auth-mode-toggle" id="authModeToggle" role="radiogroup" aria-label="Billing">
                   <button data-mode="api" class="selected">API key</button>
                   <button data-mode="subscription">Subscription login</button>
@@ -799,7 +804,7 @@
                 </div>
                 <div class="check-row"><input type="checkbox" id="fieldMcp" /> <label for="fieldMcp">Browser automation (Playwright MCP) <span class="req">subscription only</span></label></div>
                 <div class="check-row"><input type="checkbox" id="fieldResearch" /> <label for="fieldResearch">Research mode <span class="req">hunt new, CVE-worthy bugs</span></label></div>
-                <div class="check-row"><input type="checkbox" id="fieldReactive" /> <label for="fieldReactive">Reactive engine <span class="badge badge-experimental">beta</span> <button type="button" class="btn-link" id="btnReactiveInfo">What is this?</button></label></div>
+                <div class="check-row"><input type="checkbox" id="fieldReactive" checked /> <label for="fieldReactive">Reactive engine <span class="badge badge-experimental">beta</span> <button type="button" class="btn-link" id="btnReactiveInfo">What is this?</button></label></div>
               </section>
 
               <section class="form-section">

@@ -100,6 +100,40 @@ pub async fn run_reactive(
     };
     let mut graph = DualGraph::load(&graph_dir).unwrap_or_default();
     crate::dual_build::add_recon(&mut graph, &cfg.target, &recon_text, &scope_check);
+    // Automatic fingerprint → CVE enrichment, folded into the graph as facts so
+    // the planner/workers see them without a separate command.
+    {
+        let fps = crate::cve_lookup::extract(&recon_text);
+        if !fps.is_empty() {
+            let hits = crate::cve_lookup::lookup(&fps).await;
+            if !hits.is_empty() {
+                let goal = graph
+                    .exploration
+                    .nodes
+                    .iter()
+                    .find(|n| matches!(n.kind, crate::exploration_graph::ExplorationKind::Goal))
+                    .map(|n| n.id.clone())
+                    .unwrap_or_else(|| {
+                        graph
+                            .exploration
+                            .add_goal(&format!("Assess {}", cfg.target), "cve-lookup")
+                    });
+                for h in &hits {
+                    graph.exploration.add_fact(
+                        &format!("cve:{}:{}/{}@{}", h.id, h.product, h.version, cfg.target),
+                        &goal,
+                        "cve-lookup",
+                    );
+                }
+                let _ = tx
+                    .send(format!(
+                        "[reactive] CVE lookup: {} known CVE(s) from fingerprints",
+                        hits.len()
+                    ))
+                    .await;
+            }
+        }
+    }
     let _ = graph.save(&graph_dir);
 
     // --- Deterministic probes (run before LLM agents, same as pipeline) ---
@@ -349,10 +383,11 @@ pub async fn run_reactive(
                 String::new()
             };
             let c2x_block = crate::c2_reuse::context();
+            let ad_block = crate::ad_recipe::prompt_block(cfg.workdir.as_deref());
 
             let user = format!(
                 "Target: {}\nTask: {:?}\nSpecific target: {}\nRationale: {}\
-                 {}{}{}{}{}{}\n\
+                 {}{}{}{}{}{}{}\n\
                  Execute this task. Report results using the prefixes: Finding:, Fact:, Negative:\n\
                  {}",
                 cfg.target,
@@ -365,6 +400,7 @@ pub async fn run_reactive(
                 activity_block,
                 catalog_block,
                 c2x_block,
+                ad_block,
                 if ctx.wrapping() { "\nWRAP-UP: Time is running out. Persist your results NOW and stop." } else { "" },
             );
 

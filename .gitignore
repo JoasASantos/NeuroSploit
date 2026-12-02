@@ -99,6 +99,7 @@ reports/report_rs.html
 runs/
 data/rl_state_rs.json
 neurosploit-rs/runs/
+neurosploit-rs/data/
 v34_gui.png
 data/repl_runs.json
 data/repl_history.txt

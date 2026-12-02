@@ -112,6 +112,69 @@ pub fn recipes() -> Vec<AdStep> {
             rationale: "Use collected trust keys/tickets to pivot into a trusted domain.",
             high_impact: true,
         },
+        AdStep {
+            id: "sudo-root",
+            name: "sudo NOPASSWD → root",
+            requires: vec!["sudo"],
+            produces: vec!["system"],
+            tool_hint: "sudo -i / sudo su (or the specific sudo-allowed binary)",
+            rationale: "A NOPASSWD sudo rule grants root without a password.",
+            high_impact: true,
+        },
+        AdStep {
+            id: "suid-abuse",
+            name: "SUID binary → root",
+            requires: vec!["suid"],
+            produces: vec!["system"],
+            tool_hint: "GTFOBins for the SUID binary (e.g. /usr/bin/find . -exec sh -p -i \\;)",
+            rationale: "A writable/abusable SUID binary runs as root.",
+            high_impact: true,
+        },
+        AdStep {
+            id: "seimpersonate-abuse",
+            name: "SeImpersonate → SYSTEM",
+            requires: vec!["seimpersonate"],
+            produces: vec!["system"],
+            tool_hint: "PrintSpoofer / GodPotato / SweetPotato",
+            rationale: "SeImpersonatePrivilege allows token impersonation to SYSTEM.",
+            high_impact: true,
+        },
+        AdStep {
+            id: "kernel-exploit",
+            name: "Kernel CVE → root/SYSTEM",
+            requires: vec!["kernelcve"],
+            produces: vec!["system"],
+            tool_hint: "Build and run the local kernel exploit (PwnKit/DirtyPipe/…)",
+            rationale: "A local kernel privilege-escalation CVE is exploitable at this version.",
+            high_impact: true,
+        },
+        AdStep {
+            id: "unquoted-service",
+            name: "Unquoted service path → SYSTEM",
+            requires: vec!["unquotedsvc"],
+            produces: vec!["system"],
+            tool_hint: "Place a binary in the unquoted path component",
+            rationale: "An unquoted service path lets an attacker hijack the service binary.",
+            high_impact: true,
+        },
+        AdStep {
+            id: "always-install-elevated",
+            name: "AlwaysInstallElevated → SYSTEM",
+            requires: vec!["alwaysinstallelevated"],
+            produces: vec!["system"],
+            tool_hint: "msiexec /i malicious.msi /qn",
+            rationale: "AlwaysInstallElevated runs MSI packages with SYSTEM rights.",
+            high_impact: true,
+        },
+        AdStep {
+            id: "dump-local",
+            name: "Dump local secrets as SYSTEM/root",
+            requires: vec!["system"],
+            produces: vec!["cred"],
+            tool_hint: "secretsdump -sam -security @127.0.0.1 / netexec lsassy / cat /etc/shadow",
+            rationale: "With root/SYSTEM, dump local hashes/secrets for reuse.",
+            high_impact: true,
+        },
     ]
 }
 
@@ -124,6 +187,64 @@ pub fn receipt_kinds(facts: &[String]) -> BTreeSet<String> {
         .filter(|k| !k.is_empty())
         .map(|k| k.to_string())
         .collect()
+}
+
+/// Read the `ad:` facts already in a run's exploration graph.
+pub fn facts_from_run(workdir: Option<&str>) -> Vec<String> {
+    let Some(wd) = workdir else { return Vec::new() };
+    let path = std::path::Path::new(wd)
+        .join("graphs")
+        .join("reactive-state.json");
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    v.pointer("/graph/exploration/nodes")
+        .and_then(|x| x.as_array())
+        .map(|nodes| {
+            nodes
+                .iter()
+                .filter_map(|n| n.get("content").and_then(|c| c.as_str()))
+                .filter(|c| c.starts_with("ad:"))
+                .map(|c| c.to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Prompt block with the next fact-gated AD/host steps. The harness injects
+/// this automatically; the operator never has to run `adchain plan`.
+pub fn prompt_block(workdir: Option<&str>) -> String {
+    let mut facts = facts_from_run(workdir);
+    facts.sort();
+    facts.dedup();
+    let steps = plan(&facts);
+    if steps.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<String> = steps
+        .iter()
+        .take(10)
+        .map(|s| {
+            format!(
+                "- {} — {}{} (requires: {})",
+                s.id,
+                s.name,
+                if s.high_impact { " [high-impact]" } else { "" },
+                if s.requires.is_empty() {
+                    "none".to_string()
+                } else {
+                    s.requires.join(",")
+                }
+            )
+        })
+        .collect();
+    format!(
+        "\n\nAD / HOST NEXT STEPS (automatic, fact-gated; authorized scope only):\n{}\n",
+        rows.join("\n")
+    )
 }
 
 /// The next AD steps whose prerequisites are satisfied and whose products are
@@ -174,6 +295,17 @@ mod tests {
         let got = ids(&["ad:ldapbind:x@y", "ad:tgs:svc@CORP"]);
         assert!(!got.contains(&"kerberoast"));
         assert!(got.contains(&"dcsync") || got.contains(&"adcs-enum"));
+    }
+
+    #[test]
+    fn privesc_receipts_unlock_host_steps() {
+        let got = ids(&["ad:sudo:-@-", "ad:suid:-@-"]);
+        assert!(got.contains(&"sudo-root"));
+        assert!(got.contains(&"suid-abuse"));
+        let got = ids(&["ad:kernelcve:CVE-2021-4034@-"]);
+        assert!(got.contains(&"kernel-exploit"));
+        let got = ids(&["ad:system:-@-"]);
+        assert!(got.contains(&"dump-local"));
     }
 
     #[test]
