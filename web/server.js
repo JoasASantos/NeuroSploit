@@ -478,7 +478,7 @@ const PROVIDERS = [
   { key: 'litellm', label: 'LiteLLM (proxy)', kind: 'api', envKey: 'LITELLM_API_KEY',
     models: ['gpt-4o', 'claude-3-7-sonnet', 'gemini/gemini-2.5-pro'] },
   { key: 'openrouter', label: 'OpenRouter', kind: 'api', envKey: 'OPENROUTER_API_KEY',
-    models: ['anthropic/claude-opus-5-5', 'anthropic/claude-opus-4-8', 'z-ai/glm-5.3', 'qwen/qwen3.8-max', 'deepseek/deepseek-v4.1', 'meta-llama/llama-3.3-70b-instruct'] },
+    models: ['anthropic/claude-opus-5-5', 'anthropic/claude-opus-4-8', 'z-ai/glm-5.3', 'qwen/qwen3.8-max', 'deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro', 'meta-llama/llama-3.3-70b-instruct'] },
   { key: 'azure', label: 'Azure OpenAI', kind: 'api', envKey: 'AZURE_OPENAI_API_KEY',
     models: ['gpt-4o', 'gpt-4o-mini', 'gpt-5.1', 'o4-mini'] },
   { key: 'bedrock', label: 'AWS Bedrock', kind: 'api', envKey: 'AWS_ACCESS_KEY_ID',
@@ -545,6 +545,81 @@ function keyProbe(provider, key) {
     case 'nvidia_nim': return { url: 'https://integrate.api.nvidia.com/v1/models', headers: bearer };
     case 'zai': return { url: 'https://api.z.ai/api/paas/v4/models', headers: bearer };
     default: return null; // opencode, nous, litellm, azure, ollama, llamacpp — not auto-verifiable here
+  }
+}
+
+// Full model catalogs for *every* provider, not just OpenRouter: fetch the
+// provider's own /models endpoint when a key (or public endpoint) is available,
+// cache for 6h, and fall back to the seed list. A typed custom id always works.
+const MODELS_BASE = {
+  anthropic: 'https://api.anthropic.com/v1',
+  openai: 'https://api.openai.com/v1',
+  xai: 'https://api.x.ai/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  opencode: 'https://opencode.ai/zen/v1',
+  nous: 'https://inference-api.nousresearch.com/v1',
+  nvidia_nim: 'https://integrate.api.nvidia.com/v1',
+  deepseek: 'https://api.deepseek.com/v1',
+  mistral: 'https://api.mistral.ai/v1',
+  qwen: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+  zai: 'https://api.z.ai/api/paas/v4',
+  groq: 'https://api.groq.com/openai/v1',
+  together: 'https://api.together.xyz/v1',
+  moonshot: 'https://api.moonshot.ai/v1',
+  litellm: 'http://localhost:4000/v1',
+  ollama: 'http://localhost:11434/v1',
+  llamacpp: 'http://localhost:8080/v1',
+};
+const LOCAL_PROVIDERS = new Set(['ollama', 'llamacpp', 'vllm', 'lmstudio', 'litellm']);
+
+function catalogEndpoint(provider, key) {
+  if (provider === 'anthropic') {
+    return { url: 'https://api.anthropic.com/v1/models', headers: key ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : {} };
+  }
+  if (provider === 'openrouter') {
+    return { url: 'https://openrouter.ai/api/v1/models', headers: key ? { Authorization: `Bearer ${key}` } : {} };
+  }
+  const base = (baseUrls.get(provider) || MODELS_BASE[provider] || '').replace(/\/$/, '');
+  if (!base) return null;
+  return { url: `${base}/models`, headers: key ? { Authorization: `Bearer ${key}` } : {} };
+}
+
+function parseModelCatalog(j) {
+  const rows = Array.isArray(j?.data) ? j.data
+    : Array.isArray(j?.models) ? j.models
+    : Array.isArray(j) ? j : [];
+  const out = rows.map((m) => {
+    const v = typeof m === 'string' ? m : (m?.id || m?.name || m?.model || '');
+    return String(v).replace(/^models\//, '').trim();
+  }).filter(Boolean);
+  return [...new Set(out)].sort();
+}
+
+async function providerModels(provider) {
+  const prov = PROVIDERS.find((p) => p.key === provider);
+  if (!prov) return { models: [], source: 'unknown' };
+  const cacheFile = path.join(CONFIG_DIR, `models-${provider}.json`);
+  try {
+    const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    if (Array.isArray(c?.models) && c.models.length && Date.now() - (c.ts || 0) < 6 * 3600 * 1000) {
+      return { models: c.models, source: 'cache' };
+    }
+  } catch { /* miss */ }
+  const key = provider === 'openrouter' ? '' : (apiKeys.get(provider) || process.env[prov.envKey] || '');
+  if (!key && !LOCAL_PROVIDERS.has(provider) && provider !== 'openrouter') {
+    return { models: prov.models, source: 'catalog' };
+  }
+  const ep = catalogEndpoint(provider, key);
+  if (!ep) return { models: prov.models, source: 'catalog' };
+  try {
+    const r = await fetch(ep.url, { headers: { accept: 'application/json', ...ep.headers }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const models = parseModelCatalog(await r.json());
+    if (!models.length) throw new Error('empty catalog');
+    try { fs.mkdirSync(CONFIG_DIR, { recursive: true }); fs.writeFileSync(cacheFile, JSON.stringify({ ts: Date.now(), models }, null, 2)); } catch { /* best effort */ }
+    return { models, source: provider };
+  } catch {
+    return { models: prov.models, source: 'catalog' };
   }
 }
 
@@ -3721,6 +3796,17 @@ const server = http.createServer(async (req, res) => {
     // ---- providers / API keys (persisted to .neurosploit/keys.json) ----
     if (req.method === 'GET' && p === '/api/providers') {
       return sendJson(res, 200, PROVIDERS.map(({ key, label, kind, models }) => ({ key, label, kind, models })));
+    }
+    {
+      // Full catalog for any provider (live when a key/public endpoint exists,
+      // cached for 6h, seed list as fallback). A typed custom id always works.
+      const pm = p.match(/^\/api\/providers\/([\w-]+)\/models$/);
+      if (req.method === 'GET' && pm) {
+        const key = pm[1];
+        if (!PROVIDERS.some((x) => x.key === key)) return sendJson(res, 404, { error: 'unknown provider' });
+        const r = await providerModels(key);
+        return sendJson(res, 200, { key, models: r.models, source: r.source });
+      }
     }
     if (req.method === 'GET' && p === '/api/subscriptions') {
       return sendJson(res, 200, SUB_CLIS.map((c) => ({

@@ -671,16 +671,43 @@ async function loadProviders() {
         sel.value = parts[0];
         onProviderChange();
         $('#fieldModelSelect').value = parts.slice(1).join(':');
+        sanitizeModelSelect();
         return;
       }
     }
   } catch {}
   onProviderChange();
 }
+function sanitizeModelSelect(prefer) {
+  const ms = $('#fieldModelSelect');
+  if (!ms) return;
+  const opts = [...ms.options].map((o) => o.value);
+  if (!opts.length) return;
+  if (prefer && opts.includes(prefer)) { ms.value = prefer; return; }
+  if (!opts.includes(ms.value)) ms.value = opts[0];
+}
+
 function onProviderChange() {
   const p = state.providers.find((x) => x.key === $('#fieldProvider').value) || state.providers[0];
   const modelSel = $('#fieldModelSelect');
+  const prev = modelSel.value;
   modelSel.innerHTML = (p?.models || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  sanitizeModelSelect(prev);
+  // The seeded list is only a fallback — pull the provider's full live catalog
+  // (OpenRouter, OpenAI, DeepSeek, Groq, Gemini, local runtimes, …).
+  const provKey = p?.key;
+  if (provKey) {
+    api(`/api/providers/${encodeURIComponent(provKey)}/models`).then((r) => {
+      if ($('#fieldProvider')?.value !== provKey) return;
+      const list = r.models || [];
+      if (!list.length) return;
+      const keep = modelSel.value;
+      modelSel.innerHTML = list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+      if (list.includes(keep)) modelSel.value = keep;
+      sanitizeModelSelect();
+      syncAiSummary();
+    }).catch(() => {});
+  }
   const subBtn = $('#authModeToggle button[data-mode="subscription"]');
   const supportsSub = p?.kind === 'cli';
   subBtn.disabled = !supportsSub;
@@ -758,13 +785,26 @@ $('#btnAddModel')?.addEventListener('click', () => {
   renderExtraModels();
 });
 
+function selectedModel() {
+  const custom = $('#fieldModelCustom')?.value.trim() || '';
+  return custom || $('#fieldModelSelect')?.value || '';
+}
+
+// Anything the operator types wins over the dropdown. A bare model id is
+// prefixed with the chosen provider; a full "provider:model" is used verbatim.
+function selectedModelRef() {
+  const provider = $('#fieldProvider')?.value || '';
+  const model = selectedModel();
+  if (!model) return '';
+  return model.includes(':') ? model : (provider ? `${provider}:${model}` : model);
+}
+
 function collectModels() {
-  const provider = $('#fieldProvider').value;
-  const model = $('#fieldModelSelect').value;
+  const ref = selectedModelRef();
   const models = [];
-  if (provider && model) {
+  if (ref) {
     const suffix = state.authMode === 'subscription' ? ':sub' : '';
-    models.push(`${provider}:${model}${suffix}`);
+    models.push(`${ref}${suffix}`);
   }
   for (const em of state.extraModels) {
     if (em.provider && em.model) {
@@ -817,7 +857,7 @@ function renderReview() {
   const target = $('#fieldTarget').value.trim();
   const repo = $('#fieldRepo').value.trim();
   const provider = $('#fieldProvider').value;
-  const model = $('#fieldModelSelect').value;
+  const model = selectedModel();
   const items = [
     { k: 'Engagement name', v: $('#fieldName').value.trim() || '(not set)' },
     { k: 'Mode', v: state.mode },
@@ -865,7 +905,7 @@ async function startExploitation() {
   const target = $('#fieldTarget').value.trim();
   const repo = $('#fieldRepo').value.trim();
   const provider = $('#fieldProvider').value;
-  const model = $('#fieldModelSelect').value;
+  const model = selectedModel();
   const focusParts = [$('#fieldFocus').value.trim(), ...state.customLeads].filter(Boolean);
 
   await loadProjectOptions();
@@ -7720,7 +7760,7 @@ function syncAiSummary() {
   const name = $('#aiModelName');
   if (!name) return;
   const prov = state.providers.find((p) => p.key === $('#fieldProvider')?.value);
-  const model = $('#fieldModelSelect')?.value || '';
+  const model = selectedModel();
   const hasKey = (state.keys || []).some((k) => k.set && k.provider === prov?.key);
   const anyKey = (state.keys || []).some((k) => k.set);
   const sub = state.authMode === 'subscription';
@@ -7737,6 +7777,7 @@ function syncAiSummary() {
 $('#btnAiAddKey')?.addEventListener('click', () => openProviderKeysModal());
 $('#fieldProvider')?.addEventListener('change', syncAiSummary);
 $('#fieldModelSelect')?.addEventListener('change', syncAiSummary);
+$('#fieldModelCustom')?.addEventListener('input', syncAiSummary);
 $$('#authModeToggle button').forEach((b) => b.addEventListener('click', () => setTimeout(syncAiSummary, 0)));
 
 // Default the wizard to the provider that actually has a key, unless the

@@ -5,7 +5,6 @@ mod adcli;
 mod c2cli;
 mod c2xcli;
 mod checkpointcli;
-mod cvecli;
 mod opscli;
 mod economycli;
 mod phishcli;
@@ -201,6 +200,11 @@ struct Cli {
     /// nodes, and keeps separate engagements with overlapping IPs apart.
     #[arg(long = "engagement", alias = "test-id", global = true)]
     engagement: Option<String>,
+    /// Disable auto-configuration (the backend otherwise enables models, tools,
+    /// economy and MCP when it can detect them). Safety/authorization flags are
+    /// never auto-enabled.
+    #[arg(long = "no-auto-config", global = true)]
+    no_auto_config: bool,
 }
 
 /// Flags shared by the infrastructure-style engagements (network · ad · cloud).
@@ -468,11 +472,6 @@ enum Cmd {
     C2x {
         #[command(subcommand)]
         cmd: c2xcli::C2xCmd,
-    },
-    /// Fingerprint → CVE lookup (embedded index + optional NVD 2.0).
-    Cve {
-        #[command(subcommand)]
-        cmd: cvecli::CveCmd,
     },
     /// Collection (TA0009): stage/track gathered data with hashes + sensitivity.
     Collect {
@@ -1167,6 +1166,11 @@ async fn fetch_agents(url: &str, cache: &Path) -> anyhow::Result<()> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let mut cli = Cli::parse();
+    if cli.no_auto_config {
+        std::env::set_var("NEUROSPLOIT_NO_AUTO", "1");
+    }
+    // Auto-configuration (early env): enable tools/economy when detected.
+    harness::autoconfig::apply_early();
     let base = ensure_agents(&find_base()).await;
     // Deep harness code (model routing, custom-provider lookup) has no access
     // to this `base` directly; export it once so it can find the same install.
@@ -1463,7 +1467,6 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Adchain { cmd } => { adcli::handle_ad(cmd).await?; }
         Cmd::Checkpoint { cmd } => { checkpointcli::handle_checkpoint(cmd).await?; }
         Cmd::C2x { cmd } => { c2xcli::handle_c2x(cmd).await?; }
-        Cmd::Cve { cmd } => { cvecli::handle_cve(cmd).await?; }
         Cmd::Collect { cmd } => { opscli::handle_collect(cmd).await?; }
         Cmd::Exfil { cmd } => { opscli::handle_exfil(cmd).await?; }
         Cmd::Evasion { cmd } => { opscli::handle_evasion(cmd).await?; }
@@ -2078,7 +2081,10 @@ pub(crate) async fn subscription_preflight(cfg: &RunConfig) {
 }
 
 /// Set up + start an engagement (synchronous setup; the work runs in the task).
-pub(crate) fn spawn_engagement(base: &Path, mut cfg: RunConfig, mcp: bool, mode: Mode) -> Spawned {
+pub(crate) fn spawn_engagement(base: &Path, mut cfg: RunConfig, mut mcp: bool, mode: Mode) -> Spawned {
+    // Auto-configuration: fill what the backend can detect (model, tools,
+    // economy, MCP). Never touches scope/authorization/high-impact flags.
+    harness::autoconfig::apply(&mut cfg, &mut mcp, matches!(mode, Mode::Black));
     let lib = agents::load(base);
     let run_id = format!("ns-{}-{}", now_ts(), sanitize(&cfg.target));
     let workdir = base.join("runs").join(&run_id);

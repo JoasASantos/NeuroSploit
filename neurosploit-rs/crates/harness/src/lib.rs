@@ -16,6 +16,7 @@ pub mod authz_matrix;
 pub mod attack_graph;
 pub mod attack_path;
 pub mod audit;
+pub mod autoconfig;
 pub mod belief;
 pub mod browser;
 pub mod budget;
