@@ -192,9 +192,9 @@ Opt-in, auditable red-team capabilities on top of the assessment harness. High-i
 
 ## Providers
 
-23 LLM providers supported — API key, local subscription, or AWS Bedrock:
+24 LLM providers supported — API key, local subscription, or AWS Bedrock:
 
-`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `opencode` · `nous` · `venice` · `bedrock` · `ollama` · `llamacpp` · `vllm` · `lmstudio` · `litellm`
+`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `opencode` · `nous` · `venice` · `morse` · `bedrock` · `ollama` · `llamacpp` · `vllm` · `lmstudio` · `litellm`
 
 AWS Bedrock (native Converse/SigV4): `--model bedrock:<model-id>` with `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (+ `AWS_SESSION_TOKEN`); region via `BEDROCK_REGION` / `AWS_REGION`.
 
