@@ -5,6 +5,7 @@ mod adcli;
 mod c2cli;
 mod c2xcli;
 mod checkpointcli;
+mod cvecli;
 mod opscli;
 mod economycli;
 mod phishcli;
@@ -467,6 +468,11 @@ enum Cmd {
     C2x {
         #[command(subcommand)]
         cmd: c2xcli::C2xCmd,
+    },
+    /// Fingerprint → CVE lookup (embedded index + optional NVD 2.0).
+    Cve {
+        #[command(subcommand)]
+        cmd: cvecli::CveCmd,
     },
     /// Collection (TA0009): stage/track gathered data with hashes + sensitivity.
     Collect {
@@ -1457,6 +1463,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Adchain { cmd } => { adcli::handle_ad(cmd).await?; }
         Cmd::Checkpoint { cmd } => { checkpointcli::handle_checkpoint(cmd).await?; }
         Cmd::C2x { cmd } => { c2xcli::handle_c2x(cmd).await?; }
+        Cmd::Cve { cmd } => { cvecli::handle_cve(cmd).await?; }
         Cmd::Collect { cmd } => { opscli::handle_collect(cmd).await?; }
         Cmd::Exfil { cmd } => { opscli::handle_exfil(cmd).await?; }
         Cmd::Evasion { cmd } => { opscli::handle_evasion(cmd).await?; }

@@ -86,6 +86,8 @@ pub fn classify(tool: &str, output: &str) -> Vec<AdReceipt> {
         .expect("ntlm regex");
     let re_tgs = Regex::new(r"\*([A-Za-z0-9_.\-]+)\$([A-Za-z0-9_.\-]+)\$").expect("tgs regex");
     let re_esc = Regex::new(r"(?i)\bESC\d+\b").expect("esc regex");
+    let re_cve = Regex::new(r"(?i)CVE-\d{4}-\d{4,7}").expect("cve regex");
+    let re_suid = Regex::new(r"-rws[rwx-]{6}").expect("suid regex");
 
     let mut c = Collector::new();
     for line in output.lines() {
@@ -137,6 +139,39 @@ pub fn classify(tool: &str, output: &str) -> Vec<AdReceipt> {
         if let Some(m) = re_ntlm.captures(line) {
             let host = re_ip.captures(line).map(|x| x[1].to_string()).unwrap_or_default();
             c.add("cred", m[1].to_string(), host, line);
+        }
+
+        // --- host privilege-escalation receipts (linpeas/winpeas, sudo, getsystem) ---
+        if l.contains("nt authority\\system") {
+            c.add_line("system", line, &re_principal, &re_ip);
+        }
+        if l.contains("nopasswd") && (l.contains("(all)") || l.contains("(root)")) {
+            c.add_line("sudo", line, &re_principal, &re_ip);
+        }
+        if l.contains("seimpersonateprivilege") && l.contains("enabled") {
+            c.add_line("seimpersonate", line, &re_principal, &re_ip);
+        }
+        if l.contains("alwaysinstallelevated") && (l.contains(" 1") || l.contains("enabled") || l.contains("= 1")) {
+            c.add_line("alwaysinstallelevated", line, &re_principal, &re_ip);
+        }
+        if l.contains("unquoted service path") {
+            c.add_line("unquotedsvc", line, &re_principal, &re_ip);
+        }
+        if l.contains("cve-2021-4034")
+            || l.contains("pwnkit")
+            || l.contains("cve-2022-0847")
+            || l.contains("dirty pipe")
+            || l.contains("cve-2021-3156")
+            || l.contains("baron samedit")
+            || l.contains("cve-2023-4911")
+            || l.contains("looney tunables")
+        {
+            let cve = re_cve.find(line).map(|m| m.as_str().to_uppercase()).unwrap_or_default();
+            let host = re_ip.captures(line).map(|m| m[1].to_string()).unwrap_or_default();
+            c.add("kernelcve", cve, host, line);
+        }
+        if re_suid.is_match(line) {
+            c.add_line("suid", line, &re_principal, &re_ip);
         }
     }
     c.out
@@ -198,5 +233,21 @@ Administrator:500:aad3b435b51404eeaad3b435b51404ee:31d6cfe0d16ae931b73c59d7e0c08
     #[test]
     fn generic_text_is_not_a_receipt() {
         assert!(classify("curl", "the server is vulnerable to SQL injection").is_empty());
+    }
+
+    #[test]
+    fn host_privesc_receipts() {
+        let r = classify("bash", "root ALL=(ALL) NOPASSWD: ALL\nuid=0(root)");
+        assert!(r.iter().any(|x| x.kind == "sudo"));
+        let r = classify("cmd", "nt authority\\system");
+        assert!(r.iter().any(|x| x.kind == "system"));
+        let r = classify("winpeas", "SeImpersonatePrivilege        Enabled");
+        assert!(r.iter().any(|x| x.kind == "seimpersonate"));
+        let r = classify("linpeas", "[-] CVE-2021-4034 PwnKit is likely exploitable");
+        assert!(r.iter().any(|x| x.kind == "kernelcve" && x.principal == "CVE-2021-4034"));
+        let r = classify("find", "-rwsr-xr-x 1 root root 123 /usr/bin/passwd");
+        assert!(r.iter().any(|x| x.kind == "suid"));
+        let r = classify("winpeas", "AlwaysInstallElevated set to 1");
+        assert!(r.iter().any(|x| x.kind == "alwaysinstallelevated"));
     }
 }

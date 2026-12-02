@@ -39,6 +39,7 @@ pub mod intent_queue;
 pub mod retest;
 pub mod wrapup;
 pub mod creds;
+pub mod cve_lookup;
 pub mod cvss;
 pub mod deliverables;
 pub mod dual_build;
