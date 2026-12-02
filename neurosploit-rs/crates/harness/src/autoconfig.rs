@@ -81,6 +81,7 @@ fn known_model(provider: &str) -> Option<&'static str> {
     match provider {
         "deepseek" => Some("deepseek-chat"),
         "openai" => Some("gpt-4o"),
+        "orcarouter" => Some("orcarouter/auto"),
         _ => None,
     }
 }
@@ -104,6 +105,7 @@ pub fn pick_models() -> Vec<String> {
         "groq",
         "together",
         "openrouter",
+        "orcarouter",
         "opencode",
         "nous",
         "azure",

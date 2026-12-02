@@ -50,6 +50,7 @@ pub struct DetectOutcome {
 /// Providers a key prefix identifies with confidence.
 const PREFIXES: &[(&str, &str)] = &[
     ("sk-ant-", "anthropic"),
+    ("sk-orca-", "orcarouter"),
     ("sk-or-", "openrouter"),
     ("sk-proj-", "openai"),
     ("sk-svcacct-", "openai"),
@@ -260,6 +261,7 @@ mod tests {
         assert_eq!(provider_by_prefix("gsk_abc"), Some("groq"));
         assert_eq!(provider_by_prefix("xai-abc"), Some("xai"));
         assert_eq!(provider_by_prefix("sk-or-v1-abc"), Some("openrouter"));
+        assert_eq!(provider_by_prefix("sk-orca-abc"), Some("orcarouter"));
         assert_eq!(provider_by_prefix("sk-proj-abc"), Some("openai"));
     }
 
