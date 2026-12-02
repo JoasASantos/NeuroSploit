@@ -154,7 +154,7 @@ const BIN = findBinary();
 // string. This keeps the web UI and the CLI binary in lockstep: bump the crate,
 // rebuild, and the title/badge/UA all move together with no web edit. Falls back
 // to the package string only when the binary is missing.
-const FALLBACK_VERSION = '4.5.0';
+const FALLBACK_VERSION = '4.6.0';
 function binaryVersion() {
   if (!BIN) return FALLBACK_VERSION;
   try {

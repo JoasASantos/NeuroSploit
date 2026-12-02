@@ -1,6 +1,30 @@
-# NeuroSploit v4.5.0 — Release Notes
+# NeuroSploit v4.6.0 — Release Notes
 
 **Credits:** Joas A Santos & Red Team Leaders
+
+## v4.6.0 — MCP & C2 operator tools, one-step installers, and a full red-team engine
+
+### Install & run
+- **One-step installers** (`setup.sh` / `setup.bat` / `install.ps1`): choose **CLI**, **web console + CLI**, or **everything**; they install missing deps (git, build tools, Node ≥ 18, nmap, typst), put `neurosploit` and `neurosploit-web` on your `PATH`, and set `NEUROSPLOIT_BASE`. Re-run to update; config and runs are kept.
+- `neurosploit-web` launcher (default `http://127.0.0.1:4173`).
+
+### Web console (v5 redesign)
+- Redesigned console with a cleaner sidebar, live run view, and a new **MCP & C2** page under *Operator tools*.
+- **MCP & C2**: connect a C2 (built-in profile, configured MCP server, or HTTP URL) from a modal; list the built-in C2 profiles (**Sliver / Havoc / Mythic / Adaptix / Cobalt Strike**) with their transport; **test any MCP server** with a real `initialize → tools/list`; add/remove custom stdio/HTTP MCP servers; reuse and **task** C2 sessions.
+- **Workers** tab: planner todolist + step-level worker activity tape.
+- **Phishing** page for the Evilginx module.
+
+### Red-team engine
+- **Worker activity store** — append-only, per-step, cross-worker searchable (`neurosploit activity`).
+- **`--worker-tools`** — bounded, cost-governed reactive tool loop with a run-wide budget, priority-weighted rounds, and **cross-worker dedupe** (reuse identical command output).
+- **AD evidence + fact-gated chain** — deterministic receipts (TGT/TGS, SMB-admin, DCSync, ADCS) feed the graph; `neurosploit adchain` plans the next step only when its prerequisite facts exist.
+- **Operator checkpoints** — `--checkpoints off|record|enforce` gates DCSync, ADCS/delegation abuse, credential dumping, persistence, lateral exec, exfiltration and destructive actions.
+- **Pivot** — health-swept tunnels, longest-prefix route selection, auto re-route, and per-host proxy env.
+- **C2 reuse over any MCP** — `neurosploit c2x sync/task` for Sliver/Havoc/Mythic/Adaptix/CS and any custom stdio or HTTP MCP server.
+- **Collection, exfiltration & OPSEC** — `neurosploit collect` (manifest with size + SHA-256 + sensitivity), `exfil` (chunked, size-capped, hash-verified, checkpoint-gated), and `evasion` / `--evasion` (drop the `X-NeuroSploit-Scan` header, fingerprint self-check).
+
+### Safety
+For **authorized** testing only. High-impact modules are opt-in and gated by operator checkpoints; agents stay in scope and require proof.
 
 ## v4.5.0 — Evilginx phishing, credential economy and AWS Bedrock
 
