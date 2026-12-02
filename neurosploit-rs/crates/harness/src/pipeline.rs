@@ -630,6 +630,9 @@ fn tool_doctrine(mcp_on: bool) -> String {
         doctrine.push_str(crate::economy::doctrine());
         doctrine.push_str("\n");
     }
+    doctrine.push_str("\n");
+    doctrine.push_str(crate::cve_lookup::doctrine());
+    doctrine.push_str("\n");
     doctrine
 }
 

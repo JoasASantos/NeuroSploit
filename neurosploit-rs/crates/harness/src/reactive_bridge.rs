@@ -371,6 +371,7 @@ pub async fn run_reactive(
             // AD receipts extracted deterministically from the tools this worker
             // runs (netexec/impacket/certipy) become facts for the chain.
             let mut ad_facts: Vec<String> = Vec::new();
+            let mut cve_facts: Vec<String> = Vec::new();
             let result = if let Some(budget) = tool_budget.clone() {
                 // Impactful, cost-aware worker: plan → run real tools → observe →
                 // decide, bounded by the shared budget. Every tool call is recorded
@@ -417,10 +418,24 @@ pub async fn run_reactive(
                             ad_facts.push(f);
                         }
                     }
+                    // Fingerprint → known CVE (offline index). The agent still
+                    // verifies with a nuclei template / PoC before reporting.
+                    let fps = crate::cve_lookup::extract(&combined);
+                    for hit in crate::cve_lookup::lookup_offline(&fps) {
+                        let f = format!("cve:{}:{}/{}@{}", hit.id, hit.product, hit.version, cfg.target);
+                        if !cve_facts.contains(&f) {
+                            cve_facts.push(f);
+                        }
+                    }
                 }
                 if !ad_facts.is_empty() {
                     let _ = tx
                         .send(format!("[reactive] AD evidence: {} receipt-fact(s)", ad_facts.len()))
+                        .await;
+                }
+                if !cve_facts.is_empty() {
+                    let _ = tx
+                        .send(format!("[reactive] CVE lookup: {} known CVE(s) from fingerprints", cve_facts.len()))
                         .await;
                 }
                 if ar.final_text.trim().is_empty() {
@@ -523,6 +538,11 @@ pub async fn run_reactive(
             // Deterministic AD receipts join the model-reported facts so they
             // enter the exploration graph and gate the AD recipe steps.
             for f in ad_facts.drain(..) {
+                if !facts.contains(&f) {
+                    facts.push(f);
+                }
+            }
+            for f in cve_facts.drain(..) {
                 if !facts.contains(&f) {
                     facts.push(f);
                 }
