@@ -60,6 +60,8 @@ pub fn providers() -> Vec<Provider> {
             models: vec!["gpt-4o", "claude-3-7-sonnet", "gemini/gemini-2.5-pro"] },
         Provider { key: "openrouter", label: "OpenRouter", base_url: "https://openrouter.ai/api/v1", env_key: "OPENROUTER_API_KEY", kind: "api",
             models: vec!["anthropic/claude-fable-5-2", "anthropic/claude-mythos-5-2", "anthropic/claude-opus-5-5", "anthropic/claude-fable-5-1", "anthropic/claude-mythos-5-1", "anthropic/claude-opus-4-8", "z-ai/glm-5.3", "qwen/qwen3.8-max", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro", "meta-llama/llama-3.3-70b-instruct"] },
+        Provider { key: "orcarouter", label: "OrcaRouter", base_url: "https://api.orcarouter.ai/v1", env_key: "ORCAROUTER_API_KEY", kind: "api",
+            models: vec!["orcarouter/auto", "orcarouter/free", "orcarouter/fusion", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro", "deepseek/deepseek-chat"] },
         // OpenCode Zen — the curated OpenAI-compatible gateway behind the
         // `opencode` CLI (https://opencode.ai/zen). Works two ways, like
         // anthropic/openai/xai/gemini above: as a plain API-key provider here,

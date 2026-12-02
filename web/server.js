@@ -479,6 +479,8 @@ const PROVIDERS = [
     models: ['gpt-4o', 'claude-3-7-sonnet', 'gemini/gemini-2.5-pro'] },
   { key: 'openrouter', label: 'OpenRouter', kind: 'api', envKey: 'OPENROUTER_API_KEY',
     models: ['anthropic/claude-opus-5-5', 'anthropic/claude-opus-4-8', 'z-ai/glm-5.3', 'qwen/qwen3.8-max', 'deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro', 'meta-llama/llama-3.3-70b-instruct'] },
+  { key: 'orcarouter', label: 'OrcaRouter', kind: 'api', envKey: 'ORCAROUTER_API_KEY',
+    models: ['orcarouter/auto', 'orcarouter/free', 'orcarouter/fusion', 'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro', 'deepseek/deepseek-chat'] },
   { key: 'azure', label: 'Azure OpenAI', kind: 'api', envKey: 'AZURE_OPENAI_API_KEY',
     models: ['gpt-4o', 'gpt-4o-mini', 'gpt-5.1', 'o4-mini'] },
   { key: 'bedrock', label: 'AWS Bedrock', kind: 'api', envKey: 'AWS_ACCESS_KEY_ID',
@@ -540,6 +542,7 @@ function keyProbe(provider, key) {
     case 'groq': return { url: 'https://api.groq.com/openai/v1/models', headers: bearer };
     case 'together': return { url: 'https://api.together.xyz/v1/models', headers: bearer };
     case 'openrouter': return { url: 'https://openrouter.ai/api/v1/key', headers: bearer };
+    case 'orcarouter': return { url: 'https://api.orcarouter.ai/v1/models', headers: bearer };
     case 'moonshot': return { url: 'https://api.moonshot.ai/v1/models', headers: bearer };
     case 'qwen': return { url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models', headers: bearer };
     case 'nvidia_nim': return { url: 'https://integrate.api.nvidia.com/v1/models', headers: bearer };
@@ -566,6 +569,7 @@ const MODELS_BASE = {
   groq: 'https://api.groq.com/openai/v1',
   together: 'https://api.together.xyz/v1',
   moonshot: 'https://api.moonshot.ai/v1',
+  orcarouter: 'https://api.orcarouter.ai/v1',
   litellm: 'http://localhost:4000/v1',
   ollama: 'http://localhost:11434/v1',
   llamacpp: 'http://localhost:8080/v1',

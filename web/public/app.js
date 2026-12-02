@@ -6858,7 +6858,11 @@ $('#btnGuardrailsSave')?.addEventListener('click', async () => {
 
 async function saveSettings() {
   const data = {
-    defaultModel: $('#settingModel')?.value || '',
+    defaultModel: (() => {
+      const p = $('#settingProvider')?.value || '';
+      const m = $('#settingModel')?.value || '';
+      return p && m ? `${p}:${m}` : (m || '');
+    })(),
     environment: $('#settingEnv')?.value || 'production',
     typesafe: $('#settingTypesafe')?.value || 'auto',
     transport: $('#settingTransport')?.value || '',
@@ -7555,12 +7559,23 @@ loadSettings = async function loadSettingsV5() {
     ]);
     state.providers = providers;
     const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label ?? v)}</option>`;
-    const models = providers.map((p) => `<optgroup label="${esc(p.label)}">${(p.models || []).map((m) => opt(`${p.key}:${m}`, cfg.defaultModel, m)).join('')}</optgroup>`).join('');
+    // Only providers that are actually usable (key connected, local, or the
+    // current default) — no point offering models the operator can't call.
+    const keyed = new Set(keys.filter((k) => k.set).map((k) => k.provider));
+    const localKeys = new Set(['ollama', 'llamacpp', 'vllm', 'lmstudio', 'litellm']);
+    const curDefault = String(cfg.defaultModel || '');
+    const curProv = curDefault.includes(':') ? curDefault.split(':')[0] : '';
+    const activeProviders = providers.filter((p) => keyed.has(p.key) || localKeys.has(p.key) || p.key === curProv);
+    const providerOpts = activeProviders.map((p) => `<option value="${esc(p.key)}">${esc(p.label)}</option>`).join('');
     const connected = keys.filter((k) => k.set).length;
     body.innerHTML = `<div class="settings-grid">
       <section class="card">
         <div class="card-head"><div><div class="card-title">Defaults</div><div class="card-desc">Pre-filled on every new pentest.</div></div></div>
-        <div class="form-group"><label for="settingModel">Model</label><select id="settingModel"><option value="">Choose per run</option>${models}</select></div>
+        <div class="field-row">
+          <div class="form-group"><label for="settingProvider">Provider</label><select id="settingProvider"><option value="">Choose per run</option>${providerOpts}</select></div>
+          <div class="form-group"><label for="settingModel">Model</label><select id="settingModel"></select></div>
+        </div>
+        ${activeProviders.length ? '' : '<div class="field-help">No provider connected yet — add a key in “Model keys”.</div>'}
         <div class="field-row">
           <div class="form-group"><label for="settingEnv">Environment</label><select id="settingEnv">
             ${opt('production', cfg.environment || 'production', 'Production')}${opt('staging', cfg.environment, 'Staging')}${opt('development', cfg.environment, 'Development')}${opt('lab', cfg.environment, 'Lab')}
@@ -7609,6 +7624,38 @@ loadSettings = async function loadSettingsV5() {
         </section>
       </div>
     </div>`;
+    // Two-step picker: provider → model, with the live catalog when available.
+    {
+      const provSel = $('#settingProvider');
+      const modelSel = $('#settingModel');
+      const parts = curDefault.split(':');
+      const setModel = (key, prefer) => {
+        if (!modelSel) return;
+        const p = providers.find((x) => x.key === key);
+        const list = p?.models || [];
+        modelSel.innerHTML = list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+        if (prefer && list.includes(prefer)) modelSel.value = prefer;
+      };
+      const loadCatalog = async (key) => {
+        if (!key || !modelSel) return;
+        try {
+          const r = await api(`/api/providers/${encodeURIComponent(key)}/models`);
+          const list = r.models || [];
+          if (!list.length || $('#settingProvider')?.value !== key) return;
+          const keep = modelSel.value;
+          modelSel.innerHTML = list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+          if (list.includes(keep)) modelSel.value = keep;
+        } catch { /* keep the seed list */ }
+      };
+      if (provSel && parts.length >= 2) provSel.value = parts[0];
+      setModel(provSel?.value || '', parts.slice(1).join(':'));
+      loadCatalog(provSel?.value);
+      provSel?.addEventListener('change', () => {
+        const key = provSel.value;
+        setModel(key, providers.find((x) => x.key === key)?.models?.[0]);
+        loadCatalog(key);
+      });
+    }
     $('#btnSettingsSave').addEventListener('click', () => saveSettings());
     $('#btnOpenProviderKeys').addEventListener('click', async () => { await openProviderKeysModal(); });
     $('#btnNeo4jUp').addEventListener('click', (e) => neo4jAction(e.currentTarget, 'up'));
