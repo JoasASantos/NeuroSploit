@@ -192,26 +192,34 @@ pub fn receipt_kinds(facts: &[String]) -> BTreeSet<String> {
 /// Read the `ad:` facts already in a run's exploration graph.
 pub fn facts_from_run(workdir: Option<&str>) -> Vec<String> {
     let Some(wd) = workdir else { return Vec::new() };
-    let path = std::path::Path::new(wd)
-        .join("graphs")
-        .join("reactive-state.json");
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Vec::new();
-    };
-    v.pointer("/graph/exploration/nodes")
-        .and_then(|x| x.as_array())
-        .map(|nodes| {
-            nodes
-                .iter()
-                .filter_map(|n| n.get("content").and_then(|c| c.as_str()))
-                .filter(|c| c.starts_with("ad:"))
-                .map(|c| c.to_string())
-                .collect()
-        })
-        .unwrap_or_default()
+    let graphs = std::path::Path::new(wd).join("graphs");
+    let mut out = Vec::new();
+    // Reactive keeps its state under /graph; the dual graph (written by both
+    // engines) is flat. Read whatever exists so the recipes are not silently
+    // tied to one engine.
+    for (file, pointer) in [
+        ("reactive-state.json", "/graph/exploration/nodes"),
+        ("dual-graph.json", "/exploration/nodes"),
+    ] {
+        let Ok(raw) = std::fs::read_to_string(graphs.join(file)) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        if let Some(nodes) = v.pointer(pointer).and_then(|x| x.as_array()) {
+            out.extend(
+                nodes
+                    .iter()
+                    .filter_map(|n| n.get("content").and_then(|c| c.as_str()))
+                    .filter(|c| c.starts_with("ad:"))
+                    .map(str::to_string),
+            );
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Prompt block with the next fact-gated AD/host steps. The harness injects
@@ -306,6 +314,31 @@ mod tests {
         assert!(got.contains(&"kernel-exploit"));
         let got = ids(&["ad:system:-@-"]);
         assert!(got.contains(&"dump-local"));
+    }
+
+    #[test]
+    fn facts_from_run_reads_the_dual_graph_too() {
+        let dir = std::env::temp_dir().join(format!("ns-adfacts-{}", std::process::id()));
+        let g = dir.join("graphs");
+        std::fs::create_dir_all(&g).unwrap();
+        std::fs::write(
+            g.join("dual-graph.json"),
+            serde_json::json!({
+                "assets": { "nodes": [], "edges": [] },
+                "exploration": {
+                    "nodes": [
+                        { "id": "f1", "kind": "Fact", "content": "ad:sudo:-@-", "status": "Pending", "agent": "x", "created_at": 0, "metadata": {} },
+                        { "id": "f2", "kind": "Fact", "content": "not-ad", "status": "Pending", "agent": "x", "created_at": 0, "metadata": {} }
+                    ],
+                    "edges": [], "anchors": [], "version": 1
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let facts = facts_from_run(Some(dir.to_str().unwrap()));
+        assert_eq!(facts, vec!["ad:sudo:-@-".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

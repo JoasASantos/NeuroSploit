@@ -209,6 +209,15 @@ struct Cli {
     /// auto-config default (same as NEUROSPLOIT_NO_REACTIVE=1).
     #[arg(long = "no-reactive", global = true)]
     no_reactive: bool,
+    /// Disable PoC re-validation (same as NEUROSPLOIT_NO_REVALIDATE=1).
+    #[arg(long = "no-revalidate", global = true)]
+    no_revalidate: bool,
+    /// Disable OPSEC evasion and keep the scan header (same as NEUROSPLOIT_NO_EVASION=1).
+    #[arg(long = "no-evasion", global = true)]
+    no_evasion: bool,
+    /// Do not auto-use an already-present Kali sandbox (same as NEUROSPLOIT_NO_SANDBOX=1).
+    #[arg(long = "no-sandbox", global = true)]
+    no_sandbox: bool,
 }
 
 /// Flags shared by the infrastructure-style engagements (network · ad · cloud).
@@ -1175,6 +1184,15 @@ async fn main() -> anyhow::Result<()> {
     }
     if cli.no_reactive {
         std::env::set_var("NEUROSPLOIT_NO_REACTIVE", "1");
+    }
+    if cli.no_revalidate {
+        std::env::set_var("NEUROSPLOIT_NO_REVALIDATE", "1");
+    }
+    if cli.no_evasion {
+        std::env::set_var("NEUROSPLOIT_NO_EVASION", "1");
+    }
+    if cli.no_sandbox {
+        std::env::set_var("NEUROSPLOIT_NO_SANDBOX", "1");
     }
     // Auto-configuration (early env): enable tools/economy when detected.
     harness::autoconfig::apply_early();

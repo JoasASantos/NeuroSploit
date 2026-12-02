@@ -2371,7 +2371,10 @@ function sanitizeLaunch(body) {
     outOfScope: body.outOfScope,
     agents: body.agents || [],
     name: body.name || '',
-    sandbox: !!body.sandbox,
+    sandbox: body.sandbox || undefined,
+    revalidatePoc: body.revalidatePoc,
+    evasion: body.evasion,
+    reactive: body.reactive,
     typesafe: body.typesafe,
     quick: !!body.quick,
     research: !!body.research,
@@ -2495,7 +2498,7 @@ function relaunchJobViaRepl(job) {
   job.phase = 'resuming';
   job.push({ type: 'log', line: '[web] resuming — recovering the on-disk checkpoint and continuing…' });
 
-  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(launch.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}), NEUROSPLOIT_AUTO_RESUME: '1' } });
+  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(launch.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}), NEUROSPLOIT_AUTO_RESUME: '1', ...autoOptOutEnv(launch) } });
   job.child = child;
   let buf = '';
   const onData = (chunk) => {
