@@ -853,7 +853,8 @@
                   </div>
                   <div class="field-group"><label class="field-label" for="fieldSandbox">Run commands in</label>
                     <select id="fieldSandbox">
-                      <option value="" selected>This host</option>
+                      <option value="auto" selected>Auto (Kali if available)</option>
+                      <option value="host">This host</option>
                       <option value="default">Kali container</option>
                     </select>
                   </div>
@@ -865,7 +866,8 @@
                     </select>
                   </div>
                 </div>
-                <div class="check-row"><input type="checkbox" id="fieldRevalidatePoc" /> <label for="fieldRevalidatePoc">Re-run every PoC before reporting</label></div>
+                <div class="check-row"><input type="checkbox" id="fieldRevalidatePoc" checked /> <label for="fieldRevalidatePoc">Re-run every PoC before reporting</label></div>
+                <div class="check-row"><input type="checkbox" id="fieldEvasion" checked /> <label for="fieldEvasion">OPSEC evasion <span class="req">drop the scan header</span></label></div>
                 <div class="check-row"><input type="checkbox" id="fieldC2" /> <label for="fieldC2">Enable C2 / post-exploitation <span class="req">internal tests only</span></label></div>
                 <div class="c2-opts" id="c2Opts">
                   <input id="fieldC2Auth" type="text" placeholder="Authorization reference (SOW or ticket)" />

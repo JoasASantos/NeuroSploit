@@ -873,8 +873,9 @@ function renderReview() {
     { k: 'Out-of-band', v: state.authz.oobDomain ? `*.${state.authz.oobDomain}` : 'none — blind classes stay leads' },
     { k: 'Hard scope', v: (() => { const sc = collectScope(); return sc ? `${sc.hard.length} host rule(s) · ${sc.rateLimit || '∞'} req/min${sc.allowDestructive ? ' · writes allowed' : ''}` : 'Target only'; })() },
     { k: 'Intercept', v: $('#fieldIntercept').value === 'off' ? 'direct' : $('#fieldIntercept').value },
-    { k: 'Sandbox', v: $('#fieldSandbox').value ? 'Kali container' : 'host' },
+    { k: 'Sandbox', v: (() => { const v = $('#fieldSandbox').value; return v === 'auto' ? 'auto (Kali if available)' : v === 'default' ? 'Kali container' : 'this host'; })() },
     { k: 'PoC re-validation', v: $('#fieldRevalidatePoc').checked ? 'on' : 'off' },
+    { k: 'OPSEC evasion', v: $('#fieldEvasion')?.checked ? 'on' : 'off' },
     { k: 'C2 / post-exploitation', v: $('#fieldC2')?.checked ? `on${$('#fieldC2Persistence')?.checked ? ' · persistence' : ''}${$('#fieldC2Lateral')?.checked ? ' · lateral' : ''}` : 'off' },
     { k: 'TypeSafe', v: $('#fieldTypesafe') ? $('#fieldTypesafe').value : 'auto' },
     { k: 'Compliance', v: (['fieldCompPci', 'fieldCompHipaa', 'fieldCompSoc2', 'fieldCompGdpr'].map((id) => $(`#${id}`).checked && $(`#${id}`).value).filter(Boolean).join(', ')) || 'none' },
@@ -933,8 +934,9 @@ async function startExploitation() {
     // the same full run it was before this control existed.
     budget: $('#fieldBudget').value,
     intercept: $('#fieldIntercept').value,
-    sandbox: $('#fieldSandbox').value || undefined,
+    sandbox: $('#fieldSandbox').value,
     revalidatePoc: $('#fieldRevalidatePoc').checked,
+    evasion: $('#fieldEvasion')?.checked ?? true,
     typesafe: $('#fieldTypesafe') ? $('#fieldTypesafe').value : undefined,
     compliance: ['fieldCompPci', 'fieldCompHipaa', 'fieldCompSoc2', 'fieldCompGdpr'].map((id) => $(`#${id}`).checked && $(`#${id}`).value).filter(Boolean),
     tokenLimit: Number($('#fieldTokenLimit').value) || undefined,
@@ -9790,7 +9792,6 @@ const EXTRA_UI = [
     { key: 'agentTools', label: 'Agents can request tools', help: 'API-model agents may call catalog tools in a bounded loop.' },
     { key: 'workerTools', label: 'Worker tool loop', help: 'Reactive engine: each worker plans, runs real tools and observes.', needs: 'reactive' },
     { key: 'provision', label: 'Install missing tools', help: 'Allow apt / pipx / go installs for tools that are not present.' },
-    { key: 'evasion', label: 'OPSEC / evasion', help: 'Drop the X-NeuroSploit-Scan header to reduce attribution (authorized stealth).' },
     { key: '_mcpLink', type: 'link' },
   ] },
   { group: 'Agents & models', items: [
@@ -9851,7 +9852,7 @@ function renderExtraOptions() {
     ${active && repl ? '<div class="callout xo-note">With these options on, the run starts without live input (you cannot type to it mid-run).</div>' : ''}
     <div class="xo-groups">${EXTRA_UI.map((g) => { const items = g.items.map(field).join(''); return items ? `<div class="xo-group"><div class="xo-gt">${esc(g.group)}</div>${items}</div>` : ''; }).join('')}</div>`;
   $('#btnFullPower', sec)?.addEventListener('click', () => {
-    state.extra = { ...state.extra, tools: true, agentTools: true, workerTools: true, provision: true, economy: true, evasion: true, checkpoints: 'record' };
+    state.extra = { ...state.extra, tools: true, agentTools: true, workerTools: true, provision: true, economy: true, checkpoints: 'record' };
     renderExtraOptions();
     if (typeof toast === 'function') toast('Full power enabled — review scope and authorization before launching.', 'info');
   });
