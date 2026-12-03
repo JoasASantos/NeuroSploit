@@ -965,6 +965,7 @@ dependencies = [
  "futures",
  "hmac",
  "json5",
+ "libc",
  "regex",
  "reqwest",
  "serde",
