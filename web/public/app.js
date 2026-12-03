@@ -669,7 +669,7 @@ async function loadProviders() {
       const parts = cfg.defaultModel.split(':');
       if (parts.length >= 2) {
         sel.value = parts[0];
-        onProviderChange();
+        onProviderChange(parts.slice(1).join(':'));
         $('#fieldModelSelect').value = parts.slice(1).join(':');
         sanitizeModelSelect();
         return;
@@ -687,12 +687,13 @@ function sanitizeModelSelect(prefer) {
   if (!opts.includes(ms.value)) ms.value = opts[0];
 }
 
-function onProviderChange() {
+function onProviderChange(preferredModel) {
+  const prefer = typeof preferredModel === 'string' ? preferredModel : '';
   const p = state.providers.find((x) => x.key === $('#fieldProvider').value) || state.providers[0];
   const modelSel = $('#fieldModelSelect');
   const prev = modelSel.value;
   modelSel.innerHTML = (p?.models || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
-  sanitizeModelSelect(prev);
+  sanitizeModelSelect(prefer || prev);
   // The seeded list is only a fallback — pull the provider's full live catalog
   // (OpenRouter, OpenAI, DeepSeek, Groq, Gemini, local runtimes, …).
   const provKey = p?.key;
@@ -701,7 +702,7 @@ function onProviderChange() {
       if ($('#fieldProvider')?.value !== provKey) return;
       const list = r.models || [];
       if (!list.length) return;
-      const keep = modelSel.value;
+      const keep = (prefer && list.includes(prefer)) ? prefer : modelSel.value;
       modelSel.innerHTML = list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
       if (list.includes(keep)) modelSel.value = keep;
       sanitizeModelSelect();
@@ -7634,6 +7635,7 @@ loadSettings = async function loadSettingsV5() {
       const provSel = $('#settingProvider');
       const modelSel = $('#settingModel');
       const parts = curDefault.split(':');
+      const savedModel = parts.slice(1).join(':');
       const setModel = (key, prefer) => {
         if (!modelSel) return;
         const p = providers.find((x) => x.key === key);
@@ -7641,20 +7643,23 @@ loadSettings = async function loadSettingsV5() {
         modelSel.innerHTML = list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
         if (prefer && list.includes(prefer)) modelSel.value = prefer;
       };
-      const loadCatalog = async (key) => {
+      const loadCatalog = async (key, prefer) => {
         if (!key || !modelSel) return;
         try {
           const r = await api(`/api/providers/${encodeURIComponent(key)}/models`);
           const list = r.models || [];
           if (!list.length || $('#settingProvider')?.value !== key) return;
-          const keep = modelSel.value;
+          // The saved model may only exist in the live catalog, not the seed
+          // list; apply it after the catalog replaces the options or the
+          // Settings page would show (and then save) the first model.
+          const keep = (prefer && list.includes(prefer)) ? prefer : modelSel.value;
           modelSel.innerHTML = list.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
           if (list.includes(keep)) modelSel.value = keep;
         } catch { /* keep the seed list */ }
       };
       if (provSel && parts.length >= 2) provSel.value = parts[0];
-      setModel(provSel?.value || '', parts.slice(1).join(':'));
-      loadCatalog(provSel?.value);
+      setModel(provSel?.value || '', savedModel);
+      loadCatalog(provSel?.value, savedModel);
       provSel?.addEventListener('change', () => {
         const key = provSel.value;
         setModel(key, providers.find((x) => x.key === key)?.models?.[0]);
@@ -7804,7 +7809,7 @@ function pickProvider(provider, model) {
   const sel = $('#fieldProvider');
   if (!sel || !provider || ![...sel.options].some((o) => o.value === provider)) return;
   sel.value = provider;
-  onProviderChange();
+  onProviderChange(model);
   const ms = $('#fieldModelSelect');
   if (model && ms && [...ms.options].some((o) => o.value === model)) ms.value = model;
   syncAiSummary();
