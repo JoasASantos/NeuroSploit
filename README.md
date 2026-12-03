@@ -17,7 +17,7 @@
 [![Agents](https://img.shields.io/badge/MD%20Agents-486-red?style=flat-square)](agents_md/)
 [![Modes](https://img.shields.io/badge/Modes-8-9cf?style=flat-square)](#modes)
 [![MCP Profiles](https://img.shields.io/badge/MCP%20Profiles-12-f59e0b?style=flat-square)](#mcp-profiles)
-[![Providers](https://img.shields.io/badge/LLM%20Providers-23-38bdf8?style=flat-square)](#providers)
+[![Providers](https://img.shields.io/badge/LLM%20Providers-24-38bdf8?style=flat-square)](#providers)
 
 <br>
 
@@ -116,7 +116,7 @@ neurosploit-web --open  # → http://localhost:4173  (from a checkout: cd web &&
 │  └──────────┘                        └────────────┘         │
 ├─────────────────────────────────────────────────────────────┤
 │  LLM Pool: Claude · GPT · Gemini · Grok · GLM · DeepSeek  │
-│  Qwen · Kimi · Mistral · Bedrock · Ollama · 23 providers   │
+│  Qwen · Kimi · Mistral · Bedrock · Ollama · 24 providers   │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -161,11 +161,25 @@ Opt-in, auditable red-team capabilities on top of the assessment harness. High-i
 - **Phishing (Evilginx):** `neurosploit phish …` — phishlet templates, campaigns and capture; requires an authorization reference + target/lure domain allow-lists.
 - **Credential economy:** `neurosploit economy …` — one redacted vault for phishing captures and secrets harvested from JS/source/config; exports `creds.yaml` for authenticated testing.
 - **C2 reuse (any MCP):** `neurosploit c2x …` — sync sessions from Sliver / Havoc / Mythic / Adaptix / Cobalt Strike (or any stdio/HTTP MCP), pick the best foothold, and task it (`c2x sync --profile sliver`, `c2x task --target <host> --cmd '<cmd>'`).
-- **AD chain:** `neurosploit adchain …` — deterministic AD receipts (TGT/TGS, SMB-admin, DCSync, ADCS) from tool output, and a **fact-gated** chain (`smb-auth → roast/enum → abuse → dcsync → trust`).
+- **AD chain:** `neurosploit adchain …` — deterministic AD receipts (TGT/TGS, SMB-admin, DCSync, ADCS) from tool output, and a **fact-gated** chain (`smb-auth → roast/enum → abuse → dcsync → trust`). Receipts are classified automatically in both the reactive engine and the phased pipeline; `adchain plan` remains available for inspection.
 - **Collection & exfiltration:** `neurosploit collect …` / `neurosploit exfil …` — per-run collection manifest (size + SHA-256 + sensitivity) and size-capped, hash-verified upload, gated by operator checkpoints.
 - **OPSEC / evasion:** `neurosploit evasion …`; `--evasion` drops the `X-NeuroSploit-Scan` header to reduce attribution, and `evasion selfcheck` lists the framework's known fingerprints.
 - **Worker tools & activity:** `--worker-tools` gives reactive workers a bounded, budgeted tool loop with cross-worker dedupe; `neurosploit activity …` shows the step-level tape workers share.
 - **Operator checkpoints:** `--checkpoints off|record|enforce` gates DCSync, ADCS/delegation abuse, credential dumping, persistence, lateral exec, exfiltration and destructive commands.
+
+---
+
+## Zero-flag defaults (auto-config)
+
+The backend turns on what it can detect, and everything is opt-out:
+
+- **Reactive engine** by default for black-box runs (planner → workers → graph). `--no-reactive` / `NEUROSPLOIT_NO_REACTIVE=1` returns to the phased pipeline.
+- **Models** from the API keys present; **toolbox + agent tool loop** when a real pentest tool is installed; **worker tool loop** in reactive; **MCP** when `mcp.servers.json` exists; **credential economy**.
+- **Safe operational defaults:** PoC re-validation, OPSEC evasion (scan header dropped) and an already-present Kali sandbox.
+
+Each has an explicit off switch: `--no-revalidate`, `--no-evasion`, `--no-sandbox`, and `--no-auto-config` disables all auto decisions. Authorization/high-impact flags (C2, phishing, scope, persistence, lateral, `--no-validate`, provisioning) are **never** auto-enabled.
+
+CVE lookup and AD/host receipts are also part of the flow: fingerprints are enriched with known CVEs and tool output is classified into `ad:` facts that gate the next recipe step — in both engines.
 
 ---
 
@@ -192,11 +206,13 @@ Opt-in, auditable red-team capabilities on top of the assessment harness. High-i
 
 ## Providers
 
-23 LLM providers supported — API key, local subscription, or AWS Bedrock:
+24 LLM providers supported — API key, local subscription, or AWS Bedrock:
 
-`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `opencode` · `nous` · `venice` · `bedrock` · `ollama` · `llamacpp` · `vllm` · `lmstudio` · `litellm`
+`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `orcarouter` · `opencode` · `nous` · `venice` · `bedrock` · `ollama` · `llamacpp` · `vllm` · `lmstudio` · `litellm`
 
 AWS Bedrock (native Converse/SigV4): `--model bedrock:<model-id>` with `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (+ `AWS_SESSION_TOKEN`); region via `BEDROCK_REGION` / `AWS_REGION`.
+
+OrcaRouter (OpenAI-compatible gateway): `ORCAROUTER_API_KEY` → `https://api.orcarouter.ai/v1`; e.g. `orcarouter:orcarouter/auto` or `orcarouter:deepseek/deepseek-v4.1-flash`. Keys are detected by the `sk-orca-` prefix.
 
 Multi-model voting: `--model anthropic:claude-opus-4-8 --model openai:gpt-5.1 --vote-n 3`
 
@@ -218,6 +234,8 @@ cd web && npm start               # from a source checkout
 ```
 
 - **Attack graph** — host → service → finding → credential → impact, with clickable filters
+- **Live model catalog** — every provider fetches its full `/models` list (cached) plus a free-form custom model id
+- **Settings → Defaults** — provider → model picker, listing only usable providers
 - **Wire evidence** — real request/response pairs with wire provenance
 - **Re-test** — re-run proof through replay engine
 - **Chains & todo** — attack chains with validation status
