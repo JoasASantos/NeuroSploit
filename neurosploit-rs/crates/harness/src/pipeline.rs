@@ -1133,7 +1133,7 @@ pub async fn revalidate(findings: Vec<Finding>, pool: &ModelPool, vote_n: usize,
     pool.set_progress(tx.clone());
     let _ = tx.send(format!("re-validating {} recovered finding(s) by {}-model vote…", findings.len(), vote_n)).await;
     let deduped = dedup_findings(findings);
-    let mut v = validate(deduped, pool, VOTE_SYS, vote_n, &tx).await;
+    let mut v = validate(None, deduped, pool, VOTE_SYS, vote_n, &tx).await;
     v = refute_pass(v, pool, vote_n, &tx).await;
     strip_attribution(&mut v);
     let _ = tx.send(format!("re-validation done — {} finding(s) survived", v.len())).await;
@@ -2725,7 +2725,7 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     }
 
     // ---- 4. Validate by N-model voting ---------------------------------
-    let mut findings = validate_with_persist(candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx, cfg.workdir.as_deref()).await;
+    let mut findings = validate_with_persist(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx, cfg.workdir.as_deref()).await;
 
     // ---- 4b. Authorization matrix: deterministic multi-identity sweep --
     let mx = authz_matrix_pass(&cfg, &recon, &tx).await;
@@ -2892,7 +2892,7 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
         }
     }
     let _ = tx.send(format!("{} candidate finding(s) (deduped) — validating", candidates.len())).await;
-    let findings = validate(candidates, pool, CODE_VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let findings = validate(Some(&cfg), candidates, pool, CODE_VOTE_SYS, effective_vote_n(&cfg), &tx).await;
     let findings = refute_pass(findings, pool, effective_vote_n(&cfg), &tx).await;
     finish(cfg, lib, pool, "{}".into(), transcript, findings, selected, &mut rl, crate::grounding::GroundMode::Symbolic, context, tx).await
 }
@@ -3109,7 +3109,7 @@ pub async fn run_greybox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Se
         }
     }
     let _ = tx.send(format!("{} candidate finding(s) (deduped) — validating", candidates.len())).await;
-    let mut findings = validate(candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let mut findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
     let chained = attack_chain(pool, &cfg, &recon, &findings, &lib.chains, &tx).await;
     findings.extend(chained);
     findings = dedup_findings(findings);
@@ -3605,7 +3605,7 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
             break;
         }
         // Validate before pivoting further (don't chain off false positives).
-        let validated = validate(fresh, pool, VOTE_SYS, cfg.vote_n, tx).await;
+        let validated = validate(Some(cfg), fresh, pool, VOTE_SYS, cfg.vote_n, tx).await;
         let _ = tx.send(format!("⛓ round {round}: +{} validated finding(s), {} loot item(s) total", validated.len(), loot.len())).await;
         if validated.is_empty() {
             break;
@@ -4274,11 +4274,11 @@ fn heuristic_select(ranked: &[Agent], recon: &str, focus: &str, cap: usize) -> V
     out.into_iter().take(cap).collect()
 }
 
-async fn validate(candidates: Vec<Finding>, pool: &ModelPool, sys: &str, vote_n: usize, tx: &Sender<String>) -> Vec<Finding> {
-    validate_with_persist(candidates, pool, sys, vote_n, tx, None).await
+async fn validate(cfg: Option<&RunConfig>, candidates: Vec<Finding>, pool: &ModelPool, sys: &str, vote_n: usize, tx: &Sender<String>) -> Vec<Finding> {
+    validate_with_persist(cfg, candidates, pool, sys, vote_n, tx, None).await
 }
 
-async fn validate_with_persist(candidates: Vec<Finding>, pool: &ModelPool, sys: &str, vote_n: usize, tx: &Sender<String>, workdir: Option<&str>) -> Vec<Finding> {
+async fn validate_with_persist(cfg: Option<&RunConfig>, candidates: Vec<Finding>, pool: &ModelPool, sys: &str, vote_n: usize, tx: &Sender<String>, workdir: Option<&str>) -> Vec<Finding> {
     // --no-validate: operator opted out of the adversarial vote. Keep every
     // finding with the severity its agent assigned, marked `unvalidated` — the
     // panel discards nothing. (Set by the launcher when cfg.no_validate.)
@@ -4435,9 +4435,13 @@ async fn validate_with_persist(candidates: Vec<Finding>, pool: &ModelPool, sys: 
         persist_rejected(workdir, &vote_rejected);
     }
     flagged.extend(all);
-    // Only deterministic/LLM-confirmed findings are reported. Candidates that
-    // failed to provide a replayable request/response, or that the validators
-    // could not confirm, are kept as LEADS (leads.json) — never as findings.
+    // Wire-first deterministic gates: replay the request, keep the actual
+    // request/response as evidence, and decide sourcemap/admin/rate/IDOR (or the
+    // CWE validator) before anything is reported. Without a receipt it is a lead.
+    if let Some(cfg) = cfg {
+        flagged = crate::gates::enforce(cfg, flagged, tx).await;
+    }
+    // Only validated findings are reported. Candidates/leads stay in leads.json.
     let (validated_only, leads): (Vec<_>, Vec<_>) = flagged.into_iter().partition(|f| f.validated);
     persist_leads(workdir, &leads);
     validated_only
@@ -6638,7 +6642,7 @@ pub async fn run_container(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: 
     let transcript = transcript_of(&raw);
     let candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
     let _ = tx.send(format!("{} finding(s) (deduped) - validating", candidates.len())).await;
-    let findings = validate(candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
     finish(cfg, lib, pool, recon, transcript, findings, selected, &mut rl, crate::grounding::GroundMode::Empirical, String::new(), tx).await
 }
 
@@ -6843,7 +6847,7 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
     let transcript = transcript_of(&raw);
     let candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
     let _ = tx.send(format!("{} candidate finding(s) (deduped) - validating", candidates.len())).await;
-    let findings = validate(candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
     let findings = refute_pass(findings, pool, effective_vote_n(&cfg), &tx).await;
     finish(cfg, lib, pool, recon, transcript, findings, selected, &mut rl, crate::grounding::GroundMode::Empirical, String::new(), tx).await
 }
@@ -7051,7 +7055,7 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
         }
     }
     let _ = tx.send(format!("{} candidate finding(s) (deduped) — validating", candidates.len())).await;
-    let mut findings = validate(candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let mut findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
     let chained = attack_chain(pool, &cfg, &recon, &findings, &lib.chains, &tx).await;
     findings.extend(chained);
     findings = dedup_findings(findings);
@@ -8008,7 +8012,7 @@ pub async fn run_ai(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender<
         }
     }
     let _ = tx.send(format!("{} AI candidate(s) — validating", candidates.len())).await;
-    let mut findings = validate(candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let mut findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
     let chained = attack_chain(pool, &cfg, &recon, &findings, &lib.chains, &tx).await;
     findings.extend(chained);
     findings = dedup_findings(findings);
@@ -8072,7 +8076,7 @@ pub async fn run_skills_audit(cfg: RunConfig, lib: &Library, pool: &ModelPool, t
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = transcript_of(&raw);
     let candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
-    let findings = validate(candidates, pool, CODE_VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let findings = validate(Some(&cfg), candidates, pool, CODE_VOTE_SYS, effective_vote_n(&cfg), &tx).await;
     finish(cfg, lib, pool, "{}".into(), transcript, findings, agents, &mut rl, crate::grounding::GroundMode::Symbolic, context, tx).await
 }
 
