@@ -1206,12 +1206,16 @@ pub async fn repl(base: &Path, auth: SessionAuth) -> anyhow::Result<()> {
             "/only" => {
                 if arg.is_empty() {
                     if s.pinned.is_empty() { println!("  pinned agents: (none) — recon-driven auto-selection · set with /only <agent>[,agent2,...] · /agents list for names"); }
-                    else { println!("  pinned agents ({}): {} — /run tests exactly these · /only clear to unpin", s.pinned.len(), s.pinned.join(", ")); }
+                    else {
+                        let cap = if s.max_agents > 0 { format!(" · /run uses up to {} (max-agents)", s.max_agents) } else { " · /run tests all of these".into() };
+                        println!("  pinned agents ({}): {}{} · /only clear to unpin", s.pinned.len(), s.pinned.join(", "), cap);
+                    }
                 } else if arg == "clear" {
                     s.pinned.clear(); println!("  pinned agents cleared — back to recon-driven auto-selection");
                 } else {
                     s.pinned = arg.split([',', ';']).map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect();
-                    println!("  pinned agents ({}): {} — /run tests exactly these, skipping recon-based selection", s.pinned.len(), s.pinned.join(", "));
+                    let cap = if s.max_agents > 0 { format!(" (capped to {} by max-agents)", s.max_agents) } else { String::new() };
+                    println!("  pinned agents ({}): {} — /run tests these{}, skipping recon-based selection", s.pinned.len(), s.pinned.join(", "), cap);
                 }
             }
             "/clear" => { print!("\x1b[2J\x1b[H"); }

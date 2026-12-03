@@ -2241,7 +2241,16 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
             let chosen = select_agents(pool, &recon, &focus, &ranked, &tx).await;
             ranked.iter().filter(|a| chosen.iter().any(|c| c == &a.name)).take(cap).cloned().collect()
         } else {
-            let _ = tx.send(format!("--only: running exactly {} pinned agent(s): {}", sel.len(),
+            let total = sel.len();
+            let mut sel = sel;
+            let dropped = cap_pinned(&mut sel, cfg.max_agents);
+            if dropped > 0 {
+                let _ = tx.send(format!(
+                    "--only: {total} pinned agent(s) — capped to {} by --max-agents (dropped {dropped})",
+                    sel.len()
+                )).await;
+            }
+            let _ = tx.send(format!("--only: running {} pinned agent(s): {}", sel.len(),
                 sel.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", "))).await;
             sel
         }
@@ -6293,6 +6302,18 @@ async fn merge_grey_zone_dupes(findings: Vec<Finding>, tx: &Sender<String>) -> V
     kept
 }
 
+/// Apply `--max-agents` to an explicitly pinned set. Returns how many were
+/// dropped, so a pinned re-test still respects the operator's cost cap.
+fn cap_pinned(agents: &mut Vec<Agent>, max: usize) -> usize {
+    if max > 0 && agents.len() > max {
+        let dropped = agents.len() - max;
+        agents.truncate(max);
+        dropped
+    } else {
+        0
+    }
+}
+
 /// An "unauthenticated admin access" claim — the family that produced ten
 /// near-identical findings for one `/admin` redirect/SPA response.
 fn admin_access_claim(f: &Finding) -> bool {
@@ -8492,6 +8513,23 @@ mod ops_wiring_tests {
         assert_eq!(clean_finding_title("Source map exposed", "sourcemap"), "Source map exposed");
         assert_eq!(clean_finding_title("Source CSRF-Disabled Reviewer at plugins/docker/views.py:95", "code_csrf_disabled"),
                    "CSRF-Disabled plugins/docker/views.py:95");
+    }
+
+    #[test]
+    fn pinned_agents_are_capped_by_max_agents() {
+        let a = |n: &str| Agent {
+            name: n.into(),
+            title: String::new(),
+            cwe: String::new(),
+            kind: "vuln".into(),
+            system: String::new(),
+            user: String::new(),
+        };
+        let mut v = vec![a("a"), a("b"), a("c"), a("d")];
+        assert_eq!(cap_pinned(&mut v, 2), 2);
+        assert_eq!(v.len(), 2);
+        assert_eq!(cap_pinned(&mut v, 0), 0);
+        assert_eq!(v.len(), 2);
     }
 
     #[test]
