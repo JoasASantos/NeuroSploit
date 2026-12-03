@@ -21,3 +21,6 @@ sha2 = "0.10"
 hmac = "0.12"
 base64 = "0.22"
 regex = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

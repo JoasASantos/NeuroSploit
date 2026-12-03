@@ -38,6 +38,19 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Once Neo4j fails to answer, stop trying for the rest of the process: a lab
+/// run without Neo4j should not print a connection error in every graph phase.
+static NEO4J_DOWN: AtomicBool = AtomicBool::new(false);
+
+pub fn neo4j_disabled() -> bool {
+    NEO4J_DOWN.load(Ordering::Relaxed)
+}
+
+pub fn mark_neo4j_down() {
+    NEO4J_DOWN.store(true, Ordering::Relaxed);
+}
 
 // ---------------------------------------------------------------------------
 // Schema
@@ -2167,6 +2180,9 @@ impl Neo4j {
         to_name: &str,
         engagement: Option<&str>,
     ) -> Vec<Value> {
+        if neo4j_disabled() {
+            return Vec::new();
+        }
         let eng_filter = if engagement.is_some() {
             " WHERE ALL(n IN nodes(p) WHERE n.engagement = $engagement)"
         } else {
@@ -2182,7 +2198,10 @@ impl Neo4j {
         match self.query_rows(&cypher, params).await {
             Ok(rows) => rows.into_iter().filter_map(|r| r.into_iter().next()).collect(),
             Err(e) => {
-                eprintln!("[graph_memory] query_shortest_path error: {e}");
+                if !neo4j_disabled() {
+                    eprintln!("[graph_memory] query_shortest_path error: {e}");
+                    mark_neo4j_down();
+                }
                 vec![]
             }
         }
@@ -2190,6 +2209,9 @@ impl Neo4j {
 
     /// Query Neo4j for all owned nodes (confirmed footholds).
     pub async fn query_owned_nodes(&self, engagement: Option<&str>) -> Vec<Value> {
+        if neo4j_disabled() {
+            return Vec::new();
+        }
         let cypher = if engagement.is_some() {
             "MATCH (n) WHERE n.status = 'owned' AND n.engagement = $engagement \
              RETURN n.name AS name, labels(n)[0] AS label, n.address AS address LIMIT 50"
@@ -2207,7 +2229,10 @@ impl Neo4j {
                 Value::Object(obj)
             }).collect(),
             Err(e) => {
-                eprintln!("[graph_memory] query_owned_nodes error: {e}");
+                if !neo4j_disabled() {
+                    eprintln!("[graph_memory] query_owned_nodes error: {e}");
+                    mark_neo4j_down();
+                }
                 vec![]
             }
         }
@@ -2274,6 +2299,9 @@ impl Neo4j {
 
     /// Query Neo4j for suggested next moves: edges from owned nodes to unowned targets.
     pub async fn query_next_moves(&self, engagement: Option<&str>) -> Vec<Value> {
+        if neo4j_disabled() {
+            return Vec::new();
+        }
         let cypher = if engagement.is_some() {
             "MATCH (a)-[r]->(b) WHERE a.status = 'owned' AND (b.status IS NULL OR b.status <> 'owned') \
              AND a.engagement = $engagement \
@@ -2294,7 +2322,10 @@ impl Neo4j {
                 Value::Object(obj)
             }).collect(),
             Err(e) => {
-                eprintln!("[graph_memory] query_next_moves error: {e}");
+                if !neo4j_disabled() {
+                    eprintln!("[graph_memory] query_next_moves error: {e}");
+                    mark_neo4j_down();
+                }
                 vec![]
             }
         }
