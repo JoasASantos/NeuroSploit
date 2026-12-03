@@ -155,12 +155,22 @@ export GROQ_API_KEY=...                  # groq:*
 export TOGETHER_API_KEY=...              # together:*
 export MOONSHOT_API_KEY=...              # moonshot:*  (Kimi K3/K2)
 export OPENROUTER_API_KEY=...            # openrouter:*
+export ORCAROUTER_API_KEY=...            # orcarouter:*  (OpenAI-compatible gateway)
 # ollama: no key (local)
 # LiteLLM proxy: point at your gateway and route any model through it:
 export LITELLM_BASE_URL=http://localhost:4000/v1   # your LiteLLM proxy
 export LITELLM_API_KEY=sk-...                       # litellm:<model the proxy routes>
 
 neurosploit run http://testphp.vulnweb.com/ --model anthropic:claude-opus-4-8 --vote-n 3 -v
+```
+
+OrcaRouter is a separate OpenAI-compatible gateway (base `https://api.orcarouter.ai/v1`). Keys
+are recognised by the `sk-orca-` prefix, and the console verifies them with `GET /models`:
+
+```bash
+export ORCAROUTER_API_KEY=...
+neurosploit run https://app --model orcarouter:orcarouter/auto
+neurosploit run https://app --model orcarouter:deepseek/deepseek-v4.1-flash
 ```
 
 Or put them in a `.env` and source it (`cp .env.example .env`; edit; `set -a; . ./.env; set +a`).
@@ -203,7 +213,7 @@ A built-in **router** sends fast/cheap models to recon & triage and the stronges
 to exploitation, to save tokens. See `neurosploit models` for the full list
 (Claude 5 / 4.x incl. Opus 5 & Sonnet 5, GPT-5.x incl. Codex, Gemini 3/2.5, Grok,
 NVIDIA NIM, DeepSeek, Mistral, Qwen, Groq, Together, Moonshot/Kimi K3, OpenRouter,
-Ollama).
+OrcaRouter, Ollama).
 
 ### Planner model override (`--planner-model`)
 
@@ -774,16 +784,19 @@ Zero npm dependencies (Node ≥18 built-ins only). Override the port with
 1. **Asset** — pick black/white/grey-box, host/infra, or AI/LLM, then the target URL or repo
    path.
 2. **Scope & Auth** — objective, focus, out-of-scope, and a link into the **Auth & Keys** menu
-   (target auth header, named roles for IDOR/BOLA/BFLA, per-provider API keys — kept in the
-   server process's memory only, never written to disk).
+   (target auth header, named roles for IDOR/BOLA/BFLA, per-provider API keys — “Detect & save”
+   recognises prefixes such as `sk-ant-`, `sk-or-` and `sk-orca-`; saved to
+   `.neurosploit/keys.json`, which is git-ignored).
 3. **Leads** — the 493-agent board, auto-categorized (Business Logic, Broken Access Control,
    Injection, LLM Application, Auth & Session, SSRF & Network, Cloud & Infra, …). Toggle a
    single lead, a whole category, or **Select all / Clear all** (respects the active search
    filter). Leave everything off to let the harness's own recon-driven selection choose. **+
    Custom lead** calls the `claude` CLI to generate a real specialist-agent markdown file into
    `agents_md/vulns/`, pinnable immediately.
-4. **Model & Run** — provider/model picker from the live catalog, API-key vs. subscription
-   toggle, votes / chain-depth / recon intensity.
+4. **Model & Run** — provider/model picker from the live catalog (fetched per provider and
+   cached), a free-form **custom model id**, API-key vs. subscription toggle, votes /
+   chain-depth / recon intensity. **Settings → Defaults** uses the same provider → model
+   picker and only lists providers that are usable (key, local runtime, or the current default).
 5. **Review** — confirm the plan, then **Start Exploitation**.
 
 **What actually runs `run` / `whitebox` / `greybox`:** the wizard's config is turned into a
