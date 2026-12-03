@@ -2152,6 +2152,8 @@ function extraRunArgs(extra, mode) {
   const out = [];
   if (!extra || typeof extra !== 'object') return out;
   for (const [key, spec] of Object.entries(EXTRA_FLAGS)) {
+    // buildArgs() always appends --agent-tools; adding it again is a clap error.
+    if (key === 'agentTools') continue;
     const v = extra[key];
     if (v === undefined || v === null || v === '' || v === false) continue;
     if (!(spec.modes || ALL_MODES).includes(mode)) continue;

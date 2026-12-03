@@ -171,7 +171,7 @@ Base everything on real observed responses — never assume. Reply with a COMPAC
 /// the probe detects a challenge page. Covers browser-first tactics, origin IP
 /// discovery, and encoding tricks that bypass edge rules.
 const CF_BYPASS_OPS: &str = "\
-⚠ CLOUDFLARE / WAF CHALLENGE DETECTED — the target is behind a CDN/WAF that serves a JS challenge \
+⚠ WAF / CDN DETECTED (Cloudflare/Akamai/…) — the target is behind a CDN/WAF that may serve a JS challenge \
 page to curl. Plain HTTP requests (curl/wget/httpx) will NOT reach the real application. You MUST \
 adapt your approach:\n\n\
 BROWSER-PREFETCHED HTML (check recon context first):\n\
@@ -208,6 +208,10 @@ ENCODING & EVASION TRICKS (use when WAF blocks specific paths/payloads):\n\
 - Header tricks: `X-Forwarded-For: 127.0.0.1`, `X-Real-IP: 127.0.0.1` — some CDN configs trust these.\n\
 - HTTP/2 smuggling: use `--http2` with curl when available.\n\
 - Chunked encoding: split payloads across Transfer-Encoding: chunked body chunks.\n\n\
+ADMIN/EXPOSED-PANEL GUARD (false-positive killer): a 3xx to /, /login or /conta is NOT access; \
+a 403/Cloudflare block is NOT access; a 200 that is byte-identical to / (the public SPA/homepage) is \
+NOT an admin panel; '49 API routes' in the public JS bundle is NOT admin. Only report a non-redirect \
+200 that contains real admin content (dashboard/forms/admin API JSON), citing final URL + status + body.\n\n\
 FALLBACK RECON (if browser is unavailable):\n\
 - Try common paths with encoding variants: for each path in [/admin, /api, /login, /wp-admin, /graphql, \
   /swagger, /.env, /.git], also try the Unicode/double-encoded variants above.\n\
@@ -225,7 +229,11 @@ For blocked paths/payloads, try Unicode encoding (`%EF%BC%8F` for `/`), double e
 (`%252F`), overlong UTF-8 (`%C0%AF`), mixed case, and header tricks \
 (`X-Original-URL`, `X-Forwarded-For: 127.0.0.1`). \
 CRITICAL: if curl returns a Cloudflare challenge page (403 with 'Just a moment'), that is NOT \
-the real application response — do NOT report findings based on WAF challenge content.\n";
+the real application response — do NOT report findings based on WAF challenge content. \
+ADMIN/EXPOSED-PANEL GUARD: a 3xx to /, /login or /conta is NOT access; a 403/Cloudflare block is NOT \
+access; a 200 that is byte-identical to / (the public SPA/homepage) is NOT an admin panel; '49 API \
+routes' in the public JS bundle is NOT admin. Only report a non-redirect 200 with real admin content \
+(dashboard/forms/admin API JSON) and cite the final URL, status and body evidence.\n";
 
 /// `NEUROSPLOIT_PROMPT_PREFIX=1` moves the block shared by every exploit agent
 /// to the front of the system message so provider prompt caches can hit on it.
@@ -1086,6 +1094,16 @@ fn ua_line() -> String {
     let ua = std::env::var("NEUROSPLOIT_UA").ok().filter(|v| !v.trim().is_empty())
         .unwrap_or_else(default_user_agent);
     let browser = realistic_user_agent();
+    if crate::evasion::suppress_attribution() {
+        return format!(
+            "IDENTIFY & UA STRATEGY (EVASION IS ON): do NOT send `X-NeuroSploit-Scan` or any other \
+             custom attribution header — omit it from EVERY request. Use a realistic browser UA \
+             `-A \"{browser}\"`, keep it consistent, and match browser headers (Accept, Accept-Language, \
+             Referer). If a WAF/CDN blocks, challenged, rate-limits or returns different content than a \
+             browser would, slow down and use the WAF-bypass guidance in this prompt. A self-declaring \
+             scanner UA/header causes false negatives and gets the scan blocked.\n         "
+        );
+    }
     format!(
         "IDENTIFY & UA STRATEGY (attribution lives in the HEADER, not just the UA): add \
          `-H \"X-NeuroSploit-Scan: {ver}\"` to EVERY request — that is what keeps the scan attributable. \
@@ -2090,8 +2108,16 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
             .await;
     }
 
-    // Inject Cloudflare/WAF bypass context when a challenge was detected.
-    let probe_facts = if waf_challenge {
+    // Inject WAF/CDN bypass context when a challenge was detected OR the recon
+    // shows a CDN/WAF in front of the target (Cloudflare can block a single
+    // path like /admin without ever challenging the homepage).
+    let behind_waf = {
+        let p = probe_facts.to_ascii_lowercase();
+        ["cloudflare", "akamai", "aws waf", "sucuri", "imperva", "incapsula", "fastly", "azure front door"]
+            .iter()
+            .any(|v| p.contains(v))
+    };
+    let probe_facts = if waf_challenge || behind_waf {
         format!("{CF_BYPASS_OPS}\n{probe_facts}")
     } else {
         probe_facts
@@ -6267,6 +6293,18 @@ async fn merge_grey_zone_dupes(findings: Vec<Finding>, tx: &Sender<String>) -> V
     kept
 }
 
+/// An "unauthenticated admin access" claim — the family that produced ten
+/// near-identical findings for one `/admin` redirect/SPA response.
+fn admin_access_claim(f: &Finding) -> bool {
+    let e = f.endpoint.to_ascii_lowercase();
+    let t = f.title.to_ascii_lowercase();
+    (e.contains("/admin") || e.contains("/administrator"))
+        && (t.contains("admin")
+            || t.contains("unauth")
+            || t.contains("access")
+            || t.contains("bypass"))
+}
+
 fn dedup_findings(mut v: Vec<Finding>) -> Vec<Finding> {
     v.sort_by(|a, b| {
         sev_rank(&b.severity)
@@ -6279,13 +6317,18 @@ fn dedup_findings(mut v: Vec<Finding>) -> Vec<Finding> {
     for f in v {
         let mut merged = false;
         for (i, k) in kept.iter_mut().enumerate() {
-            if cwe_num(&k.cwe) == cwe_num(&f.cwe)
-                && endpoint_key(&k.endpoint) == endpoint_key(&f.endpoint)
-                // 0.4, calibrated on real engagement output: two phrasings of
-                // the cookie issue score 0.44, while `Referrer-Policy` and
-                // `Permissions-Policy` (both CWE-693 on the same path, and
-                // genuinely different fixes) score 0.33 and stay apart.
-                && title_overlap(&k.title, &f.title) >= 0.4
+            let same_endpoint = endpoint_key(&k.endpoint) == endpoint_key(&f.endpoint);
+            // Ten agents reporting the same `/admin` claim with slightly
+            // different titles/CWEs are one finding, not ten.
+            let admin_dup = same_endpoint && admin_access_claim(k) && admin_access_claim(&f);
+            if admin_dup
+                || (cwe_num(&k.cwe) == cwe_num(&f.cwe)
+                    && same_endpoint
+                    // 0.4, calibrated on real engagement output: two phrasings of
+                    // the cookie issue score 0.44, while `Referrer-Policy` and
+                    // `Permissions-Policy` (both CWE-693 on the same path, and
+                    // genuinely different fixes) score 0.33 and stay apart.
+                    && title_overlap(&k.title, &f.title) >= 0.4)
             {
                 // Keep whatever the duplicate knew that the survivor did not.
                 if k.evidence.len() < f.evidence.len() {
@@ -8449,6 +8492,22 @@ mod ops_wiring_tests {
         assert_eq!(clean_finding_title("Source map exposed", "sourcemap"), "Source map exposed");
         assert_eq!(clean_finding_title("Source CSRF-Disabled Reviewer at plugins/docker/views.py:95", "code_csrf_disabled"),
                    "CSRF-Disabled plugins/docker/views.py:95");
+    }
+
+    #[test]
+    fn admin_claims_from_many_agents_collapse_to_one() {
+        let mk = |agent: &str, cwe: &str, title: &str| {
+            let t = format!(
+                r#"[{{"agent":"{agent}","title":"{title}","severity":"Medium","cwe":"{cwe}","endpoint":"https://www.evidelo.com.br/admin"}}]"#
+            );
+            extract_findings(&t, agent).pop().unwrap()
+        };
+        let v = vec![
+            mk("a", "CWE-306", "Unauthenticated access to /admin admin panel"),
+            mk("b", "CWE-200", "Unauthenticated access to /admin admin panel markup"),
+            mk("c", "CWE-425", "Unauthenticated access to the admin panel at /admin"),
+        ];
+        assert_eq!(dedup_findings(v).len(), 1);
     }
 
     #[test]

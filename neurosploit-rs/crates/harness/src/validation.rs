@@ -1357,12 +1357,42 @@ fn wire_temper(v: Verdict, ev: Option<&Evidence>) -> Verdict {
     }
 }
 
+/// A claim that an admin/exposed panel is reachable without authorization.
+fn admin_exposure_claim(f: &Finding) -> bool {
+    let e = f.endpoint.to_ascii_lowercase();
+    let t = f.title.to_ascii_lowercase();
+    (e.contains("/admin")
+        || e.contains("/administrator")
+        || t.contains("admin panel")
+        || t.contains("admin access")
+        || t.contains("exposed admin"))
+        && !t.contains("redirect")
+}
+
 fn judge_evidence(f: &Finding, ev: Option<&Evidence>) -> Verdict {
     // An edge/WAF response is not a test of the application. This catches the
     // common false positive where `/admin` returns a 200 Cloudflare block page
     // and gets reported as an exposed admin panel.
     if let Some(ev) = ev {
         if let Some(a) = &ev.attack {
+            // Admin/exposed-panel claims get the redirect and SPA-fallback
+            // checks. They are scoped so legitimate redirect findings (open
+            // redirect, session fixation, host header) are unaffected.
+            if admin_exposure_claim(f) {
+                if a.is_redirect() {
+                    return Verdict::Rejected(format!(
+                        "the attack response is a {} redirect, not the protected resource",
+                        a.status
+                    ));
+                }
+                if let Some(b) = &ev.baseline {
+                    if !a.body.is_empty() && a.body == b.body {
+                        return Verdict::Rejected(
+                            "attack and baseline bodies are identical — an SPA/fallback response, not privileged content".into(),
+                        );
+                    }
+                }
+            }
             let w = crate::waf::classify_exchange(a);
             if !w.origin.supports_a_finding() {
                 return Verdict::Rejected(format!(
@@ -1776,6 +1806,29 @@ mod tests {
     // Helper: an exchange tagged with an identity.
     fn ex_id(status: u16, body: &str, id: &str) -> Exchange {
         Exchange { identity: id.into(), ..ex(status, body) }
+    }
+
+    #[test]
+    fn a_redirect_is_not_admin_access() {
+        let mut attack = ex(308, "");
+        attack.url = "https://t.test/admin".into();
+        let ev = Evidence { attack: Some(attack), ..Default::default() };
+        assert!(matches!(
+            judge(&f("CWE-862", "Unauthenticated admin access"), Some(&ev)),
+            Verdict::Rejected(_)
+        ));
+    }
+
+    #[test]
+    fn an_spa_fallback_is_not_admin_access() {
+        let body = "<html>public home</html>";
+        let mut attack = ex(200, body);
+        attack.url = "https://t.test/admin".into();
+        let ev = Evidence { baseline: Some(ex(200, body)), attack: Some(attack), ..Default::default() };
+        assert!(matches!(
+            judge(&f("CWE-862", "Unauthenticated admin access"), Some(&ev)),
+            Verdict::Rejected(_)
+        ));
     }
 
     #[test]
