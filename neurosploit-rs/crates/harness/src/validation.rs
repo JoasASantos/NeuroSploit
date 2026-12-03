@@ -1358,6 +1358,21 @@ fn wire_temper(v: Verdict, ev: Option<&Evidence>) -> Verdict {
 }
 
 fn judge_evidence(f: &Finding, ev: Option<&Evidence>) -> Verdict {
+    // An edge/WAF response is not a test of the application. This catches the
+    // common false positive where `/admin` returns a 200 Cloudflare block page
+    // and gets reported as an exposed admin panel.
+    if let Some(ev) = ev {
+        if let Some(a) = &ev.attack {
+            let w = crate::waf::classify_exchange(a);
+            if !w.origin.supports_a_finding() {
+                return Verdict::Rejected(format!(
+                    "the attack response came from the {} ({}), not the application — the app was never tested",
+                    w.origin.as_str(),
+                    w.reason
+                ));
+            }
+        }
+    }
     // Authorization-matrix evidence is self-identifying: if the matrix engine
     // (or an agent) recorded per-identity probes or the 403-vs-business-error
     // oracle, judge it with the function-level rule regardless of how the

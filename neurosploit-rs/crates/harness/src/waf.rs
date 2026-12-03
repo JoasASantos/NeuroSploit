@@ -179,13 +179,25 @@ pub fn classify(status: u16, headers: &[(String, String)], body: &str) -> Verdic
         "forbidden by rule",
         "error 1020",
         "reference #",
+        "sorry, you have been blocked",
+        "you have been blocked",
+        "cloudflare ray id",
+        "unable to access",
     ];
     let says_blocked = block_phrases.iter().any(|p| body_low.contains(p));
 
     // A proxy signature alone is NOT a block. What makes a response the edge's
     // rather than the application's is an enforcement marker, or block-page
     // wording on a status that fits — never the mere presence of a CDN.
-    let blocked_status = matches!(status, 403 | 406 | 419);
+    //
+    // Cloudflare and some WAFs also serve the block page with HTTP 200. A 200
+    // is only a block on wording that cannot be an ordinary app page (the
+    // "Sorry, you have been blocked" page and its Ray ID), never on a generic
+    // "access denied" a normal response might contain.
+    let strong_block = body_low.contains("sorry, you have been blocked")
+        || body_low.contains("cloudflare ray id")
+        || body_low.contains("attention required! | cloudflare");
+    let blocked_status = matches!(status, 403 | 406 | 419) || (status == 200 && strong_block);
     if enforced || (says_blocked && blocked_status) {
         let reason = match &vendor {
             Some(v) if enforced => format!(
@@ -469,6 +481,17 @@ mod tests {
         assert!(!i.conclusive, "a blocked probe is not a test of the application");
         assert!(i.note.contains("NOT tested"));
         assert!(i.note.contains("Cloudflare"));
+    }
+
+    #[test]
+    fn a_200_block_page_is_still_the_edge() {
+        let v = classify(
+            200,
+            &h(&[("cf-ray", "a63e9ead3acfc194"), ("server", "cloudflare")]),
+            "<html><h1>Sorry, you have been blocked</h1><p>Cloudflare Ray ID: a63e9ead3acfc194</p></html>",
+        );
+        assert_eq!(v.origin, Origin::EdgeBlocked);
+        assert!(!v.origin.supports_a_finding());
     }
 
     #[test]
