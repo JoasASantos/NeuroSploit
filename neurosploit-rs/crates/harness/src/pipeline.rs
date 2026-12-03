@@ -7409,7 +7409,7 @@ async fn recon_one_host(cfg: &RunConfig, host: &str, crawl_depth: usize, url_cap
     // 3. Sitemap URL extraction (follow sitemap.xml for all listed URLs).
     let sitemap = format!(
         "curl -s -m 10 'https://{host}/sitemap.xml' 2>/dev/null | \
-         grep -oP '<loc>\\K[^<]+' | head -200");
+         perl -ne 'print \"$1\\n\" if m#<loc>([^<]+)#' | head -200");
     if !light {
         if let Some(out) = recon_tool(cfg, "curl", &sitemap).await {
             for l in out.lines() { let u = l.trim(); if u.starts_with("http") { r.urls.insert(u.to_string()); } }
@@ -7421,7 +7421,7 @@ async fn recon_one_host(cfg: &RunConfig, host: &str, crawl_depth: usize, url_cap
         "katana -u https://{host} -d 1 -jc -silent 2>/dev/null | grep -iE '\\.js(\\?|$)' | head -30 | \
          while read js; do \
            curl -s -m 8 \"$js\" 2>/dev/null | \
-           grep -oP '(?<=[\"\\x27])(/[a-zA-Z0-9_/\\-]+(?:\\?[a-zA-Z0-9_=&]+)?)(?=[\"\\x27])' | \
+           perl -ne 'print \"$1\\n\" while m#(?<=[\"\\x27])(/[a-zA-Z0-9_/\\-]+(?:\\?[a-zA-Z0-9_=&]+)?)(?=[\"\\x27])#g' | \
            sed \"s|^|https://{host}|\" ; \
          done | sort -u | head -100");
     if !light {
@@ -7433,9 +7433,9 @@ async fn recon_one_host(cfg: &RunConfig, host: &str, crawl_depth: usize, url_cap
     // 5. Form extraction (find all <form> actions + input names).
     let form_extract = format!(
         "curl -s -m 10 'https://{host}' 2>/dev/null | \
-         grep -ioP '<form[^>]*action=[\"\\x27]?([^\"\\x27\\s>]+)' | head -20; \
+         perl -ne 'print \"$1\\n\" while m#<form[^>]*action=[\"\\x27]?([^\"\\x27\\s>]+)#gi' | head -20; \
          curl -s -m 10 'https://{host}' 2>/dev/null | \
-         grep -ioP '<input[^>]*name=[\"\\x27]([^\"\\x27]+)' | head -30");
+         perl -ne 'print \"$1\\n\" while m#<input[^>]*name=[\"\\x27]([^\"\\x27]+)#gi' | head -30");
     if let Some(out) = recon_tool(cfg, "curl", &form_extract).await {
         for l in out.lines() { let t = l.trim(); if !t.is_empty() { r.forms.push(format!("[{host}] {t}")); } }
     }

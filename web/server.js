@@ -2000,8 +2000,8 @@ function ingestLine(job, rawLine) {
   const norm = line.replace(/^\s*[^\w/{(]*\s*/u, '').replace(/^testing\s+/i, '');
   const lown = norm.toLowerCase();
 
-  if (low.includes('paused by operator')) job.phase = 'paused (operator)';
-  else if (low.includes('resumed by operator') || low.includes('▶ resumed')) job.phase = 'running';
+  if (low.includes('paused by operator') || low.includes('⏸ pausing')) job.phase = 'paused (operator)';
+  else if (low.includes('resumed by operator') || low.includes('▶ resumed') || low.includes('▶ resuming') || low.includes('run is not paused')) job.phase = 'running';
   else if (low.includes('token/quota exhausted') || low.includes('run is paused')) job.phase = 'paused (quota)';
   else if (low.includes('authentication failed') || low.includes('circuit breaker')) job.phase = 'paused (auth)';
   else if (lown.startsWith('recon') || lown.startsWith('ai-recon') || low.includes('recon round') || lown.startsWith('probe:')) job.phase = 'recon';
@@ -3060,7 +3060,8 @@ const server = http.createServer(async (req, res) => {
       const cmd = { pause: '/pause', continue: '/continue', report: '/report' }[m[2]];
       job.child.stdin.write(cmd + '\n');
       if (m[2] === 'pause') job.phase = 'paused (operator)';
-      else if (m[2] === 'continue' && job.phase.startsWith('paused')) job.phase = 'resuming';
+      else if (m[2] === 'continue') job.phase = 'running';
+      job.push({ type: 'snapshot', ...job.snapshot() });
       return sendJson(res, 200, { ok: true, sent: cmd });
     }
 
