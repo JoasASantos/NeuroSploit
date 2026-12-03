@@ -2327,6 +2327,12 @@ async function resolveJobId(run) {
 
 function openRun(run) {
   state.currentDetailId = run.id;
+  // Deep link: a run can be opened directly (and in a new tab) via ?run=<id>.
+  try {
+    const u = new URL(location.href);
+    u.searchParams.set('run', run.id);
+    history.replaceState(null, '', u);
+  } catch { /* non-browser context */ }
   if (run.state === 'running' && state.currentJob && run.id === state.currentJob.runId) {
     show($('#wizardView'), false); show($('#detailView'), false); show($('#dashView'), false); show($('#liveView'), true);
     renderSidebar();
@@ -2362,6 +2368,19 @@ function openRun(run) {
   loadDetail(run.id);
   renderSidebar();
 }
+
+// Open a run from ?run=<id> (new tab / shared link).
+(async function openDeepLinkedRun() {
+  const id = new URLSearchParams(location.search).get('run');
+  if (!id) return;
+  let run = { id, state: 'unknown' };
+  try {
+    const runs = await api('/api/runs');
+    const hit = (runs || []).find((r) => r.id === id);
+    if (hit) run = hit;
+  } catch { /* static detail fallback */ }
+  openRun(run);
+})();
 
 async function loadRegression(id, token) {
   const box = $('#detailRegression');
@@ -6120,7 +6139,7 @@ async function loadPentests() {
         const st = String(r.state || 'complete').toLowerCase();
         const n = r.findings ?? 0;
         return `<tr class="pentest-row" data-id="${esc(r.id)}">
-          <td><div class="cell-main">${esc(r.name || r.target || r.id)}</div><div class="cell-sub mono">${esc(r.name && r.target && r.name !== r.target ? r.target : r.id)}</div></td>
+          <td><div class="cell-main">${esc(r.name || r.target || r.id)} <a class="row-newtab" href="/?run=${encodeURIComponent(r.id)}" target="_blank" rel="noopener" title="Open in new tab">↗</a></div><div class="cell-sub mono">${esc(r.name && r.target && r.name !== r.target ? r.target : r.id)}</div></td>
           <td><span class="tag">${esc(mode)}</span></td>
           <td>${proj ? esc(proj) : '<span class="muted">—</span>'}</td>
           <td class="num">${n ? `<b>${n}</b>` : '<span class="muted">0</span>'}</td>
@@ -6131,9 +6150,23 @@ async function loadPentests() {
       body.innerHTML = rows
         ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Engagement</th><th>Type</th><th>Project</th><th class="num">Findings</th><th>Status</th><th>When</th></tr></thead><tbody>${rows}</tbody></table></div>`
         : `<div class="empty-state">No pentests matching "${esc(q)}".</div>`;
+      const openRow = (row, newTab) => {
+        const run = runs.find(r => r.id === row.dataset.id);
+        if (!run) return;
+        if (newTab) window.open(`/?run=${encodeURIComponent(run.id)}`, '_blank', 'noopener');
+        else openRun(run);
+      };
       $$('.pentest-row', body).forEach(row => {
         row.style.cursor = 'pointer';
-        row.addEventListener('click', () => { const run = runs.find(r => r.id === row.dataset.id); if (run) openRun(run); });
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('a')) return; // the ↗ link opens its own tab
+          openRow(row, e.metaKey || e.ctrlKey || e.shiftKey);
+        });
+        row.addEventListener('auxclick', (e) => {
+          if (e.button !== 1) return;
+          e.preventDefault();
+          openRow(row, true);
+        });
       });
     };
     renderRows($('#pentestSearch')?.value || '');
