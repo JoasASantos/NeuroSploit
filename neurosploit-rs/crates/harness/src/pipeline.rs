@@ -4426,7 +4426,23 @@ async fn validate_with_persist(candidates: Vec<Finding>, pool: &ModelPool, sys: 
         persist_rejected(workdir, &vote_rejected);
     }
     flagged.extend(all);
-    flagged
+    // Only deterministic/LLM-confirmed findings are reported. Candidates that
+    // failed to provide a replayable request/response, or that the validators
+    // could not confirm, are kept as LEADS (leads.json) — never as findings.
+    let (validated_only, leads): (Vec<_>, Vec<_>) = flagged.into_iter().partition(|f| f.validated);
+    persist_leads(workdir, &leads);
+    validated_only
+}
+
+/// Persist unconfirmed candidates as leads — visible for review, but never
+/// counted or reported as findings.
+fn persist_leads(workdir: Option<&str>, leads: &[Finding]) {
+    if leads.is_empty() { return; }
+    let Some(wd) = workdir else { return; };
+    let path = Path::new(wd).join("leads.json");
+    if let Ok(body) = serde_json::to_vec_pretty(leads) {
+        let _ = std::fs::write(&path, body);
+    }
 }
 
 /// Persist discarded/rejected findings to `rejected.jsonl` in the run workdir

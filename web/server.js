@@ -1972,6 +1972,18 @@ class Job extends EventEmitter {
   }
 }
 
+// The live feed shows agent candidates while a run is in progress. The run's
+// findings.json is the validated list (leads live in leads.json); reload it at
+// completion so the final table/report never shows unverified candidates.
+async function reloadFinalFindings(job) {
+  if (!job.runId) return;
+  try {
+    const raw = await fsp.readFile(path.join(ROOT, 'runs', job.runId, 'findings.json'), 'utf8');
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) job.findings = arr;
+  } catch { /* run not finished / no findings file */ }
+}
+
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
 function stripAnsi(s) { return s.replace(ANSI_RE, ''); }
 
@@ -2300,11 +2312,13 @@ async function startJob(body) {
   };
   child.stdout.on('data', onData);
   child.stderr.on('data', onData);
-  child.on('close', (code) => {
+  child.on('close', async (code) => {
     if (buf.trim()) ingestLine(job, buf);
+    await reloadFinalFindings(job);
     job.done = true;
     job.exitCode = code;
     job.phase = job.phase === 'paused (quota)' || job.phase === 'paused (auth)' ? job.phase : 'complete';
+    job.push({ type: 'snapshot', ...job.snapshot() });
     job.push({ type: 'done', exitCode: code });
   });
   child.on('error', (err) => {
@@ -2475,8 +2489,10 @@ async function startJobViaRepl(body) {
   child.stderr.on('data', onData);
   // The REPL process itself exiting (e.g. after /quit) is ALSO a valid done
   // signal, in addition to the content-based one in ingestLine().
-  child.on('close', (code) => {
+  child.on('close', async (code) => {
     if (buf.trim()) ingestLine(job, buf);
+    await reloadFinalFindings(job);
+    job.push({ type: 'snapshot', ...job.snapshot() });
     if (!job.done) { job.done = true; job.push({ type: 'done', exitCode: code }); }
     job.exitCode = code;
   });
@@ -2518,8 +2534,10 @@ function relaunchJobViaRepl(job) {
   };
   child.stdout.on('data', onData);
   child.stderr.on('data', onData);
-  child.on('close', (code) => {
+  child.on('close', async (code) => {
     if (buf.trim()) ingestLine(job, buf);
+    await reloadFinalFindings(job);
+    job.push({ type: 'snapshot', ...job.snapshot() });
     if (!job.done) { job.done = true; job.push({ type: 'done', exitCode: code }); }
     job.exitCode = code;
   });
