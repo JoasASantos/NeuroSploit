@@ -16,7 +16,7 @@
 use crate::exploration_graph::{DualGraph, ExplorationKind, ExplorationStatus, AssetKind};
 use crate::adaptive::AdaptiveEngine;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// A planner decision: what to do next.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -826,6 +826,7 @@ fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn test_planner_coverage_intents() {

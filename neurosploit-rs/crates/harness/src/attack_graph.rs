@@ -42,16 +42,14 @@ fn map_cwe(cwe: &str) -> (&'static str, &'static str, &'static str) {
         942 | 346 | 1385 => ("A05:2021-Security-Misconfiguration", "T1190", "initial-access"),
         // Mass assignment writes state.
         915 | 913 => ("A08:2021-Software-Data-Integrity", "T1565", "impact"),
-        // Session fixation.
-        384 => ("A07:2021-Auth-Failures", "T1539", "credential-access"),
         601 => ("A01:2021-Broken-Access-Control", "T1566", "initial-access"),
         113 | 93 => ("A03:2021-Injection", "T1557", "initial-access"),
         644 => ("A03:2021-Injection", "T1557", "initial-access"),
         564 => ("A03:2021-Injection", "T1190", "execution"),
         352 => ("A01:2021-Broken-Access-Control", "T1189", "execution"),
         434 => ("A04:2021-Insecure-Design", "T1505.003", "execution"),
-        1321 | 915 => ("A08:2021-Software-Data-Integrity", "T1059", "execution"),
-        400 | 770 | 1333 | 799 => ("A04:2021-Insecure-Design", "T1499", "impact"),
+        1321 => ("A08:2021-Software-Data-Integrity", "T1059", "execution"),
+        400 | 1333 => ("A04:2021-Insecure-Design", "T1499", "impact"),
         // AD: capture-replay auth (NTLM relay/LLMNR/coercion), cert abuse (AD CS), default creds, privilege mgmt.
         294 => ("A07:2021-Auth-Failures", "T1557", "credential-access"),
         295 => ("A07:2021-Auth-Failures", "T1649", "credential-access"),

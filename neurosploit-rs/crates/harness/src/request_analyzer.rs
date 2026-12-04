@@ -11,7 +11,7 @@
 //! 6. **Content-type aware parsing** — JSON, HTML, XML, multipart, GraphQL
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 /// Analysis of an HTTP response.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

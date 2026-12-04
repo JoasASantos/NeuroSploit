@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 /// Watches `mcp.servers.json` for changes and rewrites `.mcp.json` so the
 /// next agent spawn picks up newly added (or removed) MCP servers mid-run.

@@ -12,9 +12,9 @@
 //! 3. **Graph enrichment**: after a finding, trace which assets are reachable from
 //!    the compromised position and mark them as high-priority targets.
 
-use crate::exploration_graph::{AssetKind, AssetRelation, DualGraph, ExplorationKind, ExplorationStatus};
+use crate::exploration_graph::{AssetKind, DualGraph, ExplorationKind};
 use crate::planner::{IntentAction, PlannerIntent};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// A candidate chain: a sequence of assets from a finding to an untested surface.
 #[derive(Debug, Clone, Serialize)]
@@ -290,7 +290,7 @@ pub fn enrich_after_finding(dg: &mut DualGraph, finding_asset_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exploration_graph::{AnchorDirection, AssetKind};
+    use crate::exploration_graph::{AssetKind, AssetRelation, ExplorationStatus};
     use std::collections::BTreeMap;
 
     fn sample_graph() -> DualGraph {

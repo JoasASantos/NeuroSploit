@@ -21,7 +21,7 @@
 //! redirect's target, re-resolve a name and refuse a rebind, and refuse a name
 //! that resolves to a private/loopback address it should not.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr};
 
 /// Canonicalise a host into the form the scope rules compare against.
 ///
