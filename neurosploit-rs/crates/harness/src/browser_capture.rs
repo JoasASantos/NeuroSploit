@@ -58,7 +58,7 @@ if (!pw) {
 
 const [,, target, waitMs, authJson, maxBody] = process.argv;
 const cap = Number(maxBody) || 65536;
-const out = { available: true, url: target, title: '', requests: 0, responses: 0, endpoints: [], api: [], scripts: [], cookies: [], storage_keys: [], notes: [] };
+const out = { available: true, url: target, title: '', requests: 0, responses: 0, endpoints: [], api: [], records: [], scripts: [], cookies: [], storage_keys: [], notes: [] };
 const pending = [];
 let browser;
 
@@ -109,6 +109,12 @@ let browser;
         }
         if (/json|xml|graphql/i.test(ct) || /graphql/i.test(u.pathname)) {
           out.api.push({ method: req.method(), path: u.pathname, status: res.status(), contentType: ct, body: body.slice(0, 1200) });
+        }
+        if (['document', 'xhr', 'fetch'].includes(rt) && out.records.length < 200) {
+          const rh = {}; try { Object.assign(rh, req.headers()); } catch (_) {}
+          const sh = {}; try { Object.assign(sh, res.headers()); } catch (_) {}
+          let post = ''; try { post = req.postData() || ''; } catch (_) {}
+          out.records.push({ at: Math.floor(Date.now() / 1000), method: req.method(), url: res.url(), status: res.status(), contentType: ct, reqHeaders: rh, reqBody: post.slice(0, 65536), respHeaders: sh, respBody: body });
         }
       })());
     });
@@ -296,6 +302,12 @@ pub async fn capture(cfg: &RunConfig, tx: &Sender<String>) -> Option<String> {
     }
     let n = cap.get("endpoints").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
     let _ = tx.send(format!("🧭 browser capture: {n} same-origin endpoint(s) recorded")).await;
+    if let Some(wd) = cfg.workdir.as_deref() {
+        let added = crate::traffic_store::ingest_capture(wd, &cap);
+        if added > 0 {
+            let _ = tx.send(format!("🗂 traffic store: {added} exchange(s) recorded")).await;
+        }
+    }
     Some(prompt_block(&cap, Some(&raw_path)))
 }
 

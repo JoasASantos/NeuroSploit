@@ -1657,6 +1657,15 @@ async function runGraph(dir) {
 async function runTraffic(dir, q) {
   const text = await fsp.readFile(path.join(dir, 'flows.jsonl'), 'utf8').catch(() => '');
   let rows = text.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  // Browser/CDP captures and HAR imports live in the traffic store (JSONL).
+  const storeText = await fsp.readFile(path.join(dir, 'traffic', 'exchanges.jsonl'), 'utf8').catch(() => '');
+  const storeRows = storeText.split('\n').filter(Boolean).map((l) => {
+    try {
+      const e = JSON.parse(l);
+      return { at: e.at, method: e.method, url: e.url, status: e.status, content_type: e.content_type, req_bytes: e.req_bytes, resp_bytes: e.resp_bytes, source: e.source, id: e.id };
+    } catch { return null; }
+  }).filter(Boolean);
+  rows = rows.concat(storeRows);
   const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u || '').split('/')[0]; } };
   const hosts = [...new Set(rows.map((r) => hostOf(r.url)))].sort();
   const host = (q.get('host') || '').trim().toLowerCase();
@@ -1665,7 +1674,7 @@ async function runTraffic(dir, q) {
   if (host) rows = rows.filter((r) => hostOf(r.url).toLowerCase().includes(host));
   if (method) rows = rows.filter((r) => (r.method || '').toUpperCase() === method);
   if (needle) rows = rows.filter((r) => `${r.method} ${r.url} ${r.status} ${r.content_type}`.toLowerCase().includes(needle));
-  rows.reverse(); // newest first
+  rows.sort((a, b) => (b.at || 0) - (a.at || 0)); // newest first
   const offset = Math.max(0, parseInt(q.get('offset') || '0', 10) || 0);
   const limit = Math.min(500, Math.max(1, parseInt(q.get('limit') || '100', 10) || 100));
   return { total: rows.length, hosts, rows: rows.slice(offset, offset + limit), offset, limit };

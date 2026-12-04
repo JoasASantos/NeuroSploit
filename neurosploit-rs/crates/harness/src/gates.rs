@@ -169,6 +169,11 @@ async fn get(client: &reqwest::Client, cfg: &crate::types::RunConfig, url: &reqw
     })
 }
 
+fn stored(cfg: &crate::types::RunConfig, url: &reqwest::Url) -> Option<Exchange> {
+    let wd = cfg.workdir.as_deref()?;
+    crate::traffic_store::latest_for_url(wd, url.as_str()).map(|e| e.to_validation())
+}
+
 fn summary(ex: &Exchange) -> String {
     format!(
         "GET {} -> HTTP {} ({} bytes, {})",
@@ -227,7 +232,10 @@ async fn gate_generic(
     tx: &Sender<String>,
 ) {
     let Some(url) = absolute(cfg, &f.endpoint) else { return };
-    let Some(attack) = get(client, cfg, &url).await else { return };
+    let attack = match stored(cfg, &url) {
+        Some(ex) => { let _ = tx.send(format!("gate {} → using captured traffic", f.title)).await; ex }
+        None => match get(client, cfg, &url).await { Some(ex) => ex, None => return },
+    };
     let evidence = Evidence { attack: Some(attack.clone()), ..Default::default() };
     if let Some(reason) = waf_blocked(&attack) {
         let _ = tx.send(format!("gate {} → rejected ({reason})", f.title)).await;
@@ -252,12 +260,18 @@ async fn gate_admin(
     tx: &Sender<String>,
 ) {
     let Some(url) = absolute(cfg, &f.endpoint) else { return };
-    let Some(attack) = get(client, cfg, &url).await else {
-        apply(f, Verdict::NeedsReview("admin claim could not be replayed".into()), Evidence::default());
-        return;
+    let attack = match stored(cfg, &url) {
+        Some(ex) => { let _ = tx.send("gate /admin → using captured traffic".to_string()).await; ex }
+        None => match get(client, cfg, &url).await {
+            Some(ex) => ex,
+            None => {
+                apply(f, Verdict::NeedsReview("admin claim could not be replayed".into()), Evidence::default());
+                return;
+            }
+        },
     };
     let baseline = match same_origin_root(&url) {
-        Some(root) => get(client, cfg, &root).await,
+        Some(root) => match stored(cfg, &root) { Some(ex) => Some(ex), None => get(client, cfg, &root).await },
         None => None,
     };
     let evidence = Evidence { baseline: baseline.clone(), attack: Some(attack.clone()), ..Default::default() };
@@ -306,7 +320,10 @@ async fn gate_sourcemap(
         apply(f, Verdict::NeedsReview("no .map URL could be derived from the finding".into()), Evidence::default());
         return;
     };
-    let Some(attack) = get(client, cfg, &map_url).await else { return };
+    let attack = match stored(cfg, &map_url) {
+        Some(ex) => { let _ = tx.send("gate sourcemap → using captured traffic".to_string()).await; ex }
+        None => match get(client, cfg, &map_url).await { Some(ex) => ex, None => return },
+    };
     let evidence = Evidence { attack: Some(attack.clone()), ..Default::default() };
     if let Some(reason) = waf_blocked(&attack) {
         apply(f, Verdict::Rejected(reason), evidence);

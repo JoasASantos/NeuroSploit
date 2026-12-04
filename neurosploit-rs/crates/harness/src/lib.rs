@@ -124,6 +124,7 @@ pub mod keystore;
 pub mod threat_actors;
 pub mod toolbox;
 pub mod traces;
+pub mod traffic_store;
 pub mod transport;
 pub mod pivot;
 pub mod types;
