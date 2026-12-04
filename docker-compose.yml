@@ -1,10 +1,13 @@
 # NeuroSploit — Docker Compose infrastructure
-# Usage: cp .env.example .env && ./install.sh && docker compose up -d
+# Usage: ./install.sh    (generates .env, builds in order, starts everything)
 #
 # Services:
 #   postgres    — persistent storage (findings, runs, assets, skills)
-#   neurosploit — web console + API + harness orchestrator
-#   kali-worker — isolated Kali container for running tools (nmap, sqlmap, ffuf, nuclei…)
+#   kali-base   — the pentest toolbox image; builds only, never runs
+#   neurosploit — console + API + harness, running ON the Kali toolbox image
+#
+# neurosploit derives FROM kali-base, so kali-base must be built first.
+# install.sh enforces that order; `docker compose build` alone does not.
 
 x-logging: &default-logging
   driver: json-file
@@ -33,10 +36,22 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
+  # The toolbox image. Built, never started — neurosploit derives from it, and
+  # `--sandbox` runs it directly when an engagement wants tools isolated.
+  kali-base:
+    build:
+      context: .
+      dockerfile: Dockerfile.kali
+    image: neurosploit-kali:local
+    profiles:
+      - build-only
+    logging: *default-logging
+
   neurosploit:
     build:
       context: .
       dockerfile: Dockerfile
+    image: neurosploit:local
     depends_on:
       postgres:
         condition: service_healthy
@@ -59,9 +74,9 @@ services:
       NS_JWT_SECRET: ${NS_JWT_SECRET:?Set NS_JWT_SECRET in .env}
       NS_DEFAULT_USER: ${NS_DEFAULT_USER:-neurosploit}
       NS_DEFAULT_PASSWORD: ${NS_DEFAULT_PASSWORD:-}
-      # Worker
-      NS_WORKER_IMAGE: neurosploit-kali:local
-      NS_SANDBOX: ${NS_SANDBOX:-required}
+      # The toolbox is on PATH in this image, so a run with sandbox "host"
+      # executes tools here. Picking an image in the UI still spawns an
+      # isolated sibling container via the mounted docker socket.
     ports:
       - "${NS_BIND_ADDR:-127.0.0.1}:${NS_PORT:-8787}:8787"
     volumes:
@@ -74,17 +89,6 @@ services:
       - "no-new-privileges:true"
     logging: *default-logging
     restart: unless-stopped
-
-  kali-worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.kali
-    image: neurosploit-kali:local
-    # Not started directly — the harness creates per-task instances.
-    # This service only builds the image so it's ready for `docker run`.
-    profiles:
-      - build-only
-    logging: *default-logging
 
 volumes:
   pgdata:

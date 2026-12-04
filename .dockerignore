@@ -1,0 +1,44 @@
+# Keep the build context small. Without this it is ~19GB, nearly all of it
+# Rust build artefacts that the builder stage recompiles anyway.
+
+# Rust build output (18GB)
+neurosploit-rs/target/
+target/
+
+# Engagement data — never belongs in an image
+runs/
+evidence/
+*.log
+
+# VCS and local tooling
+.git/
+.github/
+.gitignore
+.claude/
+
+# Node modules are installed inside the image
+node_modules/
+web/node_modules/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+mcp.servers.json
+creds.json
+
+# Editor and OS noise
+.vscode/
+.idea/
+.DS_Store
+*.swp
+
+# Docs and scratch. Only root-level docs — agents_md/ is the skill catalogue
+# and must reach the image.
+/README.md
+/CHANGELOG.md
+/CLAUDE.md
+docs/
+bench/
