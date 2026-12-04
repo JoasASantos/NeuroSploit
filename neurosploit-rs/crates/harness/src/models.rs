@@ -206,6 +206,60 @@ fn http_timeout_secs() -> u64 {
         .unwrap_or(300)
 }
 
+/// Per-provider HTTP clients, for the custom providers that need their own
+/// egress route or User-Agent. Built once per provider and reused: a reqwest
+/// Client owns a connection pool, so building one per request would open a new
+/// connection every time.
+fn client_for(name: &str, prof: &crate::custom_providers::CustomProvider) -> reqwest::Client {
+    use std::sync::{Mutex, OnceLock};
+    static CLIENTS: OnceLock<Mutex<std::collections::HashMap<String, reqwest::Client>>> =
+        OnceLock::new();
+    let cache = CLIENTS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+
+    // Key on the settings, not just the name, so editing a profile takes effect
+    // without a restart.
+    let key = format!("{name}|{}|{}", prof.proxy, prof.user_agent);
+    if let Ok(g) = cache.lock() {
+        if let Some(c) = g.get(&key) {
+            return c.clone();
+        }
+    }
+
+    let mut b = reqwest::Client::builder().timeout(Duration::from_secs(http_timeout_secs()));
+    if !prof.proxy.trim().is_empty() {
+        match reqwest::Proxy::all(prof.proxy.trim()) {
+            Ok(p) => b = b.proxy(p),
+            // A misconfigured proxy must not silently become a direct
+            // connection: that is the one outcome an operator routing through
+            // a proxy cannot afford.
+            Err(e) => {
+                eprintln!("  [!] provider '{name}': proxy '{}' rejected ({e}) — refusing to fall back to a direct connection", prof.proxy);
+                b = b.proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap());
+            }
+        }
+    }
+    if !prof.user_agent.trim().is_empty() {
+        b = b.user_agent(prof.user_agent.trim());
+    }
+    let client = b.build().unwrap_or_else(|_| reqwest::Client::new());
+    if let Ok(mut g) = cache.lock() {
+        g.insert(key, client.clone());
+    }
+    client
+}
+
+/// A stable id for this process, for `session_header`.
+fn session_id() -> &'static str {
+    use std::sync::OnceLock;
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| {
+        format!("ns-{:x}", std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0))
+    })
+}
+
 impl ChatClient {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
@@ -273,9 +327,28 @@ impl ChatClient {
                 {"role": "user", "content": user}
             ]
         });
-        let mut req = self.http.post(&url).json(&body);
+        // A custom provider may need its own egress route or headers, so it
+        // gets its own client. Built-ins share the one on self.
+        let prof = crate::custom_providers::profile(
+            &crate::custom_providers::install_base(), &m.provider,
+        );
+        let http = match prof.as_ref() {
+            Some(c) if !c.proxy.trim().is_empty() || !c.user_agent.trim().is_empty() => {
+                client_for(&m.provider, c)
+            }
+            _ => self.http.clone(),
+        };
+
+        let mut req = http.post(&url).json(&body);
         if !key.is_empty() {
             if azure { req = req.header("api-key", &key); } else { req = req.bearer_auth(&key); }
+        }
+        // Gateways that pin prompt-cache routing on a session id want it stable
+        // across a run and distinct between runs.
+        if let Some(c) = prof.as_ref() {
+            if !c.session_header.trim().is_empty() {
+                req = req.header(c.session_header.trim(), session_id());
+            }
         }
         let resp = req.send().await.map_err(|e| {
             if e.is_connect() {

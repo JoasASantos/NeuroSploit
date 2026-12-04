@@ -425,6 +425,19 @@ impl ModelPricing {
 /// Look up pricing for a model id. Falls back to a conservative default
 /// (Sonnet-class pricing) for unknown models.
 pub fn pricing_for(model_id: &str) -> ModelPricing {
+    // A custom provider's declared price wins: the table below guesses from
+    // the model name, and a private gateway's name says nothing about what the
+    // operator is billed. Priced as `provider:model`, which is how the pool
+    // labels a completion.
+    if let Some((provider, _)) = model_id.split_once(':') {
+        let base = crate::custom_providers::install_base();
+        if let Some(c) = crate::custom_providers::profile(&base, provider) {
+            if c.has_pricing() {
+                return ModelPricing::new(c.price_input, c.price_output, c.price_cache_read);
+            }
+        }
+    }
+
     let low = model_id.to_ascii_lowercase();
     // Anthropic
     if low.contains("opus") {
