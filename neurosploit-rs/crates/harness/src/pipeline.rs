@@ -235,6 +235,91 @@ access; a 200 that is byte-identical to / (the public SPA/homepage) is NOT an ad
 routes' in the public JS bundle is NOT admin. Only report a non-redirect 200 with real admin content \
 (dashboard/forms/admin API JSON) and cite the final URL, status and body evidence.\n";
 
+/// Generate WAF-vendor-specific bypass strategies based on detected WAF.
+fn waf_adaptive_doctrine(vendor: &str) -> String {
+    if vendor.is_empty() { return String::new(); }
+    let vendor_low = vendor.to_ascii_lowercase();
+    let mut doc = format!("\n\n⚡ WAF ADAPTIVE BYPASS ({vendor} detected) — use these vendor-specific techniques:\n");
+    if vendor_low.contains("cloudflare") {
+        doc.push_str(
+            "- cf_clearance cookie bypass: solve challenge in browser, extract cookie for curl\n\
+             - Origin IP: check DNS history, crt.sh, Censys for the real IP behind Cloudflare\n\
+             - Rate limit: Cloudflare default is 1200 req/5min per IP; stay under or rotate\n\
+             - Turnstile: only solvable via real browser; Playwright handles it automatically\n\
+             - Worker bypass: try direct Worker URL if app uses Cloudflare Workers\n"
+        );
+    }
+    if vendor_low.contains("akamai") {
+        doc.push_str(
+            "- Akamai Bot Manager: rotate User-Agent, add Akamai pragma headers, use browser\n\
+             - Sensor data: Akamai uses client-side sensor collection; only real browsers pass\n\
+             - EdgeGrid auth: internal API endpoints may bypass the CDN edge\n\
+             - Staging bypass: try staging hostname (staging.<domain>, origin.<domain>)\n\
+             - HTTP method switch: Akamai rules often only match GET/POST; try PUT, PATCH\n"
+        );
+    }
+    if vendor_low.contains("aws") || vendor_low.contains("waf") && vendor_low.contains("amazon") {
+        doc.push_str(
+            "- AWS WAF: rules are typically regex-based; chunked encoding bypass works\n\
+             - Unicode normalization: AWS WAF doesn't normalize fullwidth chars (%EF%BC%8F)\n\
+             - Payload fragmentation: split injection across multiple parameters\n\
+             - HTTP/2: AWS WAF inspects HTTP/1.1; HTTP/2 multiplexing may bypass\n\
+             - Regional bypass: if ALB, try direct IP from DNS; WAF is on the ALB\n"
+        );
+    }
+    if vendor_low.contains("imperva") || vendor_low.contains("incapsula") {
+        doc.push_str(
+            "- Imperva/Incapsula: __utm cookies required; solve JS challenge first\n\
+             - Incap_ses/visid_incap cookies: needed for session continuity\n\
+             - Origin IP: Imperva proxies; find origin via DNS history or email headers\n\
+             - Rate limit: Imperva has aggressive bot detection; slow scans, mimic browser TLS\n\
+             - Payload encoding: Imperva decodes URL-encoding once; use double/triple encoding\n"
+        );
+    }
+    if vendor_low.contains("modsecurity") || vendor_low.contains("owasp") {
+        doc.push_str(
+            "- ModSecurity CRS: rules are regex-based with paranoia levels (PL1-4)\n\
+             - Comment injection: SQL comments (/*!50000 SELECT*/), inline comments break patterns\n\
+             - Case variation: ModSecurity rules may be case-sensitive\n\
+             - Encoding chains: URL→Unicode→overlong UTF-8\n\
+             - Boundary bypass: multipart/form-data with unusual boundary names\n\
+             - HPP (HTTP Parameter Pollution): duplicate params bypass single-param rules\n"
+        );
+    }
+    if vendor_low.contains("f5") || vendor_low.contains("big-ip") || vendor_low.contains("asm") {
+        doc.push_str(
+            "- F5 BIG-IP ASM: signature-based; evasion via chunked TE, Unicode, HPP\n\
+             - Cookie persistence: BIGipServer cookie reveals pool member (internal IP:port)\n\
+             - Direct internal IP: extracted from BIGipServer cookie, try direct access\n\
+             - iRule bypass: custom iRules may have logic flaws in path matching\n"
+        );
+    }
+    if vendor_low.contains("sucuri") {
+        doc.push_str(
+            "- Sucuri: proxy-based WAF; find origin IP via DNS history\n\
+             - x-sucuri-id header reveals the WAF plan; free plans have fewer rules\n\
+             - Payload length: Sucuri has byte-limit rules; stay under or use chunked\n"
+        );
+    }
+    if vendor_low.contains("fastly") {
+        doc.push_str(
+            "- Fastly: Varnish-based CDN; WAF rules are VCL snippets\n\
+             - X-Forwarded-For: Fastly trusts this header for origin detection\n\
+             - Purge bypass: try PURGE method to clear cached challenge pages\n\
+             - Direct origin: Fastly serves 503 on backend failure; find origin via DNS\n"
+        );
+    }
+    if vendor_low.contains("azure") || vendor_low.contains("front door") {
+        doc.push_str(
+            "- Azure Front Door: rules are OWASP CRS-based with Azure customizations\n\
+             - Direct App Service: <app>.azurewebsites.net may bypass Front Door\n\
+             - Restrict header: X-Azure-Ref traces requests through the pipeline\n\
+             - Geo-bypass: Azure WAF geo-rules are per-policy; try from different regions\n"
+        );
+    }
+    doc
+}
+
 /// `NEUROSPLOIT_PROMPT_PREFIX=1` moves the block shared by every exploit agent
 /// to the front of the system message so provider prompt caches can hit on it.
 fn prompt_prefix_enabled() -> bool {
@@ -1065,7 +1150,7 @@ fn extract_browser_body(browser_block: &str, url: &str) -> String {
 
 /// CAG grounding gate: demote findings that reference endpoints not in the
 /// evidence cache, or whose claimed status codes contradict the cache.
-fn cag_grounding_gate(findings: &mut Vec<Finding>, cache: &CagCache, tx_sync: Option<&Sender<String>>) -> usize {
+fn cag_grounding_gate(findings: &mut Vec<Finding>, cache: &CagCache, _tx_sync: Option<&Sender<String>>) -> usize {
     if cache.is_empty() { return 0; }
     let mut demoted = 0usize;
     for f in findings.iter_mut() {
@@ -1095,6 +1180,151 @@ fn cag_grounding_gate(findings: &mut Vec<Finding>, cache: &CagCache, tx_sync: Op
         // discover new endpoints during active testing (curl works for non-WAF).
     }
     demoted
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sourcemap harvest: deterministic extraction of secrets from JS bundles
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Secrets/endpoints extracted from JavaScript sourcemaps.
+#[derive(Debug, Clone, Default)]
+struct SourcemapIntel {
+    secrets: Vec<(String, String)>,
+    endpoints: Vec<String>,
+    source_files: usize,
+}
+
+impl SourcemapIntel {
+    fn to_recon_block(&self) -> String {
+        if self.secrets.is_empty() && self.endpoints.is_empty() { return String::new(); }
+        let mut block = format!("\n\nSOURCEMAP HARVEST ({} source file(s) recovered):\n", self.source_files);
+        if !self.secrets.is_empty() {
+            block.push_str("SECRETS FOUND IN CLIENT-SIDE SOURCE:\n");
+            for (kind, val) in &self.secrets {
+                let masked: String = val.chars().take(20).collect();
+                block.push_str(&format!("  - [{kind}] {masked}...\n"));
+            }
+        }
+        if !self.endpoints.is_empty() {
+            block.push_str("API ENDPOINTS FROM SOURCE:\n");
+            for ep in self.endpoints.iter().take(50) {
+                block.push_str(&format!("  - {ep}\n"));
+            }
+        }
+        block
+    }
+}
+
+async fn sourcemap_harvest(target: &str, recon: &str, cag: &CagCache, tx: &Sender<String>) -> SourcemapIntel {
+    let client = crate::probe::http_client();
+    let base = target.trim_end_matches('/');
+    let mut intel = SourcemapIntel::default();
+
+    // 1. Find JS bundle URLs from recon and CAG
+    let mut js_urls: Vec<String> = Vec::new();
+    let js_re = regex::Regex::new(r#"(?:src|href)\s*=\s*["']([^"']+\.js(?:\?[^"']*)?)"#).unwrap();
+    for m in js_re.find_iter(recon) {
+        let url = m.as_str().to_string();
+        if url.starts_with("http") { js_urls.push(url); }
+    }
+    for r in &cag.responses {
+        for m in js_re.find_iter(&r.body) {
+            let raw = m.as_str();
+            if let Some(src) = raw.split('"').nth(1).or_else(|| raw.split('\'').nth(1)) {
+                let url = if src.starts_with("http") { src.to_string() }
+                    else if src.starts_with("//") { format!("https:{src}") }
+                    else if src.starts_with('/') { format!("{base}{src}") }
+                    else { format!("{base}/{src}") };
+                if !js_urls.contains(&url) { js_urls.push(url); }
+            }
+        }
+    }
+    js_urls.truncate(30);
+    if js_urls.is_empty() { return intel; }
+
+    let _ = tx.send(format!("📦 sourcemap: checking {} JS bundle(s) for .map files", js_urls.len())).await;
+
+    // 2. For each JS, check for sourceMappingURL or try .map suffix
+    let secret_patterns = [
+        (regex::Regex::new(r"AKIA[0-9A-Z]{16}").unwrap(), "AWS Access Key"),
+        (regex::Regex::new(r"AIza[0-9A-Za-z_-]{35}").unwrap(), "Google API Key"),
+        (regex::Regex::new(r#"(?:api[_-]?key|apikey|secret[_-]?key|access[_-]?token)\s*[:=]\s*["']([^"']{8,})"#).unwrap(), "API Key/Secret"),
+        (regex::Regex::new(r"ghp_[A-Za-z0-9]{36}").unwrap(), "GitHub PAT"),
+        (regex::Regex::new(r"sk-[A-Za-z0-9]{20,}").unwrap(), "OpenAI/Stripe Secret"),
+        (regex::Regex::new(r#"(?:password|passwd|pwd)\s*[:=]\s*["']([^"']{4,})"#).unwrap(), "Hardcoded Password"),
+    ];
+    let endpoint_re = regex::Regex::new(r#"["'](/(?:api|v[0-9]|graphql|rest|internal|admin|auth)[/\w.\-]*)"#).unwrap();
+
+    let mut maps_found = 0u32;
+    for js_url in &js_urls {
+        // Try fetching the .map URL
+        let map_url = if js_url.contains('?') {
+            format!("{}.map", js_url.split('?').next().unwrap_or(js_url))
+        } else {
+            format!("{js_url}.map")
+        };
+        let resp = match tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            client.get(&map_url).header("User-Agent", realistic_user_agent()).send(),
+        ).await {
+            Ok(Ok(r)) if r.status().is_success() => {
+                match r.text().await {
+                    Ok(body) if body.len() > 100 && (body.contains("\"sources\"") || body.contains("\"mappings\"")) => body,
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        maps_found += 1;
+
+        // Parse sourcemap JSON to extract source files
+        if let Ok(map) = serde_json::from_str::<serde_json::Value>(&resp) {
+            if let Some(sources_content) = map.get("sourcesContent").and_then(|v| v.as_array()) {
+                intel.source_files += sources_content.len();
+                for src in sources_content {
+                    if let Some(code) = src.as_str() {
+                        // Extract secrets
+                        for (pat, kind) in &secret_patterns {
+                            for m in pat.find_iter(code) {
+                                let val = m.as_str().to_string();
+                                if !intel.secrets.iter().any(|(_, v)| v == &val) {
+                                    intel.secrets.push((kind.to_string(), val));
+                                }
+                            }
+                        }
+                        // Extract API endpoints
+                        for m in endpoint_re.captures_iter(code) {
+                            if let Some(ep) = m.get(1) {
+                                let endpoint = ep.as_str().to_string();
+                                if !intel.endpoints.contains(&endpoint) {
+                                    intel.endpoints.push(endpoint);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Also check "sources" array for file names
+            if let Some(sources) = map.get("sources").and_then(|v| v.as_array()) {
+                intel.source_files = intel.source_files.max(sources.len());
+            }
+        }
+    }
+
+    if maps_found > 0 {
+        let _ = tx.send(format!(
+            "📦 sourcemap: {} .map file(s) found — {} source file(s), {} secret(s), {} endpoint(s)",
+            maps_found, intel.source_files, intel.secrets.len(), intel.endpoints.len()
+        )).await;
+        if !intel.secrets.is_empty() {
+            for (kind, val) in &intel.secrets {
+                let masked: String = val.chars().take(16).collect();
+                let _ = tx.send(format!("  🔑 [{kind}] {masked}…")).await;
+            }
+        }
+    }
+
+    intel
 }
 
 /// Identify NeuroSploit traffic at the request layer (User-Agent + a marker
@@ -1677,10 +1907,12 @@ fn looks_like_tool_call(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
     [
         "<tool_call", "<tool_calls", "<invoke", "<parameter", "<function_call",
-        "<action", "<command", "<tool_code", "<tool_req", "dsml",
+        "<function=", "<action", "<command", "<tool_code", "<tool_req", "dsml",
+        "<|tool_call|>", "<|tool\u{2581}call|>",
     ]
     .iter()
     .any(|m| t.contains(m))
+        || crate::json_extract::parse_text_tool_call(text).is_some()
 }
 
 /// Some API models answer with a tool call even when no tool executor is wired
@@ -2048,14 +2280,14 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     // 1a. Deterministic HTTP probe (real request/response facts) — grounds the
     // model recon and every downstream decision. Best-effort, skipped offline.
     let mut waf_challenge = false;
-    let mut _waf_vendor = String::new();
+    let mut waf_vendor = String::new();
     let probe_facts = if cfg.offline {
         String::new()
     } else {
         let p = crate::probe::probe_in_scope(&cfg.target, &effective_scope(&cfg)).await;
         let _ = tx.send(crate::probe::probe_summary(&p)).await;
         waf_challenge = p.waf_challenge;
-        _waf_vendor = p.waf_vendor.clone();
+        waf_vendor = p.waf_vendor.clone();
         // Liveness preflight: if the target never answered (connect failed /
         // status 0), don't waste agents on a dead host — abort with a clear note.
         if p.status == 0 {
@@ -2256,6 +2488,14 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
         }
     }
 
+    // ---- 1a-ter. Sourcemap harvest: deterministic extraction of secrets/endpoints
+    let smap_intel = if !cfg.offline {
+        sourcemap_harvest(&cfg.target, &recon, &cag_cache, &tx).await
+    } else {
+        SourcemapIntel::default()
+    };
+    let smap_block = smap_intel.to_recon_block();
+
     // ---- 1b. Graph checkpoint: seed the attack graph from recon ---------
     let agent_names: Vec<String> = lib.vulns.iter().map(|a| a.name.clone()).collect();
     let graph_agents = graph_checkpoint(&cfg, &recon, &[], "recon", &agent_names, &tx).await.agents;
@@ -2404,11 +2644,12 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     let shots = if evidence_dir.is_empty() { String::new() } else { screenshot_doctrine(&evidence_dir) };
     // Each agent gets a capped recon context. When CAG evidence is available,
     // append pre-collected HTTP responses so agents analyze real data.
-    let recon_ctx: String = if cag_context.is_empty() {
-        crate::recon_compact::compact_to(&recon, 8000)
+    let mut recon_ctx: String = if cag_context.is_empty() {
+        let base = crate::recon_compact::compact_to(&recon, 8000);
+        format!("{base}{smap_block}")
     } else {
         let base: String = crate::recon_compact::compact_to(&recon, 6000);
-        format!("{base}{cag_context}")
+        format!("{base}{cag_context}{smap_block}")
     };
 
     // Resume support: skip agents that already ran in a previous invocation.
@@ -2419,6 +2660,16 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     } else {
         crate::resilience::RunSnapshot::new(&cfg.target, &recon_ctx)
     };
+    // Seed dedup with confirmed findings from prior runs of the same target.
+    let prior_known: Vec<Finding> = cfg.workdir.as_deref()
+        .and_then(|d| Path::new(d).parent())
+        .map(|runs_dir| load_prior_findings(&cfg.target, runs_dir))
+        .unwrap_or_default();
+    if !prior_known.is_empty() {
+        let _ = tx.send(format!("📚 loaded {} confirmed finding(s) from prior runs — agents will skip known vulns", prior_known.len())).await;
+        run_snap.findings_so_far.extend(prior_known.clone());
+    }
+
     run_snap.agents_pending = selected.iter().map(|a| a.name.clone()).collect();
     run_snap.set_phase("exploit");
 
@@ -2433,12 +2684,13 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     // message instead of sitting behind each agent's own system prompt. Off by
     // default: the prompt is then byte-for-byte what it was.
     let cf_bypass = if waf_challenge { CF_BYPASS_EXPLOIT_HINT } else { "" };
+    let waf_adapt = waf_adaptive_doctrine(&waf_vendor);
     let cag_doctrine = if !cag_cache.is_empty() { CAG_DOCTRINE } else { "" };
     let shared_block = format!(
-        "{directives}{react}{depth}{decision}{explore}{spa}{safety}{ops}{cf_bypass}{cag_doctrine}{doctrine}{shots}",
+        "{directives}{react}{depth}{decision}{explore}{spa}{safety}{ops}{cf_bypass}{waf_adapt}{cag_doctrine}{doctrine}{shots}",
         directives = directives, react = REACT_DOCTRINE, depth = DEPTH_DOCTRINE, decision = DECISION_DOCTRINE,
         explore = EXPLORE_DOCTRINE, spa = spa, safety = SAFETY_DOCTRINE, ops = ops,
-        cf_bypass = cf_bypass, cag_doctrine = cag_doctrine,
+        cf_bypass = cf_bypass, waf_adapt = waf_adapt, cag_doctrine = cag_doctrine,
         doctrine = tool_doctrine(mcp_on), shots = shots,
     );
     let prefix_on = prompt_prefix_enabled();
@@ -2455,9 +2707,6 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
             let target = target.clone();
             let tool_rc = tool_rc.clone();
             let recon = recon_ctx.clone();
-            let directives = directives.clone();
-            let ops = ops.clone();
-            let shots = shots.clone();
             let txc = tx.clone();
             let wd = cfg.workdir.clone();
             let cb_errors = cb_errors.clone();
@@ -2485,11 +2734,11 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                 if pool.stop_exploiting() {
                     return (ag.name.clone(), String::new(), vec![]);
                 }
-                // Budget gate: stop spawning new agents at 95%.
+                // Budget gate: stop spawning new agents at 95% token or 95% USD.
                 if crate::resilience::BudgetWarner::should_stop_new_agents(
                     pool.tokens_used(),
                     pool.token_limit(),
-                ) {
+                ) || crate::budget::cost_ledger().wrap_up_mode() {
                     let _ = txc.send(format!("🛑 budget exhausted — skipping agent {}", ag.name)).await;
                     return (ag.name.clone(), String::new(), vec![]);
                 }
@@ -2621,6 +2870,122 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
         .collect()
         .await;
 
+    // ---- 3a. Skill-based exploration loop: findings trigger chained skills ----
+    // After the initial wave, check if any findings trigger new skills via the
+    // chain map. Run up to `max_rounds` additional waves of skill-triggered
+    // agents, each time collecting new findings that may trigger further chains.
+    let mut extra_findings: Vec<Finding> = Vec::new();
+    if cfg.pinned.is_empty() && !pool.stop_exploiting() {
+        let skill_base = cfg.workdir.as_deref()
+            .map(|d| Path::new(d).ancestors().nth(2).unwrap_or(Path::new(".")))
+            .unwrap_or(Path::new("."));
+        let skill_catalog = crate::skill::load_catalog(skill_base);
+        if skill_catalog.total() > 0 {
+            let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
+            let mut skills_ran: std::collections::HashSet<String> = selected.iter().map(|a| a.name.clone()).collect();
+            let exploration_budget = crate::skill::ExplorationBudget {
+                max_rounds: env_usize("NEUROSPLOIT_EXPLORE_ROUNDS", 3, 8) as u32,
+                max_skills_per_round: env_usize("NEUROSPLOIT_EXPLORE_PER_ROUND", 5, 15),
+                max_total_skills: env_usize("NEUROSPLOIT_EXPLORE_MAX", 20, 60),
+            };
+            let mut all_findings = initial_findings;
+            let mut round = 1u32;
+            loop {
+                if pool.stop_exploiting() { break; }
+                if crate::resilience::BudgetWarner::should_stop_new_agents(pool.tokens_used(), pool.token_limit()) {
+                    let _ = tx.send("🛑 budget exhausted — stopping exploration loop".into()).await;
+                    break;
+                }
+                if crate::budget::cost_ledger().wrap_up_mode() {
+                    let remaining = crate::budget::cost_ledger().remaining_usd();
+                    let _ = tx.send(format!("🛑 USD budget wrap-up — ${remaining:.4} left, stopping exploration")).await;
+                    break;
+                }
+                let next_skills = crate::skill::next_round(
+                    &skill_catalog, &all_findings, &skills_ran, &recon, round, &exploration_budget,
+                );
+                if next_skills.is_empty() { break; }
+                let names: Vec<String> = next_skills.iter().map(|s| format!("{}({})", s.skill.name, s.reason)).collect();
+                let _ = tx.send(format!("🔄 exploration round {round}: {} skill(s) triggered — {}", next_skills.len(), names.join(", "))).await;
+                let chain_agents: Vec<Agent> = next_skills.iter().map(|s| s.skill.to_agent()).collect();
+                let chain_raw: Vec<(String, String, Vec<Finding>)> = stream::iter(chain_agents.iter().cloned())
+                    .map(|ag| {
+                        let board = board.clone();
+                        let shared_block = shared_block.clone();
+                        let target = target.clone();
+                        let recon = recon_ctx.clone();
+                        let txc = tx.clone();
+                        let wd = cfg.workdir.clone();
+                        async move {
+                            if pool.stop_exploiting() { return (ag.name.clone(), String::new(), vec![]); }
+                            let _ = txc.send(format!("  ▶ [round {round}] launching chained skill: {} ({})", ag.name, ag.title.replace(" Agent", ""))).await;
+                            let (system_eff, shared_in_user) = if prefix_on {
+                                (format!("{shared_block}\n\n{}", ag.system), String::new())
+                            } else {
+                                (ag.system.clone(), shared_block.clone())
+                            };
+                            let team = if team_on { board.render(&ag.name) } else { String::new() };
+                            let user = format!(
+                                "AUTHORIZED engagement — you have explicit permission to test {target}.\n\n\
+                                 {shared_in_user}{team}{body}\n\nWhen done, reply with ONLY a JSON array of confirmed findings (may be empty []).\
+                                 Each item: {{id,title,severity,cwe,endpoint,location,payload,evidence,repro_steps,impact,remediation,confidence,auth_context,account,secret,screenshots,chains_from}}.",
+                                target = target, shared_in_user = shared_in_user, team = team,
+                                body = ag.user.replace("{target}", &target).replace("{recon_json}", &recon),
+                            );
+                            match pool.complete_routed(Task::Exploit, &ag.name, &system_eff, &user).await {
+                                Ok((_m, text)) => {
+                                    let mut f = extract_findings(&text, &ag.name);
+                                    for c in f.iter_mut() {
+                                        if !c.id.starts_with(&format!("{}-", ag.name)) {
+                                            c.id = format!("{}-{}", ag.name, c.id);
+                                        }
+                                    }
+                                    let _ = txc.send(format!("  ✓ [round {round}] {} → {} finding(s)", ag.name, f.len())).await;
+                                    for c in &f {
+                                        let _ = txc.send(format!("finding: [{}] {} @ {}", c.severity, c.title, c.endpoint)).await;
+                                        if let Ok(j) = serde_json::to_string(c) { let _ = txc.send(format!("finding_json: {j}")).await; }
+                                    }
+                                    crate::traces::record(wd.as_deref(), &ag.name, &text);
+                                    (ag.name.clone(), text, f)
+                                }
+                                Err(e) => {
+                                    let _ = txc.send(format!("  ✗ [round {round}] {} failed: {e}", ag.name)).await;
+                                    (ag.name.clone(), format!("ERROR: {e}"), vec![])
+                                }
+                            }
+                        }
+                    })
+                    .buffer_unordered(cfg.concurrency.min(3))
+                    .collect()
+                    .await;
+                let round_findings: Vec<Finding> = chain_raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
+                for (name, _, _) in &chain_raw {
+                    skills_ran.insert(name.clone());
+                    run_snap.mark_agent_done(name, &chain_raw.iter().find(|(n, _, _)| n == name).map(|(_, _, f)| f.clone()).unwrap_or_default());
+                }
+                if round_findings.is_empty() {
+                    let _ = tx.send(format!("🔄 exploration round {round}: no new findings — stopping")).await;
+                    break;
+                }
+                let _ = tx.send(format!("🔄 exploration round {round}: {} new finding(s)", round_findings.len())).await;
+                // Extract intelligence from new findings to enrich context for next rounds
+                let round_intel = crate::skill::extract_intel(&round_findings);
+                if !round_intel.is_empty() {
+                    let _ = tx.send(format!("🧠 intel extracted: {}", round_intel.summary())).await;
+                    // Enrich recon context with discovered intel for subsequent rounds
+                    let intel_ctx = round_intel.to_recon_context();
+                    recon_ctx = format!("{recon_ctx}{intel_ctx}");
+                }
+                extra_findings.extend(round_findings.clone());
+                all_findings.extend(round_findings);
+                round += 1;
+            }
+            if !extra_findings.is_empty() {
+                let _ = tx.send(format!("🧭 exploration complete: {} extra finding(s) from {} chained round(s)", extra_findings.len(), round - 1)).await;
+            }
+        }
+    }
+
     // Post-mortem circuit breaker analysis: detect systemic failures.
     {
         let errors: Vec<&str> = raw.iter()
@@ -2677,6 +3042,7 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
     let transcript = transcript_of(&raw);
     let mut all_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
+    all_findings.extend(extra_findings);
     all_findings.append(&mut prior_salvaged);
     let candidates = dedup_findings(all_findings);
 
@@ -2790,6 +3156,157 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     findings = dedup_findings(findings);
     let findings = refute_pass(findings, pool, effective_vote_n(&cfg), &tx).await;
     finish(cfg, lib, pool, recon, transcript, findings, selected, &mut rl, crate::grounding::GroundMode::Empirical, String::new(), tx).await
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Reusable exploration loop — skill-driven chained exploitation
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Context needed by the exploration loop in every mode.
+struct ExploreCtx<'a> {
+    cfg: &'a RunConfig,
+    pool: &'a ModelPool,
+    tx: Sender<String>,
+    recon_ctx: String,
+    target: String,
+    shared_block: String,
+    prefix_on: bool,
+    coverage: crate::coverage::CoverageLedger,
+}
+
+/// Run the skill-based exploration loop on a set of initial findings.
+/// Returns extra findings discovered through chained skill execution.
+async fn exploration_loop(
+    ctx: &mut ExploreCtx<'_>,
+    initial_findings: &[Finding],
+    agents_ran: &[String],
+) -> Vec<Finding> {
+    if !ctx.cfg.pinned.is_empty() || ctx.pool.stop_exploiting() {
+        return vec![];
+    }
+    let skill_base = ctx.cfg.workdir.as_deref()
+        .map(|d| Path::new(d).ancestors().nth(2).unwrap_or(Path::new(".")))
+        .unwrap_or(Path::new("."));
+    let skill_catalog = crate::skill::load_catalog(skill_base);
+    if skill_catalog.total() == 0 { return vec![]; }
+
+    let budget = crate::skill::ExplorationBudget {
+        max_rounds: env_usize("NEUROSPLOIT_EXPLORE_ROUNDS", 3, 8) as u32,
+        max_skills_per_round: env_usize("NEUROSPLOIT_EXPLORE_PER_ROUND", 5, 15),
+        max_total_skills: env_usize("NEUROSPLOIT_EXPLORE_MAX", 20, 60),
+    };
+    let mut skills_ran: std::collections::HashSet<String> = agents_ran.iter().cloned().collect();
+    let mut all_findings: Vec<Finding> = initial_findings.to_vec();
+    let mut extra: Vec<Finding> = Vec::new();
+    let mut round = 1u32;
+    let team_on = crate::teamboard::enabled();
+    let board = std::sync::Arc::new(crate::teamboard::TeamBoard::new());
+
+    loop {
+        if ctx.pool.stop_exploiting() { break; }
+        if crate::resilience::BudgetWarner::should_stop_new_agents(ctx.pool.tokens_used(), ctx.pool.token_limit()) {
+            let _ = ctx.tx.send("🛑 budget exhausted — stopping exploration loop".into()).await;
+            break;
+        }
+        if crate::budget::cost_ledger().wrap_up_mode() {
+            let remaining = crate::budget::cost_ledger().remaining_usd();
+            let _ = ctx.tx.send(format!("🛑 USD budget wrap-up mode — ${remaining:.4} remaining, stopping exploration")).await;
+            break;
+        }
+        let next_skills = crate::skill::next_round(
+            &skill_catalog, &all_findings, &skills_ran, &ctx.recon_ctx, round, &budget,
+        );
+        if next_skills.is_empty() { break; }
+        let names: Vec<String> = next_skills.iter().map(|s| format!("{}({})", s.skill.name, s.reason)).collect();
+        let _ = ctx.tx.send(format!("🔄 exploration round {round}: {} skill(s) triggered — {}", next_skills.len(), names.join(", "))).await;
+
+        let chain_agents: Vec<Agent> = next_skills.iter().map(|s| s.skill.to_agent()).collect();
+        let pool = ctx.pool;
+        let chain_raw: Vec<(String, String, Vec<Finding>)> = stream::iter(chain_agents.iter().cloned())
+            .map(|ag| {
+                let board = board.clone();
+                let shared_block = ctx.shared_block.clone();
+                let target = ctx.target.clone();
+                let recon = ctx.recon_ctx.clone();
+                let txc = ctx.tx.clone();
+                let wd = ctx.cfg.workdir.clone();
+                let prefix_on = ctx.prefix_on;
+                async move {
+                    if pool.stop_exploiting() { return (ag.name.clone(), String::new(), vec![]); }
+                    let _ = txc.send(format!("  ▶ [round {round}] launching chained skill: {} ({})", ag.name, ag.title.replace(" Agent", ""))).await;
+                    let (system_eff, shared_in_user) = if prefix_on {
+                        (format!("{shared_block}\n\n{}", ag.system), String::new())
+                    } else {
+                        (ag.system.clone(), shared_block.clone())
+                    };
+                    let team = if team_on { board.render(&ag.name) } else { String::new() };
+                    let user = format!(
+                        "AUTHORIZED engagement — you have explicit permission to test {target}.\n\n\
+                         {shared_in_user}{team}{body}\n\nWhen done, reply with ONLY a JSON array of confirmed findings (may be empty []).\
+                         Each item: {{id,title,severity,cwe,endpoint,location,payload,evidence,repro_steps,impact,remediation,confidence,auth_context,account,secret,screenshots,chains_from}}.",
+                        target = target, shared_in_user = shared_in_user, team = team,
+                        body = ag.user.replace("{target}", &target).replace("{recon_json}", &recon),
+                    );
+                    match pool.complete_routed(Task::Exploit, &ag.name, &system_eff, &user).await {
+                        Ok((_m, text)) => {
+                            let mut f = extract_findings(&text, &ag.name);
+                            for c in f.iter_mut() {
+                                if !c.id.starts_with(&format!("{}-", ag.name)) {
+                                    c.id = format!("{}-{}", ag.name, c.id);
+                                }
+                            }
+                            let _ = txc.send(format!("  ✓ [round {round}] {} → {} finding(s)", ag.name, f.len())).await;
+                            for c in &f {
+                                let _ = txc.send(format!("finding: [{}] {} @ {}", c.severity, c.title, c.endpoint)).await;
+                                if let Ok(j) = serde_json::to_string(c) { let _ = txc.send(format!("finding_json: {j}")).await; }
+                            }
+                            crate::traces::record(wd.as_deref(), &ag.name, &text);
+                            (ag.name.clone(), text, f)
+                        }
+                        Err(e) => {
+                            let _ = txc.send(format!("  ✗ [round {round}] {} failed: {e}", ag.name)).await;
+                            (ag.name.clone(), format!("ERROR: {e}"), vec![])
+                        }
+                    }
+                }
+            })
+            .buffer_unordered(ctx.cfg.concurrency.min(3))
+            .collect()
+            .await;
+
+        let round_findings: Vec<Finding> = chain_raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
+        for (name, _, _) in &chain_raw { skills_ran.insert(name.clone()); }
+
+        if round_findings.is_empty() {
+            let _ = ctx.tx.send(format!("🔄 exploration round {round}: no new findings — stopping")).await;
+            break;
+        }
+        let _ = ctx.tx.send(format!("🔄 exploration round {round}: {} new finding(s)", round_findings.len())).await;
+
+        let round_intel = crate::skill::extract_intel(&round_findings);
+        if !round_intel.is_empty() {
+            let _ = ctx.tx.send(format!("🧠 intel extracted: {}", round_intel.summary())).await;
+            let intel_ctx = round_intel.to_recon_context();
+            ctx.recon_ctx = format!("{}{intel_ctx}", ctx.recon_ctx);
+        }
+        ctx.coverage.record_findings(&round_findings);
+        extra.extend(round_findings.clone());
+        all_findings.extend(round_findings);
+        round += 1;
+    }
+
+    if !extra.is_empty() {
+        let _ = ctx.tx.send(format!("🧭 exploration complete: {} extra finding(s) from {} chained round(s)", extra.len(), round - 1)).await;
+    }
+    let _ = ctx.tx.send(format!("📊 {}", ctx.coverage.summary())).await;
+    let gap_report = ctx.coverage.top_gaps(5);
+    if !gap_report.is_empty() {
+        let _ = ctx.tx.send(format!("📊 top coverage gaps:\n{gap_report}")).await;
+    }
+    if let Some(wd) = ctx.cfg.workdir.as_deref() {
+        ctx.coverage.save(Path::new(wd));
+    }
+    extra
 }
 
 /// White-box engagement: analyse a repository's source for vulnerabilities.
@@ -2924,21 +3441,38 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
 
     let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
+
+    // Exploration loop for whitebox findings
+    let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
+    let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
+    let mut wb_explore_ctx = ExploreCtx {
+        cfg: &cfg, pool, tx: tx.clone(),
+        recon_ctx: context.chars().take(3000).collect(), target: cfg.target.clone(),
+        shared_block: format!("{}{}", operator_directives(&cfg), SAFETY_DOCTRINE),
+        prefix_on: false,
+        coverage: crate::coverage::CoverageLedger::load_or_new(cfg.workdir.as_deref().map(Path::new), "whitebox"),
+    };
+    let extra_findings = exploration_loop(&mut wb_explore_ctx, &initial_findings, &agents_ran).await;
+
     let transcript = transcript_of(&raw);
-    let mut candidates: Vec<Finding> = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
+    let mut all_raw_findings: Vec<Finding> = initial_findings;
+    all_raw_findings.extend(extra_findings);
+    let mut candidates: Vec<Finding> = dedup_findings(all_raw_findings);
     // Default SAST metadata for whitebox findings that agents did not set
     for f in candidates.iter_mut() {
         if f.finding_type.is_empty() { f.finding_type = "sast".into(); }
         if f.validation_level.is_empty() { f.validation_level = "source-detection".into(); }
         if f.detection_method.is_empty() { f.detection_method = "static-analysis".into(); }
         if f.evidence_type.is_empty() { f.evidence_type = "source-code".into(); }
-        // Separate source_file from endpoint when agent put file:line in endpoint
         if f.source_file.is_empty() && f.endpoint.contains(':') && !f.endpoint.contains("://") {
             f.source_file = f.endpoint.clone();
         }
     }
     let _ = tx.send(format!("{} candidate finding(s) (deduped) — validating", candidates.len())).await;
-    let findings = validate(Some(&cfg), candidates, pool, CODE_VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let mut findings = validate(Some(&cfg), candidates, pool, CODE_VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let chained = attack_chain(pool, &cfg, &"{}".to_string(), &findings, &lib.chains, &tx).await;
+    findings.extend(chained);
+    findings = dedup_findings(findings);
     let findings = refute_pass(findings, pool, effective_vote_n(&cfg), &tx).await;
     finish(cfg, lib, pool, "{}".into(), transcript, findings, selected, &mut rl, crate::grounding::GroundMode::Symbolic, context, tx).await
 }
@@ -3145,8 +3679,24 @@ pub async fn run_greybox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Se
 
     let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
+
+    // Exploration loop: skill-driven chained exploitation for greybox
+    let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
+    let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
+    let gb_recon_ctx: String = crate::recon_compact::compact_to(&recon, 3000);
+    let mut gb_explore_ctx = ExploreCtx {
+        cfg: &cfg, pool, tx: tx.clone(),
+        recon_ctx: gb_recon_ctx, target: cfg.target.clone(),
+        shared_block: format!("{}{}{}", operator_directives(&cfg), REACT_DOCTRINE, SAFETY_DOCTRINE),
+        prefix_on: false,
+        coverage: crate::coverage::CoverageLedger::load_or_new(cfg.workdir.as_deref().map(Path::new), "greybox"),
+    };
+    let extra_findings = exploration_loop(&mut gb_explore_ctx, &initial_findings, &agents_ran).await;
+
     let transcript = format!("{}\n{}", code_leads, transcript_of(&raw));
-    let mut candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
+    let mut all_raw_findings: Vec<Finding> = initial_findings;
+    all_raw_findings.extend(extra_findings);
+    let mut candidates = dedup_findings(all_raw_findings);
     // CAG grounding gate: cross-reference findings against pre-fetched evidence.
     if !gb_cag_cache.is_empty() {
         let cag_demoted = cag_grounding_gate(&mut candidates, &gb_cag_cache, Some(&tx));
@@ -4075,7 +4625,7 @@ fn heuristic_select(ranked: &[Agent], recon: &str, focus: &str, cap: usize) -> V
     let has_jwt = r.contains("jwt") || r.contains("bearer") || r.contains("authorization:");
     let has_oauth = r.contains("oauth") || r.contains("oidc") || r.contains("openid")
         || r.contains("saml") || r.contains("/authorize") || r.contains("sso");
-    let has_upload = r.contains("upload") || r.contains("multipart") || r.contains("file");
+    let has_upload = r.contains("upload") || r.contains("multipart") || r.contains("file upload");
     let has_websocket = r.contains("websocket") || r.contains("ws://") || r.contains("wss://")
         || r.contains("socket.io");
     let has_waf = r.contains("akamai") || r.contains("cloudflare") || r.contains("incapsula")
@@ -4189,6 +4739,13 @@ fn heuristic_select(ranked: &[Agent], recon: &str, focus: &str, cap: usize) -> V
         (&["jwt"], has_jwt),
         (&["oauth", "oidc", "saml"], has_oauth),
         (&["websocket"], has_websocket),
+        (&["file_upload", "zip_slip"], has_upload),
+        (&["lfi", "rfi", "php"], has_php),
+        (&["deserial", "struts", "spring"], has_java),
+        (&["aspnet", "deserial"], has_dotnet),
+        (&["ssti", "flask", "django", "fastapi"], has_python),
+        (&["express", "prototype_pollution"], has_node),
+        (&["cors"], has_cors),
         (&["aws_", "s3_", "imds"], has_cloud_aws),
         (&["gcp_", "gcs_"], has_cloud_gcp),
         (&["azure_"], has_cloud_azure),
@@ -5417,6 +5974,16 @@ async fn finish(cfg: RunConfig, _lib: &Library, pool: &ModelPool, recon: String,
             crate::usage::write_json(Path::new(d));
         }
     }
+    // USD cost report from the cost ledger.
+    {
+        let cost_rep = crate::budget::cost_ledger().report();
+        if !cost_rep.is_empty() {
+            let _ = tx.send(cost_rep).await;
+        }
+        if let Some(d) = cfg.workdir.as_deref() {
+            crate::budget::cost_ledger().write_json(Path::new(d));
+        }
+    }
     // Automatic partial summary (phase complete).
     {
         let mut by: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -5890,12 +6457,7 @@ fn findings_items(val: serde_json::Value) -> Vec<serde_json::Value> {
 /// Used to seed the current run with known vulnerabilities, avoiding re-testing.
 pub(crate) fn load_prior_findings(target: &str, runs_dir: &std::path::Path) -> Vec<Finding> {
     let mut prior = Vec::new();
-    let normalized = target
-        .trim()
-        .trim_end_matches('/')
-        .to_lowercase()
-        .replace("https://", "")
-        .replace("http://", "");
+    let normalized = normalize_target(target);
     let Ok(entries) = std::fs::read_dir(runs_dir) else {
         return prior;
     };
@@ -5911,14 +6473,7 @@ pub(crate) fn load_prior_findings(target: &str, runs_dir: &std::path::Path) -> V
         }
         if let Ok(status_text) = std::fs::read_to_string(&status_path) {
             if let Ok(status) = serde_json::from_str::<serde_json::Value>(&status_text) {
-                let run_target = status["target"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_lowercase()
-                    .replace("https://", "")
-                    .replace("http://", "")
-                    .trim_end_matches('/')
-                    .to_string();
+                let run_target = normalize_target(status["target"].as_str().unwrap_or(""));
                 if run_target != normalized {
                     continue;
                 }
@@ -6627,7 +7182,6 @@ pub async fn run_container(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: 
     let mut ranked: Vec<Agent> = lib.container.clone();
     ranked.sort_by(|a, b| rl.weight(&b.name).partial_cmp(&rl.weight(&a.name)).unwrap_or(std::cmp::Ordering::Equal));
     let cap = if cfg.max_agents > 0 { cfg.max_agents.min(ranked.len()) } else { ranked.len() };
-    let focus = cfg.instructions.clone().unwrap_or_default();
 
     if cfg.offline {
         let selected: Vec<Agent> = ranked.into_iter().take(cap).collect();
@@ -6687,10 +7241,29 @@ pub async fn run_container(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: 
 
     let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
+
+    // Exploration loop for container findings
+    let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
+    let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
+    let mut ct_explore_ctx = ExploreCtx {
+        cfg: &cfg, pool, tx: tx.clone(),
+        recon_ctx: recon_ctx.clone(), target: target.clone(),
+        shared_block: format!("{}{}{}{}", directives, CONTAINER_TOOLING, REACT_DOCTRINE, SAFETY_DOCTRINE),
+        prefix_on: false,
+        coverage: crate::coverage::CoverageLedger::load_or_new(cfg.workdir.as_deref().map(Path::new), "container"),
+    };
+    let extra_findings = exploration_loop(&mut ct_explore_ctx, &initial_findings, &agents_ran).await;
+
     let transcript = transcript_of(&raw);
-    let candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
+    let mut all_raw_findings: Vec<Finding> = initial_findings;
+    all_raw_findings.extend(extra_findings);
+    let candidates = dedup_findings(all_raw_findings);
     let _ = tx.send(format!("{} finding(s) (deduped) - validating", candidates.len())).await;
-    let findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let mut findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let chained = attack_chain(pool, &cfg, &recon, &findings, &lib.chains, &tx).await;
+    findings.extend(chained);
+    findings = dedup_findings(findings);
+    let findings = refute_pass(findings, pool, effective_vote_n(&cfg), &tx).await;
     finish(cfg, lib, pool, recon, transcript, findings, selected, &mut rl, crate::grounding::GroundMode::Empirical, String::new(), tx).await
 }
 
@@ -6892,10 +7465,28 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
 
     let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
+
+    // Exploration loop for mobile findings
+    let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
+    let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
+    let mut mob_explore_ctx = ExploreCtx {
+        cfg: &cfg, pool, tx: tx.clone(),
+        recon_ctx: recon_ctx.clone(), target: target.clone(),
+        shared_block: format!("{}{}{}{}", directives, MOBILE_TOOLING, REACT_DOCTRINE, SAFETY_DOCTRINE),
+        prefix_on: false,
+        coverage: crate::coverage::CoverageLedger::load_or_new(cfg.workdir.as_deref().map(Path::new), "mobile"),
+    };
+    let extra_findings = exploration_loop(&mut mob_explore_ctx, &initial_findings, &agents_ran).await;
+
     let transcript = transcript_of(&raw);
-    let candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
+    let mut all_raw_findings: Vec<Finding> = initial_findings;
+    all_raw_findings.extend(extra_findings);
+    let candidates = dedup_findings(all_raw_findings);
     let _ = tx.send(format!("{} candidate finding(s) (deduped) - validating", candidates.len())).await;
-    let findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let mut findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
+    let chained = attack_chain(pool, &cfg, &recon, &findings, &lib.chains, &tx).await;
+    findings.extend(chained);
+    findings = dedup_findings(findings);
     let findings = refute_pass(findings, pool, effective_vote_n(&cfg), &tx).await;
     finish(cfg, lib, pool, recon, transcript, findings, selected, &mut rl, crate::grounding::GroundMode::Empirical, String::new(), tx).await
 }
@@ -7091,8 +7682,23 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
 
     let _ = record_ad_receipts(cfg.workdir.as_deref(), &raw);
     crate::traces::record_all(cfg.workdir.as_deref(), &raw);
+
+    // Exploration loop: skill-driven chained exploitation
+    let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
+    let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
+    let mut explore_ctx = ExploreCtx {
+        cfg: &cfg, pool, tx: tx.clone(),
+        recon_ctx: recon_ctx.clone(), target: target.clone(),
+        shared_block: format!("{directives}{}{}{}", REACT_DOCTRINE, SAFETY_DOCTRINE, HOST_TOOLING),
+        prefix_on: false,
+        coverage: crate::coverage::CoverageLedger::load_or_new(cfg.workdir.as_deref().map(Path::new), "host"),
+    };
+    let extra_findings = exploration_loop(&mut explore_ctx, &initial_findings, &agents_ran).await;
+
     let transcript = transcript_of(&raw);
-    let mut candidates = dedup_findings(raw.iter().flat_map(|(_, _, f)| f.clone()).collect());
+    let mut all_raw_findings: Vec<Finding> = initial_findings;
+    all_raw_findings.extend(extra_findings);
+    let mut candidates = dedup_findings(all_raw_findings);
     // CAG grounding gate: cross-reference findings against pre-collected evidence.
     if !cag_cache.is_empty() {
         let cag_demoted = cag_grounding_gate(&mut candidates, &cag_cache, Some(&tx));
@@ -8634,6 +9240,11 @@ mod ops_wiring_tests {
             "<tool_calls><invoke name=\"run\"><parameter name=\"cmd\">x</parameter></invoke></tool_calls>"
         ));
         assert!(looks_like_tool_call("</｜｜DSML｜｜parameter>"));
+        // Hermes <function=...> syntax
+        assert!(looks_like_tool_call("<function=Bash>\n<parameter=command>curl http://t</parameter>\n</function>"));
+        // DeepSeek V2/V3 delimiters
+        assert!(looks_like_tool_call("<|tool_call|>\ncurl http://t\n<|/tool_call|>"));
+        // Findings JSON is NOT a tool call
         assert!(!looks_like_tool_call("[{\"title\":\"Reflected XSS\",\"severity\":\"High\"}]"));
     }
 
