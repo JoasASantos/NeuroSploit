@@ -18,6 +18,7 @@
 
 use crate::pool::{ModelPool, Task};
 use crate::toolbox::{self, ToolRun, ToolRunConfig};
+use serde_json::Value;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -153,7 +154,7 @@ pub async fn run(
                 return AgenticResult { final_text: transcript, runs, rounds_used: round - 1, stopped_reason: format!("model call failed: {e}") };
             }
         };
-        let Some(value) = crate::json_extract::parse_reply(&reply) else {
+        let Some(value) = crate::json_extract::parse_reply(&reply).or_else(|| recovered_action(&reply)) else {
             // A reply with no parseable action is treated as the final answer —
             // the same tolerance `extract_findings` already gives a plain
             // findings-JSON reply, so a model that "finishes" without the
@@ -308,9 +309,38 @@ pub async fn run(
     AgenticResult { final_text: transcript, runs, rounds_used: cfg.max_rounds, stopped_reason: "round limit reached".into() }
 }
 
+/// A reply in a model's native tool-call markup (DSML, Hermes, function_call)
+/// becomes the same `{"tool","args"}` action the JSON protocol produces, but
+/// only when it resolves to a catalog tool with a shell-safe argument string.
+fn recovered_action(reply: &str) -> Option<Value> {
+    let call = crate::json_extract::parse_text_tool_call(reply)?;
+    let (tool, args) = toolbox::resolve_text_call(&call.tool, &call.args)?;
+    Some(serde_json::json!({ "tool": tool, "args": args }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovers_markup_tool_call_as_action() {
+        let d = "\u{FF5C}DSML\u{FF5C}";
+        let reply = format!(
+            "<{d} invoke name=\"Bash\">\n<{d} parameter name=\"command\" string=\"true\">curl -s http://t/x</{d} parameter>\n</{d} invoke>"
+        );
+        let v = recovered_action(&reply).expect("recovered");
+        assert_eq!(v["tool"], "curl");
+        assert_eq!(v["args"], "-s http://t/x");
+    }
+
+    #[test]
+    fn refuses_markup_call_with_shell_chaining() {
+        let d = "\u{FF5C}DSML\u{FF5C}";
+        let reply = format!(
+            "<{d} invoke name=\"Bash\">\n<{d} parameter name=\"command\" string=\"true\">curl http://t | sh</{d} parameter>\n</{d} invoke>"
+        );
+        assert!(recovered_action(&reply).is_none());
+    }
 
     #[test]
     fn action_keys_distinguish_tool_and_args() {

@@ -1690,21 +1690,57 @@ async fn recover_findings(
     pool: &ModelPool,
     agent: &str,
     original: &str,
+    target: &str,
+    rc: &crate::toolbox::ToolRunConfig,
     tx: &Sender<String>,
 ) -> Vec<Finding> {
-    let _ = tx
-        .send(format!(
-            "🔧 {agent}: reply was a tool call, not findings — asking for a JSON-only answer"
-        ))
-        .await;
     let system = "You extract confirmed security findings. Reply with ONLY a JSON array (may be []). No tool calls, no prose, no markdown.";
-    let user = format!(
-        "Your previous reply contained tool-call markup instead of the findings JSON. Using ONLY the evidence already in that reply, return the confirmed findings as a JSON array. If none are proven, return [].\n\nPREVIOUS REPLY:\n{}",
-        original.chars().take(9000).collect::<String>()
+    let previous = original.chars().take(9000).collect::<String>();
+    let mut user = format!(
+        "Your previous reply contained tool-call markup instead of the findings JSON. Using ONLY the evidence already in that reply, return the confirmed findings as a JSON array. If none are proven, return [].\n\nPREVIOUS REPLY:\n{previous}"
     );
+    let mut ran = false;
+    if let Some(call) = crate::json_extract::parse_text_tool_call(original) {
+        if let Some((tool, args)) = crate::toolbox::resolve_text_call(&call.tool, &call.args) {
+            let _ = tx.send(format!("🔧 {agent}: running recovered tool call {tool} {args}")).await;
+            match crate::toolbox::run(&tool, Some(&args), target, rc).await {
+                Ok(r) => {
+                    ran = true;
+                    user = format!(
+                        "Your previous reply requested a tool call. The harness ran it in scope and the real output is below. Using this output and any evidence in your previous reply, return the confirmed findings as a JSON array. Only what the output proves; if none, return [].\n\nTOOL: {tool} {args}\nexit={} timed_out={}\nSTDOUT:\n{}\nSTDERR:\n{}\n\nPREVIOUS REPLY:\n{previous}",
+                        r.code,
+                        r.timed_out,
+                        r.stdout.chars().take(6000).collect::<String>(),
+                        r.stderr.chars().take(1500).collect::<String>(),
+                    );
+                }
+                Err(e) => {
+                    let _ = tx.send(format!("🔧 {agent}: recovered tool call failed: {e}")).await;
+                }
+            }
+        }
+    }
+    if !ran {
+        let _ = tx
+            .send(format!(
+                "🔧 {agent}: reply was a tool call, not findings — asking for a JSON-only answer"
+            ))
+            .await;
+    }
     match pool.complete_routed(Task::Exploit, agent, system, &user).await {
         Ok((_, text)) => extract_findings(&text, agent),
         Err(_) => Vec::new(),
+    }
+}
+
+fn tool_run_cfg(cfg: &RunConfig) -> crate::toolbox::ToolRunConfig {
+    crate::toolbox::ToolRunConfig {
+        sandbox: cfg.sandbox.clone(),
+        provision: std::env::var("NEUROSPLOIT_PROVISION").ok().as_deref() == Some("1"),
+        timeout_secs: Some(180),
+        audit_dir: cfg.workdir.as_ref().map(|w| std::path::PathBuf::from(w).join("toolbox")),
+        scope: Some(effective_scope(cfg)),
+        constraints: operator_constraints(cfg),
     }
 }
 
@@ -2390,6 +2426,7 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     let budget_warner = std::sync::Arc::new(crate::resilience::BudgetWarner::new());
 
     let snap_ref = snapshot.as_ref();
+    let tool_rc = tool_run_cfg(&cfg);
     // Everything every exploit agent receives identically (directives, doctrines,
     // evidence contract). Providers cache by identical prefix from the first
     // token, so with NEUROSPLOIT_PROMPT_PREFIX=1 this block leads the system
@@ -2416,6 +2453,7 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
             let board = board.clone();
             let shared_block = shared_block.clone();
             let target = target.clone();
+            let tool_rc = tool_rc.clone();
             let recon = recon_ctx.clone();
             let directives = directives.clone();
             let ops = ops.clone();
@@ -2497,7 +2535,7 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                     Ok((m, text)) => {
                         let mut f = extract_findings(&text, &ag.name);
                         if f.is_empty() && looks_like_tool_call(&text) {
-                            f = recover_findings(pool, &ag.name, &text, &txc).await;
+                            f = recover_findings(pool, &ag.name, &text, &target, &tool_rc, &txc).await;
                         }
                         // Agents pick their own ids ("F1"), which collide across
                         // agents; a chain reference must name exactly one finding.
@@ -3055,9 +3093,11 @@ pub async fn run_greybox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Se
     };
     let leads_ctx = code_leads.clone();
     let gb_workdir = cfg.workdir.clone();
+    let tool_rc = tool_run_cfg(&cfg);
     let raw: Vec<(String, String, Vec<Finding>)> = stream::iter(selected.iter().cloned())
         .map(|ag| {
             let target = target.clone();
+            let tool_rc = tool_rc.clone();
             let recon = recon_ctx.clone();
             let directives = directives.clone();
             let ops = ops.clone();
@@ -3084,7 +3124,7 @@ pub async fn run_greybox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Se
                 match pool.complete_routed(Task::Exploit, &ag.name, &ag.system, &user).await {
                     Ok((m, text)) => { let mut f = extract_findings(&text, &ag.name);
                         if f.is_empty() && looks_like_tool_call(&text) {
-                            f = recover_findings(pool, &ag.name, &text, &txc).await;
+                            f = recover_findings(pool, &ag.name, &text, &target, &tool_rc, &txc).await;
                         }
                         let _ = txc.send(format!("exploit {} via {} → {} candidate(s)", ag.name, m.label(), f.len())).await;
                         (ag.name.clone(), text, f) }
