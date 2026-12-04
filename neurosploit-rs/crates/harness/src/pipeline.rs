@@ -2891,6 +2891,9 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
         if skill_catalog.total() > 0 {
             let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
             let mut skills_ran: std::collections::HashSet<String> = selected.iter().map(|a| a.name.clone()).collect();
+            // Skills this loop launched. Separate from skills_ran, which also
+            // holds the opening selection and must not spend the budget.
+            let mut explored: usize = 0;
             let exploration_budget = crate::skill::ExplorationBudget {
                 max_rounds: env_usize("NEUROSPLOIT_EXPLORE_ROUNDS", 3, 8) as u32,
                 max_skills_per_round: env_usize("NEUROSPLOIT_EXPLORE_PER_ROUND", 5, 15),
@@ -2910,7 +2913,8 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                     break;
                 }
                 let next_skills = crate::skill::next_round(
-                    &skill_catalog, &all_findings, &skills_ran, &recon, round, &exploration_budget,
+                    &skill_catalog, &all_findings, &skills_ran, explored, &recon, round,
+                    &exploration_budget,
                 );
                 if next_skills.is_empty() { break; }
                 let names: Vec<String> = next_skills.iter().map(|s| format!("{}({})", s.skill.name, s.reason)).collect();
@@ -2969,6 +2973,7 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                 let round_findings: Vec<Finding> = chain_raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
                 for (name, _, _) in &chain_raw {
                     skills_ran.insert(name.clone());
+                    explored += 1;
                     run_snap.mark_agent_done(name, &chain_raw.iter().find(|(n, _, _)| n == name).map(|(_, _, f)| f.clone()).unwrap_or_default());
                 }
                 if round_findings.is_empty() {
@@ -3245,6 +3250,9 @@ async fn exploration_loop(
         max_total_skills: env_usize("NEUROSPLOIT_EXPLORE_MAX", 20, 60),
     };
     let mut skills_ran: std::collections::HashSet<String> = agents_ran.iter().cloned().collect();
+    // Skills this loop launched. Separate from skills_ran, which also holds
+    // the opening selection's agents and must not spend the exploration budget.
+    let mut explored: usize = 0;
     let mut all_findings: Vec<Finding> = initial_findings.to_vec();
     let mut extra: Vec<Finding> = Vec::new();
     let mut round = 1u32;
@@ -3272,7 +3280,7 @@ async fn exploration_loop(
             break;
         }
         let next_skills = crate::skill::next_round(
-            &skill_catalog, &all_findings, &skills_ran, &ctx.recon_ctx, round, &budget,
+            &skill_catalog, &all_findings, &skills_ran, explored, &ctx.recon_ctx, round, &budget,
         );
         if next_skills.is_empty() { break; }
         let names: Vec<String> = next_skills.iter().map(|s| format!("{}({})", s.skill.name, s.reason)).collect();
@@ -3333,7 +3341,10 @@ async fn exploration_loop(
             .await;
 
         let round_findings: Vec<Finding> = chain_raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
-        for (name, _, _) in &chain_raw { skills_ran.insert(name.clone()); }
+        for (name, _, _) in &chain_raw {
+            skills_ran.insert(name.clone());
+            explored += 1;
+        }
 
         if round_findings.is_empty() {
             let _ = ctx.tx.send(format!("🔄 exploration round {round}: no new findings — stopping")).await;
