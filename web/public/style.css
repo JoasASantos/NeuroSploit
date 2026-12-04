@@ -3268,6 +3268,37 @@ details.ag-sec > summary::-webkit-details-marker { display: none; }
 .chat-note { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-faint); }
 .chat-err { color: var(--sev-critical-fg); }
 
+/* An assistant turn is a column: what it ran, what it said, what held up. */
+.chat-msg.assistant { flex-direction: column; align-items: flex-start; gap: 7px; }
+.chat-msg.assistant .chat-tools, .chat-msg.assistant .chat-grounding { max-width: 76%; width: 100%; }
+
+.chat-tools { display: flex; flex-direction: column; gap: 5px; }
+.chat-tool { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font-size: 11px; }
+.chat-tool.failed { border-color: var(--sev-high-fg, #e2995a); }
+.chat-tool > summary { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; list-style: none; }
+.chat-tool > summary::-webkit-details-marker { display: none; }
+.chat-tool-id { font-weight: 600; color: var(--text); flex: none; }
+.chat-tool-cmd { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); background: none; padding: 0; }
+.chat-tool-code { flex: none; color: var(--text-faint); }
+.chat-tool.failed .chat-tool-code { color: var(--sev-high-fg, #e2995a); }
+.chat-tool-out { margin: 0; padding: 9px 11px; border-top: 1px solid var(--border); font-size: 11px; line-height: 1.5; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+
+/* A citation is a claim the operator can open. A broken one is a claim the
+   engagement cannot support, and it has to look wrong inline, not in a log. */
+.chat-cite { font-size: 11px; font-family: var(--mono, monospace); background: var(--surface-3, var(--surface)); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; color: var(--text-dim); text-decoration: none; white-space: nowrap; }
+a.chat-cite:hover { border-color: var(--accent, #7c5cff); color: var(--accent, #7c5cff); }
+.chat-cite.broken { border-color: var(--sev-critical-fg, #e05260); color: var(--sev-critical-fg, #e05260); text-decoration: line-through; }
+.chat-cite.recalled { border-style: dashed; border-color: var(--sev-medium-fg, #d4a84b); color: var(--sev-medium-fg, #d4a84b); }
+
+.chat-grounding { font-size: 11px; border-radius: 8px; padding: 8px 11px; }
+.chat-grounding.ok { color: var(--text-faint); padding: 0 2px; }
+.chat-grounding.bad { background: color-mix(in srgb, var(--sev-critical-fg, #e05260) 10%, transparent); border: 1px solid var(--sev-critical-fg, #e05260); color: var(--text); display: flex; flex-direction: column; gap: 4px; }
+.chat-grounding.bad code { background: rgba(0,0,0,.18); }
+.chat-grounding.bad em { color: var(--text-dim); font-style: normal; }
+
+.chat-tools-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-dim); cursor: pointer; user-select: none; }
+.chat-tools-toggle input { accent-color: var(--accent, #7c5cff); }
+
 .chat-refs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 22px 10px; }
 .chat-ref { font-size: 11px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; color: var(--text-dim); }
 .chat-ref b { margin-left: 6px; cursor: pointer; color: var(--text-faint); }

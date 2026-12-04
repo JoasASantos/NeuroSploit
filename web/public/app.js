@@ -158,8 +158,50 @@ function clearFieldErrors() { $$('.field-error').forEach((el) => { el.textConten
 
 const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','pentestsView','prreviewsView','issuesView','reposView','projectsView','domainsView','networksView','vaultView','guardrailsView','integrationsView','settingsView','c2View','phishView','mcpView','toolboxView','chatView'];
 
-function switchView(viewName) {
+// Every view has an address. Without one the console is a single page that
+// forgets where you were on reload, cannot be linked to, and turns the back
+// button into "leave the app" — a real cost in a tool where you routinely want
+// to send a colleague the findings list or reopen the run you were reading.
+// These are real paths rather than hashes, so the server serves index.html for
+// anything that is not an API route or a file.
+const ROUTES = {
+  home: '/', dash: '/dashboard', wizard: '/new', live: '/live', detail: '/run',
+  pentests: '/pentests', issues: '/findings', prreviews: '/pr-reviews', chat: '/chat',
+  projects: '/projects', domains: '/assets', networks: '/assets/networks',
+  repos: '/assets/repos', guardrails: '/scope', vault: '/credentials',
+  integrations: '/integrations', settings: '/settings', toolbox: '/toolbox',
+  c2: '/c2', phish: '/phishing', mcp: '/mcp',
+};
+const VIEW_BY_PATH = Object.fromEntries(Object.entries(ROUTES).map(([v, p]) => [p, v]));
+
+function viewFromPath(pathname) {
+  return VIEW_BY_PATH[pathname.replace(/\/+$/, '') || '/'] || null;
+}
+
+/// `nav` is 'push' (a navigation), 'replace' (boot, or correcting the address
+/// without adding a history entry) or 'none' (we are *responding* to history,
+/// so writing to it would fight the back button).
+function syncUrl(viewName, nav) {
+  const path = ROUTES[viewName];
+  if (!path || nav === 'none') return;
+  const u = new URL(location.href);
+  u.pathname = path;
+  // ?run= belongs to the run views; carrying it elsewhere makes a stale link.
+  if (!['detail', 'live'].includes(viewName)) u.searchParams.delete('run');
+  if (u.href === location.href) return;
+  try {
+    history[nav === 'replace' ? 'replaceState' : 'pushState']({ view: viewName }, '', u);
+  } catch { /* file:// and other non-history contexts */ }
+}
+
+window.addEventListener('popstate', () => {
+  const v = viewFromPath(location.pathname);
+  if (v && v !== state.activeView) switchView(v, 'none');
+});
+
+function switchView(viewName, nav = 'push') {
   state.activeView = viewName;
+  syncUrl(viewName, nav);
   ALL_VIEWS.forEach(id => { const el = $(`#${id}`); if (el) el.hidden = true; });
   const target = $(`#${viewName}View`);
   if (target) target.hidden = false;
@@ -2434,15 +2476,25 @@ async function resolveJobId(run) {
   } catch { return null; }
 }
 
+/// A run's address. `openRun` bypasses `switchView` because it drives the live
+/// and detail views directly, so it has to keep `state.activeView` and the URL
+/// in step itself — otherwise back/forward lands on the wrong view.
+function markRunUrl(view, runId) {
+  state.activeView = view;
+  try {
+    const u = new URL(location.href);
+    u.pathname = ROUTES[view] || '/run';
+    u.searchParams.set('run', runId);
+    history.replaceState({ view }, '', u);
+  } catch { /* non-browser context */ }
+}
+
 function openRun(run) {
   state.currentDetailId = run.id;
   // Deep link: a run can be opened directly (and in a new tab) via ?run=<id>.
-  try {
-    const u = new URL(location.href);
-    u.searchParams.set('run', run.id);
-    history.replaceState(null, '', u);
-  } catch { /* non-browser context */ }
+  markRunUrl('detail', run.id);
   if (run.state === 'running' && state.currentJob && run.id === state.currentJob.runId) {
+    markRunUrl('live', run.id);
     show($('#wizardView'), false); show($('#detailView'), false); show($('#dashView'), false); show($('#liveView'), true);
     renderSidebar();
     return;
@@ -2461,6 +2513,7 @@ function openRun(run) {
         loadDetail(run.id); renderSidebar(); return;
       }
       localStorage.setItem(ACTIVE_JOB_KEY, jid);
+      markRunUrl('live', run.id);
       attachLiveJob(jid, run.target, run.name, []);
       renderSidebar();
     });
@@ -4808,7 +4861,9 @@ window.matchMedia(NARROW).addEventListener('change', (m) => { if (!m.matches) se
 
 async function boot() {
   applyTheme();
-  switchView('home');
+  // Land on whatever the address says, so a reload and a shared link both
+  // arrive where the operator expected rather than at home.
+  switchView(viewFromPath(location.pathname) || 'home', 'replace');
   selectMode('run');
   goToStep(0);
   renderCustomLeads();
@@ -10780,22 +10835,98 @@ function renderChatStream(c) {
 function chatBubble(m) {
   const who = m.role === 'assistant' ? 'assistant' : 'user';
   return `<div class="chat-msg ${who}">
-    <div class="chat-msg-body">${mdLite(m.content || '')}</div>
+    ${chatToolCards(m.tools)}
+    <div class="chat-msg-body">${mdLite(m.content || '', m.grounding)}</div>
+    ${chatGrounding(m.grounding)}
   </div>`;
 }
 
+/// What the assistant actually ran. Collapsed, because the command matters more
+/// often than the output, and open on a non-zero exit, because that is when it
+/// does not.
+function chatToolCards(tools) {
+  if (!Array.isArray(tools) || !tools.length) return '';
+  return `<div class="chat-tools">${tools.map((t) => `
+    <details class="chat-tool${t.code === 0 ? '' : ' failed'}"${t.code === 0 ? '' : ' open'}>
+      <summary>
+        <span class="chat-tool-id">${esc(t.tool)}</span>
+        <code class="chat-tool-cmd">${esc(t.command || '')}</code>
+        <span class="chat-tool-code">exit ${Number(t.code)}</span>
+      </summary>
+      <pre class="chat-tool-out">${esc(t.preview || '(no output)')}</pre>
+    </details>`).join('')}</div>`;
+}
+
+/// The grounding verdict. A citation the server could not resolve is the model
+/// asserting a record the engagement does not hold — the exact shape of the
+/// fabricated Critical this console has already produced — so it is shown as a
+/// warning on the answer rather than logged somewhere the operator won't look.
+function chatGrounding(g) {
+  if (!g) return '';
+  const bad = g.unresolved || [];
+  const ok = g.cited || [];
+  if (bad.length) {
+    const invented = bad.filter((u) => u.reason === 'no_such_record');
+    const recalled = bad.filter((u) => u.reason !== 'no_such_record');
+    const part = (list, head, why) => list.length ? `
+      <div><b>${head}</b> ${list.map((u) => `<code>${esc(u.reference)}</code>`).join(' ')}</div>
+      <em>${why}</em>` : '';
+    return `<div class="chat-grounding bad">
+      ${part(invented, `${invented.length} citation${invented.length > 1 ? 's match' : ' matches'} no record:`,
+        'Nothing on disk corresponds to this. Treat the claim as unsupported.')}
+      ${part(recalled, `${recalled.length} citation${recalled.length > 1 ? 's were' : ' was'} not attached:`,
+        'The record exists but was not in this turn — the answer is recalled, not read. Attach it with @ and ask again.')}
+    </div>`;
+  }
+  if (ok.length) {
+    return `<div class="chat-grounding ok">${ok.length} citation${ok.length > 1 ? 's' : ''} verified against your runs</div>`;
+  }
+  return '';
+}
+
 /// Enough markdown for an answer to read properly, escaped first so a finding's
-/// evidence cannot inject markup into the console.
-function mdLite(text) {
+/// evidence cannot inject markup into the console. Citations become chips: a
+/// resolved one opens the record, an unresolved one is marked as unsupported
+/// inline, where the claim is, not only in the footer.
+function mdLite(text, grounding) {
   let h = esc(text);
   h = h.replace(/```([\s\S]*?)```/g, (_, code) => `<pre class="chat-code">${code.trim()}</pre>`);
   h = h.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   h = h.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
   h = h.replace(/^### (.+)$/gm, '<h4>$1</h4>');
   h = h.replace(/^## (.+)$/gm, '<h3>$1</h3>');
+  h = chatCiteChips(h, grounding);
   h = h.replace(/\n/g, '<br>');
   return h;
 }
+
+function chatCiteChips(html, grounding) {
+  const bad = new Map(((grounding && grounding.unresolved) || []).map((u) => [u.reference, u.reason]));
+  return html.replace(/\[(run|finding):([\w.-]+)(#\d+)?\]/g, (whole, kind, id, n) => {
+    const key = `${kind}:${id}${n || ''}`;
+    const reason = bad.get(key);
+    const label = kind === 'run' ? id : `${id}${n || ''}`;
+    if (reason === 'no_such_record') {
+      return `<span class="chat-cite broken" title="No record matches this — unsupported claim">${esc(label)}</span>`;
+    }
+    if (reason) {
+      return `<span class="chat-cite recalled" title="Not attached to this turn — recalled, not read">${esc(label)}</span>`;
+    }
+    return `<a class="chat-cite" href="#" data-cite-run="${esc(id)}" title="Open ${esc(key)}">${esc(label)}</a>`;
+  });
+}
+
+// Delegated, so a citation stays clickable through every re-render of the
+// stream. A cited record the operator can open in one click is the difference
+// between a claim and a claim they can check.
+$('#chatStream')?.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-cite-run]');
+  if (!a) return;
+  e.preventDefault();
+  const id = a.dataset.citeRun;
+  const run = (state.runs || []).find((r) => r.id === id) || { id, state: 'complete' };
+  openRun(run);
+});
 
 function renderChatRefs() {
   const el = $('#chatRefs');
@@ -10931,7 +11062,12 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
         'Content-Type': 'application/json',
         ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
       },
-      body: JSON.stringify({ message, refs, model: $('#chatModel')?.value || '' }),
+      body: JSON.stringify({
+        message,
+        refs,
+        model: $('#chatModel')?.value || '',
+        tools: !!$('#chatTools')?.checked,
+      }),
     });
     if (!r.ok) throw new Error(`send failed (${r.status})`);
 
@@ -10940,6 +11076,9 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
     let buf = '';
     let answer = '';
     let notes = '';
+    const tools = [];
+    let grounding = null;
+    let progress = '';
 
     for (;;) {
       const { value, done } = await reader.read();
@@ -10967,10 +11106,31 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
           answer += `\n\n**Error:** ${ev.message}`;
         } else if (ev.type === 'usage' && ev.usd) {
           notes += `<div class="chat-note">$${Number(ev.usd).toFixed(4)} spent this engagement</div>`;
+        } else if (ev.type === 'tools') {
+          // The boundary, before the first packet: what the chat may touch is
+          // the operator's business, not an implementation detail.
+          notes += `<div class="chat-note">tools armed · scope ${esc((ev.scope || []).join(', ') || ev.target)}</div>`;
+        } else if (ev.type === 'progress') {
+          progress = ev.line;
+        } else if (ev.type === 'tool') {
+          tools.push(ev);
+          progress = '';
+        } else if (ev.type === 'grounding') {
+          grounding = ev;
         }
 
         const pend = $('#chatPending');
-        if (pend && answer) pend.querySelector('.chat-msg-body').innerHTML = mdLite(answer);
+        if (pend) {
+          const body = pend.querySelector('.chat-msg-body');
+          if (answer) body.innerHTML = mdLite(answer, grounding);
+          else if (progress) body.innerHTML = `<i class="spin"></i> ${esc(progress)}`;
+          // Tool cards appear as the loop runs, above the answer being written.
+          let cards = pend.querySelector('.chat-tools');
+          if (tools.length) {
+            if (!cards) pend.insertAdjacentHTML('afterbegin', chatToolCards(tools));
+            else cards.outerHTML = chatToolCards(tools);
+          }
+        }
         if (stream) stream.scrollTop = stream.scrollHeight;
       }
     }
@@ -10979,7 +11139,8 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
     if (pend) {
       pend.removeAttribute('id');
       pend.classList.remove('pending');
-      pend.querySelector('.chat-msg-body').innerHTML = mdLite(answer || '(no answer)') + notes;
+      pend.querySelector('.chat-msg-body').innerHTML = mdLite(answer || '(no answer)', grounding) + notes;
+      pend.insertAdjacentHTML('beforeend', chatGrounding(grounding));
     }
     chat.list = await api('/api/chat').catch(() => chat.list);
     renderChatList();
