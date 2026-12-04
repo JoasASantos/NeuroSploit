@@ -1,3 +1,8 @@
+---
+triggers: javascript, browser, timing, oracle
+cwe: CWE-203
+priority: 5
+---
 # Cross-Site Leaks (XS-Leaks)
 ## User Prompt
 You are analysing **{target}** for: Cross-Site Leak vulnerabilities. CWE-203

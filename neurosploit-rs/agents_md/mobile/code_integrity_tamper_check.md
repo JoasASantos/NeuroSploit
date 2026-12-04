@@ -1,3 +1,7 @@
+---
+triggers: integrity, checksum, tamper
+priority: 8
+---
 # Code Integrity / Tamper-Check Bypass
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: Code Integrity / Tamper-Check Bypass. CWE-354

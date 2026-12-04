@@ -1,3 +1,8 @@
+---
+triggers: cron, service, registry, startup, scheduled, backdoor
+chains: defense_evasion_linux_windows
+priority: 12
+---
 # Persistence (Linux and Windows Hosts)
 ## User Prompt
 You are analysing **{target}**: a host where you already have a foothold, for persistence-mechanism techniques an attacker would use to survive a reboot/credential-rotation/logout. CWE-506

@@ -1,3 +1,8 @@
+---
+triggers: sudo, suid, kernel, service, registry, uac
+chains: persistence_linux_windows, credential_access_linux_windows
+priority: 18
+---
 # Privilege Escalation (Linux and Windows)
 ## User Prompt
 You are analysing **{target}**: a foothold already obtained on a Linux or Windows host, for privilege escalation to root/Administrator/NT AUTHORITY\SYSTEM.

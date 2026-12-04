@@ -1,3 +1,7 @@
+---
+triggers: root, jailbreak, magisk, frida
+priority: 10
+---
 # Root/Jailbreak Detection and Bypass
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: Root/Jailbreak Detection and Bypass. CWE-919

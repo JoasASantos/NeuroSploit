@@ -1,0 +1,698 @@
+//! Skill-based exploration engine.
+//!
+//! Each markdown file in `agents_md/` is a **skill** — a methodology the LLM
+//! follows to explore one attack surface.  Today the pipeline fires every
+//! selected agent once and stops.  This module adds:
+//!
+//! 1. **Skill metadata** — parsed from an optional YAML frontmatter block at
+//!    the top of each `.md` file.  When absent the skill still works (backward
+//!    compatible), it just won't be auto-triggered by findings.
+//!
+//! 2. **SkillRouter** — given the current recon context + findings so far,
+//!    scores every skill and returns the ones worth running next.
+//!
+//! 3. **Autonomous exploration loop** — the pipeline calls `explore()` which
+//!    keeps running skills until no new confirmed findings appear or a budget
+//!    (rounds / tokens / time) is exhausted.
+//!
+//! ```text
+//!   recon ──→ SkillRouter ──→ [sqli, xss, ssrf]
+//!                                │
+//!                                ├─ sqli finds creds ──→ triggers [lateral_movement, priv_esc]
+//!                                ├─ xss finds stored XSS ──→ triggers [session_hijack, phishing]
+//!                                └─ ssrf finds cloud metadata ──→ triggers [cloud_infra, imds]
+//!                                            │
+//!                                            └─ loop until exhausted or budget spent
+//! ```
+
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+/// A skill's frontmatter metadata, parsed from the YAML block.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SkillMeta {
+    /// Recon signals that make this skill relevant (e.g., "php", "graphql",
+    /// "jwt", "upload", "api").  Matched case-insensitively against recon text.
+    #[serde(default)]
+    pub triggers: Vec<String>,
+
+    /// CWE ids this skill targets.
+    #[serde(default)]
+    pub cwe: Vec<String>,
+
+    /// Skills to run when THIS skill produces a confirmed finding.
+    /// E.g., `sql_injection` chains to `credential_access_linux_windows`.
+    #[serde(default)]
+    pub chains: Vec<String>,
+
+    /// Capability requirements: "sandbox", "network", "smb", "docker".
+    #[serde(default)]
+    pub requires: Vec<String>,
+
+    /// Priority boost (0-100). Skills with higher priority run first when
+    /// multiple are equally triggered.
+    #[serde(default)]
+    pub priority: i32,
+
+    /// Maximum rounds this skill should run per exploration session.
+    #[serde(default = "default_max_rounds")]
+    pub max_rounds: u32,
+
+    /// Category for grouping: vuln, infra, cloud, mobile, chain, recon.
+    #[serde(default)]
+    pub category: String,
+}
+
+fn default_max_rounds() -> u32 { 2 }
+
+/// A loaded skill — the markdown methodology + its metadata.
+#[derive(Debug, Clone, Serialize)]
+pub struct Skill {
+    pub name: String,
+    pub title: String,
+    pub cwe: String,
+    pub category: String,
+    pub meta: SkillMeta,
+    #[serde(skip)]
+    pub system: String,
+    #[serde(skip)]
+    pub user: String,
+}
+
+impl Skill {
+    /// Convert to the legacy Agent struct for backward compatibility with
+    /// the existing pipeline code.
+    pub fn to_agent(&self) -> crate::agents::Agent {
+        crate::agents::Agent {
+            name: self.name.clone(),
+            title: self.title.clone(),
+            cwe: self.cwe.clone(),
+            kind: self.category.clone(),
+            system: self.system.clone(),
+            user: self.user.clone(),
+        }
+    }
+}
+
+/// The loaded skill catalog.
+#[derive(Default)]
+pub struct SkillCatalog {
+    pub skills: Vec<Skill>,
+    by_name: HashMap<String, usize>,
+    chain_map: HashMap<String, Vec<String>>,
+}
+
+impl SkillCatalog {
+    pub fn get(&self, name: &str) -> Option<&Skill> {
+        self.by_name.get(name).map(|i| &self.skills[*i])
+    }
+
+    pub fn total(&self) -> usize {
+        self.skills.len()
+    }
+
+    /// Skills that should fire when `source_skill` produces a finding.
+    pub fn chains_for(&self, source_skill: &str) -> Vec<&Skill> {
+        self.chain_map.get(source_skill)
+            .map(|names| names.iter().filter_map(|n| self.get(n)).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Load all skills from `<base>/agents_md/` — walks every subdirectory.
+pub fn load_catalog(base: &Path) -> SkillCatalog {
+    let root = base.join("agents_md");
+    let categories = ["vulns", "infra", "cloud", "mobile", "meta", "recon", "code", "chains", "ai", "container"];
+    let mut skills = Vec::new();
+
+    for cat in &categories {
+        let dir = root.join(cat);
+        if !dir.is_dir() { continue; }
+        for entry in walkdir::WalkDir::new(&dir).max_depth(1).into_iter().flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("md") { continue; }
+            if let Some(skill) = parse_skill(path, cat) {
+                skills.push(skill);
+            }
+        }
+    }
+
+    skills.sort_by(|a, b| b.meta.priority.cmp(&a.meta.priority).then(a.name.cmp(&b.name)));
+
+    let by_name: HashMap<String, usize> = skills.iter().enumerate()
+        .map(|(i, s)| (s.name.clone(), i))
+        .collect();
+
+    let chain_map: HashMap<String, Vec<String>> = skills.iter()
+        .filter(|s| !s.meta.chains.is_empty())
+        .map(|s| (s.name.clone(), s.meta.chains.clone()))
+        .collect();
+
+    SkillCatalog { skills, by_name, chain_map }
+}
+
+fn parse_skill(path: &Path, category: &str) -> Option<Skill> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let name = path.file_stem()?.to_str()?.to_string();
+
+    let (meta, body) = parse_frontmatter(&text);
+    let title = extract_title(&body).unwrap_or_else(|| name.clone());
+    let cwe = extract_cwe(&body);
+    let system = extract_section(&body, "System Prompt");
+    let user = extract_section(&body, "User Prompt");
+
+    let mut skill_meta = meta;
+    if skill_meta.category.is_empty() {
+        skill_meta.category = category.to_string();
+    }
+    if skill_meta.cwe.is_empty() && !cwe.is_empty() {
+        skill_meta.cwe = vec![cwe.clone()];
+    }
+
+    Some(Skill {
+        name,
+        title,
+        cwe,
+        category: skill_meta.category.clone(),
+        meta: skill_meta,
+        system,
+        user,
+    })
+}
+
+/// Parse frontmatter from the markdown.  Accepts two formats:
+///
+/// **JSON5** (preferred — already a dependency):
+/// ```text
+/// ---json5
+/// { triggers: ["php", "mysql"], chains: ["cred_extraction"], priority: 10 }
+/// ---
+/// ```
+///
+/// **Simple key-value** (no extra dependency, quick to write):
+/// ```text
+/// ---
+/// triggers: php, mysql
+/// chains: cred_extraction
+/// priority: 10
+/// ---
+/// ```
+fn parse_frontmatter(text: &str) -> (SkillMeta, String) {
+    if !text.starts_with("---") {
+        return (SkillMeta::default(), text.to_string());
+    }
+    let first_line_end = text.find('\n').unwrap_or(text.len());
+    let tag = text[3..first_line_end].trim();
+    let after_first = &text[first_line_end + 1..];
+    let Some(end) = after_first.find("\n---") else {
+        return (SkillMeta::default(), text.to_string());
+    };
+    let front = &after_first[..end];
+    let body = &after_first[end + 4..];
+
+    if tag == "json5" || front.trim_start().starts_with('{') {
+        match json5::from_str::<SkillMeta>(front) {
+            Ok(meta) => return (meta, body.to_string()),
+            Err(_) => {}
+        }
+    }
+
+    // Simple key-value parser (no extra dependency needed).
+    let mut meta = SkillMeta::default();
+    for line in front.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') { continue; }
+        let Some((key, val)) = line.split_once(':') else { continue };
+        let key = key.trim();
+        let val = val.trim();
+        let list: Vec<String> = val.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        match key {
+            "triggers" => meta.triggers = list,
+            "chains" => meta.chains = list,
+            "cwe" => meta.cwe = list,
+            "requires" => meta.requires = list,
+            "priority" => meta.priority = val.parse().unwrap_or(0),
+            "max_rounds" => meta.max_rounds = val.parse().unwrap_or(2),
+            "category" => meta.category = val.to_string(),
+            _ => {}
+        }
+    }
+    (meta, body.to_string())
+}
+
+fn extract_title(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("# ") && !trimmed.starts_with("## ") {
+            return Some(trimmed[2..].trim().to_string());
+        }
+    }
+    None
+}
+
+fn extract_cwe(text: &str) -> String {
+    let re = regex::Regex::new(r"CWE-\d+").unwrap();
+    re.find(text).map(|m| m.as_str().to_string()).unwrap_or_default()
+}
+
+fn extract_section(text: &str, header: &str) -> String {
+    let pattern = format!("## {header}");
+    let Some(start) = text.find(&pattern) else { return String::new() };
+    let after = &text[start + pattern.len()..];
+    let body_start = after.find('\n').map(|i| i + 1).unwrap_or(0);
+    let body = &after[body_start..];
+    if let Some(next_section) = body.find("\n## ") {
+        body[..next_section].trim().to_string()
+    } else {
+        body.trim().to_string()
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Skill Router — decides which skills to run based on context
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Context the router uses to score skills.
+pub struct ExplorationContext {
+    pub recon: String,
+    pub findings: Vec<crate::types::Finding>,
+    pub skills_ran: HashSet<String>,
+    pub round: u32,
+}
+
+/// A scored skill ready for execution.
+#[derive(Debug, Clone)]
+pub struct ScoredSkill {
+    pub skill: Skill,
+    pub score: f64,
+    pub reason: String,
+}
+
+/// Score every skill against the current context and return the top `limit`
+/// worth running, highest score first.
+pub fn route(catalog: &SkillCatalog, ctx: &ExplorationContext, limit: usize) -> Vec<ScoredSkill> {
+    let recon_lower = ctx.recon.to_ascii_lowercase();
+
+    let mut scored: Vec<ScoredSkill> = catalog.skills.iter()
+        .filter_map(|skill| {
+            let runs_so_far = ctx.skills_ran.iter()
+                .filter(|r| r.as_str() == skill.name)
+                .count() as u32;
+            if runs_so_far >= skill.meta.max_rounds {
+                return None;
+            }
+
+            let mut score = 0.0f64;
+            let mut reasons = Vec::new();
+
+            // 1. Recon trigger match
+            let trigger_hits: Vec<&String> = skill.meta.triggers.iter()
+                .filter(|t| recon_lower.contains(&t.to_ascii_lowercase()))
+                .collect();
+            if !trigger_hits.is_empty() {
+                score += 10.0 * trigger_hits.len() as f64;
+                reasons.push(format!("recon:{}", trigger_hits.iter().map(|t| t.as_str()).collect::<Vec<_>>().join("+")));
+            }
+
+            // 2. Finding-triggered chains: a previous skill's finding chains to this one
+            for f in &ctx.findings {
+                if let Some(chains) = catalog.chain_map.get(&f.agent) {
+                    if chains.contains(&skill.name) && !ctx.skills_ran.contains(&skill.name) {
+                        score += 25.0;
+                        reasons.push(format!("chain:{}", f.agent));
+                    }
+                }
+                // CWE-based chain: finding's CWE is in a different skill's trigger CWEs
+                if !f.cwe.is_empty() && skill.meta.cwe.iter().any(|c| c == &f.cwe) {
+                    score += 5.0;
+                }
+            }
+
+            // 3. Priority boost
+            score += skill.meta.priority as f64 * 0.5;
+
+            // 4. Penalty for already-ran skills (diminishing returns)
+            if runs_so_far > 0 {
+                score *= 0.3_f64.powi(runs_so_far as i32);
+            }
+
+            // 5. First round: skills with no specific triggers still get a base score
+            //    so they participate in the initial sweep (backward compat)
+            if ctx.round == 0 && skill.meta.triggers.is_empty() && score < 1.0 {
+                score = 1.0;
+                reasons.push("initial-sweep".into());
+            }
+
+            if score > 0.0 {
+                Some(ScoredSkill {
+                    skill: skill.clone(),
+                    score,
+                    reason: reasons.join(", "),
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    scored.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    scored.truncate(limit);
+    scored
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Exploration loop — autonomous multi-round skill execution
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Budget for the autonomous exploration loop.
+#[derive(Debug, Clone)]
+pub struct ExplorationBudget {
+    pub max_rounds: u32,
+    pub max_skills_per_round: usize,
+    pub max_total_skills: usize,
+}
+
+impl Default for ExplorationBudget {
+    fn default() -> Self {
+        ExplorationBudget {
+            max_rounds: 5,
+            max_skills_per_round: 8,
+            max_total_skills: 30,
+        }
+    }
+}
+
+/// Result of one exploration round.
+#[derive(Debug, Clone, Serialize)]
+pub struct RoundResult {
+    pub round: u32,
+    pub skills_ran: Vec<String>,
+    pub new_findings: usize,
+    pub total_findings: usize,
+    pub chained_skills: Vec<String>,
+}
+
+/// The full exploration result.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExplorationResult {
+    pub rounds: Vec<RoundResult>,
+    pub total_skills_ran: usize,
+    pub stop_reason: String,
+}
+
+impl ExplorationResult {
+    pub fn new() -> Self {
+        ExplorationResult { rounds: Vec::new(), total_skills_ran: 0, stop_reason: String::new() }
+    }
+}
+
+/// Decide what to run next based on current findings.
+/// Returns the skills to chain into, or empty if exploration should stop.
+pub fn next_round(
+    catalog: &SkillCatalog,
+    all_findings: &[crate::types::Finding],
+    skills_ran: &HashSet<String>,
+    recon: &str,
+    round: u32,
+    budget: &ExplorationBudget,
+) -> Vec<ScoredSkill> {
+    if round >= budget.max_rounds {
+        return Vec::new();
+    }
+    if skills_ran.len() >= budget.max_total_skills {
+        return Vec::new();
+    }
+
+    let ctx = ExplorationContext {
+        recon: recon.to_string(),
+        findings: all_findings.to_vec(),
+        skills_ran: skills_ran.clone(),
+        round,
+    };
+
+    let mut next = route(catalog, &ctx, budget.max_skills_per_round);
+
+    // Only continue if there are chain-triggered skills or it's the first round
+    if round > 0 {
+        next.retain(|s| s.reason.contains("chain:") || s.score >= 15.0);
+    }
+
+    // Don't exceed total budget
+    let remaining = budget.max_total_skills.saturating_sub(skills_ran.len());
+    next.truncate(remaining);
+
+    next
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Finding intelligence extraction — mine actionable insumos from findings
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Actionable intelligence extracted from a set of findings.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct FindingIntel {
+    pub credentials: Vec<(String, String)>,
+    pub new_endpoints: Vec<String>,
+    pub secrets: Vec<String>,
+    pub technologies: Vec<String>,
+    pub internal_hosts: Vec<String>,
+}
+
+impl FindingIntel {
+    pub fn is_empty(&self) -> bool {
+        self.credentials.is_empty() && self.new_endpoints.is_empty()
+            && self.secrets.is_empty() && self.internal_hosts.is_empty()
+    }
+
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.credentials.is_empty() { parts.push(format!("{} cred(s)", self.credentials.len())); }
+        if !self.new_endpoints.is_empty() { parts.push(format!("{} endpoint(s)", self.new_endpoints.len())); }
+        if !self.secrets.is_empty() { parts.push(format!("{} secret(s)", self.secrets.len())); }
+        if !self.internal_hosts.is_empty() { parts.push(format!("{} host(s)", self.internal_hosts.len())); }
+        if parts.is_empty() { "no actionable intel".into() } else { parts.join(", ") }
+    }
+
+    pub fn to_recon_context(&self) -> String {
+        let mut ctx = String::new();
+        if !self.credentials.is_empty() {
+            ctx.push_str("\n\nDISCOVERED CREDENTIALS (from exploitation):\n");
+            for (user, hint) in &self.credentials {
+                ctx.push_str(&format!("  - user: {user} ({hint})\n"));
+            }
+        }
+        if !self.new_endpoints.is_empty() {
+            ctx.push_str("\n\nDISCOVERED ENDPOINTS (from exploitation):\n");
+            for ep in &self.new_endpoints {
+                ctx.push_str(&format!("  - {ep}\n"));
+            }
+        }
+        if !self.secrets.is_empty() {
+            ctx.push_str("\n\nDISCOVERED SECRETS (from exploitation):\n");
+            for s in &self.secrets {
+                ctx.push_str(&format!("  - {s}\n"));
+            }
+        }
+        if !self.internal_hosts.is_empty() {
+            ctx.push_str("\n\nDISCOVERED INTERNAL HOSTS (from exploitation):\n");
+            for h in &self.internal_hosts {
+                ctx.push_str(&format!("  - {h}\n"));
+            }
+        }
+        ctx
+    }
+}
+
+/// Extract actionable intelligence from a set of findings.
+pub fn extract_intel(findings: &[crate::types::Finding]) -> FindingIntel {
+    let mut intel = FindingIntel::default();
+
+    for f in findings {
+        let evidence_lower = f.evidence.to_ascii_lowercase();
+        let title_lower = f.title.to_ascii_lowercase();
+
+        // Extract credentials from findings
+        if !f.secret.is_empty() && !f.account.is_empty() {
+            intel.credentials.push((f.account.clone(), format!("from {}", f.agent)));
+        }
+        if title_lower.contains("credential") || title_lower.contains("password")
+            || title_lower.contains("default cred") || title_lower.contains("weak password")
+        {
+            if !f.account.is_empty() {
+                intel.credentials.push((f.account.clone(), format!("from {}: {}", f.agent, f.title)));
+            }
+        }
+
+        // Extract new endpoints from findings
+        if !f.endpoint.is_empty() && f.endpoint.starts_with("http") {
+            let ep = f.endpoint.trim().to_string();
+            if !intel.new_endpoints.contains(&ep) {
+                intel.new_endpoints.push(ep);
+            }
+        }
+
+        // Extract secrets/tokens/API keys from evidence
+        if evidence_lower.contains("api_key") || evidence_lower.contains("apikey")
+            || evidence_lower.contains("secret_key") || evidence_lower.contains("access_token")
+            || evidence_lower.contains("bearer ") || evidence_lower.contains("authorization:")
+        {
+            let snippet: String = f.evidence.chars().take(200).collect();
+            intel.secrets.push(format!("from {}: {}", f.agent, snippet));
+        }
+
+        // Extract internal hosts from evidence (IP addresses, internal URLs)
+        let ip_re = regex::Regex::new(r"\b(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b").unwrap();
+        for cap in ip_re.find_iter(&f.evidence) {
+            let ip = cap.as_str().to_string();
+            if !intel.internal_hosts.contains(&ip) {
+                intel.internal_hosts.push(ip);
+            }
+        }
+    }
+
+    intel.credentials.dedup();
+    intel.new_endpoints.dedup();
+    intel
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn test_skill(name: &str, triggers: Vec<&str>, chains: Vec<&str>) -> Skill {
+        Skill {
+            name: name.into(),
+            title: name.into(),
+            cwe: String::new(),
+            category: "vuln".into(),
+            meta: SkillMeta {
+                triggers: triggers.into_iter().map(|s| s.to_string()).collect(),
+                chains: chains.into_iter().map(|s| s.to_string()).collect(),
+                priority: 0,
+                max_rounds: 2,
+                category: "vuln".into(),
+                ..Default::default()
+            },
+            system: String::new(),
+            user: String::new(),
+        }
+    }
+
+    fn build_catalog(skills: Vec<Skill>) -> SkillCatalog {
+        let by_name: HashMap<String, usize> = skills.iter().enumerate()
+            .map(|(i, s)| (s.name.clone(), i))
+            .collect();
+        let chain_map: HashMap<String, Vec<String>> = skills.iter()
+            .filter(|s| !s.meta.chains.is_empty())
+            .map(|s| (s.name.clone(), s.meta.chains.clone()))
+            .collect();
+        SkillCatalog { skills, by_name, chain_map }
+    }
+
+    #[test]
+    fn trigger_match_scores_higher() {
+        let catalog = build_catalog(vec![
+            test_skill("sqli", vec!["sql", "database", "mysql"], vec![]),
+            test_skill("xss", vec!["javascript", "html", "dom"], vec![]),
+            test_skill("ssrf", vec!["api", "curl", "fetch"], vec![]),
+        ]);
+        let ctx = ExplorationContext {
+            recon: "MySQL database detected on port 3306, PHP application".into(),
+            findings: vec![],
+            skills_ran: HashSet::new(),
+            round: 0,
+        };
+        let scored = route(&catalog, &ctx, 10);
+        assert!(!scored.is_empty());
+        assert_eq!(scored[0].skill.name, "sqli", "sqli should score highest with MySQL in recon");
+    }
+
+    #[test]
+    fn chain_triggers_next_skill() {
+        let catalog = build_catalog(vec![
+            test_skill("sqli", vec!["sql"], vec!["cred_extraction"]),
+            test_skill("cred_extraction", vec![], vec!["lateral_movement"]),
+            test_skill("lateral_movement", vec![], vec![]),
+        ]);
+
+        let finding = crate::types::Finding {
+            agent: "sqli".into(),
+            title: "SQL Injection in login".into(),
+            severity: "Critical".into(),
+            cwe: "CWE-89".into(),
+            validated: true,
+            review_status: "confirmed".into(),
+            ..Default::default()
+        };
+
+        let ctx = ExplorationContext {
+            recon: String::new(),
+            findings: vec![finding],
+            skills_ran: ["sqli"].iter().map(|s| s.to_string()).collect(),
+            round: 1,
+        };
+        let scored = route(&catalog, &ctx, 10);
+        assert!(scored.iter().any(|s| s.skill.name == "cred_extraction"),
+            "cred_extraction should be triggered by sqli finding chain");
+    }
+
+    #[test]
+    fn max_rounds_respected() {
+        let catalog = build_catalog(vec![
+            test_skill("xss", vec!["html"], vec![]),
+        ]);
+        let mut ran = HashSet::new();
+        ran.insert("xss".to_string());
+        ran.insert("xss".to_string()); // duplicate won't increase count in HashSet
+
+        let budget = ExplorationBudget { max_rounds: 1, ..Default::default() };
+        let next = next_round(&catalog, &[], &ran, "html page", 1, &budget);
+        assert!(next.is_empty(), "should stop after max_rounds");
+    }
+
+    #[test]
+    fn frontmatter_simple_kv() {
+        let text = "---\ntriggers: php, mysql\nchains: cred_extraction\npriority: 10\n---\n# SQL Injection\n## User Prompt\nTest {target}\n## System Prompt\nYou are a specialist.";
+        let (meta, body) = parse_frontmatter(text);
+        assert_eq!(meta.triggers, vec!["php", "mysql"]);
+        assert_eq!(meta.chains, vec!["cred_extraction"]);
+        assert_eq!(meta.priority, 10);
+        assert!(body.contains("# SQL Injection"));
+    }
+
+    #[test]
+    fn frontmatter_json5() {
+        let text = "---json5\n{ triggers: [\"php\", \"mysql\"], chains: [\"cred_extraction\"], priority: 10 }\n---\n# SQL Injection";
+        let (meta, body) = parse_frontmatter(text);
+        assert_eq!(meta.triggers, vec!["php", "mysql"]);
+        assert_eq!(meta.chains, vec!["cred_extraction"]);
+        assert_eq!(meta.priority, 10);
+        assert!(body.contains("# SQL Injection"));
+    }
+
+    #[test]
+    fn backward_compat_no_frontmatter() {
+        let text = "# XSS\n## User Prompt\nTest\n## System Prompt\nSpecialist.";
+        let (meta, body) = parse_frontmatter(text);
+        assert!(meta.triggers.is_empty());
+        assert!(body.contains("# XSS"));
+    }
+
+    #[test]
+    fn initial_sweep_includes_all() {
+        let catalog = build_catalog(vec![
+            test_skill("sqli", vec![], vec![]),
+            test_skill("xss", vec![], vec![]),
+        ]);
+        let ctx = ExplorationContext {
+            recon: "some target".into(),
+            findings: vec![],
+            skills_ran: HashSet::new(),
+            round: 0,
+        };
+        let scored = route(&catalog, &ctx, 10);
+        assert_eq!(scored.len(), 2, "first round should include all skills even without triggers");
+    }
+}

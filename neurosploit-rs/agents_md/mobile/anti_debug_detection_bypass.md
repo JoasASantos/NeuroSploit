@@ -1,3 +1,7 @@
+---
+triggers: debug, ptrace, anti-debug
+priority: 8
+---
 # Anti-Debug Detection and Bypass
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: Anti-Debug Detection and Bypass. CWE-388

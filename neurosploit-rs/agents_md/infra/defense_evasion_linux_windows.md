@@ -1,3 +1,7 @@
+---
+triggers: av, edr, defender, amsi, etw
+priority: 10
+---
 # Defense Evasion (Linux and Windows Hosts)
 ## User Prompt
 You are analysing **{target}**: a host where security controls (AV/EDR, logging, application allowlisting) may interfere with proving a finding, for defense-evasion technique awareness. CWE-778

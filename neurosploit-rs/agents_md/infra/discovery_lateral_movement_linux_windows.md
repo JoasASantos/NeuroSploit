@@ -1,3 +1,8 @@
+---
+triggers: network, subnet, smb, wmi, psexec, rdp, ssh
+chains: credential_access_linux_windows
+priority: 15
+---
 # Discovery and Lateral Movement (Linux and Windows Hosts)
 ## User Prompt
 You are analysing **{target}**: a host/network position already reached, for discovery of further attack surface and lateral movement to additional hosts. CWE-200

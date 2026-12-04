@@ -1,3 +1,8 @@
+---
+triggers: docker, kubernetes, k8s, container, pod, helm, registry
+chains: privilege_escalation_linux_windows
+priority: 15
+---
 # Container and Kubernetes Security Assessment
 ## User Prompt
 You are assessing container and Kubernetes infrastructure for **{target}** on an authorized engagement. The goal is to identify misconfigurations, escape vectors, weak RBAC, exposed secrets, and supply chain risks in containerized environments. CWE-250

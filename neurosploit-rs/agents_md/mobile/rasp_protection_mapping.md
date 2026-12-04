@@ -1,3 +1,7 @@
+---
+triggers: rasp, runtime, protection
+priority: 8
+---
 # RASP and Anti-Tamper Mapping
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: RASP and Anti-Tamper Mapping. CWE-693

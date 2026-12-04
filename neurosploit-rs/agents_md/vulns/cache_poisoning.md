@@ -1,3 +1,9 @@
+---
+triggers: cache, cdn, varnish, cloudflare, akamai, fastly
+chains: xss_all_variants
+cwe: CWE-349
+priority: 10
+---
 # Web Cache Poisoning and Cache Deception
 ## User Prompt
 You are analysing **{target}** for: Web Cache Poisoning and Cache Deception. CWE-525

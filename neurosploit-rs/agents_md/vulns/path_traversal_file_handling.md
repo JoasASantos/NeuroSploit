@@ -1,3 +1,9 @@
+---
+triggers: file, download, upload, path, include, lfi, rfi, php
+chains: credential_access_linux_windows
+cwe: CWE-22
+priority: 15
+---
 # Path Traversal, Null-Byte, and Archive (Zip Slip) File Handling
 ## User Prompt
 You are analysing **{target}** for: path traversal, null-byte/extension bypass, and archive-extraction path traversal (Zip Slip). CWE-22

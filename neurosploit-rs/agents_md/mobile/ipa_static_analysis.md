@@ -1,3 +1,7 @@
+---
+triggers: ipa, ios, swift, objective-c
+priority: 10
+---
 # IPA Static Analysis
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: IPA Static Analysis. CWE-919

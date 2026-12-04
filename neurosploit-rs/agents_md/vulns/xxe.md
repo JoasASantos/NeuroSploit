@@ -1,3 +1,9 @@
+---
+triggers: xml, soap, wsdl, svg, xlsx, docx, rss
+chains: ssrf, path_traversal_file_handling
+cwe: CWE-611
+priority: 15
+---
 # XML External Entity (XXE) Injection
 ## User Prompt
 You are analysing **{target}** for: XXE and related XML parser abuse. CWE-611

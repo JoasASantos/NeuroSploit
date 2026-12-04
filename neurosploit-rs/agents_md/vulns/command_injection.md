@@ -1,3 +1,9 @@
+---
+triggers: exec, system, shell, popen, subprocess, backtick, cgi, ping
+chains: privilege_escalation_linux_windows, persistence_linux_windows
+cwe: CWE-78
+priority: 20
+---
 # OS Command Injection
 ## User Prompt
 You are analysing **{target}** for: OS command injection. CWE-78

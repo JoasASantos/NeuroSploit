@@ -1,3 +1,8 @@
+---
+triggers: ssh, rdp, smb, ftp, telnet, vnc, winrm
+chains: credential_access_linux_windows, discovery_lateral_movement_linux_windows
+priority: 20
+---
 # Initial Access (Linux and Windows Hosts)
 ## User Prompt
 You are analysing **{target}** for: initial-access techniques against a Linux or Windows host or service, beyond web-application-layer vulns (which have their own dedicated doctrines — SQLi, XSS, SSRF, IDOR, etc.). CWE-287 / CWE-1188

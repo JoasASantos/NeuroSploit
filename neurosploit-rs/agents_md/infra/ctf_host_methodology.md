@@ -1,3 +1,7 @@
+---
+triggers: ctf, challenge, flag
+priority: 5
+---
 # CTF-Style Host Methodology (HTB/THM-class boxes)
 ## User Prompt
 You are analysing **{target}**: a single host meant to be fully compromised (HackTheBox/TryHackMe-class box or an equivalent lab/CTF machine), not a single web vuln class.

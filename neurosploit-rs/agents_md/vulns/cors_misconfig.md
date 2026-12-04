@@ -1,3 +1,9 @@
+---
+triggers: cors, origin, access-control, api, cross-origin
+chains: xss_all_variants
+cwe: CWE-942
+priority: 8
+---
 # CORS Misconfiguration
 ## User Prompt
 You are analysing **{target}** for: Cross-Origin Resource Sharing misconfiguration. CWE-942

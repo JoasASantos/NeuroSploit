@@ -1,3 +1,8 @@
+---
+triggers: http, ssl, tls, cookie, header, server
+cwe: CWE-326
+priority: 5
+---
 # Weak Cryptography and Sensitive Information Disclosure
 ## User Prompt
 You are analysing **{target}** for: weak/misused cryptography and sensitive information disclosure. CWE-327 / CWE-200

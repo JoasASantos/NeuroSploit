@@ -1,3 +1,8 @@
+---
+triggers: form, post, csrf, x-frame, clickjack
+cwe: CWE-352
+priority: 8
+---
 # CSRF and Clickjacking
 ## User Prompt
 You are analysing **{target}** for: Cross-Site Request Forgery and Clickjacking (forced UI interaction). CWE-352 / CWE-1021

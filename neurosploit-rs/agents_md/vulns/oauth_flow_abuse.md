@@ -1,3 +1,9 @@
+---
+triggers: oauth, openid, sso, saml, login, callback, redirect_uri
+chains: idor_mass_assignment
+cwe: CWE-287
+priority: 12
+---
 # OAuth / OIDC Flow Abuse
 ## User Prompt
 You are analysing **{target}** for: OAuth2/OIDC authorization-flow weaknesses. CWE-290

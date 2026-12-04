@@ -1,3 +1,9 @@
+---
+triggers: template, jinja, twig, freemarker, velocity, thymeleaf, flask, django, python
+chains: command_injection
+cwe: CWE-1336
+priority: 18
+---
 # Server-Side Template Injection (SSTI)
 ## User Prompt
 You are analysing **{target}** for: Server-Side Template Injection. CWE-1336

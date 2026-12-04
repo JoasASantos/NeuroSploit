@@ -1,3 +1,9 @@
+---
+triggers: jwt, token, bearer, authorization, auth
+chains: idor_mass_assignment, oauth_flow_abuse
+cwe: CWE-345
+priority: 15
+---
 # JWT Attacks
 ## User Prompt
 You are analysing **{target}** for: JSON Web Token (JWT) signature and claims-trust weaknesses. CWE-347

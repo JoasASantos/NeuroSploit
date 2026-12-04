@@ -1,3 +1,7 @@
+---
+triggers: http, proxy, burp, traffic
+priority: 10
+---
 # Mobile Network Traffic Analysis
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: Mobile Network Traffic Analysis. CWE-319
