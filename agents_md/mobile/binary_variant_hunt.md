@@ -1,3 +1,9 @@
+---
+triggers: binary, patch, variant
+priority: 18
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Variant Hunt Agent
 
 Class: CWE-1120

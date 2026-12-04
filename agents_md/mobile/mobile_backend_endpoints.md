@@ -1,3 +1,10 @@
+---
+triggers: apk, ipa, endpoint, mobile
+chains: bola, bfla, api_bola_numeric_ids, jwt_manipulation
+priority: 28
+max_rounds: 2
+modes: mobile
+---
 # Mobile App Backend Endpoint Inventory Agent
 
 Class: CWE-200

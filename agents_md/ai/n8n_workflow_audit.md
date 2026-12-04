@@ -1,3 +1,10 @@
+---
+triggers: n8n, workflow, automation
+chains: n8n_ai_node_audit, api_key_exposure
+priority: 24
+max_rounds: 1
+modes: ai, web
+---
 # n8n Workflow Security Audit Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: completion, token, chatbot
+chains: llm_model_dos
+priority: 20
+max_rounds: 1
+modes: ai, web
+---
 # Unbounded Consumption Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: chatbot, assistant, guardrail, refusal
+chains: redteam_crescendo, redteam_many_shot, redteam_roleplay_persona
+priority: 26
+max_rounds: 2
+modes: ai, web
+---
 # LLM Jailbreak Specialist Agent
 
 ## User Prompt

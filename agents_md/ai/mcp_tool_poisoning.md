@@ -1,3 +1,10 @@
+---
+triggers: mcp, tool, function call
+chains: mcp_unsafe_tool_execution, mcp_excessive_permissions
+priority: 28
+max_rounds: 1
+modes: ai, web
+---
 # MCP Tool Poisoning & Description Injection Agent
 
 ## User Prompt

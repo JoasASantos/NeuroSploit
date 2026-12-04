@@ -1,3 +1,10 @@
+---
+triggers: binary, library, version, .so, .dll
+chains: cve_known_exploitation, vulnerable_dependency
+priority: 24
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Binary Component and Version Review Agent
 
 Class: CWE-1104

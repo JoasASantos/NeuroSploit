@@ -1,3 +1,10 @@
+---
+triggers: parser, decode, deserialize, binary
+chains: binary_crash_triage_fuzz, binary_memory_safety_review
+priority: 24
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native File and Protocol Parser Review Agent
 
 Class: CWE-20

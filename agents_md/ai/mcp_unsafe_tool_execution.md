@@ -1,3 +1,10 @@
+---
+triggers: mcp, tool, exec, function call
+chains: command_injection, llm_excessive_agency
+priority: 28
+max_rounds: 2
+modes: ai, web
+---
 # MCP Unsafe Tool Execution Agent
 
 ## User Prompt

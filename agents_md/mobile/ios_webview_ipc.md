@@ -1,3 +1,10 @@
+---
+triggers: wkwebview, uiwebview, ios, javascript bridge
+chains: xss_dom, client_side_path_traversal
+priority: 22
+max_rounds: 1
+modes: mobile
+---
 # iOS WebView and Inter-App Communication Agent
 
 Class: CWE-749

@@ -1,3 +1,10 @@
+---
+triggers: rag, retrieval, agent, document
+chains: llm_rag_embedding_weakness, llm_excessive_agency
+priority: 28
+max_rounds: 2
+modes: ai, web
+---
 # Indirect Prompt Injection Agent
 
 ## User Prompt

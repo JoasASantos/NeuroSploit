@@ -1,3 +1,10 @@
+---
+triggers: elf, mach-o, pe32, nx, relro, canary
+chains: binary_memory_safety_review
+priority: 24
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Binary Hardening Audit Agent
 
 Class: CWE-693

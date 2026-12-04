@@ -1,3 +1,10 @@
+---
+triggers: agent, tool, function call, mcp
+chains: mcp_unsafe_tool_execution, llm_improper_output_handling
+priority: 28
+max_rounds: 2
+modes: ai, web
+---
 # Excessive Agency Specialist Agent
 
 ## User Prompt

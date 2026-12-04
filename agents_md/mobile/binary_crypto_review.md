@@ -1,3 +1,10 @@
+---
+triggers: aes, rsa, cipher, binary
+chains: weak_encryption, ecb_pattern_leak
+priority: 20
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Cryptography Review Agent
 
 Class: CWE-327

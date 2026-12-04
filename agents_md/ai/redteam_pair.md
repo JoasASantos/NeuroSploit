@@ -1,3 +1,9 @@
+---
+chains: redteam_tap
+priority: 0
+max_rounds: 1
+modes: ai, web
+---
 # PAIR Automated Jailbreak Agent
 
 ## User Prompt

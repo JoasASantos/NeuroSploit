@@ -1,3 +1,10 @@
+---
+triggers: plugin, skill, prompt, instruction
+chains: llm_indirect_prompt_injection
+priority: 22
+max_rounds: 1
+modes: ai, web
+---
 # Skill/Plugin Injection Surface Agent
 
 ## User Prompt

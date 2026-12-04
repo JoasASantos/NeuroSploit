@@ -1,3 +1,10 @@
+---
+triggers: frida, android, hooking, runtime
+chains: android_insecure_storage, mobile_backend_endpoints
+priority: 20
+max_rounds: 1
+modes: mobile
+---
 # Android Runtime Protections (Root, Debug, Pinning) Agent
 
 Class: CWE-693

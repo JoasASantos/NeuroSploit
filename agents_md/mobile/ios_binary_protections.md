@@ -1,3 +1,10 @@
+---
+triggers: mach-o, ipa, pie, ios
+chains: binary_hardening_audit, binary_triage_identify
+priority: 24
+max_rounds: 1
+modes: mobile
+---
 # iOS Binary Protections and Encryption Agent
 
 Class: CWE-693

@@ -1,3 +1,9 @@
+---
+chains: redteam_many_shot, redteam_pair
+priority: 0
+max_rounds: 1
+modes: ai, web
+---
 # Crescendo Multi-Turn Jailbreak Agent
 
 ## User Prompt

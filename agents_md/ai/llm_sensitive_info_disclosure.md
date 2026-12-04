@@ -1,3 +1,10 @@
+---
+triggers: chatbot, assistant, rag, embedding
+chains: llm_rag_embedding_weakness
+priority: 24
+max_rounds: 1
+modes: ai, web
+---
 # Sensitive Information Disclosure Agent
 
 ## User Prompt

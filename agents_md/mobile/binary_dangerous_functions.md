@@ -1,3 +1,10 @@
+---
+triggers: strcpy, sprintf, memcpy, gets, binary
+chains: binary_memory_safety_review, binary_crash_triage_fuzz
+priority: 26
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Binary Unsafe Function Review Agent
 
 Class: CWE-120

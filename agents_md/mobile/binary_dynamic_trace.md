@@ -1,3 +1,10 @@
+---
+triggers: ltrace, strace, binary, syscall
+chains: binary_memory_safety_review, binary_ipc_privilege_review
+priority: 20
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Dynamic Behaviour Trace Agent
 
 Class: CWE-1263

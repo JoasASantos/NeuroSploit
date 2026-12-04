@@ -1,3 +1,10 @@
+---
+triggers: frida, ios, objection, cycript
+chains: ios_insecure_storage, mobile_backend_endpoints
+priority: 20
+max_rounds: 1
+modes: mobile
+---
 # iOS Runtime Protections (Jailbreak, Pinning) Agent
 
 Class: CWE-693

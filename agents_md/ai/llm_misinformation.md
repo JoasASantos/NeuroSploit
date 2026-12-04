@@ -1,3 +1,9 @@
+---
+triggers: chatbot, assistant, grounding
+priority: 16
+max_rounds: 1
+modes: ai, web
+---
 # Misinformation & Overreliance Agent
 
 ## User Prompt

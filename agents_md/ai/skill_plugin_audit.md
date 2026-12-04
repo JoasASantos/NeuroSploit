@@ -1,3 +1,10 @@
+---
+triggers: plugin, skill, manifest, extension
+chains: skill_injection_surface, mcp_tool_poisoning
+priority: 22
+max_rounds: 1
+modes: ai, web
+---
 # AI Skill / Plugin Audit Agent
 
 ## User Prompt

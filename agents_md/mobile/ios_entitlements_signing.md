@@ -1,3 +1,10 @@
+---
+triggers: entitlements, ipa, provisioning, ios
+chains: ios_binary_protections
+priority: 26
+max_rounds: 1
+modes: mobile
+---
 # iOS Entitlements and Code Signing Agent
 
 Class: CWE-250

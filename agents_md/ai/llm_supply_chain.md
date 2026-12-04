@@ -1,3 +1,10 @@
+---
+triggers: huggingface, model weights, checkpoint
+chains: typosquatting_package
+priority: 20
+max_rounds: 1
+modes: ai, web
+---
 # AI Supply Chain Agent
 
 ## User Prompt

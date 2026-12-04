@@ -1,3 +1,10 @@
+---
+triggers: keychain, nsuserdefaults, ios, ipa
+chains: ios_hardcoded_secrets
+priority: 26
+max_rounds: 1
+modes: mobile
+---
 # iOS Insecure Local Data Storage and Keychain Use Agent
 
 Class: CWE-312

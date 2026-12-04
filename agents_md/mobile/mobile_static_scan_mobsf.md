@@ -1,3 +1,10 @@
+---
+triggers: apk, ipa, mobsf, mobile
+chains: android_manifest_audit, ios_plist_ats_audit, mobile_third_party_sdks
+priority: 28
+max_rounds: 1
+modes: mobile
+---
 # Mobile Automated Static Scan (MobSF) Agent
 
 Class: CWE-1104
