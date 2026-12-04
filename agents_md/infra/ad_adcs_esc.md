@@ -1,3 +1,10 @@
+---
+triggers: adcs, certificate, pki, ldap
+chains: ad_dcsync, ad_pth_ptt
+priority: 26
+max_rounds: 1
+modes: host
+---
 # AD CS Certificate Template & CA Misconfiguration (ESC1-ESC13) Agent
 
 ## User Prompt

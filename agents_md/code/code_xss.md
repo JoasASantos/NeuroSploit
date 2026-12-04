@@ -1,3 +1,10 @@
+---
+triggers: render, html, innerhtml, template
+chains: code_dom_xss_sinks, code_react_dangerous_html
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source XSS Reviewer Agent
 
 ## User Prompt

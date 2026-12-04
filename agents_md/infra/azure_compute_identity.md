@@ -1,3 +1,10 @@
+---
+triggers: azure, managed identity, vm
+chains: azure_imds_exposure, azure_rbac_privesc
+priority: 22
+max_rounds: 1
+modes: host, web, greybox
+---
 # Azure VM, NSG & Managed Identity Agent
 
 ## User Prompt

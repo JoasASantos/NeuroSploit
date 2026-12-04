@@ -1,3 +1,9 @@
+---
+triggers: setheader, header(, addheader
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source HTTP Header Injection Reviewer Agent
 
 ## User Prompt

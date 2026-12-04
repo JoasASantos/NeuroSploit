@@ -1,3 +1,9 @@
+---
+triggers: subprocess, python, os.system
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Python subprocess(shell) Reviewer Agent
 
 ## User Prompt

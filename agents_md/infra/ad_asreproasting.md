@@ -1,3 +1,10 @@
+---
+triggers: kerberos, 88, domain
+chains: ad_pth_ptt
+priority: 24
+max_rounds: 1
+modes: host
+---
 # AD AS-REP Roasting Agent
 
 ## User Prompt

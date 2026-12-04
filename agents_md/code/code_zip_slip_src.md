@@ -1,3 +1,9 @@
+---
+triggers: zipfile, unzip, extract, archive
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Zip Slip Reviewer Agent
 
 ## User Prompt

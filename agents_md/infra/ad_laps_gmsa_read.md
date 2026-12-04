@@ -1,3 +1,10 @@
+---
+triggers: laps, gmsa, ldap
+chains: ad_pth_ptt, windows_priv_esc
+priority: 22
+max_rounds: 1
+modes: host
+---
 # AD LAPS & gMSA Password Read via Delegated ACLs Agent
 
 ## User Prompt

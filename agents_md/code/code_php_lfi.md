@@ -1,3 +1,9 @@
+---
+triggers: php, include(, require(
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source PHP File-Inclusion Reviewer Agent
 
 ## User Prompt

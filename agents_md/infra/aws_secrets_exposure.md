@@ -1,3 +1,10 @@
+---
+triggers: aws, secretsmanager, ssm, parameter store
+chains: aws_iam_privesc, api_key_exposure
+priority: 26
+max_rounds: 1
+modes: host, web, greybox
+---
 # AWS Secrets & Parameter Exposure Agent
 
 ## User Prompt

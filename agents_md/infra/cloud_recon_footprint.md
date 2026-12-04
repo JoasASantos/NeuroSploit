@@ -1,3 +1,10 @@
+---
+triggers: aws, gcp, azure, amazonaws, cloud
+chains: aws_s3_exposure, gcp_storage_exposure, azure_storage_exposure
+priority: 26
+max_rounds: 1
+modes: host, web, greybox
+---
 # Cloud Footprint & Identity Recon Agent
 
 ## User Prompt

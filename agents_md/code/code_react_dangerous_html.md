@@ -1,3 +1,9 @@
+---
+triggers: react, dangerouslysetinnerhtml, jsx
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source React dangerouslySetInnerHTML Reviewer Agent
 
 ## User Prompt

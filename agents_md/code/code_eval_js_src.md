@@ -1,3 +1,9 @@
+---
+triggers: eval(, javascript, settimeout
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source JS eval/Function Reviewer Agent
 
 ## User Prompt

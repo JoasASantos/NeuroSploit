@@ -1,3 +1,10 @@
+---
+triggers: param, querystring, form field
+chains: param_miner, idor, sqli_error
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Parameter Discovery Specialist Agent
 
 ## User Prompt

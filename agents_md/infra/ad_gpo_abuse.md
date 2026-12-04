@@ -1,3 +1,10 @@
+---
+triggers: gpo, sysvol, policy
+chains: ad_persistence_review, windows_priv_esc
+priority: 22
+max_rounds: 1
+modes: host
+---
 # AD GPO Abuse & GPP cpassword Agent
 
 ## User Prompt

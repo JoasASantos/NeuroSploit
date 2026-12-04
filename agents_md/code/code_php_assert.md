@@ -1,3 +1,9 @@
+---
+triggers: php, assert(
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source PHP assert/eval Reviewer Agent
 
 ## User Prompt

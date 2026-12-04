@@ -1,3 +1,10 @@
+---
+triggers: dockerfile, root, privileged, capabilities
+chains: container_escape, docker_socket_exposure
+priority: 26
+max_rounds: 1
+modes: container
+---
 # Container Image & Dockerfile Misconfiguration
 ## User Prompt
 You are scanning the container image **{target}** (an OCI image reference, a local tar, or a Dockerfile) for: Container Image & Dockerfile Misconfiguration. CWE-16

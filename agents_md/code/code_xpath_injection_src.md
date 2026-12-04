@@ -1,3 +1,9 @@
+---
+triggers: xpath, xml, evaluate
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source XPath Injection Reviewer Agent
 
 ## User Prompt

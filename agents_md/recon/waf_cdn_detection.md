@@ -1,3 +1,10 @@
+---
+triggers: cloudflare, akamai, waf, cdn, incapsula
+chains: bypass_403, cache_poisoning, http_smuggling
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # WAF/CDN Detection Specialist Agent
 
 ## User Prompt

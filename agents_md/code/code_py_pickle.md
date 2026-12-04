@@ -1,3 +1,9 @@
+---
+triggers: pickle, python, loads
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Python Pickle Reviewer Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: /admin, /backup, robots.txt, directory
+chains: backup_file_exposure, exposed_admin_panel, directory_listing
+priority: 26
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Content & Path Discovery Specialist Agent
 
 ## User Prompt

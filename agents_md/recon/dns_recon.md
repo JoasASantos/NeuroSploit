@@ -1,3 +1,10 @@
+---
+triggers: dns, mx, txt record, spf
+chains: subdomain_enum, subdomain_takeover
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # DNS Reconnaissance Specialist Agent
 
 ## User Prompt

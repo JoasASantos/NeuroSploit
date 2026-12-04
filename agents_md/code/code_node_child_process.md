@@ -1,3 +1,9 @@
+---
+triggers: child_process, node, exec, spawn
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Node child_process Reviewer Agent
 
 ## User Prompt

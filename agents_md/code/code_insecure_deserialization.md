@@ -1,3 +1,9 @@
+---
+triggers: serialize, deserialize, marshal
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Insecure Deserialization Reviewer Agent
 
 ## User Prompt

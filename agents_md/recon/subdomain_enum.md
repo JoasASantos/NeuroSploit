@@ -1,3 +1,10 @@
+---
+triggers: subdomain, dns, cname
+chains: subdomain_takeover, cloud_asset_discovery
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Subdomain Enumeration Specialist Agent
 
 ## User Prompt

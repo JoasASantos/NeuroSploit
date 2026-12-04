@@ -2913,8 +2913,8 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                     break;
                 }
                 let next_skills = crate::skill::next_round(
-                    &skill_catalog, &all_findings, &skills_ran, explored, &recon, round,
-                    &exploration_budget,
+                    &skill_catalog, &all_findings, &skills_ran, explored, "web", &recon,
+                    round, &exploration_budget,
                 );
                 if next_skills.is_empty() { break; }
                 let names: Vec<String> = next_skills.iter().map(|s| format!("{}({})", s.skill.name, s.reason)).collect();
@@ -3218,6 +3218,8 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
 
 /// Context needed by the exploration loop in every mode.
 struct ExploreCtx<'a> {
+    /// Engagement mode, used to scope which skills the router may pick.
+    mode: &'static str,
     cfg: &'a RunConfig,
     pool: &'a ModelPool,
     tx: Sender<String>,
@@ -3280,7 +3282,8 @@ async fn exploration_loop(
             break;
         }
         let next_skills = crate::skill::next_round(
-            &skill_catalog, &all_findings, &skills_ran, explored, &ctx.recon_ctx, round, &budget,
+            &skill_catalog, &all_findings, &skills_ran, explored, ctx.mode,
+            &ctx.recon_ctx, round, &budget,
         );
         if next_skills.is_empty() { break; }
         let names: Vec<String> = next_skills.iter().map(|s| format!("{}({})", s.skill.name, s.reason)).collect();
@@ -3543,6 +3546,7 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
     let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
     let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
     let mut wb_explore_ctx = ExploreCtx {
+        mode: "whitebox",
         cfg: &cfg, pool, tx: tx.clone(),
         recon_ctx: context.chars().take(3000).collect(), target: cfg.target.clone(),
         shared_block: format!("{}{}", operator_directives(&cfg), SAFETY_DOCTRINE),
@@ -3797,6 +3801,7 @@ pub async fn run_greybox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Se
     let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
     let gb_recon_ctx: String = crate::recon_compact::compact_to(&recon, 3000);
     let mut gb_explore_ctx = ExploreCtx {
+        mode: "greybox",
         cfg: &cfg, pool, tx: tx.clone(),
         recon_ctx: gb_recon_ctx, target: cfg.target.clone(),
         shared_block: format!("{}{}{}", operator_directives(&cfg), REACT_DOCTRINE, SAFETY_DOCTRINE),
@@ -7387,6 +7392,7 @@ pub async fn run_container(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: 
     let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
     let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
     let mut ct_explore_ctx = ExploreCtx {
+        mode: "container",
         cfg: &cfg, pool, tx: tx.clone(),
         recon_ctx: recon_ctx.clone(), target: target.clone(),
         shared_block: format!("{}{}{}{}", directives, CONTAINER_TOOLING, REACT_DOCTRINE, SAFETY_DOCTRINE),
@@ -7647,6 +7653,7 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
     let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
     let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
     let mut mob_explore_ctx = ExploreCtx {
+        mode: "mobile",
         cfg: &cfg, pool, tx: tx.clone(),
         recon_ctx: recon_ctx.clone(), target: target.clone(),
         shared_block: format!("{}{}{}{}", directives, MOBILE_TOOLING, REACT_DOCTRINE, SAFETY_DOCTRINE),
@@ -7894,6 +7901,7 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
     let initial_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
     let agents_ran: Vec<String> = selected.iter().map(|a| a.name.clone()).collect();
     let mut explore_ctx = ExploreCtx {
+        mode: "host",
         cfg: &cfg, pool, tx: tx.clone(),
         recon_ctx: recon_ctx.clone(), target: target.clone(),
         shared_block: format!("{directives}{}{}{}", REACT_DOCTRINE, SAFETY_DOCTRINE, HOST_TOOLING),

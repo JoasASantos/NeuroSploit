@@ -1,3 +1,10 @@
+---
+triggers: smb, 445, share
+chains: ad_dpapi_looting, windows_binary_harvest_analyze
+priority: 22
+max_rounds: 1
+modes: host
+---
 # AD SMB Share Enumeration & Secret Hunting Agent
 
 ## User Prompt

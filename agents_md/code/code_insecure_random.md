@@ -1,3 +1,9 @@
+---
+triggers: math.random, random(), rand()
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Insecure Randomness Reviewer Agent
 
 ## User Prompt

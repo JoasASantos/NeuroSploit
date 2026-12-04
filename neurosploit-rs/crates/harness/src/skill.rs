@@ -62,6 +62,18 @@ pub struct SkillMeta {
     /// Category for grouping: vuln, infra, cloud, mobile, chain, recon.
     #[serde(default)]
     pub category: String,
+
+    /// Engagement modes this skill applies to: "web", "whitebox", "greybox",
+    /// "host", "container", "mobile", "ai".
+    ///
+    /// Empty means every mode, which is what the 91 skills written before this
+    /// field existed rely on. It matters because the catalogue is not scoped by
+    /// mode — `load_catalog` loads all ten category directories whatever the
+    /// engagement is — so without this a source-review skill triggering on
+    /// "sql" would fire during a black-box web run against a target with no
+    /// source code to read.
+    #[serde(default)]
+    pub modes: Vec<String>,
 }
 
 fn default_max_rounds() -> u32 { 2 }
@@ -235,6 +247,7 @@ fn parse_frontmatter(text: &str) -> (SkillMeta, String) {
             "priority" => meta.priority = val.parse().unwrap_or(0),
             "max_rounds" => meta.max_rounds = val.parse().unwrap_or(2),
             "category" => meta.category = val.to_string(),
+            "modes" => meta.modes = list,
             _ => {}
         }
     }
@@ -275,6 +288,9 @@ fn extract_section(text: &str, header: &str) -> String {
 
 /// Context the router uses to score skills.
 pub struct ExplorationContext {
+    /// Engagement mode, matched against each skill's `modes`. Empty matches
+    /// every skill, which keeps older callers working.
+    pub mode: String,
     pub recon: String,
     pub findings: Vec<crate::types::Finding>,
     pub skills_ran: HashSet<String>,
@@ -296,6 +312,15 @@ pub fn route(catalog: &SkillCatalog, ctx: &ExplorationContext, limit: usize) -> 
 
     let mut scored: Vec<ScoredSkill> = catalog.skills.iter()
         .filter_map(|skill| {
+            // Mode scoping. A skill that names its modes runs only in those;
+            // one that names none runs anywhere.
+            if !ctx.mode.is_empty()
+                && !skill.meta.modes.is_empty()
+                && !skill.meta.modes.iter().any(|m| m.eq_ignore_ascii_case(&ctx.mode))
+            {
+                return None;
+            }
+
             let runs_so_far = ctx.skills_ran.iter()
                 .filter(|r| r.as_str() == skill.name)
                 .count() as u32;
@@ -329,8 +354,15 @@ pub fn route(catalog: &SkillCatalog, ctx: &ExplorationContext, limit: usize) -> 
                 }
             }
 
-            // 3. Priority boost
-            score += skill.meta.priority as f64 * 0.5;
+            // 3. Priority boost — a tiebreaker among skills that already
+            //    matched, as the field documents ("run first when multiple are
+            //    equally triggered"), not a score of its own. Adding it
+            //    unconditionally let any skill at priority >= 30 clear the
+            //    score >= 15 gate on an empty recon, crowding out the skills
+            //    the recon actually pointed at.
+            if score > 0.0 {
+                score += skill.meta.priority as f64 * 0.5;
+            }
 
             // 4. Penalty for already-ran skills (diminishing returns)
             if runs_so_far > 0 {
@@ -422,6 +454,7 @@ pub fn next_round(
     all_findings: &[crate::types::Finding],
     skills_ran: &HashSet<String>,
     explored: usize,
+    mode: &str,
     recon: &str,
     round: u32,
     budget: &ExplorationBudget,
@@ -435,6 +468,7 @@ pub fn next_round(
     }
 
     let ctx = ExplorationContext {
+        mode: mode.to_string(),
         recon: recon.to_string(),
         findings: all_findings.to_vec(),
         skills_ran: skills_ran.clone(),
@@ -609,6 +643,7 @@ mod tests {
             test_skill("ssrf", vec!["api", "curl", "fetch"], vec![]),
         ]);
         let ctx = ExplorationContext {
+            mode: String::new(),
             recon: "MySQL database detected on port 3306, PHP application".into(),
             findings: vec![],
             skills_ran: HashSet::new(),
@@ -638,6 +673,7 @@ mod tests {
         };
 
         let ctx = ExplorationContext {
+            mode: String::new(),
             recon: String::new(),
             findings: vec![finding],
             skills_ran: ["sqli"].iter().map(|s| s.to_string()).collect(),
@@ -659,7 +695,7 @@ mod tests {
 
         // `round` is 1-based: max_rounds = 1 permits round 1 and refuses round 2.
         let budget = ExplorationBudget { max_rounds: 1, ..Default::default() };
-        let next = next_round(&catalog, &[], &ran, 0, "html page", 2, &budget);
+        let next = next_round(&catalog, &[], &ran, 0, "", "html page", 2, &budget);
         assert!(next.is_empty(), "should stop after max_rounds");
     }
 
@@ -698,6 +734,7 @@ mod tests {
             test_skill("xss", vec![], vec![]),
         ]);
         let ctx = ExplorationContext {
+            mode: String::new(),
             recon: "some target".into(),
             findings: vec![],
             skills_ran: HashSet::new(),
@@ -743,6 +780,7 @@ mod loop_reality_tests {
         let catalog = catalog_of(skills);
 
         let ctx = ExplorationContext {
+            mode: String::new(),
             recon: "nginx php mysql /login /api/users".into(),
             findings: Vec::new(),
             skills_ran: HashSet::new(),
@@ -776,6 +814,7 @@ mod loop_reality_tests {
         }]);
 
         let ctx = ExplorationContext {
+            mode: String::new(),
             recon: "nginx php mysql /login".into(),
             findings: Vec::new(),
             skills_ran: HashSet::new(),
@@ -808,6 +847,7 @@ mod shipped_catalog_tests {
         assert!(catalog.total() > 100, "catalogue did not load: {}", catalog.total());
 
         let ctx = ExplorationContext {
+            mode: String::new(),
             recon: "nginx 1.18 php 7.4 mysql wordpress /wp-admin /api/users?id=1 \
                     swagger jwt bearer eyJ upload multipart url=https://x"
                 .into(),
@@ -836,6 +876,7 @@ mod shipped_catalog_tests {
         f.severity = "High".into();
 
         let ctx = ExplorationContext {
+            mode: String::new(),
             recon: "api gateway".into(),
             findings: vec![f],
             skills_ran: ["ssrf".to_string()].into_iter().collect(),
@@ -911,7 +952,7 @@ mod budget_tests {
         // 40 agents already ran in the selection phase.
         let skills_ran: HashSet<String> = (0..40).map(|i| format!("opening_agent_{i}")).collect();
 
-        let picked = next_round(&catalog, &[], &skills_ran, 0, "php mysql", 1, &budget);
+        let picked = next_round(&catalog, &[], &skills_ran, 0, "", "php mysql", 1, &budget);
         assert!(!picked.is_empty(), "exploration refused after a 40-agent opening selection");
     }
 
@@ -922,7 +963,7 @@ mod budget_tests {
         let budget = ExplorationBudget {
             max_rounds: 3, max_skills_per_round: 5, max_total_skills: 20,
         };
-        let picked = next_round(&catalog, &[], &HashSet::new(), 20, "php", 1, &budget);
+        let picked = next_round(&catalog, &[], &HashSet::new(), 20, "", "php", 1, &budget);
         assert!(picked.is_empty(), "budget of 20 did not stop the loop at 20 explored");
     }
 
@@ -935,13 +976,110 @@ mod budget_tests {
         };
         for round in 1..=3 {
             assert!(
-                !next_round(&catalog, &[], &HashSet::new(), 0, "php", round, &budget).is_empty(),
+                !next_round(&catalog, &[], &HashSet::new(), 0, "", "php", round, &budget).is_empty(),
                 "round {round} refused with max_rounds = 3",
             );
         }
         assert!(
-            next_round(&catalog, &[], &HashSet::new(), 0, "php", 4, &budget).is_empty(),
+            next_round(&catalog, &[], &HashSet::new(), 0, "", "php", 4, &budget).is_empty(),
             "round 4 ran with max_rounds = 3",
         );
     }
 }
+
+#[cfg(test)]
+mod mode_scoping_tests {
+    use super::*;
+
+    fn repo_root() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors().nth(3).unwrap().to_path_buf()
+    }
+
+    fn pick(mode: &str, recon: &str, limit: usize) -> Vec<(String, f64)> {
+        let catalog = load_catalog(&repo_root());
+        let ctx = ExplorationContext {
+            mode: mode.into(), recon: recon.into(),
+            findings: Vec::new(), skills_ran: HashSet::new(), round: 1,
+        };
+        route(&catalog, &ctx, limit).into_iter()
+            .map(|s| (s.skill.name, s.score)).collect()
+    }
+
+    /// The catalogue is not scoped by mode — load_catalog loads every category
+    /// whatever the engagement is. Source-review skills trigger on terms a web
+    /// recon contains ("sql", "redirect", "cookie"), so without mode scoping a
+    /// black-box web run would launch them against a target with no source.
+    #[test]
+    fn a_web_run_never_picks_source_review_skills() {
+        let recon = "nginx php mysql sql query redirect cookie session \
+                     template render upload jwt cors xml";
+        let leaked: Vec<String> = pick("web", recon, 40).into_iter()
+            .filter(|(n, _)| n.starts_with("code_") || n.starts_with("research_"))
+            .map(|(n, sc)| format!("{n} ({sc})"))
+            .collect();
+        assert!(leaked.is_empty(), "source-review skills leaked into a web run: {leaked:?}");
+    }
+
+    /// And the same recon in whitebox must reach them.
+    #[test]
+    fn a_whitebox_run_does_pick_source_review_skills() {
+        let recon = "repository package.json requirements.txt sql query \
+                     exec subprocess jwt secret eval";
+        let picked = pick("whitebox", recon, 25);
+        let code = picked.iter().filter(|(n, _)| n.starts_with("code_")).count();
+        assert!(code >= 3, "whitebox reached only {code} source-review skill(s): {picked:?}");
+    }
+
+    /// AD skills must not fire on a web engagement.
+    #[test]
+    fn a_web_run_never_picks_active_directory_skills() {
+        let recon = "nginx 443 ldap kerberos smb domain tls apache";
+        let leaked: Vec<String> = pick("web", recon, 40).into_iter()
+            .filter(|(n, _)| n.starts_with("ad_") || n.starts_with("linux_") || n.starts_with("windows_"))
+            .map(|(n, sc)| format!("{n} ({sc})"))
+            .collect();
+        assert!(leaked.is_empty(), "host skills leaked into a web run: {leaked:?}");
+    }
+
+    #[test]
+    fn a_host_run_does_pick_active_directory_skills() {
+        let recon = "445 smb 389 ldap kerberos 88 domain controller windows";
+        let picked = pick("host", recon, 25);
+        let ad = picked.iter().filter(|(n, _)| n.starts_with("ad_")).count();
+        assert!(ad >= 3, "host run reached only {ad} AD skill(s): {picked:?}");
+    }
+
+    /// No trigger may be so generic it matches an essentially empty recon.
+    /// A skill that fires on everything crowds out the ones that matter.
+    #[test]
+    fn no_skill_fires_on_a_near_empty_recon() {
+        let catalog = load_catalog(&repo_root());
+        for mode in ["web", "whitebox", "host", "container", "mobile"] {
+            let ctx = ExplorationContext {
+                mode: mode.into(),
+                recon: "the quick brown fox".into(),
+                findings: Vec::new(), skills_ran: HashSet::new(), round: 1,
+            };
+            let noisy: Vec<String> = route(&catalog, &ctx, 50).into_iter()
+                .filter(|s| s.score >= 15.0)
+                .map(|s| s.skill.name)
+                .collect();
+            assert!(noisy.is_empty(), "{mode}: fired on meaningless recon: {noisy:?}");
+        }
+    }
+
+    /// Every chain edge in the shipped catalogue must resolve.
+    #[test]
+    fn every_chain_edge_still_resolves() {
+        let catalog = load_catalog(&repo_root());
+        let names: HashSet<&str> = catalog.skills.iter().map(|s| s.name.as_str()).collect();
+        let dangling: Vec<String> = catalog.skills.iter()
+            .flat_map(|s| s.meta.chains.iter().map(move |c| (s.name.clone(), c.clone())))
+            .filter(|(_, c)| !names.contains(c.as_str()))
+            .map(|(s, c)| format!("{s} -> {c}"))
+            .collect();
+        assert!(dangling.is_empty(), "dangling chain edges: {dangling:?}");
+    }
+}
+

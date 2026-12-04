@@ -1,3 +1,10 @@
+---
+triggers: repository, package.json, requirements.txt, go.mod, pom.xml
+chains: research_source_to_sink_taint, research_dependency_nday_reachability
+priority: 30
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Research Attack-Surface Mapper Agent
 
 ## User Prompt

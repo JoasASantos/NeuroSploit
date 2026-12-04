@@ -1,3 +1,9 @@
+---
+triggers: xml, documentbuilder, saxparser
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source XXE Reviewer Agent
 
 ## User Prompt

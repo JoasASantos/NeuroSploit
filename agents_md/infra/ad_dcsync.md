@@ -1,3 +1,10 @@
+---
+triggers: domain controller, replication, ldap
+chains: ad_persistence_review, ad_dpapi_looting
+priority: 28
+max_rounds: 1
+modes: host
+---
 # AD DCSync Exposure Agent
 
 ## User Prompt

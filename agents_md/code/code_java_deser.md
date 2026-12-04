@@ -1,3 +1,10 @@
+---
+triggers: java, objectinputstream, readobject
+chains: code_xstream_deser, research_dependency_nday_reachability
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Java Deserialization Reviewer Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: spring, java, spel
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Spring EL Injection Reviewer Agent
 
 ## User Prompt

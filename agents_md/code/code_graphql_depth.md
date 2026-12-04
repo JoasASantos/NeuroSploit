@@ -1,3 +1,9 @@
+---
+triggers: graphql, depth, complexity
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source GraphQL Complexity Reviewer Agent
 
 ## User Prompt

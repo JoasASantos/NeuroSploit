@@ -1,3 +1,10 @@
+---
+triggers: sql, query, select , execute(
+chains: code_sql_format_string, code_sql_orm_raw, research_source_to_sink_taint
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source SQL Injection Reviewer Agent
 
 ## User Prompt

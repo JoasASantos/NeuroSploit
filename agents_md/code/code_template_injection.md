@@ -1,3 +1,9 @@
+---
+triggers: template, render_template
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Template Injection Reviewer Agent
 
 ## User Prompt

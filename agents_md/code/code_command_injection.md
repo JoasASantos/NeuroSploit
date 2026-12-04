@@ -1,3 +1,10 @@
+---
+triggers: exec, system(, shell, subprocess
+chains: research_source_to_sink_taint, code_file_perms
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Command Injection Reviewer Agent
 
 ## User Prompt

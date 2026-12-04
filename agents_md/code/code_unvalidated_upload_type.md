@@ -1,3 +1,9 @@
+---
+triggers: upload, mimetype, content-type
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Upload Content-Type Reviewer Agent
 
 ## User Prompt

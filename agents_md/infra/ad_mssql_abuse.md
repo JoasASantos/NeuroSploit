@@ -1,3 +1,10 @@
+---
+triggers: mssql, 1433, sql server
+chains: ad_pth_ptt, windows_priv_esc
+priority: 22
+max_rounds: 1
+modes: host
+---
 # AD MSSQL Abuse Agent
 
 ## User Prompt

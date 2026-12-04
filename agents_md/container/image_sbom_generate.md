@@ -1,3 +1,10 @@
+---
+triggers: image, package, dependency
+chains: image_vuln_scan, dependency_confusion
+priority: 20
+max_rounds: 1
+modes: container
+---
 # Container SBOM Generation
 ## User Prompt
 You are scanning the container image **{target}** (an OCI image reference, a local tar, or a Dockerfile) for: Container SBOM Generation. CWE-1357

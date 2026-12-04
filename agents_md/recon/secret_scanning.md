@@ -1,3 +1,10 @@
+---
+triggers: token, secret, api_key, credential
+chains: api_key_exposure, env_file_exposure, ci_cd_secret_leak
+priority: 28
+max_rounds: 1
+modes: web, greybox, whitebox, whitebox, greybox
+---
 # Deep Secret Extraction Agent
 
 CWE-522 (Insufficiently Protected Credentials) · CWE-200 (Information Exposure)

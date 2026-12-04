@@ -1,3 +1,10 @@
+---
+triggers: smb, ldap, domain, 445
+chains: ad_smb_share_hunt, ad_recon_enum, ad_pth_ptt
+priority: 24
+max_rounds: 1
+modes: host
+---
 # AD Lockout-Aware Password Spraying Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: commit, patch, diff
+chains: research_source_to_sink_taint
+priority: 22
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Patch-Diff & Variant (n-day -> 0-day) Researcher Agent
 
 ## User Prompt

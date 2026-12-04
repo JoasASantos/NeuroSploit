@@ -1,3 +1,9 @@
+---
+triggers: jwt, algorithm, none
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source JWT alg=none Reviewer Agent
 
 ## User Prompt

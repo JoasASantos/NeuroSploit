@@ -1,3 +1,10 @@
+---
+triggers: tls, ssl, sslv3, tlsv1
+chains: ssl_issues, weak_encryption
+priority: 18
+max_rounds: 1
+modes: host, web, greybox, whitebox
+---
 # EOL TLS & Protocol Exploitation Agent
 
 ## User Prompt

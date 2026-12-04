@@ -1,3 +1,10 @@
+---
+triggers: kerberos, 88, spn, domain
+chains: ad_pth_ptt, ad_acl_privesc
+priority: 26
+max_rounds: 1
+modes: host
+---
 # AD Kerberoasting Agent
 
 ## User Prompt

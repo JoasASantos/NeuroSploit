@@ -1,3 +1,9 @@
+---
+triggers: xstream, java
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source XStream Deserialization Reviewer Agent
 
 ## User Prompt

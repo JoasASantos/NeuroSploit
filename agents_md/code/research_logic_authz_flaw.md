@@ -1,3 +1,10 @@
+---
+triggers: controller, route, handler, middleware
+chains: code_missing_authz, code_idor_access
+priority: 24
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Business-Logic & Broken-Access-Control Researcher Agent
 
 ## User Prompt

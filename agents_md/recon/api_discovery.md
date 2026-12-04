@@ -1,3 +1,10 @@
+---
+triggers: /api, swagger, openapi, rest, endpoint
+chains: exposed_api_docs, bola, bfla, api_bola_numeric_ids
+priority: 28
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # API Surface Discovery Specialist Agent
 
 ## User Prompt

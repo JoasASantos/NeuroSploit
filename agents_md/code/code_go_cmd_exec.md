@@ -1,3 +1,9 @@
+---
+triggers: golang, os/exec, go.mod
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Go Command-Exec Reviewer Agent
 
 ## User Prompt

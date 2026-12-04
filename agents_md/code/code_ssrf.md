@@ -1,3 +1,10 @@
+---
+triggers: requests.get, fetch(, httpclient, curl
+chains: code_ssrf_webhook, code_ssrf_redirect
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source SSRF Reviewer Agent
 
 ## User Prompt

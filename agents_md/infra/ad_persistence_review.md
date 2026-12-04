@@ -1,3 +1,9 @@
+---
+triggers: domain, golden, ticket
+priority: 16
+max_rounds: 1
+modes: host
+---
 # AD Persistence & Tampering Surface Review Agent
 
 ## User Prompt

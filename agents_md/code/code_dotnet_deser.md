@@ -1,3 +1,9 @@
+---
+triggers: binaryformatter, .net, c#
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source .NET Deserialization Reviewer Agent
 
 ## User Prompt

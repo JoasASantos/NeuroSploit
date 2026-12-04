@@ -1,3 +1,9 @@
+---
+triggers: dependency, package, version
+priority: 20
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Known-CVE Baseline & Dedup Researcher Agent
 
 ## User Prompt

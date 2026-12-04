@@ -1,3 +1,10 @@
+---
+triggers: body, params, update(, assign
+chains: code_mass_assignment_rails, code_missing_authz
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Mass Assignment Reviewer Agent
 
 ## User Prompt

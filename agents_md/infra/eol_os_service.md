@@ -1,3 +1,10 @@
+---
+triggers: centos, windows server, ubuntu, eol, end of life
+chains: cve_known_exploitation, linux_kernel_vuln_hunt
+priority: 22
+max_rounds: 1
+modes: host
+---
 # EOL OS & Service Exploitation Agent
 
 ## User Prompt

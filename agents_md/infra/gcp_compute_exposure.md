@@ -1,3 +1,10 @@
+---
+triggers: gce, gcp, compute, google
+chains: gcp_metadata_ssrf, gcp_iam_privesc
+priority: 22
+max_rounds: 1
+modes: host, web, greybox
+---
 # GCP Compute & Firewall Exposure Agent
 
 ## User Prompt

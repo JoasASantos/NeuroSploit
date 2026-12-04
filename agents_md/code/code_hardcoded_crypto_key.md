@@ -1,3 +1,9 @@
+---
+triggers: key =, iv =, cipher
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Hardcoded Crypto Key Reviewer Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: cors, access-control-allow-origin
+chains: code_cors_credentials
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source CORS Misconfiguration Reviewer Agent
 
 ## User Prompt

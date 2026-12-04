@@ -1,3 +1,9 @@
+---
+triggers: sql, format, f-string, concat
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source SQL Format-String Reviewer Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: ldap, search, filter
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source LDAP Injection Reviewer Agent
 
 ## User Prompt

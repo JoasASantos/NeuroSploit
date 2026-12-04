@@ -1,3 +1,10 @@
+---
+triggers: smb, ldap, domain
+chains: ad_password_spray, ad_pth_ptt
+priority: 20
+max_rounds: 1
+modes: host
+---
 # AD/Host Default & Reused Credentials Agent
 
 ## User Prompt

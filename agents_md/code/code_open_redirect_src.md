@@ -1,3 +1,9 @@
+---
+triggers: redirect, sendredirect
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Open Redirect Reviewer Agent
 
 ## User Prompt

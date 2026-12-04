@@ -1,3 +1,10 @@
+---
+triggers: s3, amazonaws, bucket
+chains: aws_secrets_exposure, aws_iam_privesc
+priority: 26
+max_rounds: 1
+modes: host, web, greybox
+---
 # AWS S3 Bucket Exposure Agent
 
 ## User Prompt

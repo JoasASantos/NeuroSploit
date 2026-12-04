@@ -1,3 +1,10 @@
+---
+triggers: lambda, aws, serverless
+chains: serverless_misconfiguration, aws_iam_privesc
+priority: 22
+max_rounds: 1
+modes: host, web, greybox
+---
 # AWS Lambda & Resource-Policy Review Agent
 
 ## User Prompt

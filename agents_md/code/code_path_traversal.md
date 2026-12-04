@@ -1,3 +1,10 @@
+---
+triggers: path.join, readfile, os.path, ../
+chains: code_file_upload, code_zip_slip_src
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Path Traversal Reviewer Agent
 
 ## User Prompt
