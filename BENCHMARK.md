@@ -87,3 +87,19 @@ compliance team; still closing the isolation and cross-tool-benchmark gaps.
    true positives, false positives, time, and cost per finding.
 4. Publish the CVSS deltas — where the evidence-graded score differs from the
    by-class score, and which one the target's own team agreed with.
+
+## Reproducible local harness
+
+The design comparison above is still not a cross-tool result. For repeatable
+NeuroSploit measurements there is now a local harness in `bench/` against the
+65-scenario NimbusCart/BurpAT lab (40 web, 15 API, 10 LLM):
+
+```bash
+cd /opt/BenchMarkBurpAT && npm install
+cd /opt/neurosploit-rs && python3 bench/run.py --preset quick
+```
+
+It starts a dedicated lab instance, resets it, runs the harness, and scores
+captured `BURPAT` flags separately from class+endpoint matches (see
+`bench/README.md`). It is a regression instrument for this project, not a
+cross-tool leaderboard, and it should only run on isolated infrastructure.
