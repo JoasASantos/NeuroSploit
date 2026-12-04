@@ -1000,6 +1000,18 @@ attack chain stays readable ("logged in as `admin` with `$SECRET_1`, which also 
 `$SECRET_1` on the API"). The raw values are kept only in `findings.json` and the run's
 `vault.json`, so the per-finding Re-test and any re-run still have the real material.
 
+**Browser capture & traffic store.** At the start of web recon a headless Playwright
+browser loads the target, clicks same-origin links, fills benign search inputs and runs the
+page's own XHR/fetch calls. It records the same-origin document/XHR/fetch requests with their
+response bodies (plus JS bundles, localStorage/sessionStorage keys and cookie *names* — never
+cookie values) to `<run>/traffic/browser-capture.json`. The normalized copy is the append-only
+`<run>/traffic/exchanges.jsonl`: deduplicated by content, searchable, HAR-exportable and
+available to the web **Traffic** tab (flows + captures merged). The deterministic gates prefer
+the latest captured exchange for an endpoint before replaying a fresh GET, so a finding can be
+judged against the bytes the real browser saw. Disable the automatic pass with
+`NEUROSPLOIT_BROWSER_RECON=0`; the Traffic tab's **Capture** button runs it on demand. Captured
+HTTPS is the browser's own traffic; tool HTTPS still needs `--intercept` (Burp/mitmproxy).
+
 ---
 
 ## 9. Credentials (`creds.yaml`)
