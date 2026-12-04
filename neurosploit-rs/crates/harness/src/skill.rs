@@ -152,6 +152,34 @@ pub fn load_catalog(base: &Path) -> SkillCatalog {
 
     skills.sort_by(|a, b| b.meta.priority.cmp(&a.meta.priority).then(a.name.cmp(&b.name)));
 
+    // A few skills exist under the same name in two category directories, e.g.
+    // llm_system_prompt_leak in both vulns/ and ai/. Both landed in `skills`,
+    // so the router could pick the same skill twice, while `by_name` — built by
+    // collect() — resolved to whichever came last and shadowed the other. That
+    // left the copy carrying the frontmatter unreachable through `get()` even
+    // though `chain_map` had been built from it.
+    //
+    // Keep the richer copy: the one that declares routing metadata, falling
+    // back to the higher priority. `skills` is already sorted by descending
+    // priority, so the first copy of a name wins ties.
+    {
+        let mut best: HashMap<String, usize> = HashMap::new();
+        for (i, s) in skills.iter().enumerate() {
+            let richer = |s: &Skill| (!s.meta.triggers.is_empty() || !s.meta.chains.is_empty()) as u8;
+            match best.get(&s.name) {
+                Some(&j) if richer(&skills[j]) >= richer(s) => {}
+                _ => { best.insert(s.name.clone(), i); }
+            }
+        }
+        let mut keep: Vec<usize> = best.into_values().collect();
+        keep.sort_unstable();
+        let mut kept = Vec::with_capacity(keep.len());
+        for (i, s) in skills.into_iter().enumerate() {
+            if keep.binary_search(&i).is_ok() { kept.push(s); }
+        }
+        skills = kept;
+    }
+
     let by_name: HashMap<String, usize> = skills.iter().enumerate()
         .map(|(i, s)| (s.name.clone(), i))
         .collect();
@@ -1083,3 +1111,41 @@ mod mode_scoping_tests {
     }
 }
 
+
+
+#[cfg(test)]
+mod dedup_tests {
+    use super::*;
+
+    fn repo_root() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors().nth(3).unwrap().to_path_buf()
+    }
+
+    /// Three skills ship under the same name in two category directories.
+    /// Both copies used to reach the catalogue, so the router could pick the
+    /// same skill twice and `get()` resolved to whichever collect() kept.
+    #[test]
+    fn the_catalogue_holds_each_name_once() {
+        let catalog = load_catalog(&repo_root());
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        for s in &catalog.skills {
+            *seen.entry(s.name.as_str()).or_default() += 1;
+        }
+        let dupes: Vec<(&str, usize)> = seen.into_iter().filter(|(_, n)| *n > 1).collect();
+        assert!(dupes.is_empty(), "duplicate names in the catalogue: {dupes:?}");
+    }
+
+    /// And the copy kept must be the one carrying the routing metadata.
+    #[test]
+    fn dedup_keeps_the_copy_with_frontmatter() {
+        let catalog = load_catalog(&repo_root());
+        let s = catalog.get("llm_system_prompt_leak")
+            .expect("llm_system_prompt_leak missing from the catalogue");
+        assert!(
+            !s.meta.triggers.is_empty(),
+            "dedup kept the bare copy: category={} triggers={:?}",
+            s.category, s.meta.triggers,
+        );
+    }
+}

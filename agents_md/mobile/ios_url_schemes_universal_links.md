@@ -1,3 +1,10 @@
+---
+triggers: url scheme, universal link, ios
+chains: ios_webview_ipc, open_redirect
+priority: 24
+max_rounds: 1
+modes: mobile
+---
 # iOS URL Schemes and Universal Links Agent
 
 Class: CWE-939

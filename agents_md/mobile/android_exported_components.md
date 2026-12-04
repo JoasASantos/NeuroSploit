@@ -1,3 +1,10 @@
+---
+triggers: androidmanifest, activity, exported, intent
+chains: android_webview_deeplinks, binary_ipc_privilege_review
+priority: 26
+max_rounds: 1
+modes: mobile
+---
 # Android Exported Components and Intent Handling Agent
 
 Class: CWE-926

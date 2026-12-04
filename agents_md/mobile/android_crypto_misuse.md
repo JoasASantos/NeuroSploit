@@ -1,3 +1,10 @@
+---
+triggers: android, cipher, keystore, dex
+chains: weak_encryption, android_insecure_storage
+priority: 22
+max_rounds: 1
+modes: mobile
+---
 # Android Cryptography Misuse Agent
 
 Class: CWE-327

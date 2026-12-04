@@ -1,3 +1,10 @@
+---
+triggers: androidmanifest, apk, android, .apk
+chains: android_exported_components, android_network_security, android_webview_deeplinks
+priority: 30
+max_rounds: 1
+modes: mobile
+---
 # Android Manifest Audit Agent
 
 Class: CWE-489

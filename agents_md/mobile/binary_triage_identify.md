@@ -1,3 +1,10 @@
+---
+triggers: elf, mach-o, pe32, binary, .so, .dll
+chains: binary_attack_surface_map, binary_hardening_audit, binary_component_versions
+priority: 30
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Binary Triage and Identification Agent
 
 Class: CWE-1104

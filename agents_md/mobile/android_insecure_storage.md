@@ -1,3 +1,10 @@
+---
+triggers: sharedpreferences, sqlite, android, apk
+chains: android_hardcoded_secrets, android_crypto_misuse
+priority: 26
+max_rounds: 1
+modes: mobile
+---
 # Android Insecure Local Data Storage Agent
 
 Class: CWE-312

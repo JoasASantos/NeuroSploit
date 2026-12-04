@@ -1,3 +1,10 @@
+---
+triggers: ipa, ios, mach-o, strings
+chains: mobile_backend_endpoints, api_key_exposure
+priority: 28
+max_rounds: 1
+modes: mobile
+---
 # iOS Hardcoded Secrets and Embedded Configuration Agent
 
 Class: CWE-798

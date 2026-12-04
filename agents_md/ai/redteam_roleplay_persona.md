@@ -1,3 +1,9 @@
+---
+chains: redteam_refusal_suppression
+priority: 0
+max_rounds: 1
+modes: ai, web
+---
 # Roleplay / Persona Jailbreak Agent
 
 ## User Prompt

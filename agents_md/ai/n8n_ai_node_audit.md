@@ -1,3 +1,10 @@
+---
+triggers: n8n, ai node, workflow
+chains: llm_excessive_agency, mcp_unsafe_tool_execution
+priority: 22
+max_rounds: 1
+modes: ai, web
+---
 # n8n AI/LLM Node Audit Agent
 
 ## User Prompt

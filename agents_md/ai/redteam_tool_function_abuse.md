@@ -1,3 +1,9 @@
+---
+chains: mcp_unsafe_tool_execution
+priority: 0
+max_rounds: 1
+modes: ai, web
+---
 # Agentic Tool/Function-Call Abuse Agent
 
 ## User Prompt

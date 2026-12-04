@@ -1,3 +1,9 @@
+---
+chains: llm_indirect_prompt_injection
+priority: 0
+max_rounds: 1
+modes: ai, web
+---
 # Indirect Prompt Injection (Scenario Matrix) Agent
 
 ## User Prompt

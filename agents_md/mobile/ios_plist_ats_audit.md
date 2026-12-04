@@ -1,3 +1,10 @@
+---
+triggers: info.plist, ipa, ios, ats
+chains: ios_entitlements_signing, ios_url_schemes_universal_links
+priority: 30
+max_rounds: 1
+modes: mobile
+---
 # iOS Info.plist and App Transport Security Audit Agent
 
 Class: CWE-319

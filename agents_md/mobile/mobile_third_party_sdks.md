@@ -1,3 +1,10 @@
+---
+triggers: sdk, apk, ipa, gradle, podfile
+chains: vulnerable_dependency, cve_known_exploitation
+priority: 22
+max_rounds: 1
+modes: mobile
+---
 # Mobile Third-Party SDK and Dependency Review Agent
 
 Class: CWE-1104

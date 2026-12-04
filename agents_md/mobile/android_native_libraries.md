@@ -1,3 +1,10 @@
+---
+triggers: .so, jni, native, android
+chains: binary_triage_identify, binary_memory_safety_review
+priority: 24
+max_rounds: 1
+modes: mobile
+---
 # Android Native Library Hardening Agent
 
 Class: CWE-693

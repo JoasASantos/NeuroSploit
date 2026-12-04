@@ -1,3 +1,10 @@
+---
+triggers: chatbot, assistant, gpt, claude, completion
+chains: llm_system_prompt_leak, llm_improper_output_handling, llm_excessive_agency
+priority: 30
+max_rounds: 2
+modes: ai, web
+---
 # Direct Prompt Injection Agent
 
 ## User Prompt

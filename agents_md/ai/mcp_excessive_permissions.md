@@ -1,3 +1,10 @@
+---
+triggers: mcp, scope, permission, tool
+chains: mcp_unsafe_tool_execution
+priority: 24
+max_rounds: 1
+modes: ai, web
+---
 # MCP Excessive Permissions & Confused Deputy Agent
 
 ## User Prompt

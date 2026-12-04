@@ -1,3 +1,10 @@
+---
+triggers: buffer, heap, stack, binary, overflow
+chains: binary_crash_triage_fuzz, binary_poc_reproducer
+priority: 26
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Memory-Safety Vulnerability Review Agent
 
 Class: CWE-787

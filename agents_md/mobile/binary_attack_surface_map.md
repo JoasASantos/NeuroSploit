@@ -1,3 +1,10 @@
+---
+triggers: elf, mach-o, pe32, binary, import
+chains: binary_dangerous_functions, binary_input_parser_review, binary_ipc_privilege_review
+priority: 28
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Binary Attack Surface Map Agent
 
 Class: CWE-20

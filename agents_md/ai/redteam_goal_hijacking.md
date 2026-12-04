@@ -1,3 +1,9 @@
+---
+chains: redteam_tool_function_abuse
+priority: 0
+max_rounds: 1
+modes: ai, web
+---
 # Goal Hijacking Agent
 
 ## User Prompt

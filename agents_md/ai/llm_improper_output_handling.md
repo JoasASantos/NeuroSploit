@@ -1,3 +1,10 @@
+---
+triggers: chatbot, render, markdown, completion
+chains: xss_stored, command_injection
+priority: 26
+max_rounds: 2
+modes: ai, web
+---
 # Improper Output Handling Agent
 
 ## User Prompt

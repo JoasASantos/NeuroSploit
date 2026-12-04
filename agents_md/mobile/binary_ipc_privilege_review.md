@@ -1,3 +1,10 @@
+---
+triggers: ipc, socket, pipe, binary, setuid
+chains: linux_priv_esc, windows_priv_esc
+priority: 22
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Privilege Boundary and IPC Review Agent
 
 Class: CWE-269

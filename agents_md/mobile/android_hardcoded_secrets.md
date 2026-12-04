@@ -1,3 +1,10 @@
+---
+triggers: apk, strings.xml, android, dex
+chains: mobile_backend_endpoints, api_key_exposure
+priority: 28
+max_rounds: 1
+modes: mobile
+---
 # Android Hardcoded Secrets and Keys Agent
 
 Class: CWE-798

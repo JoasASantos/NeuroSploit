@@ -1,3 +1,10 @@
+---
+triggers: crash, fuzz, asan, binary
+chains: binary_poc_reproducer, binary_variant_hunt
+priority: 24
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Fuzzing and Crash Triage Agent
 
 Class: CWE-119

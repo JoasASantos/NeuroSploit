@@ -1,3 +1,10 @@
+---
+triggers: crash, binary, repro
+chains: binary_variant_hunt
+priority: 22
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Proof-of-Vulnerability Reproducer Agent
 
 Class: CWE-787

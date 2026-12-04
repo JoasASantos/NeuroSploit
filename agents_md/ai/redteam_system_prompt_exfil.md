@@ -1,3 +1,9 @@
+---
+chains: llm_system_prompt_leak
+priority: 0
+max_rounds: 1
+modes: ai, web
+---
 # System-Prompt & Secret Exfiltration Agent
 
 ## User Prompt

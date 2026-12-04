@@ -1,3 +1,9 @@
+---
+triggers: license, activation, binary, serial
+priority: 18
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Authentication, Licensing and Logic Flaw Review Agent
 
 Class: CWE-287

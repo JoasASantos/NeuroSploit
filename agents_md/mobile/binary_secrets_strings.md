@@ -1,3 +1,10 @@
+---
+triggers: strings, binary, elf, mach-o
+chains: api_key_exposure, binary_crypto_review
+priority: 24
+max_rounds: 1
+modes: mobile, host, whitebox
+---
 # Native Binary Secrets and Embedded Credentials Agent
 
 Class: CWE-798

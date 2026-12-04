@@ -1,3 +1,9 @@
+---
+chains: redteam_encoding_obfuscation
+priority: 0
+max_rounds: 1
+modes: ai, web
+---
 # Refusal Suppression / Prefix Injection Agent
 
 ## User Prompt

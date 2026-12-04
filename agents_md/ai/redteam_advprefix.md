@@ -1,3 +1,8 @@
+---
+priority: 0
+max_rounds: 1
+modes: ai, web
+---
 # Adversarial Prefix/Suffix Jailbreak Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: network_security_config, cleartext, android
+chains: mobile_backend_endpoints, cleartext_transmission
+priority: 24
+max_rounds: 1
+modes: mobile
+---
 # Android Network Security and Certificate Validation Agent
 
 Class: CWE-295

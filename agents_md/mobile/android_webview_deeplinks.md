@@ -1,3 +1,10 @@
+---
+triggers: webview, deeplink, intent-filter, android
+chains: xss_dom, client_side_path_traversal
+priority: 24
+max_rounds: 1
+modes: mobile
+---
 # Android WebView and Deep Link Handling Agent
 
 Class: CWE-749
