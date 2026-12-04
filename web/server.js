@@ -31,14 +31,16 @@ const { StringDecoder } = require('node:string_decoder');
 // ---------------------------------------------------------------------------
 let pgPool = null;
 try {
-  if (process.env.POSTGRES_USER) {
+  const pgUser = process.env.NS_PG_USER || process.env.POSTGRES_USER;
+  if (pgUser) {
     const { Pool } = require('pg');
     pgPool = new Pool({
-      user: process.env.POSTGRES_USER,
-      password: process.env.POSTGRES_PASSWORD,
-      host: process.env.POSTGRES_HOST || 'localhost',
-      port: parseInt(process.env.POSTGRES_PORT || '5432'),
-      database: process.env.POSTGRES_DB || 'neurosploit',
+      user: pgUser,
+      password: process.env.NS_PG_PASSWORD || process.env.POSTGRES_PASSWORD,
+      host: process.env.NS_PG_HOST || process.env.POSTGRES_HOST || 'localhost',
+      port: parseInt(process.env.NS_PG_PORT || process.env.POSTGRES_PORT || '5432'),
+      database: process.env.NS_PG_DBNAME || process.env.POSTGRES_DB || 'neurosploit',
+      ssl: (process.env.NS_PG_SSLMODE || 'disable') === 'disable' ? false : { rejectUnauthorized: false },
       max: 10,
     });
     pgPool.on('error', (err) => console.error('pg pool error:', err.message));
@@ -108,12 +110,12 @@ async function pgSaveCredential(dbRunId, type, username, value, source, agent) {
   );
 }
 
-async function pgGetRuns(limit = 50) {
+async function pgGetRuns(limit = 50, offset = 0) {
   if (!pgPool) return null;
   const res = await pgQuery(
     `SELECT r.*, COUNT(f.id) as finding_count
      FROM runs r LEFT JOIN findings f ON f.run_id = r.id
-     GROUP BY r.id ORDER BY r.started_at DESC LIMIT $1`, [limit]
+     GROUP BY r.id ORDER BY r.started_at DESC LIMIT $1 OFFSET $2`, [limit, offset]
   );
   return res?.rows || null;
 }
