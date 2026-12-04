@@ -168,6 +168,71 @@ const WEB_DIR = __dirname;
 const ROOT = path.resolve(WEB_DIR, '..'); // repo root — holds agents_md/, runs/
 const AGENTS_DIR = path.join(ROOT, 'agents_md');
 const RUNS_DIR = path.join(ROOT, 'runs');
+
+// ---------------------------------------------------------------------------
+// Chat — conversations about the engagement, answered from its own records.
+// ---------------------------------------------------------------------------
+
+const CHAT_DIR = path.join(ROOT, '.neurosploit', 'chats');
+
+async function chatList() {
+  try {
+    const names = await fsp.readdir(CHAT_DIR);
+    const out = [];
+    for (const n of names) {
+      if (!n.endsWith('.json')) continue;
+      const c = await readJsonSafe(path.join(CHAT_DIR, n), null);
+      if (!c) continue;
+      out.push({
+        id: c.id,
+        title: c.title || 'New conversation',
+        at: c.at || 0,
+        turns: (c.messages || []).length,
+        model: c.model || '',
+      });
+    }
+    return out.sort((a, b) => b.at - a.at);
+  } catch { return []; }
+}
+
+async function chatRead(id) {
+  if (!/^[\w-]{1,64}$/.test(id)) return null;
+  return readJsonSafe(path.join(CHAT_DIR, `${id}.json`), null);
+}
+
+async function chatWrite(c) {
+  await fsp.mkdir(CHAT_DIR, { recursive: true });
+  await fsp.writeFile(path.join(CHAT_DIR, `${c.id}.json`), JSON.stringify(c, null, 2));
+}
+
+/// Drive `neurosploit chat`, which streams JSON lines. Resolved separately
+/// from runCli because that one buffers to completion, and the point here is
+/// that the operator sees the answer as it lands.
+function chatAsk(request, onEvent) {
+  return new Promise((resolve) => {
+    if (!BIN) return resolve({ error: 'neurosploit binary not found' });
+    const child = spawn(BIN, ['chat'], { cwd: ROOT, env: { ...process.env, ...envOverrides() } });
+    let buf = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => {
+      buf += d.toString('utf8');
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line.startsWith('{')) continue;   // the CLI's [auto] banner lines
+        try { onEvent(JSON.parse(line)); } catch { /* not ours */ }
+      }
+    });
+    child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+    child.on('close', (code) => resolve(code === 0 ? {} : { error: stripAnsi(stderr).trim() || `chat exited ${code}` }));
+    child.on('error', (e) => resolve({ error: e.message }));
+    child.stdin.write(JSON.stringify(request));
+    child.stdin.end();
+  });
+}
+
+
 const NAMES_FILE = path.join(ROOT, '.neurosploit', 'web-engagement-names.json');
 
 // Engagement names are set by the operator in the wizard before launch (not
@@ -3472,6 +3537,68 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---- REPL (real CLI harness session) ----
+    // ── Chat ──────────────────────────────────────────────────────────────
+    if (req.method === 'GET' && p === '/api/chat') {
+      return sendJson(res, 200, await chatList());
+    }
+    if (req.method === 'POST' && p === '/api/chat') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+      const c = { id: crypto.randomUUID(), title: 'New conversation', at: Date.now(), messages: [], model: '' };
+      await chatWrite(c);
+      return sendJson(res, 201, c);
+    }
+    {
+      const cm = p.match(/^\/api\/chat\/([\w-]{1,64})$/);
+      if (cm && req.method === 'GET') {
+        const c = await chatRead(cm[1]);
+        return c ? sendJson(res, 200, c) : sendJson(res, 404, { error: 'no such conversation' });
+      }
+      if (cm && req.method === 'DELETE') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        await fsp.rm(path.join(CHAT_DIR, `${cm[1]}.json`), { force: true });
+        return sendJson(res, 200, { ok: true });
+      }
+    }
+    {
+      const sm = p.match(/^\/api\/chat\/([\w-]{1,64})\/send$/);
+      if (sm && req.method === 'POST') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const c = await chatRead(sm[1]);
+        if (!c) return sendJson(res, 404, { error: 'no such conversation' });
+        const body = await readBody(req);
+        const message = String(body.message || '').trim();
+        if (!message) return sendJson(res, 400, { error: 'empty message' });
+
+        c.messages.push({ role: 'user', content: message, at: Date.now() });
+        // The first message names the conversation: a list of "New
+        // conversation" is unusable once there are more than two.
+        if (c.title === 'New conversation') c.title = message.slice(0, 60);
+        if (body.model) c.model = String(body.model);
+        await chatWrite(c);
+
+        sseInit(res);
+        let answer = '';
+        const r = await chatAsk({
+          message,
+          history: c.messages.slice(0, -1).map(({ role, content }) => ({ role, content })),
+          refs: Array.isArray(body.refs) ? body.refs : [],
+          model: c.model || '',
+        }, (ev) => {
+          if (ev.type === 'text') answer += ev.text;
+          sseSend(res, 'data', ev);
+        });
+        if (r.error) sseSend(res, 'data', { type: 'error', message: r.error });
+
+        if (answer) {
+          c.messages.push({ role: 'assistant', content: answer, at: Date.now() });
+          c.at = Date.now();
+          await chatWrite(c);
+        }
+        sseSend(res, 'data', { type: 'saved' });
+        return res.end();
+      }
+    }
+
     if (req.method === 'POST' && p === '/api/repl') {
       const session = startRepl();
       return sendJson(res, 200, { id: session.id });
