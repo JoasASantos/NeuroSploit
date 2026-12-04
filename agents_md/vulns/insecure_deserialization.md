@@ -3,6 +3,7 @@ triggers: java, php, python, pickle, serial, viewstate
 chains: command_injection, pickle_deserialization, yaml_deserialization
 priority: 26
 max_rounds: 2
+consumes: source_read
 ---
 # Insecure Deserialization Specialist Agent
 ## User Prompt

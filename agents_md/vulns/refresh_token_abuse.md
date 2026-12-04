@@ -4,6 +4,7 @@ chains: account_takeover_chain
 priority: 22
 max_rounds: 1
 modes: web, greybox, whitebox
+consumes: session
 ---
 # Refresh Token Abuse Specialist Agent
 

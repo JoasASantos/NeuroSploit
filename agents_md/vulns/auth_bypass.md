@@ -3,6 +3,7 @@ triggers: login, auth, session, admin
 chains: privilege_escalation, account_takeover_chain, exposed_admin_panel
 priority: 28
 max_rounds: 2
+consumes: credential
 ---
 # Authentication Bypass Specialist Agent
 ## User Prompt

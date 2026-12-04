@@ -4,6 +4,7 @@ chains: sensitive_data_exposure
 priority: 20
 max_rounds: 1
 modes: web, greybox, host
+consumes: cloud_token, secret
 ---
 # Pre-signed URL / Direct Upload Abuse Agent
 

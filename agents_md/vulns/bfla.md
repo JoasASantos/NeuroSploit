@@ -3,6 +3,7 @@ triggers: /api, admin, role, function
 chains: privilege_escalation, mass_assignment
 priority: 24
 max_rounds: 2
+consumes: endpoint, session
 ---
 # BFLA Specialist Agent
 ## User Prompt

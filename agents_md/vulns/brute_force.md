@@ -4,6 +4,7 @@ chains: weak_password, default_credentials
 priority: 20
 max_rounds: 1
 modes: web, greybox, whitebox
+consumes: credential
 ---
 # Brute Force Vulnerability Specialist Agent
 ## User Prompt

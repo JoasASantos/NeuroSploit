@@ -4,6 +4,7 @@ chains: windows_binary_harvest_analyze, ad_dpapi_looting
 priority: 26
 max_rounds: 1
 modes: host
+consumes: rce
 ---
 # Windows Privilege Escalation Agent
 

@@ -4,6 +4,7 @@ chains: ad_kerberoasting, ad_asreproasting, ad_smb_share_hunt, ad_bloodhound_pat
 priority: 30
 max_rounds: 1
 modes: host
+consumes: internal_host
 ---
 # AD Recon & Enumeration Agent
 

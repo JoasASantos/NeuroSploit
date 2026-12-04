@@ -3,6 +3,7 @@ triggers: s3, bucket, aws, amazonaws
 chains: s3_bucket_takeover, presigned_url_abuse
 priority: 22
 max_rounds: 1
+consumes: cloud_token, secret
 ---
 # S3 Bucket Misconfiguration Specialist Agent
 

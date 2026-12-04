@@ -3,6 +3,7 @@ triggers: key, token, secret, api_key, bearer
 chains: cloud_iam_privesc, s3_bucket_misconfiguration, ai_api_key_exfiltration
 priority: 28
 max_rounds: 2
+consumes: secret, source_read
 ---
 # API Key Exposure Specialist Agent
 ## User Prompt

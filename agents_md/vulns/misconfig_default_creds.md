@@ -4,6 +4,7 @@ chains: default_credentials, privilege_escalation
 priority: 22
 max_rounds: 1
 modes: web, greybox, whitebox
+consumes: credential
 ---
 # Default / Weak Credentials on Panels Agent
 

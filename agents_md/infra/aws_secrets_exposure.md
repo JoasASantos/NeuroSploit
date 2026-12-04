@@ -4,6 +4,7 @@ chains: aws_iam_privesc, api_key_exposure
 priority: 26
 max_rounds: 1
 modes: host, web, greybox
+consumes: secret
 ---
 # AWS Secrets & Parameter Exposure Agent
 

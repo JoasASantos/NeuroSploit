@@ -4,6 +4,7 @@ chains: sensitive_data_exposure
 priority: 22
 max_rounds: 2
 modes: web, greybox, whitebox
+consumes: endpoint
 ---
 # Excessive Data Exposure Specialist Agent
 ## User Prompt

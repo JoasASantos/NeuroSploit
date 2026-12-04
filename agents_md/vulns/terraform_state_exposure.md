@@ -4,6 +4,7 @@ chains: api_key_exposure, cloud_iam_privesc
 priority: 24
 max_rounds: 1
 modes: web, greybox, host
+consumes: source_read
 ---
 # Terraform State Exposure Specialist Agent
 

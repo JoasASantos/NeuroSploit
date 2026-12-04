@@ -4,6 +4,7 @@ chains: ad_smb_share_hunt, ad_recon_enum, ad_pth_ptt
 priority: 24
 max_rounds: 1
 modes: host
+consumes: credential
 ---
 # AD Lockout-Aware Password Spraying Agent
 

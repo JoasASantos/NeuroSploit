@@ -4,6 +4,7 @@ chains: windows_priv_esc
 priority: 20
 max_rounds: 1
 modes: host
+consumes: rce
 ---
 # Windows Binary Harvest Analysis Agent
 

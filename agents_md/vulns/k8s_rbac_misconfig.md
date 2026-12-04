@@ -4,6 +4,7 @@ chains: container_escape, cloud_iam_privesc
 priority: 24
 max_rounds: 1
 modes: container, host, web
+consumes: admin_access
 ---
 # Kubernetes RBAC Misconfiguration Specialist Agent
 

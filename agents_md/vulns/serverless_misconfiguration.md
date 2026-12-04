@@ -4,6 +4,7 @@ chains: serverless_event_injection, cloud_iam_privesc
 priority: 22
 max_rounds: 1
 modes: web, greybox, host
+consumes: cloud_token
 ---
 # Serverless Misconfiguration Specialist Agent
 

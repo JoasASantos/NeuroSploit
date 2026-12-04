@@ -3,6 +3,7 @@ triggers: domain, golden, ticket
 priority: 16
 max_rounds: 1
 modes: host
+consumes: admin_access
 ---
 # AD Persistence & Tampering Surface Review Agent
 

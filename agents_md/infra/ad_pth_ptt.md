@@ -4,6 +4,7 @@ chains: ad_smb_share_hunt, ad_mssql_abuse, ad_dcsync
 priority: 24
 max_rounds: 1
 modes: host
+consumes: credential
 ---
 # AD Pass-the-Hash / Pass-the-Ticket / OverPass-the-Hash Agent
 

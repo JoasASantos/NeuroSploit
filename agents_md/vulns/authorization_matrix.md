@@ -4,6 +4,7 @@ chains: bfla, access_control_bypass
 priority: 22
 max_rounds: 2
 modes: web, greybox, whitebox
+consumes: session
 ---
 # Authorization Matrix (BFLA / Function-Level / Missing-Auth) Specialist Agent
 

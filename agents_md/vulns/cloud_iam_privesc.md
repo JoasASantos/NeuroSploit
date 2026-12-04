@@ -3,6 +3,7 @@ triggers: aws, gcp, azure, iam, role, sts
 chains: s3_bucket_misconfiguration, presigned_url_abuse
 priority: 26
 max_rounds: 1
+consumes: admin_access, cloud_token, credential, secret
 ---
 # Cloud IAM Privilege-Escalation Specialist Agent
 

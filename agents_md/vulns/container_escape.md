@@ -4,6 +4,7 @@ chains: container_escape_advanced, linux_priv_esc
 priority: 26
 max_rounds: 1
 modes: container, host, web
+consumes: admin_access, internal_host, rce
 ---
 # Container Escape Specialist Agent
 

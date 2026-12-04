@@ -4,6 +4,7 @@ chains: azure_keyvault_access, azure_compute_identity
 priority: 26
 max_rounds: 1
 modes: host, web, greybox
+consumes: cloud_token
 ---
 # Azure RBAC Privilege Escalation Agent
 

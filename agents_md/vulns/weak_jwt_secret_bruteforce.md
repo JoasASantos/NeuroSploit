@@ -3,6 +3,7 @@ triggers: jwt, hs256, eyj
 chains: jwt_forgery_spa, privilege_escalation
 priority: 20
 max_rounds: 1
+consumes: secret
 ---
 # Weak JWT Secret Specialist Agent
 

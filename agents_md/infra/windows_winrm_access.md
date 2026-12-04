@@ -4,6 +4,7 @@ chains: windows_priv_esc, ad_pth_ptt
 priority: 24
 max_rounds: 1
 modes: host
+consumes: credential
 ---
 # WinRM Authenticated Access Agent
 

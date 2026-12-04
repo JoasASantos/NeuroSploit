@@ -4,6 +4,7 @@ chains: api_key_exposure, cloud_iam_privesc
 priority: 26
 max_rounds: 1
 modes: web, greybox, whitebox
+consumes: source_read
 ---
 # CI/CD Secret Leak Specialist Agent
 

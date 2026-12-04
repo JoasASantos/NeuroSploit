@@ -4,6 +4,7 @@ chains: aws_secrets_exposure, aws_iam_privesc
 priority: 26
 max_rounds: 1
 modes: host, web, greybox
+consumes: cloud_token
 ---
 # AWS S3 Bucket Exposure Agent
 

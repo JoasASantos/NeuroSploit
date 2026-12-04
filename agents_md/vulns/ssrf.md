@@ -3,6 +3,7 @@ triggers: url=, callback, webhook, proxy, fetch, import, redirect
 chains: ssrf_cloud, cloud_metadata_exposure, aws_imds_v2_bypass, gcp_metadata_ssrf
 priority: 30
 max_rounds: 2
+consumes: internal_host
 ---
 # SSRF Specialist Agent
 ## User Prompt

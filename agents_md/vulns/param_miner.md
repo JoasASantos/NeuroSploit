@@ -4,6 +4,7 @@ chains: idor, mass_assignment
 priority: 20
 max_rounds: 1
 modes: web, greybox, whitebox
+consumes: endpoint
 ---
 # Parameter Discovery & Testing Agent
 

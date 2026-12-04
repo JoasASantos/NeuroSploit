@@ -4,6 +4,7 @@ chains: ad_persistence_review, ad_dpapi_looting
 priority: 28
 max_rounds: 1
 modes: host
+consumes: admin_access, credential
 ---
 # AD DCSync Exposure Agent
 

@@ -3,6 +3,7 @@ triggers: spa, react, vue, angular, xhr, fetch
 chains: api_bola_numeric_ids, bfla, api_excessive_data
 priority: 22
 max_rounds: 2
+consumes: endpoint
 ---
 # SPA API & Route Discovery Agent
 

@@ -3,6 +3,7 @@ triggers: id=, user, account, /api, uuid, numeric
 chains: bola, excessive_data_exposure, account_takeover_chain
 priority: 28
 max_rounds: 2
+consumes: endpoint, session
 ---
 # IDOR Specialist Agent
 ## User Prompt

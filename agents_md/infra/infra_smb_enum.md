@@ -4,6 +4,7 @@ chains: ad_recon_enum, ad_smb_share_hunt, windows_smb_signing
 priority: 24
 max_rounds: 1
 modes: host
+consumes: internal_host
 ---
 # SMB/NetBIOS Enumeration Agent
 
