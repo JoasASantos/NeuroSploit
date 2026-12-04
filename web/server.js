@@ -312,17 +312,19 @@ const PORT = Number(process.env.NEUROSPLOIT_WEB_PORT || process.env.PORT || 4173
 
 async function toolsCall(args) {
   const out = await runCli(['tools', ...args, '--json']);
-  const text = stripAnsi(out.buf || '').trim();
+  const text = (out.buf || '').trim();
   if (out.code !== 0) {
-    let msg = text || 'tool command failed';
+    let msg = text || out.stderr || 'tool command failed';
     try { const v = JSON.parse(text); msg = v.error || msg; } catch { /* keep text */ }
     throw new Error(msg);
   }
   try { return JSON.parse(text); }
   catch {
-    const m = text.match(/\{[\s\S]*\}\s*$/);
-    if (m) { try { return JSON.parse(m[0]); } catch { /* fall through */ } }
-    throw new Error(text || 'tool command returned no JSON');
+    const arrMatch = text.match(/\[[\s\S]*\]\s*$/);
+    if (arrMatch) { try { return JSON.parse(arrMatch[0]); } catch { /* fall through */ } }
+    const objMatch = text.match(/\{[\s\S]*\}\s*$/);
+    if (objMatch) { try { return JSON.parse(objMatch[0]); } catch { /* fall through */ } }
+    throw new Error((text || '').slice(0, 200) || 'tool command returned no JSON');
   }
 }
 
@@ -343,9 +345,9 @@ const C2_PROFILE_KEYS = ['sliver', 'havoc', 'mythic', 'adaptix', 'cobaltstrike']
 
 async function c2xCall(args) {
   const out = await runCli(['c2x', ...args, '--json']);
-  const text = stripAnsi(out.buf || '').trim();
+  const text = (out.buf || '').trim();
   if (out.code !== 0) {
-    let msg = text || 'c2x command failed';
+    let msg = text || out.stderr || 'c2x command failed';
     try { const v = JSON.parse(text); msg = v.error || msg; } catch { /* keep */ }
     throw new Error(msg);
   }
@@ -1764,11 +1766,12 @@ function runCli(args) {
   return new Promise((resolve) => {
     if (!BIN) return resolve({ code: -1, buf: 'neurosploit binary not found — run `cargo build --release` in neurosploit-rs/' });
     const child = spawn(BIN, args, { cwd: ROOT, env: { ...process.env, ...envOverrides() } });
-    let buf = '';
-    child.stdout.on('data', (c) => { buf += c.toString('utf8'); });
-    child.stderr.on('data', (c) => { buf += c.toString('utf8'); });
-    child.on('close', (code) => resolve({ code, buf: stripAnsi(buf) }));
-    child.on('error', (e) => resolve({ code: -1, buf: e.message }));
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
+    child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+    child.on('close', (code) => resolve({ code, buf: stripAnsi(stdout), stderr: stripAnsi(stderr) }));
+    child.on('error', (e) => resolve({ code: -1, buf: e.message, stderr: '' }));
   });
 }
 
