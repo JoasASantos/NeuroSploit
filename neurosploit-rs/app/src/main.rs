@@ -408,6 +408,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: keycli::KeyCmd,
     },
+    /// Custom LLM providers: register any endpoint with the proxy, headers,
+    /// rate limits and pricing it needs, without editing source.
+    Provider {
+        #[command(subcommand)]
+        cmd: keycli::ProviderCmd,
+    },
     /// Toolbox: list/check/run 200+ pentest tools and manage MCP tool servers.
     Tools {
         #[command(subcommand)]
@@ -1473,6 +1479,7 @@ async fn main() -> anyhow::Result<()> {
             print_findings(&out);
         }
         Cmd::Key { cmd } => { keycli::handle(&base, cmd).await?; }
+        Cmd::Provider { cmd } => { keycli::handle_provider(&base, cmd)?; }
         Cmd::Tools { cmd } => { toolscli::handle(cmd).await?; }
         Cmd::Logs { cmd } => { handle_logs(&base, cmd).await?; }
         Cmd::Tunnel { port, authtoken, region, domain, bind, no_serve } => {
