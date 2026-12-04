@@ -2535,14 +2535,24 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
             ranked.iter().filter(|a| chosen.iter().any(|c| c == &a.name)).take(cap).cloned().collect()
         } else {
             let total = sel.len();
-            let mut sel = sel;
-            let dropped = cap_pinned(&mut sel, cfg.max_agents);
-            if dropped > 0 {
+            let sel = if cfg.max_agents > 0 && total > cfg.max_agents {
+                let (kept, unsupported) = rank_pinned(&sel, &recon, &focus, cfg.max_agents);
                 let _ = tx.send(format!(
-                    "--only: {total} pinned agent(s) — capped to {} by --max-agents (dropped {dropped})",
-                    sel.len()
+                    "--only: {total} pinned, --max-agents {} — ranked by recon fit, {} dropped",
+                    cfg.max_agents,
+                    total - kept.len()
                 )).await;
-            }
+                if !unsupported.is_empty() {
+                    let _ = tx.send(format!(
+                        "⚠ --only: recon shows nothing to support {} — running it because you pinned it. \
+                         Raise --max-agents or narrow /only to spend the slots on the matched surface.",
+                        unsupported.join(", ")
+                    )).await;
+                }
+                kept
+            } else {
+                sel
+            };
             let _ = tx.send(format!("--only: running {} pinned agent(s): {}", sel.len(),
                 sel.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", "))).await;
             sel
@@ -2618,9 +2628,16 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
             ))
             .await;
     }
+    // Say which decision actually produced this list. A pinned run skips
+    // recon-based selection by design, and reporting it as "matching recon"
+    // told the operator the surface had been consulted when it had not.
     let _ = tx
-        .send(format!("intelligently selected {} agent(s) matching recon: {}", selected.len(),
-            selected.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ")))
+        .send(format!(
+            "{} {} agent(s): {}",
+            if cfg.pinned.is_empty() { "intelligently selected" } else { "running operator-pinned" },
+            selected.len(),
+            selected.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ")
+        ))
         .await;
 
     // ---- 3. Exploit (parallel) -----------------------------------------
@@ -4784,7 +4801,11 @@ pub(crate) fn parse_string_array(text: &str) -> Vec<String> {
 /// Recon-driven agent selection with negative filtering. Scores each agent by
 /// how well its preconditions match the observed attack surface, penalizes
 /// agents for technologies NOT present, and caps output to `cap`.
-fn heuristic_select(ranked: &[Agent], recon: &str, focus: &str, cap: usize) -> Vec<Agent> {
+/// Score every agent in `ranked` against what the recon actually found, best
+/// first. Positive means the recon supports running it; zero or less means the
+/// recon gives no reason to, or actively argues against it (a PHP agent on a
+/// target with no PHP anywhere in it).
+fn heuristic_scores<'a>(ranked: &'a [Agent], recon: &str, focus: &str) -> Vec<(i32, &'a Agent)> {
     let r = recon.to_lowercase();
     let f = focus.to_lowercase();
 
@@ -4811,8 +4832,19 @@ fn heuristic_select(ranked: &[Agent], recon: &str, focus: &str, cap: usize) -> V
         || r.contains("single-page") || r.contains("spa");
     let has_php = r.contains("php") || r.contains(".php") || r.contains("laravel")
         || r.contains("wordpress") || r.contains("drupal");
-    let has_java = r.contains("java") || r.contains("spring") || r.contains("tomcat")
-        || r.contains("struts") || r.contains(".jsp");
+    // "javascript" contains "java". Matching it raw made every page with a
+    // script tag look like a JVM service, so the "no Java here" exclusion never
+    // fired and JVM-only agents kept winning slots on targets with no Java.
+    let r_nojs = r.replace("javascript", "");
+    let has_java = r_nojs.contains("java")
+        || r_nojs.contains("spring")
+        || r_nojs.contains("tomcat")
+        || r_nojs.contains("struts")
+        || r_nojs.contains("jboss")
+        || r_nojs.contains("jetty")
+        || r_nojs.contains("weblogic")
+        || r_nojs.contains("jsessionid")
+        || r_nojs.contains(".jsp");
     let has_dotnet = r.contains(".net") || r.contains("aspnet") || r.contains("asp.net")
         || r.contains(".aspx") || r.contains("iis");
     let has_python = r.contains("python") || r.contains("django") || r.contains("flask")
@@ -4829,8 +4861,19 @@ fn heuristic_select(ranked: &[Agent], recon: &str, focus: &str, cap: usize) -> V
     let has_db_direct = r.contains(":5432") || r.contains(":3306") || r.contains(":1433")
         || r.contains(":27017") || r.contains(":6379") || r.contains("postgres")
         || r.contains("mysql") || r.contains("redis") || r.contains("mongo");
-    let has_ai = r.contains("openai") || r.contains("llm") || r.contains("chatbot")
-        || r.contains("ai") || r.contains("prompt") || r.contains("vector");
+    // Not a bare "ai": it is inside "domain" and "mail", which appear in every
+    // recon, so the LLM-agent exclusion below could never fire.
+    let has_ai = r.contains("openai")
+        || r.contains("anthropic")
+        || r.contains("llm")
+        || r.contains("chatbot")
+        || r.contains("copilot")
+        || r.contains("langchain")
+        || r.contains("huggingface")
+        || r.contains("bedrock")
+        || r.contains("embedding")
+        || r.contains("prompt")
+        || r.contains("vector");
     let has_cors = r.contains("cors") || r.contains("access-control-allow");
     let has_template = r.contains("template") || r.contains("jinja") || r.contains("twig")
         || r.contains("mustache") || r.contains("handlebars");
@@ -4914,7 +4957,10 @@ fn heuristic_select(ranked: &[Agent], recon: &str, focus: &str, cap: usize) -> V
         (&["websocket"], has_websocket),
         (&["file_upload", "zip_slip"], has_upload),
         (&["lfi", "rfi", "php"], has_php),
-        (&["deserial", "struts", "spring"], has_java),
+        // `java4shell`/`log4shell`/`jndi` name a JVM bug class. Without a Java
+        // fingerprint anywhere in the recon there is nothing for them to hit,
+        // and they were outscoring agents that matched the real surface.
+        (&["deserial", "struts", "spring", "java", "log4shell", "jndi", "jsp", "tomcat"], has_java),
         (&["aspnet", "deserial"], has_dotnet),
         (&["ssti", "flask", "django", "fastapi"], has_python),
         (&["express", "prototype_pollution"], has_node),
@@ -5044,12 +5090,36 @@ fn heuristic_select(ranked: &[Agent], recon: &str, focus: &str, cap: usize) -> V
         })
         .collect();
     scored.sort_by_key(|x| std::cmp::Reverse(x.0));
+    scored
+}
+
+fn heuristic_select(ranked: &[Agent], recon: &str, focus: &str, cap: usize) -> Vec<Agent> {
+    let scored = heuristic_scores(ranked, recon, focus);
     // Only keep agents with positive score — negative means recon actively excluded them
     let mut out: Vec<Agent> = scored.iter().filter(|(s, _)| *s > 0).map(|(_, a)| (*a).clone()).collect();
     if out.is_empty() {
         out = ranked.to_vec();
     }
     out.into_iter().take(cap).collect()
+}
+
+/// Cut a pinned set down to `cap` by recon fit instead of by list order.
+///
+/// When the operator pins more agents than `--max-agents` allows, *which* ones
+/// survive is the whole decision: truncating the list picks by catalogue
+/// position, so an agent for a stack the target does not run can take a slot
+/// while every agent that matches the recon is dropped. Rank by the same signal
+/// the auto-selector uses, and keep the top of it.
+///
+/// Returns the agents to run, and the names among them the recon gives no
+/// support for — those still run, because the operator asked for them by name,
+/// but the operator is told.
+fn rank_pinned(sel: &[Agent], recon: &str, focus: &str, cap: usize) -> (Vec<Agent>, Vec<String>) {
+    let scored = heuristic_scores(sel, recon, focus);
+    let head: Vec<(i32, &Agent)> = scored.into_iter().take(cap).collect();
+    let unsupported: Vec<String> =
+        head.iter().filter(|(s, _)| *s <= 0).map(|(_, a)| a.name.clone()).collect();
+    (head.into_iter().map(|(_, a)| a.clone()).collect(), unsupported)
 }
 
 async fn validate(cfg: Option<&RunConfig>, candidates: Vec<Finding>, pool: &ModelPool, sys: &str, vote_n: usize, tx: &Sender<String>) -> Vec<Finding> {
@@ -7126,18 +7196,6 @@ async fn merge_grey_zone_dupes(findings: Vec<Finding>, tx: &Sender<String>) -> V
         let _ = tx.send(format!("notify: 🧮 {} merged {merged_count} grey-zone duplicate(s)", ts.backend_label())).await;
     }
     kept
-}
-
-/// Apply `--max-agents` to an explicitly pinned set. Returns how many were
-/// dropped, so a pinned re-test still respects the operator's cost cap.
-fn cap_pinned(agents: &mut Vec<Agent>, max: usize) -> usize {
-    if max > 0 && agents.len() > max {
-        let dropped = agents.len() - max;
-        agents.truncate(max);
-        dropped
-    } else {
-        0
-    }
 }
 
 /// An "unauthenticated admin access" claim — the family that produced ten
@@ -9480,21 +9538,69 @@ mod ops_wiring_tests {
                    "CSRF-Disabled plugins/docker/views.py:95");
     }
 
-    #[test]
-    fn pinned_agents_are_capped_by_max_agents() {
-        let a = |n: &str| Agent {
+    fn test_agent(n: &str) -> Agent {
+        Agent {
             name: n.into(),
             title: String::new(),
             cwe: String::new(),
             kind: "vuln".into(),
             system: String::new(),
             user: String::new(),
-        };
-        let mut v = vec![a("a"), a("b"), a("c"), a("d")];
-        assert_eq!(cap_pinned(&mut v, 2), 2);
-        assert_eq!(v.len(), 2);
-        assert_eq!(cap_pinned(&mut v, 0), 0);
-        assert_eq!(v.len(), 2);
+        }
+    }
+
+    /// The evidelo run: 232 agents pinned, `--max-agents 3`, and the three that
+    /// ran were a Java RCE detector, a PHP webshell exploit and a cleartext
+    /// check — on a Cloudflare-fronted JS site with no Java and no PHP on it.
+    /// Truncating the pinned list picked by catalogue position; ranking picks by
+    /// what the recon found.
+    #[test]
+    fn pinned_cap_keeps_the_agents_the_recon_supports() {
+        let recon = "GET https://www.evidelo.com.br/ -> HTTP 200 server: cloudflare; \
+                     content-security-policy: script-src 'self' 'unsafe-inline'; \
+                     12 script(s), react bundle, /api/ endpoints, /robots.txt discloses /admin";
+        let pinned = vec![
+            test_agent("java4shell_detect"),
+            test_agent("php2shell_exploit"),
+            test_agent("cleartext_transmission"),
+            test_agent("xss_dom"),
+            test_agent("cors_misconfig"),
+            test_agent("idor"),
+        ];
+        let (kept, unsupported) = rank_pinned(&pinned, recon, "", 3);
+        let names: Vec<&str> = kept.iter().map(|a| a.name.as_str()).collect();
+
+        assert_eq!(kept.len(), 3, "the cap is still honoured");
+        assert!(!names.contains(&"java4shell_detect"), "no Java fingerprint: {names:?}");
+        assert!(!names.contains(&"php2shell_exploit"), "no PHP fingerprint: {names:?}");
+        assert!(
+            names.contains(&"xss_dom") || names.contains(&"cors_misconfig") || names.contains(&"idor"),
+            "the slots go to agents the recon supports: {names:?}"
+        );
+        assert!(unsupported.is_empty(), "every kept agent has recon support: {unsupported:?}");
+    }
+
+    /// "javascript" contains "java". Before the fix this made every page with a
+    /// script tag read as a JVM service, which is what let the Java agent in.
+    #[test]
+    fn javascript_is_not_a_java_fingerprint() {
+        let pinned = vec![test_agent("java4shell_detect"), test_agent("security_headers")];
+        let (kept, _) = rank_pinned(&pinned, "12 javascript bundle(s), application/javascript", "", 1);
+        assert_eq!(kept[0].name, "security_headers");
+
+        // A real Java fingerprint still selects it.
+        let (kept, _) = rank_pinned(&pinned, "Set-Cookie: JSESSIONID=..; x-powered-by: Servlet", "", 1);
+        assert_eq!(kept[0].name, "java4shell_detect");
+    }
+
+    /// A pinned agent with no recon support still runs — the operator named it —
+    /// but it comes back in `unsupported` so the operator is told.
+    #[test]
+    fn pinned_without_recon_support_still_runs_but_is_reported() {
+        let pinned = vec![test_agent("java4shell_detect"), test_agent("php2shell_exploit")];
+        let (kept, unsupported) = rank_pinned(&pinned, "server: cloudflare, static html", "", 2);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(unsupported.len(), 2, "both are reported as unsupported: {unsupported:?}");
     }
 
     #[test]
