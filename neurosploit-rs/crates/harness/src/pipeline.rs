@@ -6178,12 +6178,19 @@ async fn finish(cfg: RunConfig, _lib: &Library, pool: &ModelPool, recon: String,
     // Persist traffic recording if enabled.
     if crate::traffic_record::enabled() {
         if let Some(ref wd) = cfg.workdir {
-            let log = crate::traffic_record::store();
-            let json_path = std::path::Path::new(wd).join("traffic.json");
-            let _ = crate::traffic_record::save_json(&log, &json_path.to_string_lossy());
-            let har_path = std::path::Path::new(wd).join("traffic.har");
-            let _ = std::fs::write(&har_path, crate::traffic_record::export_har(&log));
-            let summary = log.stats();
+            // The guard must not survive into the await below. std::sync's
+            // MutexGuard is not Send, and holding one across a suspension
+            // point makes the whole run future non-Send — which tokio::spawn
+            // requires, so both binaries stop compiling while the library
+            // still builds clean on its own.
+            let summary = {
+                let log = crate::traffic_record::store();
+                let json_path = std::path::Path::new(wd).join("traffic.json");
+                let _ = crate::traffic_record::save_json(&log, &json_path.to_string_lossy());
+                let har_path = std::path::Path::new(wd).join("traffic.har");
+                let _ = std::fs::write(&har_path, crate::traffic_record::export_har(&log));
+                log.stats()
+            };
             let _ = tx.send(format!("📡 traffic: {} request(s), {} error(s), {} WAF block(s) → traffic.json + traffic.har",
                 summary.total, summary.errors, summary.blocked)).await;
         }

@@ -453,3 +453,32 @@ mod tests {
         assert!(formatted.contains("2024"));
     }
 }
+
+#[cfg(test)]
+mod send_tests {
+    /// The run futures must stay `Send`, because both binaries hand them to
+    /// `tokio::spawn`, which requires it.
+    ///
+    /// This is easy to break from inside the library and impossible to notice
+    /// there: holding a `std::sync::MutexGuard` — `traffic_record::store()`
+    /// returns one — across an `.await` makes the enclosing future non-Send,
+    /// and `cargo check -p neurosploit-harness` still passes because nothing
+    /// in the library spawns them. Only the binaries fail, which is how the
+    /// release binary came to be three weeks older than the source.
+    #[test]
+    fn the_run_futures_are_send() {
+        fn assert_send<T: Send>(_: &T) {}
+
+        let cfg = crate::types::RunConfig::new("example.test");
+        let lib = crate::agents::Library::default();
+        let pool = crate::pool::ModelPool::new(Vec::new(), 1);
+        let (tx, _rx) = tokio::sync::mpsc::channel::<String>(1);
+
+        assert_send(&crate::pipeline::run(cfg.clone(), &lib, &pool, tx.clone()));
+        assert_send(&crate::pipeline::run_whitebox(cfg.clone(), &lib, &pool, tx.clone()));
+        assert_send(&crate::pipeline::run_greybox(cfg.clone(), &lib, &pool, tx.clone()));
+        assert_send(&crate::pipeline::run_host(cfg.clone(), &lib, &pool, tx.clone()));
+        assert_send(&crate::pipeline::run_container(cfg.clone(), &lib, &pool, tx.clone()));
+        assert_send(&crate::pipeline::run_mobile(cfg, &lib, &pool, tx));
+    }
+}
