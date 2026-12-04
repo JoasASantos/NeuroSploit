@@ -20,6 +20,7 @@ pub mod autoconfig;
 pub mod belief;
 pub mod gates;
 pub mod browser;
+pub mod browser_capture;
 pub mod budget;
 pub mod cache;
 pub mod capability;
