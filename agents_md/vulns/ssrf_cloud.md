@@ -3,6 +3,7 @@ triggers: aws, gcp, azure, cloud, metadata
 chains: cloud_metadata_exposure, cloud_iam_privesc
 priority: 26
 max_rounds: 1
+consumes: internal_host
 ---
 # Cloud SSRF / Metadata Specialist Agent
 ## User Prompt

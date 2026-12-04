@@ -4,6 +4,7 @@ chains: ad_pth_ptt
 priority: 20
 max_rounds: 1
 modes: host
+consumes: rce
 ---
 # AD Post-Foothold Credential Looting (DPAPI / LSASS / Secrets) Agent
 

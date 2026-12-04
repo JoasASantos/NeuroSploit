@@ -4,6 +4,7 @@ chains: cve_known_exploitation, linux_priv_esc
 priority: 22
 max_rounds: 1
 modes: host
+consumes: rce
 ---
 # Linux Kernel Vulnerability Hunt Agent
 

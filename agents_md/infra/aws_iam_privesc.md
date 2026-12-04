@@ -4,6 +4,7 @@ chains: aws_secrets_exposure, aws_compute_exposure
 priority: 28
 max_rounds: 1
 modes: host, web, greybox
+consumes: cloud_token
 ---
 # AWS IAM Privilege Escalation Agent
 

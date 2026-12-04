@@ -4,6 +4,7 @@ chains: linux_priv_esc
 priority: 22
 max_rounds: 1
 modes: host
+consumes: rce
 ---
 # Linux Sudo Misconfiguration Agent
 

@@ -4,6 +4,7 @@ chains: azure_rbac_privesc, azure_keyvault_access
 priority: 26
 max_rounds: 1
 modes: host, web, greybox
+consumes: credential
 ---
 # Azure Entra ID (AAD) Enumeration Agent
 

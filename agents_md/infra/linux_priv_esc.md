@@ -4,6 +4,7 @@ chains: linux_sudo_misconfig, linux_cron_writable, linux_kernel_vuln_hunt
 priority: 26
 max_rounds: 1
 modes: host
+consumes: rce
 ---
 # Linux Privilege Escalation Agent
 

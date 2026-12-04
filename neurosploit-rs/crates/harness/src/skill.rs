@@ -63,6 +63,17 @@ pub struct SkillMeta {
     #[serde(default)]
     pub category: String,
 
+    /// Capabilities this skill can act on, as produced by an earlier finding:
+    /// "credential", "secret", "internal_host", "endpoint", "source_read",
+    /// "rce", "session", "cloud_token", "admin_access".
+    ///
+    /// Declared `chains` are a fixed graph: skill A names skill B. That only
+    /// carries escalation paths somebody wrote down. A credential recovered by
+    /// any skill at all should reach every skill that knows what to do with a
+    /// credential, whether or not an edge was declared between those two.
+    #[serde(default)]
+    pub consumes: Vec<String>,
+
     /// Engagement modes this skill applies to: "web", "whitebox", "greybox",
     /// "host", "container", "mobile", "ai".
     ///
@@ -276,6 +287,7 @@ fn parse_frontmatter(text: &str) -> (SkillMeta, String) {
             "max_rounds" => meta.max_rounds = val.parse().unwrap_or(2),
             "category" => meta.category = val.to_string(),
             "modes" => meta.modes = list,
+            "consumes" => meta.consumes = list,
             _ => {}
         }
     }
@@ -337,6 +349,9 @@ pub struct ScoredSkill {
 /// worth running, highest score first.
 pub fn route(catalog: &SkillCatalog, ctx: &ExplorationContext, limit: usize) -> Vec<ScoredSkill> {
     let recon_lower = ctx.recon.to_ascii_lowercase();
+    // What the findings so far have yielded, independent of which skill found
+    // it or whether an edge was declared to anything.
+    let available = capabilities_from(&ctx.findings);
 
     let mut scored: Vec<ScoredSkill> = catalog.skills.iter()
         .filter_map(|skill| {
@@ -382,7 +397,23 @@ pub fn route(catalog: &SkillCatalog, ctx: &ExplorationContext, limit: usize) -> 
                 }
             }
 
-            // 3. Priority boost — a tiebreaker among skills that already
+            // 3. Capability chaining. A declared `chains` edge is one author's
+            //    guess at what follows what; this covers the rest. Weighted at
+            //    20 so a single consumed capability clears the score >= 15 gate
+            //    that next_round applies past the first round — the point is
+            //    that an unforeseen path can start a round on its own.
+            if !skill.meta.consumes.is_empty() {
+                let met: Vec<&str> = skill.meta.consumes.iter()
+                    .filter(|c| available.contains(c.as_str()))
+                    .map(|c| c.as_str())
+                    .collect();
+                if !met.is_empty() {
+                    score += 20.0 * met.len() as f64;
+                    reasons.push(format!("yields:{}", met.join("+")));
+                }
+            }
+
+            // 4. Priority boost — a tiebreaker among skills that already
             //    matched, as the field documents ("run first when multiple are
             //    equally triggered"), not a score of its own. Adding it
             //    unconditionally let any skill at priority >= 30 clear the
@@ -392,12 +423,12 @@ pub fn route(catalog: &SkillCatalog, ctx: &ExplorationContext, limit: usize) -> 
                 score += skill.meta.priority as f64 * 0.5;
             }
 
-            // 4. Penalty for already-ran skills (diminishing returns)
+            // 5. Penalty for already-ran skills (diminishing returns)
             if runs_so_far > 0 {
                 score *= 0.3_f64.powi(runs_so_far as i32);
             }
 
-            // 5. First round: skills with no specific triggers still get a base score
+            // 6. First round: skills with no specific triggers still get a base score
             //    so they participate in the initial sweep (backward compat)
             if ctx.round == 0 && skill.meta.triggers.is_empty() && score < 1.0 {
                 score = 1.0;
@@ -1200,3 +1231,205 @@ mod coverage_tests {
         );
     }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Capability chaining — what a finding yields, rather than what it was named
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The closed vocabulary of things a finding can hand to the next skill.
+///
+/// Kept small and fixed on purpose: a skill declaring `consumes: credential`
+/// has to mean the same thing as every other skill declaring it, or the
+/// matching is noise. `capabilities_from` is the only place these are minted.
+pub const CAPABILITIES: &[&str] = &[
+    "credential", "secret", "internal_host", "endpoint",
+    "source_read", "rce", "session", "cloud_token", "admin_access",
+];
+
+/// What a set of findings has actually yielded.
+///
+/// Read from each finding's own fields and prose rather than from its agent's
+/// name, so a credential counts the same whether `default_credentials` or
+/// `sqli_union` turned it up. This is what lets the loop chain past the edges
+/// anybody declared.
+pub fn capabilities_from(findings: &[crate::types::Finding]) -> HashSet<String> {
+    let mut caps = HashSet::new();
+
+    for f in findings {
+        let text = format!("{} {} {}", f.title, f.impact, f.evidence).to_ascii_lowercase();
+
+        if !f.account.is_empty() && !f.secret.is_empty() {
+            caps.insert("credential".to_string());
+        }
+        if ["credential", "password", "login as", "valid account", "authenticated as"]
+            .iter().any(|k| text.contains(k))
+        {
+            caps.insert("credential".to_string());
+        }
+
+        if !f.secret.is_empty()
+            || ["api key", "api_key", "apikey", "access_token", "secret key", "private key"]
+                .iter().any(|k| text.contains(k))
+        {
+            caps.insert("secret".to_string());
+        }
+
+        if ["aws_access_key", "akia", "aws_secret", "service account key", "sas token",
+            "gcp credential", "azure credential"].iter().any(|k| text.contains(k))
+        {
+            caps.insert("cloud_token".to_string());
+            caps.insert("secret".to_string());
+        }
+
+        if RFC1918.find(&f.evidence).is_some() {
+            caps.insert("internal_host".to_string());
+        }
+
+        if f.endpoint.starts_with("http") {
+            caps.insert("endpoint".to_string());
+        }
+
+        if ["file read", "arbitrary read", "source disclosure", "source code",
+            "read /etc", "local file inclusion", "path traversal", "directory traversal"]
+            .iter().any(|k| text.contains(k))
+        {
+            caps.insert("source_read".to_string());
+        }
+
+        if ["remote code execution", "command execution", "code execution", "rce",
+            "shell", "reverse shell", "arbitrary command"]
+            .iter().any(|k| text.contains(k))
+        {
+            caps.insert("rce".to_string());
+        }
+
+        if ["session", "account takeover", "impersonate", "hijack"]
+            .iter().any(|k| text.contains(k))
+            || !f.auth_context.is_empty()
+        {
+            caps.insert("session".to_string());
+        }
+
+        if ["admin", "administrator", "privilege escalation", "root access",
+            "domain admin", "superuser"].iter().any(|k| text.contains(k))
+        {
+            caps.insert("admin_access".to_string());
+        }
+    }
+
+    caps
+}
+
+static RFC1918: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"\b(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b").unwrap()
+});
+
+#[cfg(test)]
+mod capability_tests {
+    use super::*;
+
+    fn repo_root() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors().nth(3).unwrap().to_path_buf()
+    }
+
+    fn finding(agent: &str, title: &str, evidence: &str) -> crate::types::Finding {
+        let mut f = crate::types::Finding::default();
+        f.agent = agent.into();
+        f.id = format!("{agent}-1");
+        f.title = title.into();
+        f.severity = "High".into();
+        f.evidence = evidence.into();
+        f
+    }
+
+    fn routed(mode: &str, recon: &str, findings: Vec<crate::types::Finding>) -> Vec<(String, f64, String)> {
+        let catalog = load_catalog(&repo_root());
+        let skills_ran = findings.iter().map(|f| f.agent.clone()).collect();
+        let ctx = ExplorationContext {
+            mode: mode.into(), recon: recon.into(), findings, skills_ran, round: 2,
+        };
+        route(&catalog, &ctx, 15).into_iter()
+            .map(|s| (s.skill.name, s.score, s.reason)).collect()
+    }
+
+    /// The point of capability chaining: a credential recovered by a skill that
+    /// declares no chains at all must still reach the skills that know what to
+    /// do with one. `timing_side_channel_auth` names no edge to anything.
+    #[test]
+    fn a_credential_chains_without_any_declared_edge() {
+        let f = finding(
+            "timing_side_channel_auth",
+            "Valid account enumerated via response timing",
+            "login as svc_backup succeeded with password Winter2024",
+        );
+        let picked = routed("host", "445 smb domain", vec![f]);
+        let by_capability: Vec<&(String, f64, String)> = picked.iter()
+            .filter(|(_, _, r)| r.contains("yields:"))
+            .collect();
+        assert!(
+            !by_capability.is_empty(),
+            "a recovered credential reached nothing by capability: {picked:?}",
+        );
+        let names: Vec<&str> = by_capability.iter().map(|(n, _, _)| n.as_str()).collect();
+        assert!(
+            names.iter().any(|n| n.starts_with("ad_") || *n == "privilege_escalation"),
+            "credential did not reach a credential-consuming skill: {names:?}",
+        );
+    }
+
+    /// An internal host disclosed in evidence must pull in the skills that
+    /// scan one, whoever found it.
+    #[test]
+    fn an_internal_host_chains_without_any_declared_edge() {
+        let f = finding(
+            "improper_error_handling",
+            "Stack trace discloses internal topology",
+            "java.net.ConnectException: connection refused to 10.42.7.19:5432",
+        );
+        let picked = routed("host", "nginx", vec![f]);
+        let names: Vec<&str> = picked.iter()
+            .filter(|(_, _, r)| r.contains("yields:internal_host"))
+            .map(|(n, _, _)| n.as_str())
+            .collect();
+        assert!(!names.is_empty(), "an internal host reached nothing: {picked:?}");
+    }
+
+    /// Capability matches must clear the gate next_round applies past round 1,
+    /// or an unforeseen path can never start a round of its own.
+    #[test]
+    fn a_capability_match_clears_the_round_gate() {
+        let f = finding(
+            "lfi",
+            "Arbitrary file read via template parameter",
+            "contents of /etc/passwd returned",
+        );
+        let picked = routed("web", "php nginx", vec![f]);
+        let over: Vec<&(String, f64, String)> = picked.iter()
+            .filter(|(_, sc, r)| *sc >= 15.0 && r.contains("yields:"))
+            .collect();
+        assert!(!over.is_empty(), "no capability match cleared the gate: {picked:?}");
+    }
+
+    /// With no findings there are no capabilities, so this must not disturb
+    /// the anti-flooding guarantee.
+    #[test]
+    fn no_findings_yields_no_capabilities() {
+        assert!(capabilities_from(&[]).is_empty());
+    }
+
+    /// Every capability a skill declares must be one the deriver can mint,
+    /// or it is a line that can never match.
+    #[test]
+    fn declared_capabilities_are_all_real() {
+        let catalog = load_catalog(&repo_root());
+        let known: HashSet<&str> = CAPABILITIES.iter().copied().collect();
+        let unknown: Vec<String> = catalog.skills.iter()
+            .flat_map(|s| s.meta.consumes.iter().map(move |c| (s.name.clone(), c.clone())))
+            .filter(|(_, c)| !known.contains(c.as_str()))
+            .map(|(s, c)| format!("{s} -> {c}"))
+            .collect();
+        assert!(unknown.is_empty(), "capabilities nothing can produce: {unknown:?}");
+    }
+}
+

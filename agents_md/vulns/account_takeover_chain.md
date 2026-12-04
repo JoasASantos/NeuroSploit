@@ -3,6 +3,7 @@ triggers: login, reset, email, account
 chains: privilege_escalation
 priority: 26
 max_rounds: 1
+consumes: credential, session
 ---
 # Account Takeover Chain Specialist Agent
 

@@ -4,6 +4,7 @@ chains: infra_smb_enum, ad_recon_enum, eol_os_service
 priority: 26
 max_rounds: 1
 modes: host
+consumes: internal_host
 ---
 # Host Port & Service Scan Agent
 

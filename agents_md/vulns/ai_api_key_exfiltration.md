@@ -4,6 +4,7 @@ chains: api_key_exposure
 priority: 24
 max_rounds: 1
 modes: ai, web
+consumes: secret
 ---
 # AI Provider Secret Exfiltration Specialist Agent
 

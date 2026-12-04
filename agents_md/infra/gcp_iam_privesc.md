@@ -4,6 +4,7 @@ chains: gcp_serviceaccount_keys, gcp_secrets_functions
 priority: 26
 max_rounds: 1
 modes: host, web, greybox
+consumes: cloud_token, credential
 ---
 # GCP IAM Privilege Escalation Agent
 

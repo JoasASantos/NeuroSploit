@@ -4,6 +4,7 @@ chains: ad_pth_ptt, windows_priv_esc
 priority: 22
 max_rounds: 1
 modes: host
+consumes: credential
 ---
 # AD MSSQL Abuse Agent
 

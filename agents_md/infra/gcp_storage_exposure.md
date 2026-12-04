@@ -4,6 +4,7 @@ chains: gcp_iam_privesc
 priority: 24
 max_rounds: 1
 modes: host, web, greybox
+consumes: cloud_token
 ---
 # GCP Cloud Storage Exposure Agent
 

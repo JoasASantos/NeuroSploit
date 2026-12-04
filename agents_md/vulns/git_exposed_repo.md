@@ -3,6 +3,7 @@ triggers: /.git, .git/, git
 chains: source_code_disclosure, ci_cd_secret_leak, api_key_exposure
 priority: 28
 max_rounds: 1
+consumes: source_read
 ---
 # Exposed .git Repository Specialist Agent
 

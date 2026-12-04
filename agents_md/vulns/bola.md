@@ -3,6 +3,7 @@ triggers: /api, id, object, rest
 chains: api_bola_chained, excessive_data_exposure, bfla
 priority: 26
 max_rounds: 2
+consumes: endpoint
 ---
 # BOLA Specialist Agent
 ## User Prompt

@@ -4,6 +4,7 @@ chains: exposed_admin_panel, bypass_403
 priority: 20
 max_rounds: 1
 modes: web, greybox, whitebox
+consumes: endpoint
 ---
 # Forced Browsing Specialist Agent
 ## User Prompt

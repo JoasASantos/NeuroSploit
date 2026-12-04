@@ -4,6 +4,7 @@ chains: aws_iam_privesc
 priority: 24
 max_rounds: 1
 modes: host, web, greybox
+consumes: credential
 ---
 # AWS Credential Scope & Caller Identity Agent
 

@@ -3,6 +3,7 @@ triggers: .env, env, dotenv
 chains: api_key_exposure, cloud_iam_privesc, exposed_datastore
 priority: 28
 max_rounds: 1
+consumes: source_read
 ---
 # Exposed .env / Config Specialist Agent
 

@@ -3,6 +3,7 @@ triggers: aws, gcp, azure, 169.254, metadata
 chains: cloud_iam_privesc, s3_bucket_misconfiguration, api_key_exposure
 priority: 28
 max_rounds: 1
+consumes: internal_host
 ---
 # Cloud Metadata Exposure Specialist Agent
 

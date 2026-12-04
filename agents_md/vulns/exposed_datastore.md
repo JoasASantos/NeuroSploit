@@ -4,6 +4,7 @@ chains: default_credentials, excessive_data_exposure
 priority: 26
 max_rounds: 1
 modes: web, greybox, whitebox
+consumes: internal_host
 ---
 # Unauthenticated / Exposed Datastore Specialist Agent
 

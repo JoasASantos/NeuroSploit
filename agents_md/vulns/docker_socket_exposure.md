@@ -4,6 +4,7 @@ chains: container_escape
 priority: 28
 max_rounds: 1
 modes: container, host, web
+consumes: rce
 ---
 # Docker Socket Exposure Specialist Agent
 

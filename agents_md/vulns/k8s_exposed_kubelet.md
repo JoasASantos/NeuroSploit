@@ -4,6 +4,7 @@ chains: k8s_rbac_misconfig, container_escape
 priority: 26
 max_rounds: 1
 modes: container, host, web
+consumes: internal_host
 ---
 # Exposed Kubelet API Specialist Agent
 

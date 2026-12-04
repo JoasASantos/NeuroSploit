@@ -4,6 +4,7 @@ chains: azure_blob_public, azure_rbac_privesc
 priority: 24
 max_rounds: 1
 modes: host, web, greybox
+consumes: cloud_token
 ---
 # Azure Storage Account Exposure Agent
 

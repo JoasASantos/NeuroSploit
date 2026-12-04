@@ -3,6 +3,7 @@ triggers: admin, /wp-admin, manager, console, dashboard
 chains: default_credentials, privilege_escalation
 priority: 24
 max_rounds: 1
+consumes: admin_access, credential
 ---
 # Exposed Admin Panel Specialist Agent
 ## User Prompt

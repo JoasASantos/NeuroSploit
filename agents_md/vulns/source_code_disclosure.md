@@ -3,6 +3,7 @@ triggers: php, jsp, asp, .bak, source
 chains: api_key_exposure, sqli_error, insecure_deserialization
 priority: 22
 max_rounds: 2
+consumes: source_read
 ---
 # Source Code Disclosure Specialist Agent
 

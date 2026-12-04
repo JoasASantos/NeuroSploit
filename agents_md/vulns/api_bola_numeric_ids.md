@@ -4,6 +4,7 @@ chains: api_bola_chained, excessive_data_exposure
 priority: 26
 max_rounds: 2
 modes: web, greybox, whitebox
+consumes: endpoint
 ---
 # API BOLA via Sequential IDs Agent
 

@@ -3,6 +3,7 @@ chains: command_injection, privilege_escalation
 priority: 0
 max_rounds: 1
 modes: web, greybox, whitebox
+consumes: rce
 ---
 # PostgreSQL Superuser → OS RCE Specialist Agent
 
