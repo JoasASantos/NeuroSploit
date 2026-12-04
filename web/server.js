@@ -3174,7 +3174,7 @@ const server = http.createServer(async (req, res) => {
       const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || '';
       if (req.method === 'GET' && p === '/api/auth/status') {
         const users = await loadAuthUsers();
-        return sendJson(res, 200, { enabled: AUTH_ENABLED, firstLogin: users.length > 0 && users[0].firstLogin === true, hasUsers: users.length > 0 });
+        return sendJson(res, 200, { enabled: AUTH_ENABLED, first_login: users.length > 0 && users[0].firstLogin === true, no_users: users.length === 0, hasUsers: users.length > 0 });
       }
       if (req.method === 'POST' && p === '/api/auth/login') {
         if (!authRateCheck(ip)) return sendJson(res, 429, { error: 'too many attempts, try again later' });
@@ -3191,6 +3191,21 @@ const server = http.createServer(async (req, res) => {
         const token = jwtSign({ username: user.username, role: user.role });
         res.setHeader('Set-Cookie', `ns_token=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${JWT_EXPIRY_HOURS * 3600}`);
         return sendJson(res, 200, { token, username: user.username, role: user.role, firstLogin: !!user.firstLogin });
+      }
+      if (req.method === 'POST' && p === '/api/auth/register') {
+        if (!authRateCheck(ip)) return sendJson(res, 429, { error: 'too many attempts, try again later' });
+        const body = await readBody(req);
+        const { username, password } = body;
+        if (!username || username.length < 3) return sendJson(res, 400, { error: 'username must be at least 3 characters' });
+        if (!password || password.length < 8) return sendJson(res, 400, { error: 'password must be at least 8 characters' });
+        if (!/^[a-zA-Z0-9_.-]+$/.test(username)) return sendJson(res, 400, { error: 'username may only contain letters, digits, _, . and -' });
+        const users = await loadAuthUsers();
+        if (users.find(u => u.username === username)) return sendJson(res, 409, { error: 'username already taken' });
+        const role = users.length === 0 ? 'admin' : 'operator';
+        users.push({ username, password: await hashPassword(password), role, firstLogin: false, createdAt: new Date().toISOString() });
+        await saveAuthUsers(users);
+        await pgLogActivity(null, 'user_registered', 'user', null, { username, role }, ip);
+        return sendJson(res, 201, { ok: true, username, role });
       }
       if (req.method === 'POST' && p === '/api/auth/change-password') {
         const auth = requireAuth(req, res); if (!auth) return;
