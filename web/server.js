@@ -3190,8 +3190,11 @@ function requireAuth(req, res) {
 
 async function serveStatic(req, res, urlPath) {
   let rel = urlPath === '/' ? '/index.html' : urlPath;
-  // Auth gate for the SPA: redirect to /login.html when no valid token
-  if (AUTH_ENABLED && (rel === '/index.html' || rel === '/')) {
+  // Auth gate for the SPA. Every view has its own address now, so this has to
+  // cover any path that resolves to the app shell — gating only '/' would hand
+  // the console to an unauthenticated request for /chat.
+  const isAppShell = rel === '/index.html' || rel === '/' || !path.extname(rel);
+  if (AUTH_ENABLED && isAppShell && rel !== '/login.html') {
     const token = extractToken(req);
     if (!token || !jwtVerify(token)) {
       rel = '/login.html';
@@ -3205,6 +3208,18 @@ async function serveStatic(req, res, urlPath) {
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(data);
   } catch {
+    // The console's views have real addresses (/chat, /findings, /assets/…),
+    // so a reload or a shared link asks the server for a path that is not a
+    // file. Hand those to the app, which reads the path and opens that view.
+    // A request for a missing *file* still 404s: an extension means an asset.
+    if (!path.extname(rel)) {
+      try {
+        const shell = await fsp.readFile(path.join(PUBLIC_DIR, 'index.html'));
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(shell);
+        return;
+      } catch { /* fall through to 404 */ }
+    }
     res.writeHead(404);
     res.end('not found');
   }
@@ -3578,19 +3593,30 @@ const server = http.createServer(async (req, res) => {
 
         sseInit(res);
         let answer = '';
+        // Tool runs and the grounding verdict are part of the answer, not
+        // decoration around it: an operator reopening the thread needs to see
+        // which commands ran and which citations the server could not resolve.
+        const tools = [];
+        let grounding = null;
         const r = await chatAsk({
           message,
           history: c.messages.slice(0, -1).map(({ role, content }) => ({ role, content })),
           refs: Array.isArray(body.refs) ? body.refs : [],
           model: c.model || '',
+          tools: body.tools === true,
         }, (ev) => {
           if (ev.type === 'text') answer += ev.text;
+          else if (ev.type === 'tool') tools.push(ev);
+          else if (ev.type === 'grounding') grounding = ev;
           sseSend(res, 'data', ev);
         });
         if (r.error) sseSend(res, 'data', { type: 'error', message: r.error });
 
         if (answer) {
-          c.messages.push({ role: 'assistant', content: answer, at: Date.now() });
+          const turn = { role: 'assistant', content: answer, at: Date.now() };
+          if (tools.length) turn.tools = tools;
+          if (grounding) turn.grounding = { cited: grounding.cited || [], unresolved: grounding.unresolved || [] };
+          c.messages.push(turn);
           c.at = Date.now();
           await chatWrite(c);
         }
