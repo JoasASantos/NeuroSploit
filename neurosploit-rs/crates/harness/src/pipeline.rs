@@ -2686,14 +2686,22 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     let cf_bypass = if waf_challenge { CF_BYPASS_EXPLOIT_HINT } else { "" };
     let waf_adapt = waf_adaptive_doctrine(&waf_vendor);
     let cag_doctrine = if !cag_cache.is_empty() { CAG_DOCTRINE } else { "" };
+    let noise_block = crate::noise_profile::NoiseProfile::from_env().prompt_block();
     let shared_block = format!(
-        "{directives}{react}{depth}{decision}{explore}{spa}{safety}{ops}{cf_bypass}{waf_adapt}{cag_doctrine}{doctrine}{shots}",
+        "{directives}{react}{depth}{decision}{explore}{spa}{safety}{ops}{cf_bypass}{waf_adapt}{cag_doctrine}{doctrine}{shots}{noise}",
         directives = directives, react = REACT_DOCTRINE, depth = DEPTH_DOCTRINE, decision = DECISION_DOCTRINE,
         explore = EXPLORE_DOCTRINE, spa = spa, safety = SAFETY_DOCTRINE, ops = ops,
         cf_bypass = cf_bypass, waf_adapt = waf_adapt, cag_doctrine = cag_doctrine,
-        doctrine = tool_doctrine(mcp_on), shots = shots,
+        doctrine = tool_doctrine(mcp_on), shots = shots, noise = noise_block,
     );
     let prefix_on = prompt_prefix_enabled();
+
+    // LLM failover pool — wraps pool calls with circuit breakers + rate limiting.
+    let failover = crate::llm_pool::FailoverChain::from_env();
+
+    // Hypothesis tracker — shared mutable state for investigation directions.
+    let hypotheses = crate::hypothesis::shared_tracker();
+
     // Circuit breaker: track agent failures in-flight to abort early on systemic errors.
     let cb_errors = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let cb_done = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -3044,6 +3052,47 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     let mut all_findings: Vec<Finding> = raw.iter().flat_map(|(_, _, f)| f.clone()).collect();
     all_findings.extend(extra_findings);
     all_findings.append(&mut prior_salvaged);
+
+    // ---- Planner/Worker loop (opt-in via NEUROSPLOIT_PLANNER=1) --------
+    if crate::planner_loop::enabled() {
+        let planner_cfg = crate::planner_loop::PlannerConfig {
+            target: &cfg.target,
+            recon: &recon_ctx,
+            shared_block: &shared_block,
+            concurrency: cfg.concurrency.max(2) as usize,
+            workdir: cfg.workdir.as_deref(),
+        };
+        let planner_findings = crate::planner_loop::planner_driven_run(
+            pool, &planner_cfg, &all_findings, &tx,
+        ).await;
+        all_findings.extend(planner_findings);
+    }
+
+    // Track hypotheses from agent outputs.
+    if let Ok(mut ht) = hypotheses.lock() {
+        for (agent, text, _) in &raw {
+            let hyps = crate::hypothesis::HypothesisTracker::generate_from_recon(text);
+            for (statement, confidence) in hyps {
+                ht.add(&statement, agent, confidence);
+            }
+        }
+        let open = ht.open_hypotheses();
+        if !open.is_empty() {
+            let _ = tx.try_send(format!("🔍 {} active hypothesis(es) for future investigation", open.len()));
+        }
+        if let Some(ref wd) = cfg.workdir {
+            let _ = ht.save(&std::path::Path::new(wd).join("hypotheses.json"));
+        }
+    }
+
+    // Log failover pool stats.
+    {
+        let summary = failover.summary();
+        if !summary.is_empty() {
+            let _ = tx.try_send(format!("📊 LLM pool: {summary}"));
+        }
+    }
+
     let candidates = dedup_findings(all_findings);
 
     // ---- 3b. WAF anti-hallucination gate ---------------------------------
@@ -3202,6 +3251,15 @@ async fn exploration_loop(
     let team_on = crate::teamboard::enabled();
     let board = std::sync::Arc::new(crate::teamboard::TeamBoard::new());
 
+    let mut hyp_tracker = crate::hypothesis::HypothesisTracker::new();
+    let recon_hypotheses = crate::hypothesis::HypothesisTracker::generate_from_recon(&ctx.recon_ctx);
+    for (statement, confidence) in &recon_hypotheses {
+        hyp_tracker.add(statement, "recon", *confidence);
+    }
+    if !recon_hypotheses.is_empty() {
+        let _ = ctx.tx.send(format!("🧪 {} investigation hypothesis(es) from recon", recon_hypotheses.len())).await;
+    }
+
     loop {
         if ctx.pool.stop_exploiting() { break; }
         if crate::resilience::BudgetWarner::should_stop_new_agents(ctx.pool.tokens_used(), ctx.pool.token_limit()) {
@@ -3290,13 +3348,39 @@ async fn exploration_loop(
             ctx.recon_ctx = format!("{}{intel_ctx}", ctx.recon_ctx);
         }
         ctx.coverage.record_findings(&round_findings);
+        for f in &round_findings {
+            let matches: Vec<String> = hyp_tracker.open_hypotheses().iter()
+                .filter(|h| {
+                    let title_lower = f.title.to_lowercase();
+                    h.statement.to_lowercase().split_whitespace()
+                        .any(|w| w.len() > 4 && title_lower.contains(w))
+                })
+                .map(|h| h.id.clone())
+                .collect();
+            for hid in matches {
+                hyp_tracker.confirm(&hid, &f.id);
+            }
+        }
+        hyp_tracker.tick_round();
         extra.extend(round_findings.clone());
         all_findings.extend(round_findings);
         round += 1;
     }
 
+    let dedup_result = crate::finding_dedup::dedup_findings(extra, 0.65);
+    let extra = dedup_result.unique;
+    if !dedup_result.duplicates.is_empty() {
+        let _ = ctx.tx.send(format!("🔍 dedup: {} duplicate(s) merged", dedup_result.duplicates.len())).await;
+    }
+
     if !extra.is_empty() {
         let _ = ctx.tx.send(format!("🧭 exploration complete: {} extra finding(s) from {} chained round(s)", extra.len(), round - 1)).await;
+    }
+    let confirmed = hyp_tracker.confirmed().len();
+    let open = hyp_tracker.open_hypotheses().len();
+    let total = hyp_tracker.all().len();
+    if total > 0 {
+        let _ = ctx.tx.send(format!("🧪 hypotheses: {confirmed} confirmed, {open} open, {total} total")).await;
     }
     let _ = ctx.tx.send(format!("📊 {}", ctx.coverage.summary())).await;
     let gap_report = ctx.coverage.top_gaps(5);
@@ -3305,6 +3389,8 @@ async fn exploration_loop(
     }
     if let Some(wd) = ctx.cfg.workdir.as_deref() {
         ctx.coverage.save(Path::new(wd));
+        let hyp_path = Path::new(wd).join("hypotheses.json");
+        let _ = hyp_tracker.save(&hyp_path);
     }
     extra
 }
@@ -3457,6 +3543,21 @@ pub async fn run_whitebox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: S
     let transcript = transcript_of(&raw);
     let mut all_raw_findings: Vec<Finding> = initial_findings;
     all_raw_findings.extend(extra_findings);
+
+    if crate::planner_loop::enabled() {
+        let planner_cfg = crate::planner_loop::PlannerConfig {
+            target: &cfg.target,
+            recon: &wb_explore_ctx.recon_ctx,
+            shared_block: &wb_explore_ctx.shared_block,
+            concurrency: cfg.concurrency.max(2) as usize,
+            workdir: cfg.workdir.as_deref(),
+        };
+        let planner_findings = crate::planner_loop::planner_driven_run(
+            pool, &planner_cfg, &all_raw_findings, &tx,
+        ).await;
+        all_raw_findings.extend(planner_findings);
+    }
+
     let mut candidates: Vec<Finding> = dedup_findings(all_raw_findings);
     // Default SAST metadata for whitebox findings that agents did not set
     for f in candidates.iter_mut() {
@@ -3696,6 +3797,21 @@ pub async fn run_greybox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Se
     let transcript = format!("{}\n{}", code_leads, transcript_of(&raw));
     let mut all_raw_findings: Vec<Finding> = initial_findings;
     all_raw_findings.extend(extra_findings);
+
+    if crate::planner_loop::enabled() {
+        let planner_cfg = crate::planner_loop::PlannerConfig {
+            target: &cfg.target,
+            recon: &gb_explore_ctx.recon_ctx,
+            shared_block: &gb_explore_ctx.shared_block,
+            concurrency: cfg.concurrency.max(2) as usize,
+            workdir: cfg.workdir.as_deref(),
+        };
+        let planner_findings = crate::planner_loop::planner_driven_run(
+            pool, &planner_cfg, &all_raw_findings, &tx,
+        ).await;
+        all_raw_findings.extend(planner_findings);
+    }
+
     let mut candidates = dedup_findings(all_raw_findings);
     // CAG grounding gate: cross-reference findings against pre-fetched evidence.
     if !gb_cag_cache.is_empty() {
@@ -6002,6 +6118,20 @@ async fn finish(cfg: RunConfig, _lib: &Library, pool: &ModelPool, recon: String,
         }
     }
 
+    // Persist traffic recording if enabled.
+    if crate::traffic_record::enabled() {
+        if let Some(ref wd) = cfg.workdir {
+            let log = crate::traffic_record::store();
+            let json_path = std::path::Path::new(wd).join("traffic.json");
+            let _ = crate::traffic_record::save_json(&log, &json_path.to_string_lossy());
+            let har_path = std::path::Path::new(wd).join("traffic.har");
+            let _ = std::fs::write(&har_path, crate::traffic_record::export_har(&log));
+            let summary = log.stats();
+            let _ = tx.send(format!("📡 traffic: {} request(s), {} error(s), {} WAF block(s) → traffic.json + traffic.har",
+                summary.total, summary.errors, summary.blocked)).await;
+        }
+    }
+
     // The run is over: drop its live attack-graph context.
     crate::graph_memory::clear_live(&run_id(&cfg));
 
@@ -7257,6 +7387,21 @@ pub async fn run_container(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: 
     let transcript = transcript_of(&raw);
     let mut all_raw_findings: Vec<Finding> = initial_findings;
     all_raw_findings.extend(extra_findings);
+
+    if crate::planner_loop::enabled() {
+        let planner_cfg = crate::planner_loop::PlannerConfig {
+            target: &cfg.target,
+            recon: &ct_explore_ctx.recon_ctx,
+            shared_block: &ct_explore_ctx.shared_block,
+            concurrency: cfg.concurrency.max(2) as usize,
+            workdir: cfg.workdir.as_deref(),
+        };
+        let planner_findings = crate::planner_loop::planner_driven_run(
+            pool, &planner_cfg, &all_raw_findings, &tx,
+        ).await;
+        all_raw_findings.extend(planner_findings);
+    }
+
     let candidates = dedup_findings(all_raw_findings);
     let _ = tx.send(format!("{} finding(s) (deduped) - validating", candidates.len())).await;
     let mut findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
@@ -7338,6 +7483,9 @@ async fn mobile_static_recon(cfg: &RunConfig, info: &crate::artifact::Info, tx: 
         block.push_str(&deep_block);
         ran += deep_ran;
         skipped.append(&mut deep_skipped);
+        // Structured RE analysis — attack surface scoring
+        let analysis = crate::re_integration::analyze_binary(&info.path);
+        block.push_str(&crate::re_integration::format_for_llm(&analysis));
     }
     if !skipped.is_empty() {
         block.push_str(&format!("--- not run or no output: {}\n", skipped.join("; ")));
@@ -7426,7 +7574,25 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
     let target = cfg.target.clone();
     let verbose = cfg.verbose;
     let directives = operator_directives(&cfg);
-    let recon_ctx: String = crate::recon_compact::compact_to(&recon, 3000);
+    let mut recon_ctx: String = crate::recon_compact::compact_to(&recon, 3000);
+
+    // RE analysis for mobile binaries (APK, IPA, shared objects).
+    {
+        let target_path = std::path::Path::new(&cfg.target);
+        if target_path.exists() && target_path.is_file() {
+            let analysis = crate::re_integration::analyze_binary(&cfg.target);
+            if !analysis.binary_info.binary_type.is_empty() {
+                let report = crate::re_integration::format_for_llm(&analysis);
+                recon_ctx = format!("{recon_ctx}\n\nBINARY ANALYSIS:\n{report}");
+                let _ = tx.send(format!("🔬 RE: mobile binary analyzed ({} {} {}bit, {} vulns)",
+                    analysis.binary_info.binary_type, analysis.binary_info.arch, analysis.binary_info.bits,
+                    analysis.vuln_indicators.len())).await;
+            } else {
+                let _ = tx.send("🔬 RE: mobile binary analysis — not a recognized binary".into()).await;
+            }
+        }
+    }
+
     let mob_workdir = cfg.workdir.clone();
     let raw: Vec<(String, String, Vec<Finding>)> = stream::iter(selected.iter().cloned())
         .map(|ag| {
@@ -7481,6 +7647,21 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
     let transcript = transcript_of(&raw);
     let mut all_raw_findings: Vec<Finding> = initial_findings;
     all_raw_findings.extend(extra_findings);
+
+    if crate::planner_loop::enabled() {
+        let planner_cfg = crate::planner_loop::PlannerConfig {
+            target: &cfg.target,
+            recon: &mob_explore_ctx.recon_ctx,
+            shared_block: &mob_explore_ctx.shared_block,
+            concurrency: cfg.concurrency.max(2) as usize,
+            workdir: cfg.workdir.as_deref(),
+        };
+        let planner_findings = crate::planner_loop::planner_driven_run(
+            pool, &planner_cfg, &all_raw_findings, &tx,
+        ).await;
+        all_raw_findings.extend(planner_findings);
+    }
+
     let candidates = dedup_findings(all_raw_findings);
     let _ = tx.send(format!("{} candidate finding(s) (deduped) - validating", candidates.len())).await;
     let mut findings = validate(Some(&cfg), candidates, pool, VOTE_SYS, effective_vote_n(&cfg), &tx).await;
@@ -7639,6 +7820,21 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
         let base: String = crate::recon_compact::compact_to(&recon, 2000);
         format!("{base}{cag_context}")
     };
+    // RE analysis — if the target looks like a local binary, run attack surface scoring.
+    let mut recon_ctx = recon_ctx;
+    {
+        let target_path = std::path::Path::new(&cfg.target);
+        if target_path.exists() && target_path.is_file() {
+            let analysis = crate::re_integration::analyze_binary(&cfg.target);
+            if !analysis.backend_used.is_empty() {
+                let report = crate::re_integration::format_for_llm(&analysis);
+                recon_ctx = format!("{recon_ctx}\n\n{report}");
+                let _ = tx.send(format!("🔬 RE: attack surface score {:.0}/100 — {} vuln indicator(s), backend: {}",
+                    analysis.attack_surface_score, analysis.vuln_indicators.len(), analysis.backend_used)).await;
+            }
+        }
+    }
+
     let host_workdir = cfg.workdir.clone();
     let raw: Vec<(String, String, Vec<Finding>)> = stream::iter(selected.iter().cloned())
         .map(|ag| {
@@ -7698,6 +7894,22 @@ pub async fn run_host(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sende
     let transcript = transcript_of(&raw);
     let mut all_raw_findings: Vec<Finding> = initial_findings;
     all_raw_findings.extend(extra_findings);
+
+    // Planner/Worker loop for host mode
+    if crate::planner_loop::enabled() {
+        let planner_cfg = crate::planner_loop::PlannerConfig {
+            target: &cfg.target,
+            recon: &explore_ctx.recon_ctx,
+            shared_block: &explore_ctx.shared_block,
+            concurrency: cfg.concurrency.max(2) as usize,
+            workdir: cfg.workdir.as_deref(),
+        };
+        let planner_findings = crate::planner_loop::planner_driven_run(
+            pool, &planner_cfg, &all_raw_findings, &tx,
+        ).await;
+        all_raw_findings.extend(planner_findings);
+    }
+
     let mut candidates = dedup_findings(all_raw_findings);
     // CAG grounding gate: cross-reference findings against pre-collected evidence.
     if !cag_cache.is_empty() {

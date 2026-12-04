@@ -27,6 +27,130 @@ const { EventEmitter } = require('node:events');
 const { StringDecoder } = require('node:string_decoder');
 
 // ---------------------------------------------------------------------------
+// PostgreSQL (optional — falls back to file storage when unavailable)
+// ---------------------------------------------------------------------------
+let pgPool = null;
+try {
+  if (process.env.POSTGRES_USER) {
+    const { Pool } = require('pg');
+    pgPool = new Pool({
+      user: process.env.POSTGRES_USER,
+      password: process.env.POSTGRES_PASSWORD,
+      host: process.env.POSTGRES_HOST || 'localhost',
+      port: parseInt(process.env.POSTGRES_PORT || '5432'),
+      database: process.env.POSTGRES_DB || 'neurosploit',
+      max: 10,
+    });
+    pgPool.on('error', (err) => console.error('pg pool error:', err.message));
+  }
+} catch { /* pg not installed — file fallback */ }
+
+async function pgQuery(sql, params = []) {
+  if (!pgPool) return null;
+  try { return await pgPool.query(sql, params); }
+  catch (err) { console.error('pg query error:', err.message); return null; }
+}
+
+async function pgInitSchema() {
+  if (!pgPool) return;
+  const schemaPath = path.resolve(__dirname, '..', 'db', 'schema.sql');
+  try {
+    const sql = await fsp.readFile(schemaPath, 'utf8');
+    await pgPool.query(sql);
+    console.log('PostgreSQL schema initialized');
+  } catch (err) {
+    console.error('pg schema init:', err.message);
+  }
+}
+
+async function pgSaveRun(runId, target, mode, config, userId) {
+  if (!pgPool) return null;
+  const res = await pgQuery(
+    `INSERT INTO runs (run_id, target_url, mode, config, started_by)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (run_id) DO UPDATE SET status = 'running', updated_at = now()
+     RETURNING id`,
+    [runId, target, mode || 'exploit', JSON.stringify(config || {}), userId || null]
+  );
+  return res?.rows?.[0]?.id || null;
+}
+
+async function pgCompleteRun(runId, status, agentsRan, tokensIn, tokensOut, durationMs) {
+  await pgQuery(
+    `UPDATE runs SET status = $2, agents_ran = $3, tokens_in = $4, tokens_out = $5,
+     duration_ms = $6, finished_at = now() WHERE run_id = $1`,
+    [runId, status, agentsRan || [], tokensIn || 0, tokensOut || 0, durationMs || 0]
+  );
+}
+
+async function pgSaveFinding(dbRunId, finding) {
+  if (!pgPool || !dbRunId) return;
+  await pgQuery(
+    `INSERT INTO findings (run_id, agent, title, severity, cwe, endpoint, payload,
+     evidence, impact, remediation, confidence, validated, votes, evidence_data)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    [
+      dbRunId, finding.agent || '', finding.title || '', finding.severity || 'Medium',
+      finding.cwe || null, finding.endpoint || '', finding.payload || '',
+      finding.evidence || '', finding.impact || '', finding.remediation || '',
+      finding.confidence || 0.5, finding.validated || false,
+      finding.votes || '', finding.evidence_data ? JSON.stringify(finding.evidence_data) : null,
+    ]
+  );
+}
+
+async function pgSaveCredential(dbRunId, type, username, value, source, agent) {
+  if (!pgPool || !dbRunId) return;
+  await pgQuery(
+    `INSERT INTO credentials (run_id, type, username, value, source, agent)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [dbRunId, type, username, value, source, agent]
+  );
+}
+
+async function pgGetRuns(limit = 50) {
+  if (!pgPool) return null;
+  const res = await pgQuery(
+    `SELECT r.*, COUNT(f.id) as finding_count
+     FROM runs r LEFT JOIN findings f ON f.run_id = r.id
+     GROUP BY r.id ORDER BY r.started_at DESC LIMIT $1`, [limit]
+  );
+  return res?.rows || null;
+}
+
+async function pgGetFindings(runId) {
+  if (!pgPool) return null;
+  const res = await pgQuery(
+    `SELECT * FROM findings WHERE run_id = (SELECT id FROM runs WHERE run_id = $1)
+     ORDER BY CASE severity WHEN 'Critical' THEN 0 WHEN 'High' THEN 1
+     WHEN 'Medium' THEN 2 WHEN 'Low' THEN 3 ELSE 4 END, confidence DESC`,
+    [runId]
+  );
+  return res?.rows || null;
+}
+
+async function pgLogActivity(userId, action, entity, entityId, detail, ip) {
+  await pgQuery(
+    `INSERT INTO activity_log (user_id, action, entity, entity_id, detail, ip)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [userId || null, action, entity || null, entityId || null,
+     detail ? JSON.stringify(detail) : null, ip || null]
+  );
+}
+
+async function pgGetStats() {
+  if (!pgPool) return null;
+  const r = await pgQuery(`SELECT
+    (SELECT count(*) FROM runs) as total_runs,
+    (SELECT count(*) FROM runs WHERE status='running') as active_runs,
+    (SELECT count(*) FROM findings) as total_findings,
+    (SELECT count(*) FROM findings WHERE severity='Critical') as critical_findings,
+    (SELECT count(*) FROM findings WHERE severity='High') as high_findings,
+    (SELECT count(*) FROM findings WHERE validated=true) as validated_findings`);
+  return r?.rows?.[0] || null;
+}
+
+// ---------------------------------------------------------------------------
 // Paths
 // ---------------------------------------------------------------------------
 
@@ -2057,6 +2181,7 @@ function ingestLine(job, rawLine) {
       const finding = JSON.parse(fj[1]);
       job.findings.push(finding);
       job.push({ type: 'finding', finding });
+      if (job.dbRunId) pgSaveFinding(job.dbRunId, finding).catch(() => {});
     } catch { /* ignore malformed line */ }
   }
 
@@ -2113,6 +2238,9 @@ function ingestLine(job, rawLine) {
     job.runId = rid[1];
     saveEngagementName(job.runId, job.name);
     assignRunProject(job.runId, job.projectId);
+    pgSaveRun(job.runId, job.target, job.mode, job.config, null)
+      .then((dbId) => { if (dbId) job.dbRunId = dbId; })
+      .catch(() => {});
   }
 
   // --- live per-agent status, for the "what's being tested" panel ---
@@ -2349,6 +2477,12 @@ async function startJob(body) {
     job.phase = job.phase === 'paused (quota)' || job.phase === 'paused (auth)' ? job.phase : 'complete';
     job.push({ type: 'snapshot', ...job.snapshot() });
     job.push({ type: 'done', exitCode: code });
+    if (job.runId) {
+      const status = code === 0 ? 'completed' : 'failed';
+      const agents = job.agentStatus ? Object.keys(job.agentStatus) : [];
+      pgCompleteRun(job.runId, status, agents, 0, 0, Date.now() - (job.startedAt || Date.now())).catch(() => {});
+      pgLogActivity(null, 'run_complete', 'run', job.dbRunId, { status, findings: (job.findings || []).length }, null).catch(() => {});
+    }
   });
   child.on('error', (err) => {
     job.done = true;
@@ -2925,6 +3059,23 @@ async function saveAuthUsers(users) {
   await fsp.writeFile(AUTH_FILE, JSON.stringify(users, null, 2));
 }
 async function ensureDefaultUser() {
+  // Try PostgreSQL first
+  if (pgPool) {
+    const res = await pgQuery('SELECT count(*) as c FROM users');
+    if (res && parseInt(res.rows[0].c) > 0) return;
+    const username = process.env.NS_DEFAULT_USER || 'neurosploit';
+    const plainPass = process.env.NS_DEFAULT_PASSWORD || crypto.randomBytes(12).toString('base64url');
+    const hashed = await hashPassword(plainPass);
+    await pgQuery(
+      'INSERT INTO users (username, password, role) VALUES ($1, $2, $3) ON CONFLICT (username) DO NOTHING',
+      [username, hashed, 'admin']
+    );
+    if (!process.env.NS_DEFAULT_PASSWORD) {
+      console.log(`\n  Default credentials → ${username} / ${plainPass}\n  Change after first login.\n`);
+    }
+    return;
+  }
+  // File fallback
   const users = await loadAuthUsers();
   if (users.length > 0) return;
   const username = process.env.NS_DEFAULT_USER || 'neurosploit';
@@ -4344,6 +4495,140 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, body);
     }
 
+    // ----- Persistent storage API (PostgreSQL or file fallback) -----
+    if (req.method === 'GET' && p === '/api/db/runs') {
+      const user = requireAuth(req, res); if (!user) return;
+      const url = new URL(req.url, `http://${req.headers.host}`);
+      const limit = Math.min(200, Number(url.searchParams.get('limit')) || 50);
+      const offset = Number(url.searchParams.get('offset')) || 0;
+      const pgRuns = await pgGetRuns(limit, offset);
+      if (pgRuns) return sendJson(res, 200, { runs: pgRuns, source: 'postgresql' });
+      const fileRuns = await readConfig('web-runs');
+      return sendJson(res, 200, { runs: Array.isArray(fileRuns) ? fileRuns.slice(offset, offset + limit) : [], source: 'file' });
+    }
+    if (req.method === 'GET' && p.match(/^\/api\/db\/runs\/([^/]+)\/findings$/)) {
+      const user = requireAuth(req, res); if (!user) return;
+      const runId = p.split('/')[4];
+      const pgFindings = await pgGetFindings(runId);
+      if (pgFindings) return sendJson(res, 200, { findings: pgFindings, source: 'postgresql' });
+      return sendJson(res, 200, { findings: [], source: 'file' });
+    }
+    if (req.method === 'GET' && p === '/api/db/stats') {
+      const user = requireAuth(req, res); if (!user) return;
+      const pgStats = await pgGetStats();
+      if (pgStats) return sendJson(res, 200, pgStats);
+      return sendJson(res, 200, { total_runs: 0, active_runs: 0, total_findings: 0, critical_findings: 0, high_findings: 0, validated_findings: 0 });
+    }
+    if (req.method === 'GET' && p === '/api/db/status') {
+      return sendJson(res, 200, { connected: !!pgPool, engine: pgPool ? 'postgresql' : 'file' });
+    }
+    if (req.method === 'GET' && p === '/api/cost') {
+      const user = requireAuth(req, res); if (!user) return;
+      try {
+        const costPath = path.join(ROOT, 'cost.json');
+        const data = JSON.parse(await fsp.readFile(costPath, 'utf8'));
+        return sendJson(res, 200, data);
+      } catch { return sendJson(res, 200, { total_usd: 0, by_agent: {}, budget_usd: null }); }
+    }
+    if (req.method === 'GET' && p === '/api/coverage') {
+      const user = requireAuth(req, res); if (!user) return;
+      try {
+        const covPath = path.join(ROOT, 'coverage.json');
+        const data = JSON.parse(await fsp.readFile(covPath, 'utf8'));
+        return sendJson(res, 200, data);
+      } catch { return sendJson(res, 200, { classes: {}, gaps: [], total_classes: 0, covered: 0 }); }
+    }
+    if (req.method === 'GET' && p === '/api/traffic') {
+      const user = requireAuth(req, res); if (!user) return;
+      try {
+        const harPath = path.join(ROOT, 'runs', 'traffic.har');
+        const data = await fsp.readFile(harPath, 'utf8');
+        return sendJson(res, 200, JSON.parse(data));
+      } catch { return sendJson(res, 200, { log: { entries: [] } }); }
+    }
+
+    // ----- Persistent run storage (PostgreSQL) --------------------------
+    if (req.method === 'POST' && p === '/api/runs' && pgPool) {
+      const body = await readBody(req);
+      const runId = body.run_id || `ns-${Date.now()}-${(body.target || 'unknown').replace(/[^a-zA-Z0-9]/g, '-').slice(0, 30)}`;
+      await pgQuery(
+        `INSERT INTO runs (run_id, target_url, mode, model_used, status, recon, config)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (run_id) DO UPDATE SET
+           status=EXCLUDED.status, recon=EXCLUDED.recon, model_used=EXCLUDED.model_used,
+           finished_at=CASE WHEN EXCLUDED.status IN ('completed','failed') THEN now() ELSE runs.finished_at END`,
+        [runId, body.target || '', body.mode || 'exploit', body.model || '',
+         body.status || 'running', body.recon || '',
+         JSON.stringify(body.config || {})]
+      );
+      if (Array.isArray(body.findings) && body.findings.length > 0) {
+        for (const f of body.findings) {
+          await pgQuery(
+            `INSERT INTO findings (run_id, agent, title, severity, cwe, endpoint, payload, evidence, impact, remediation, confidence, validated, extra)
+             SELECT r.id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+             FROM runs r WHERE r.run_id = $1`,
+            [runId, f.agent || '', f.title || '', f.severity || 'Medium',
+             f.cwe || null, f.endpoint || '', f.payload || '',
+             f.evidence || '', f.impact || '', f.remediation || '',
+             f.confidence || 0.5, f.validated || false,
+             JSON.stringify({ votes: f.votes, owasp: f.owasp, mitre: f.mitre, stage: f.stage })]
+          );
+        }
+      }
+      return sendJson(res, 200, { run_id: runId, saved: true });
+    }
+    if (req.method === 'GET' && p === '/api/runs' && pgPool) {
+      const page = parseInt(url.searchParams.get('page') || '1');
+      const limit = Math.min(parseInt(url.searchParams.get('limit') || '20'), 100);
+      const offset = (page - 1) * limit;
+      const res2 = await pgQuery(
+        `SELECT r.id, r.run_id, r.target_url, r.mode, r.model_used, r.status,
+                r.started_at, r.finished_at, r.tokens_in, r.tokens_out,
+                (SELECT count(*) FROM findings f WHERE f.run_id = r.id) as finding_count
+         FROM runs r ORDER BY r.started_at DESC LIMIT $1 OFFSET $2`, [limit, offset]
+      );
+      const total = await pgQuery('SELECT count(*) as c FROM runs');
+      return sendJson(res, 200, {
+        runs: res2 ? res2.rows : [],
+        total: total ? parseInt(total.rows[0].c) : 0,
+        page, limit
+      });
+    }
+    m = p.match(/^\/api\/runs\/([^/]+)$/);
+    if (req.method === 'GET' && m && pgPool) {
+      const runId = decodeURIComponent(m[1]);
+      const res2 = await pgQuery(
+        `SELECT r.*, (SELECT json_agg(f.*) FROM findings f WHERE f.run_id = r.id) as findings
+         FROM runs r WHERE r.run_id = $1`, [runId]
+      );
+      if (!res2 || res2.rows.length === 0) return sendJson(res, 404, { error: 'run not found' });
+      return sendJson(res, 200, res2.rows[0]);
+    }
+    m = p.match(/^\/api\/runs\/([^/]+)\/findings$/);
+    if (req.method === 'GET' && m && pgPool) {
+      const runId = decodeURIComponent(m[1]);
+      const res2 = await pgQuery(
+        `SELECT f.* FROM findings f JOIN runs r ON f.run_id = r.id WHERE r.run_id = $1
+         ORDER BY CASE f.severity WHEN 'Critical' THEN 0 WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 WHEN 'Low' THEN 3 ELSE 4 END`,
+        [runId]
+      );
+      return sendJson(res, 200, res2 ? res2.rows : []);
+    }
+    m = p.match(/^\/api\/runs\/([^/]+)$/);
+    if (req.method === 'DELETE' && m && pgPool) {
+      const runId = decodeURIComponent(m[1]);
+      await pgQuery('DELETE FROM runs WHERE run_id = $1', [runId]);
+      return sendJson(res, 200, { deleted: true });
+    }
+    // ----- Budget / cost endpoint -----------------------------------------
+    if (req.method === 'GET' && p === '/api/budget') {
+      const costFile = path.join(RUNS_DIR, 'cost.json');
+      try {
+        const data = JSON.parse(await fsp.readFile(costFile, 'utf8'));
+        return sendJson(res, 200, data);
+      } catch { return sendJson(res, 200, { total_usd: 0, agents: {} }); }
+    }
+
     sendJson(res, 404, { error: 'not found' });
   } catch (err) {
     sendJson(res, err.status || 500, { error: err.message });
@@ -4356,11 +4641,13 @@ ensureDefaultUser().catch(e => console.error('auth init error:', e.message));
 
 // NEUROSPLOIT_WEB_HOST pins the bind address (the installer's launcher uses
 // 127.0.0.1); unset keeps the historical all-interfaces bind.
-server.listen(PORT, process.env.NEUROSPLOIT_WEB_HOST || undefined, () => {
+server.listen(PORT, process.env.NEUROSPLOIT_WEB_HOST || undefined, async () => {
   console.log(`NeuroSploit v${VERSION} web console → http://${process.env.NEUROSPLOIT_WEB_HOST && process.env.NEUROSPLOIT_WEB_HOST !== '0.0.0.0' ? process.env.NEUROSPLOIT_WEB_HOST : 'localhost'}:${PORT}`);
   console.log(`  binary : ${BIN || '(not found — build neurosploit-rs first)'}`);
   console.log(`  agents : ${AGENTS_DIR}`);
   console.log(`  runs   : ${RUNS_DIR}`);
+  console.log(`  db     : ${pgPool ? 'PostgreSQL connected' : 'file storage (no PostgreSQL)'}`);
   const resumable = [...jobs.values()].filter((j) => j.interrupted && j.resumable).length;
   if (resumable) console.log(`  jobs   : ${resumable} interrupted run(s) can be resumed`);
+  await pgInitSchema();
 });

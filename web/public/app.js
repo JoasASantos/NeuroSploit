@@ -1440,6 +1440,56 @@ function renderCoverageTab() {
   if (dot) dot.classList.toggle('live', rows.some(e => e.findings.length > 0));
 }
 
+// ─── Dashboard stats (DB + cost + coverage) ────────────────────────────────
+async function loadDashboardStats() {
+  try {
+    const [dbStatus, stats, cost, coverage] = await Promise.all([
+      api('/api/db/status').catch(() => ({ connected: false, engine: 'file' })),
+      api('/api/db/stats').catch(() => null),
+      api('/api/cost').catch(() => null),
+      api('/api/coverage').catch(() => null),
+    ]);
+
+    const el = $('#dashboardStats');
+    if (!el) return;
+    el.hidden = false;
+
+    const dbBadge = dbStatus.connected
+      ? '<span class="dash-badge dash-ok">PostgreSQL</span>'
+      : '<span class="dash-badge dash-warn">File storage</span>';
+
+    const totalRuns = stats?.total_runs || state.runs.length || 0;
+    const totalFindings = stats?.total_findings || 0;
+    const critFindings = stats?.critical_findings || 0;
+    const highFindings = stats?.high_findings || 0;
+
+    const costUsd = cost?.total_usd ? `$${Number(cost.total_usd).toFixed(4)}` : '—';
+    const budgetUsd = cost?.budget_usd ? `$${Number(cost.budget_usd).toFixed(2)}` : '∞';
+
+    const covTotal = coverage?.total_classes || 0;
+    const covCovered = coverage?.covered || 0;
+    const covPct = covTotal > 0 ? Math.round((covCovered / covTotal) * 100) : 0;
+    const gaps = coverage?.gaps || [];
+    const topGaps = gaps.slice(0, 5).map(g => `<span class="dash-gap">${esc(typeof g === 'string' ? g : g.class || g.name || '')}</span>`).join('');
+
+    el.innerHTML = `
+      <div class="dash-row">
+        <div class="dash-card"><div class="dash-label">Storage</div><div class="dash-val">${dbBadge}</div></div>
+        <div class="dash-card"><div class="dash-label">Total Runs</div><div class="dash-val">${totalRuns}</div></div>
+        <div class="dash-card"><div class="dash-label">Findings</div><div class="dash-val">${totalFindings}</div></div>
+        <div class="dash-card"><div class="dash-label">Critical</div><div class="dash-val" style="color:var(--sev-critical-fg)">${critFindings}</div></div>
+        <div class="dash-card"><div class="dash-label">High</div><div class="dash-val" style="color:var(--sev-high-fg)">${highFindings}</div></div>
+      </div>
+      <div class="dash-row">
+        <div class="dash-card"><div class="dash-label">Cost</div><div class="dash-val">${costUsd}</div></div>
+        <div class="dash-card"><div class="dash-label">Budget</div><div class="dash-val">${budgetUsd}</div></div>
+        <div class="dash-card"><div class="dash-label">Coverage</div><div class="dash-val">${covPct}% <small>(${covCovered}/${covTotal})</small></div></div>
+      </div>
+      ${topGaps ? `<div class="dash-row"><div class="dash-card dash-wide"><div class="dash-label">Top Gaps</div><div class="dash-val">${topGaps}</div></div></div>` : ''}
+    `;
+  } catch { /* dashboard stats are non-critical */ }
+}
+
 // Live "what's being tested" grid: one chip per agent, coloured by status.
 function renderAgentPanel(statusMap) {
   const grid = $('#agentGrid');
@@ -2160,6 +2210,7 @@ function trimMid(s, n) {
 async function refreshRuns() {
   try { state.runs = await api('/api/runs'); } catch { state.runs = []; }
   renderSidebar();
+  loadDashboardStats();
 }
 
 const PHASE_ORDER = { starting: 0, recon: 0, planning: 1, exploiting: 2, validating: 2, chaining: 2, complete: 3 };
