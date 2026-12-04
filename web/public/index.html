@@ -61,6 +61,7 @@
       <button class="sb-nav-item" data-view="pentests"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="7.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg></span> Pentests</button>
       <button class="sb-nav-item" data-view="issues"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 21V4M5 4.5h12l-2.2 3.5L17 11.5H5"/></svg></span> Findings</button>
       <button class="sb-nav-item" data-view="prreviews"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7.5v9M18 10c0 4-6 3-11 7"/></svg></span> PR reviews</button>
+      <button class="sb-nav-item" data-view="chat"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.9 8.9 0 0 1-3.8-.9L3 20.5l1.6-4.8A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4Z"/></svg></span> Chat</button>
 
       <div class="sb-section">Assets</div>
       <button class="sb-nav-item" data-view="projects"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg></span> Projects</button>
@@ -171,6 +172,34 @@
     </section>
 
     <!-- ============ PR REVIEWS ============ -->
+    <!-- ============ CHAT ============ -->
+    <section class="page-view" id="chatView" hidden>
+      <div class="chat-shell">
+        <aside class="chat-side">
+          <button class="btn btn-primary chat-new" id="btnChatNew">+ New conversation</button>
+          <div class="chat-list" id="chatList"></div>
+        </aside>
+        <div class="chat-main">
+          <header class="chat-head">
+            <div>
+              <div class="chat-title" id="chatTitle">Chat</div>
+              <div class="chat-sub" id="chatSub">Ask about this engagement — answered from its own runs and findings</div>
+            </div>
+            <div class="chat-head-right">
+              <select id="chatModel" class="input-sm" title="Model"></select>
+            </div>
+          </header>
+          <div class="chat-stream" id="chatStream"></div>
+          <div class="chat-refs" id="chatRefs" hidden></div>
+          <form class="chat-input" id="chatForm" autocomplete="off">
+            <textarea id="chatBox" rows="1" placeholder="Ask a question — @ to reference a run, finding or target. Enter to send."></textarea>
+            <button class="btn btn-primary" type="submit" id="btnChatSend" title="Send">↑</button>
+          </form>
+          <div class="chat-picker" id="chatPicker" hidden></div>
+        </div>
+      </div>
+    </section>
+
     <section class="page-view" id="prreviewsView" hidden>
       <header class="topbar">
         <div>

@@ -9,6 +9,7 @@ mod opscli;
 mod economycli;
 mod phishcli;
 mod toolscli;
+mod chatcli;
 mod keycli;
 mod rectify;
 mod repl;
@@ -414,6 +415,9 @@ enum Cmd {
         #[command(subcommand)]
         cmd: keycli::ProviderCmd,
     },
+    /// Ask about the engagement. Reads a JSON request on stdin and streams
+    /// JSON lines; the web console drives it.
+    Chat,
     /// Toolbox: list/check/run 200+ pentest tools and manage MCP tool servers.
     Tools {
         #[command(subcommand)]
@@ -1480,6 +1484,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::Key { cmd } => { keycli::handle(&base, cmd).await?; }
         Cmd::Provider { cmd } => { keycli::handle_provider(&base, cmd)?; }
+        Cmd::Chat => { chatcli::handle(&base).await?; }
         Cmd::Tools { cmd } => { toolscli::handle(cmd).await?; }
         Cmd::Logs { cmd } => { handle_logs(&base, cmd).await?; }
         Cmd::Tunnel { port, authtoken, region, domain, bind, no_serve } => {
