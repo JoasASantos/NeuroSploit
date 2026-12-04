@@ -2043,6 +2043,14 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
         write_meta(&cfg, &p, &asset);
         crate::probe::probe_json(&p)
     };
+    // Real-browser capture: the SPA's XHR/API surface that curl cannot see.
+    // Best-effort; disable with NEUROSPLOIT_BROWSER_RECON=0.
+    let browser_facts = if cfg.offline {
+        String::new()
+    } else {
+        crate::browser_capture::capture(&cfg, &tx).await.unwrap_or_default()
+    };
+    let probe_facts = format!("{probe_facts}{browser_facts}");
     // Wildcard engagement: deterministically enumerate + liveness-filter the
     // in-scope subdomains and fold them into the surface, so the run tests the
     // whole authorized domain, not just the seed host.
