@@ -172,7 +172,7 @@ function switchView(viewName) {
   const runHist = $('#sbRunHistory');
   if (runHist) runHist.style.display = ['live','detail'].includes(viewName) ? '' : 'none';
   if (viewName === 'wizard') loadProjectOptions();
-  if (viewName === 'pentests') loadPentests();
+  if (viewName === 'pentests') { loadPentests(); loadDashboardStats(); }
   if (viewName === 'issues') loadIssues();
   if (viewName === 'repos') loadRepos();
   if (viewName === 'projects') loadProjects();
@@ -1459,9 +1459,18 @@ async function loadDashboardStats() {
       : '<span class="dash-badge dash-warn">File storage</span>';
 
     const totalRuns = stats?.total_runs || state.runs.length || 0;
-    const totalFindings = stats?.total_findings || 0;
-    const critFindings = stats?.critical_findings || 0;
-    const highFindings = stats?.high_findings || 0;
+    let totalFindings = stats?.total_findings || 0;
+    let critFindings = stats?.critical_findings || 0;
+    let highFindings = stats?.high_findings || 0;
+    if (!totalFindings && state.runs.length) {
+      for (const r of state.runs) {
+        const n = r.findings ?? r.validated ?? 0;
+        totalFindings += n;
+        const sev = r.severity || {};
+        critFindings += sev.critical || 0;
+        highFindings += sev.high || 0;
+      }
+    }
 
     const costUsd = cost?.total_usd ? `$${Number(cost.total_usd).toFixed(4)}` : '—';
     const budgetUsd = cost?.budget_usd ? `$${Number(cost.budget_usd).toFixed(2)}` : '∞';
@@ -1472,20 +1481,25 @@ async function loadDashboardStats() {
     const gaps = coverage?.gaps || [];
     const topGaps = gaps.slice(0, 5).map(g => `<span class="dash-gap">${esc(typeof g === 'string' ? g : g.class || g.name || '')}</span>`).join('');
 
+    const medFindings = stats?.medium_findings || 0;
+    const lowFindings = stats?.low_findings || 0;
+    const infoFindings = stats?.info_findings || 0;
+
     el.innerHTML = `
-      <div class="dash-row">
-        <div class="dash-card"><div class="dash-label">Storage</div><div class="dash-val">${dbBadge}</div></div>
-        <div class="dash-card"><div class="dash-label">Total Runs</div><div class="dash-val">${totalRuns}</div></div>
-        <div class="dash-card"><div class="dash-label">Findings</div><div class="dash-val">${totalFindings}</div></div>
-        <div class="dash-card"><div class="dash-label">Critical</div><div class="dash-val" style="color:var(--sev-critical-fg)">${critFindings}</div></div>
-        <div class="dash-card"><div class="dash-label">High</div><div class="dash-val" style="color:var(--sev-high-fg)">${highFindings}</div></div>
+      <div class="dash-row dash-row-main">
+        <div class="dash-card dash-card-accent"><div class="dash-val-big">${totalFindings}</div><div class="dash-label">Findings</div></div>
+        <div class="dash-card dash-sev-crit"><div class="dash-val-big">${critFindings}</div><div class="dash-label">Critical</div></div>
+        <div class="dash-card dash-sev-high"><div class="dash-val-big">${highFindings}</div><div class="dash-label">High</div></div>
+        <div class="dash-card dash-sev-med"><div class="dash-val-big">${medFindings}</div><div class="dash-label">Medium</div></div>
+        <div class="dash-card dash-sev-low"><div class="dash-val-big">${lowFindings}</div><div class="dash-label">Low</div></div>
       </div>
-      <div class="dash-row">
+      <div class="dash-row dash-row-meta">
+        <div class="dash-card"><div class="dash-label">Runs</div><div class="dash-val">${totalRuns}</div></div>
+        <div class="dash-card"><div class="dash-label">Coverage</div><div class="dash-val">${covPct}%</div></div>
         <div class="dash-card"><div class="dash-label">Cost</div><div class="dash-val">${costUsd}</div></div>
         <div class="dash-card"><div class="dash-label">Budget</div><div class="dash-val">${budgetUsd}</div></div>
-        <div class="dash-card"><div class="dash-label">Coverage</div><div class="dash-val">${covPct}% <small>(${covCovered}/${covTotal})</small></div></div>
       </div>
-      ${topGaps ? `<div class="dash-row"><div class="dash-card dash-wide"><div class="dash-label">Top Gaps</div><div class="dash-val">${topGaps}</div></div></div>` : ''}
+      ${topGaps ? `<div class="dash-row"><div class="dash-card dash-wide"><div class="dash-label">Coverage Gaps</div><div class="dash-val">${topGaps}</div></div></div>` : ''}
     `;
   } catch { /* dashboard stats are non-critical */ }
 }
@@ -3558,6 +3572,7 @@ async function renderDashboard() {
   $$('#dashBody tbody tr[data-target]').forEach((tr) => tr.addEventListener('click', () => {
     state.runFilter = tr.dataset.target;
     $('#runFilter').value = tr.dataset.target;
+    switchView('pentests');
     renderSidebar();
   }));
   // A top contributor is a specific finding in a specific run — clicking it
@@ -6284,6 +6299,49 @@ async function loadPrReviews() {
     body.innerHTML = `<table class="data-table"><thead><tr><th>ID</th><th>Repository</th><th>Findings</th><th>Status</th><th>When</th></tr></thead><tbody>${rows}</tbody></table>`;
   } catch (e) { body.innerHTML = `<div class="empty-state">Failed to load: ${esc(e.message)}</div>`; }
 }
+
+$('#btnNewPrReview')?.addEventListener('click', () => {
+  const existing = $('#prReviewModal');
+  if (existing) { existing.hidden = false; return; }
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal-overlay" id="prReviewModal">
+      <div class="modal" style="max-width:480px;">
+        <div class="modal-head"><h3>New PR review</h3><button class="modal-close" id="btnClosePrReview">&times;</button></div>
+        <div class="modal-body">
+          <label class="field-label">Repository <small class="muted">(owner/repo)</small></label>
+          <input class="input" id="prReviewRepo" placeholder="owner/repo" />
+          <label class="field-label" style="margin-top:12px;">PR number</label>
+          <input class="input" id="prReviewNumber" type="number" min="1" placeholder="123" />
+          <div id="prReviewError" class="form-error" style="margin-top:8px;"></div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" id="btnPrReviewCancel">Cancel</button>
+          <button class="btn btn-primary" id="btnPrReviewRun">Start review</button>
+        </div>
+      </div>
+    </div>`);
+  $('#btnClosePrReview').addEventListener('click', () => $('#prReviewModal').hidden = true);
+  $('#btnPrReviewCancel').addEventListener('click', () => $('#prReviewModal').hidden = true);
+  $('#prReviewModal').addEventListener('click', (e) => { if (e.target.id === 'prReviewModal') e.target.hidden = true; });
+  $('#btnPrReviewRun').addEventListener('click', async () => {
+    const repo = $('#prReviewRepo').value.trim();
+    const num = $('#prReviewNumber').value.trim();
+    const errEl = $('#prReviewError');
+    if (!repo || !num) { if (errEl) errEl.textContent = 'Repository and PR number are required.'; return; }
+    if (errEl) errEl.textContent = '';
+    try {
+      await api('/api/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: `${repo}#${num}`, mode: 'pr' }),
+      });
+      $('#prReviewModal').hidden = true;
+      switchView('live');
+    } catch (e) {
+      if (errEl) errEl.textContent = e.message || 'Failed to start review';
+    }
+  });
+});
 
 async function loadIssues() {
   const tableBody = $('#issuesTableBody');
