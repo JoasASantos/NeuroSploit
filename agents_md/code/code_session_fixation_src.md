@@ -1,3 +1,9 @@
+---
+triggers: session, regenerate, login
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Session Fixation Reviewer Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: javascript, .js, webpack, bundle
+chains: sourcemap_exposure, js_source_deep_analysis, api_key_exposure
+priority: 26
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # JavaScript & Sourcemap Deep Analysis Agent
 
 CWE-200 (Exposure of Sensitive Information)

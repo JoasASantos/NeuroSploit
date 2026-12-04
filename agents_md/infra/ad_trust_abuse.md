@@ -1,3 +1,10 @@
+---
+triggers: trust, forest, domain
+chains: ad_dcsync
+priority: 20
+max_rounds: 1
+modes: host
+---
 # AD Domain/Forest Trust Abuse Agent
 
 ## User Prompt

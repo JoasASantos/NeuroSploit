@@ -1,3 +1,10 @@
+---
+triggers: package.json, requirements.txt, go.mod, gemfile, pom.xml
+chains: research_known_cve_dedup, code_java_deser
+priority: 26
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Dependency n-day Reachability Researcher Agent
 
 ## User Prompt

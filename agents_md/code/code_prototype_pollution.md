@@ -1,3 +1,9 @@
+---
+triggers: merge, extend, lodash, javascript
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Prototype Pollution Reviewer Agent
 
 ## User Prompt

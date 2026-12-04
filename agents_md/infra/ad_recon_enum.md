@@ -1,3 +1,10 @@
+---
+triggers: smb, ldap, kerberos, domain controller, 445, 389
+chains: ad_kerberoasting, ad_asreproasting, ad_smb_share_hunt, ad_bloodhound_paths
+priority: 30
+max_rounds: 1
+modes: host
+---
 # AD Recon & Enumeration Agent
 
 ## User Prompt

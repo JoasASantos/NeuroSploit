@@ -1,3 +1,10 @@
+---
+triggers: graphql, /graphql, apollo
+chains: graphql_introspection, graphql_injection
+priority: 28
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # GraphQL Discovery Specialist Agent
 
 ## User Prompt

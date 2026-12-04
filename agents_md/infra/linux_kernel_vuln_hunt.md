@@ -1,3 +1,10 @@
+---
+triggers: linux, kernel, uname
+chains: cve_known_exploitation, linux_priv_esc
+priority: 22
+max_rounds: 1
+modes: host
+---
 # Linux Kernel Vulnerability Hunt Agent
 
 Class: CWE-269

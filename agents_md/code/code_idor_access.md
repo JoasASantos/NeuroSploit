@@ -1,3 +1,10 @@
+---
+triggers: findbyid, params[:id], req.params
+chains: code_idor_owner, code_missing_authz
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source IDOR / Access Control Reviewer Agent
 
 ## User Prompt

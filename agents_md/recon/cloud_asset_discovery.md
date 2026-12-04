@@ -1,3 +1,10 @@
+---
+triggers: aws, gcp, azure, amazonaws, bucket
+chains: s3_bucket_misconfiguration, cloud_metadata_exposure, gcs_bucket_misconfig
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Cloud Asset Discovery Specialist Agent
 
 ## User Prompt

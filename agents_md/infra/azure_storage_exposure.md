@@ -1,3 +1,10 @@
+---
+triggers: azure, blob, storage account
+chains: azure_blob_public, azure_rbac_privesc
+priority: 24
+max_rounds: 1
+modes: host, web, greybox
+---
 # Azure Storage Account Exposure Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: debug, development, verbose
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Debug-Mode Reviewer Agent
 
 ## User Prompt

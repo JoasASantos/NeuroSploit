@@ -1,3 +1,10 @@
+---
+triggers: x-powered-by, server:, nginx, apache, iis, express
+chains: cve_version_fingerprint, outdated_component, cms_fingerprint
+priority: 30
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Technology Fingerprinting Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: graphql, introspection, schema
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source GraphQL Introspection Reviewer Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: jwt, secret, sign(
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Weak JWT Secret Reviewer Agent
 
 ## User Prompt

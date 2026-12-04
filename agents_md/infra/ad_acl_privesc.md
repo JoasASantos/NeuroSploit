@@ -1,3 +1,10 @@
+---
+triggers: ldap, acl, domain, dacl
+chains: ad_dcsync, ad_gpo_abuse, ad_laps_gmsa_read
+priority: 26
+max_rounds: 1
+modes: host
+---
 # AD ACL / DACL Abuse Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: innerhtml, document.write, javascript
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source DOM XSS Sink Reviewer Agent
 
 ## User Prompt

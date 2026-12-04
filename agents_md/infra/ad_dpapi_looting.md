@@ -1,3 +1,10 @@
+---
+triggers: dpapi, credential, vault
+chains: ad_pth_ptt
+priority: 20
+max_rounds: 1
+modes: host
+---
 # AD Post-Foothold Credential Looting (DPAPI / LSASS / Secrets) Agent
 
 ## User Prompt

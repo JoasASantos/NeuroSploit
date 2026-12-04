@@ -1,3 +1,9 @@
+---
+triggers: rails, permit, strong_parameters
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Rails Mass-Assignment Reviewer Agent
 
 ## User Prompt

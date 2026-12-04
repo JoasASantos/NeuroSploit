@@ -1,3 +1,10 @@
+---
+triggers: gcp, serviceaccount, google
+chains: gcp_iam_privesc, api_key_exposure
+priority: 24
+max_rounds: 1
+modes: host, web, greybox
+---
 # GCP Service Account Key & Impersonation Agent
 
 ## User Prompt

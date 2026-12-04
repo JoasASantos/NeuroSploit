@@ -1,3 +1,10 @@
+---
+triggers: smb, 445, signing
+chains: ad_ntlm_relay
+priority: 20
+max_rounds: 1
+modes: host
+---
 # SMB Signing & Relay Exposure Agent
 
 ## User Prompt

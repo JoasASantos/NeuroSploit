@@ -1,3 +1,10 @@
+---
+triggers: kerberos, delegation, spn
+chains: ad_pth_ptt, ad_dcsync
+priority: 24
+max_rounds: 1
+modes: host
+---
 # AD Kerberos Delegation Abuse Agent
 
 ## User Prompt

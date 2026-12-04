@@ -1,3 +1,10 @@
+---
+triggers: linux, sudo, ubuntu, debian
+chains: linux_priv_esc
+priority: 22
+max_rounds: 1
+modes: host
+---
 # Linux Sudo Misconfiguration Agent
 
 ## User Prompt

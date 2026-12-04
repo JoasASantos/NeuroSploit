@@ -1,3 +1,10 @@
+---
+triggers: ssh, 22, openssh
+chains: linux_priv_esc
+priority: 22
+max_rounds: 1
+modes: host
+---
 # SSH Weak Authentication Agent
 
 ## User Prompt

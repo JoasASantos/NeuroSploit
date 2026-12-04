@@ -1,3 +1,10 @@
+---
+triggers: linux, cron, ubuntu, debian
+chains: linux_priv_esc
+priority: 20
+max_rounds: 1
+modes: host
+---
 # Writable Cron / Service Abuse Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: smb, 445, ntlm, signing
+chains: ad_dcsync, ad_pth_ptt, windows_smb_signing
+priority: 26
+max_rounds: 1
+modes: host
+---
 # AD NTLM Relay Agent
 
 ## User Prompt

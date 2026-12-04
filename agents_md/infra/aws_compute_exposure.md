@@ -1,3 +1,10 @@
+---
+triggers: ec2, aws, security group
+chains: aws_imds_v2_bypass, cloud_metadata_exposure
+priority: 24
+max_rounds: 1
+modes: host, web, greybox
+---
 # AWS EC2 / Network Exposure & IMDS Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: logger, console.log, password
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Sensitive Logging Reviewer Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: yaml, python, safe_load
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Python YAML Reviewer Agent
 
 ## User Prompt

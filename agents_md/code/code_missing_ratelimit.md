@@ -1,3 +1,9 @@
+---
+triggers: ratelimit, throttle, login
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Missing Rate-Limit Reviewer Agent
 
 ## User Prompt

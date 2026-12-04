@@ -1,3 +1,9 @@
+---
+triggers: lxml, etree, python, xml
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source XXE (parser config) Reviewer Agent
 
 ## User Prompt

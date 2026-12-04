@@ -1,3 +1,10 @@
+---
+triggers: linux, ubuntu, debian, centos, ssh, 22
+chains: linux_sudo_misconfig, linux_cron_writable, linux_kernel_vuln_hunt
+priority: 26
+max_rounds: 1
+modes: host
+---
 # Linux Privilege Escalation Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: chmod, 0777, permission
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Insecure File Permissions Reviewer Agent
 
 ## User Prompt

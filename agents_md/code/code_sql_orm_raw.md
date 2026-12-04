@@ -1,3 +1,9 @@
+---
+triggers: orm, raw, sequelize, hibernate
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source ORM Raw-Query Reviewer Agent
 
 ## User Prompt

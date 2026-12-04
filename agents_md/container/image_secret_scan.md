@@ -1,3 +1,10 @@
+---
+triggers: dockerfile, image, layer, registry
+chains: api_key_exposure, ci_cd_secret_leak
+priority: 28
+max_rounds: 1
+modes: container
+---
 # Container Image Secret Scan
 ## User Prompt
 You are scanning the container image **{target}** (an OCI image reference, a local tar, or a Dockerfile) for: Container Image Secret Scan. CWE-798

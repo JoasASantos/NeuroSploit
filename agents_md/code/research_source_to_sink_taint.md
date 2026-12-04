@@ -1,3 +1,10 @@
+---
+triggers: repository, package.json, requirements.txt, pom.xml
+chains: code_sqli, code_command_injection, code_ssrf
+priority: 28
+max_rounds: 2
+modes: whitebox, greybox
+---
 # Source-to-Sink Taint Researcher Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: azure, keyvault, vault
+chains: azure_rbac_privesc, api_key_exposure
+priority: 24
+max_rounds: 1
+modes: host, web, greybox
+---
 # Azure Key Vault Access Agent
 
 ## User Prompt

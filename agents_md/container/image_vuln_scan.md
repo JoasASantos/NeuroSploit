@@ -1,3 +1,10 @@
+---
+triggers: image, package, apt, apk, layer
+chains: cve_known_exploitation, vulnerable_dependency
+priority: 26
+max_rounds: 1
+modes: container
+---
 # Container Image Vulnerability Scan
 ## User Prompt
 You are scanning the container image **{target}** (an OCI image reference, a local tar, or a Dockerfile) for: Container Image Vulnerability Scan. CWE-1104

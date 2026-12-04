@@ -1,3 +1,10 @@
+---
+triggers: jwt, verify, decode
+chains: code_jwt_none_alg, code_weak_jwt_secret
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source JWT Misuse Reviewer Agent
 
 ## User Prompt

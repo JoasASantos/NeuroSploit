@@ -1,3 +1,9 @@
+---
+triggers: mongo, nosql, mongoose
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source NoSQL Injection Reviewer Agent
 
 ## User Prompt

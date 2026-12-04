@@ -1,3 +1,9 @@
+---
+triggers: flask, debug=true, python
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Flask Debug/SSTI Reviewer Agent
 
 ## User Prompt

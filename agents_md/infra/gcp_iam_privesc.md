@@ -1,3 +1,10 @@
+---
+triggers: gcp, google, iam, serviceaccount
+chains: gcp_serviceaccount_keys, gcp_secrets_functions
+priority: 26
+max_rounds: 1
+modes: host, web, greybox
+---
 # GCP IAM Privilege Escalation Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: csrf, disable, exempt
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source CSRF-Disabled Reviewer Agent
 
 ## User Prompt

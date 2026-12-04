@@ -1,3 +1,10 @@
+---
+triggers: password, secret, private_key, .env
+chains: code_weak_jwt_secret
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Committed-Secret Reviewer Agent
 
 ## User Prompt

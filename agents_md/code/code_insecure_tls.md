@@ -1,3 +1,9 @@
+---
+triggers: verify=false, insecureskipverify, tls
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source TLS Verification Reviewer Agent
 
 ## User Prompt

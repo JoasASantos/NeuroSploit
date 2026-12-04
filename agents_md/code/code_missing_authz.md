@@ -1,3 +1,9 @@
+---
+triggers: authorize, permission, role
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Function-Level Authorization Reviewer Agent
 
 ## User Prompt

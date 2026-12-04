@@ -1,3 +1,10 @@
+---
+triggers: employee, linkedin, staff directory
+chains: ad_password_spray
+priority: 14
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # OSINT & Exposure Mapping Specialist Agent
 
 ## User Prompt

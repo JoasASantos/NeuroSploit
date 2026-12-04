@@ -1,3 +1,9 @@
+---
+triggers: redirect, follow, location
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source SSRF-via-Redirect Reviewer Agent
 
 ## User Prompt

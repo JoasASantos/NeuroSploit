@@ -1,3 +1,9 @@
+---
+triggers: path.join, node, fs.read
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Node Path-Traversal Reviewer Agent
 
 ## User Prompt

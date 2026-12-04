@@ -1,3 +1,10 @@
+---
+triggers: smb, 445, rpc, efs
+chains: ad_ntlm_relay, ad_adcs_esc
+priority: 24
+max_rounds: 1
+modes: host
+---
 # AD Authentication Coercion (PetitPotam / PrinterBug / DFSCoerce / ShadowCoerce) Agent
 
 ## User Prompt

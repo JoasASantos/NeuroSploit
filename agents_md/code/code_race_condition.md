@@ -1,3 +1,9 @@
+---
+triggers: goroutine, thread, async, lock
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Race Condition Reviewer Agent
 
 ## User Prompt

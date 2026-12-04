@@ -1,3 +1,9 @@
+---
+triggers: golang, go.mod, http.get
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Go SSRF Reviewer Agent
 
 ## User Prompt

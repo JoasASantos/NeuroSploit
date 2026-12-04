@@ -1,3 +1,10 @@
+---
+triggers: domain, ldap, bloodhound, kerberos
+chains: ad_acl_privesc, ad_kerberos_delegation, ad_dcsync
+priority: 28
+max_rounds: 1
+modes: host
+---
 # AD BloodHound Attack-Path Analysis Agent
 
 ## User Prompt

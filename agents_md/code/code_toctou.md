@@ -1,3 +1,9 @@
+---
+triggers: exists, stat, open(
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source TOCTOU/Race Reviewer Agent
 
 ## User Prompt

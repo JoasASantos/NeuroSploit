@@ -1,3 +1,9 @@
+---
+triggers: upload, multipart, formdata
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source File Upload Reviewer Agent
 
 ## User Prompt

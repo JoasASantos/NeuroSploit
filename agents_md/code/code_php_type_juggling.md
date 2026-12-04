@@ -1,3 +1,9 @@
+---
+triggers: php, ==, strcmp
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source PHP Type-Juggling Reviewer Agent
 
 ## User Prompt

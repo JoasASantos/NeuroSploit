@@ -1,3 +1,10 @@
+---
+triggers: winrm, 5985, 5986, windows
+chains: windows_priv_esc, ad_pth_ptt
+priority: 24
+max_rounds: 1
+modes: host
+---
 # WinRM Authenticated Access Agent
 
 ## User Prompt

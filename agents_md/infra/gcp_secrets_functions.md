@@ -1,3 +1,10 @@
+---
+triggers: gcp, secret manager, cloud function
+chains: gcp_iam_privesc
+priority: 22
+max_rounds: 1
+modes: host, web, greybox
+---
 # GCP Secret Manager & Cloud Functions Agent
 
 ## User Prompt

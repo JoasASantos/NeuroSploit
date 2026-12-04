@@ -1,3 +1,10 @@
+---
+triggers: password =, apikey, secret =, token =
+chains: code_committed_secret, code_hardcoded_crypto_key
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Hardcoded Secrets Reviewer Agent
 
 ## User Prompt

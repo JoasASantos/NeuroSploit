@@ -1,3 +1,10 @@
+---
+triggers: aws, iam, arn, sts
+chains: aws_iam_privesc
+priority: 24
+max_rounds: 1
+modes: host, web, greybox
+---
 # AWS Credential Scope & Caller Identity Agent
 
 ## User Prompt

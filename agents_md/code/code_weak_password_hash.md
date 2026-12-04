@@ -1,3 +1,9 @@
+---
+triggers: md5, sha1, bcrypt, hash
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Weak Password Hashing Reviewer Agent
 
 ## User Prompt

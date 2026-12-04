@@ -1,3 +1,10 @@
+---
+triggers: llmnr, netbios, mdns, smb
+chains: ad_ntlm_relay
+priority: 22
+max_rounds: 1
+modes: host
+---
 # AD LLMNR/NBT-NS/mDNS Poisoning Agent
 
 ## User Prompt

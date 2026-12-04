@@ -1,3 +1,10 @@
+---
+triggers: domain controller, netlogon, smb, print spooler
+chains: ad_dcsync, ad_pth_ptt
+priority: 26
+max_rounds: 1
+modes: host
+---
 # AD Critical CVE Checks — Zerologon & noPac (sAMAccountName spoofing) Agent
 
 ## User Prompt

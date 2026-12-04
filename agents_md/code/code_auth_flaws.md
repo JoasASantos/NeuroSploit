@@ -1,3 +1,10 @@
+---
+triggers: login, authenticate, session
+chains: code_missing_authz, code_session_fixation_src
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Authentication/Authorization Reviewer Agent
 
 ## User Prompt

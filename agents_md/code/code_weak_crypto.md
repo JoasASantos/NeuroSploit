@@ -1,3 +1,10 @@
+---
+triggers: md5, sha1, des, rc4
+chains: code_weak_password_hash, code_insecure_random
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Weak Cryptography Reviewer Agent
 
 ## User Prompt

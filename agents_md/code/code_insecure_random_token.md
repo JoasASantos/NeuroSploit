@@ -1,3 +1,9 @@
+---
+triggers: random, token, uuid
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source Insecure Token Randomness Reviewer Agent
 
 ## User Prompt

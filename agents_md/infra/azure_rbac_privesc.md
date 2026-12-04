@@ -1,3 +1,10 @@
+---
+triggers: azure, rbac, role assignment
+chains: azure_keyvault_access, azure_compute_identity
+priority: 26
+max_rounds: 1
+modes: host, web, greybox
+---
 # Azure RBAC Privilege Escalation Agent
 
 ## User Prompt
