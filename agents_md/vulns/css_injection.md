@@ -1,3 +1,10 @@
+---
+triggers: css, style, theme
+chains: dangling_markup_injection
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CSS Injection Specialist Agent
 ## User Prompt
 You are testing **{target}** for CSS Injection vulnerabilities.

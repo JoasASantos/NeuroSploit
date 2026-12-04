@@ -1,3 +1,10 @@
+---
+triggers: idempotency, payment, retry
+chains: race_condition, price_manipulation
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Idempotency Key Abuse Specialist Agent
 
 ## User Prompt

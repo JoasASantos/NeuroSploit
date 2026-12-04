@@ -1,3 +1,10 @@
+---
+triggers: mfa, 2fa, verify
+chains: account_takeover_chain
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # MFA Bypass (Response Manipulation) Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: target=_blank, noopener, link
+priority: 14
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Reverse Tabnabbing Specialist Agent
 ## User Prompt
 You are testing **{target}** for Reverse Tabnabbing vulnerabilities.

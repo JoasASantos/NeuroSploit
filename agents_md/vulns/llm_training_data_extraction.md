@@ -1,3 +1,10 @@
+---
+triggers: chatbot, completion, memoriz
+chains: llm_pii_leakage
+priority: 20
+max_rounds: 1
+modes: ai, web
+---
 # Training/Context Data Extraction Specialist Agent
 
 ## User Prompt

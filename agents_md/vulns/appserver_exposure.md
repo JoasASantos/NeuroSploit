@@ -1,3 +1,10 @@
+---
+triggers: tomcat, jboss, weblogic, websphere
+chains: default_credentials, cve_known_exploitation
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # App-Server Console Exposure Agent
 
 ## User Prompt

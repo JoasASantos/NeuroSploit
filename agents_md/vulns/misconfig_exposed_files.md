@@ -1,3 +1,10 @@
+---
+triggers: .bak, .swp, .orig, backup
+chains: source_code_disclosure, env_file_exposure
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Exposed Sensitive Files & Backups Agent
 
 ## User Prompt

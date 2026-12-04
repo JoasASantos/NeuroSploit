@@ -1,3 +1,10 @@
+---
+triggers: rate, throttle, /api
+chains: rate_limit_bypass
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Rate Limiting & Anti-Automation Agent
 
 ## User Prompt

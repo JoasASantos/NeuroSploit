@@ -1,3 +1,10 @@
+---
+triggers: login, auth, timing
+chains: brute_force
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Auth Timing Side-Channel Specialist Agent
 
 ## User Prompt

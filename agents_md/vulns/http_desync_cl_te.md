@@ -1,3 +1,10 @@
+---
+triggers: content-length, transfer-encoding, proxy
+chains: cache_poisoning, web_cache_deception
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CL.TE Request Smuggling Specialist Agent
 
 ## User Prompt

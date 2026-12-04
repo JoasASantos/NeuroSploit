@@ -1,3 +1,10 @@
+---
+triggers: version, cve, banner
+chains: cve_poc_finder, cve_known_exploitation
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CVE Hunter Agent
 
 ## User Prompt

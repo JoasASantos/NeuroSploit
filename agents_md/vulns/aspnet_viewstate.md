@@ -1,3 +1,10 @@
+---
+triggers: viewstate, aspnet, .aspx
+chains: insecure_deserialization, padding_oracle
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # ASP.NET ViewState Deserialization Agent
 
 ## User Prompt

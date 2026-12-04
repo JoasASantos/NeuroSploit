@@ -1,3 +1,10 @@
+---
+triggers: param, querystring, duplicate
+chains: bypass_403, waf_cdn_detection
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # HTTP Parameter Pollution Specialist Agent
 
 ## User Prompt

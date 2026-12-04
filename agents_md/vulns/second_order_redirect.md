@@ -1,3 +1,10 @@
+---
+triggers: redirect, return, next=
+chains: open_redirect
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Second-Order Open Redirect Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: param, querystring, hidden
+chains: idor, mass_assignment
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Parameter Discovery & Testing Agent
 
 ## User Prompt

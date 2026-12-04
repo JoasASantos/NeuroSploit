@@ -1,3 +1,10 @@
+---
+triggers: webauthn, passkey, fido
+chains: two_factor_bypass
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # WebAuthn / Passkey Downgrade & Pivot Agent
 
 ## User Prompt

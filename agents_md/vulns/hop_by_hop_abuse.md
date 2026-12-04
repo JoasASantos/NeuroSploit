@@ -1,3 +1,10 @@
+---
+triggers: connection, proxy, hop
+chains: cache_poisoning, bypass_403
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Hop-by-Hop Header Abuse Specialist Agent
 
 ## User Prompt

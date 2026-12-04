@@ -1,3 +1,10 @@
+---
+triggers: graphql, batch
+chains: brute_force, graphql_dos
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # GraphQL Batching Attack Specialist Agent
 
 ## User Prompt

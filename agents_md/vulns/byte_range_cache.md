@@ -1,3 +1,10 @@
+---
+triggers: range, 206, cache
+chains: range_header_dos
+priority: 14
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Byte-Range Cache Poisoning Specialist Agent
 
 ## User Prompt

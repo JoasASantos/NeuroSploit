@@ -1,3 +1,10 @@
+---
+triggers: node, lodash, javascript
+chains: command_injection, xss_dom
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Prototype Pollution Gadget Hunt Agent
 
 ## User Prompt

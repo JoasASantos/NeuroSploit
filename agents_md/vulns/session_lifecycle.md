@@ -1,3 +1,10 @@
+---
+triggers: session, logout, cookie
+chains: session_fixation
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Session & Token Lifecycle Specialist Agent
 
 ## User Prompt

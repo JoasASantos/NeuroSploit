@@ -1,3 +1,9 @@
+---
+triggers: smtp, mail, 25, 587
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # SMTP Header Injection Specialist Agent
 
 ## User Prompt

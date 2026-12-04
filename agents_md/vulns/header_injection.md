@@ -1,3 +1,10 @@
+---
+triggers: setheader, location, crlf
+chains: response_splitting
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # HTTP Header Injection Specialist Agent
 
 ## User Prompt

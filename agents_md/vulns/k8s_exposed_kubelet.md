@@ -1,3 +1,10 @@
+---
+triggers: kubelet, 10250, kubernetes
+chains: k8s_rbac_misconfig, container_escape
+priority: 26
+max_rounds: 1
+modes: container, host, web
+---
 # Exposed Kubelet API Specialist Agent
 
 ## User Prompt

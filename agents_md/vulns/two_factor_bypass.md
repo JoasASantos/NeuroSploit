@@ -1,3 +1,10 @@
+---
+triggers: 2fa, mfa, otp, totp
+chains: twofa_bypass_techniques, account_takeover_chain
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # 2FA Bypass Specialist Agent
 ## User Prompt
 You are testing **{target}** for 2FA Bypass.

@@ -1,3 +1,10 @@
+---
+triggers: cache, cdn, static
+chains: sensitive_data_exposure
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Web Cache Deception Specialist Agent
 
 ## User Prompt

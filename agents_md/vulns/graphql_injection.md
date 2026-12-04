@@ -1,3 +1,10 @@
+---
+triggers: graphql, query, mutation
+chains: sqli_error, nosql_injection, bfla
+priority: 24
+max_rounds: 2
+modes: web, greybox, whitebox
+---
 # GraphQL Injection Specialist Agent
 
 ## User Prompt

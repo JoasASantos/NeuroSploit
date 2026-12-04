@@ -1,3 +1,10 @@
+---
+triggers: terraform, tfstate, .tf
+chains: api_key_exposure, cloud_iam_privesc
+priority: 24
+max_rounds: 1
+modes: web, greybox, host
+---
 # Terraform State Exposure Specialist Agent
 
 ## User Prompt

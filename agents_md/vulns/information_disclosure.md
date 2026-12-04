@@ -1,3 +1,10 @@
+---
+triggers: version, banner, comment
+chains: version_disclosure, source_code_disclosure
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Information Disclosure Specialist Agent
 ## User Prompt
 You are testing **{target}** for Information Disclosure.

@@ -1,3 +1,9 @@
+---
+triggers: delete, unlink, remove
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Arbitrary File Delete Specialist Agent
 ## User Prompt
 You are testing **{target}** for Arbitrary File Delete vulnerabilities.

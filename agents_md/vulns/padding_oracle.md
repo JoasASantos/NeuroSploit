@@ -1,3 +1,10 @@
+---
+triggers: cbc, cipher, aspnet, viewstate
+chains: weak_encryption
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Padding Oracle Specialist Agent
 
 ## User Prompt

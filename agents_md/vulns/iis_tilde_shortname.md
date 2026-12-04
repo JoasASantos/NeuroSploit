@@ -1,3 +1,10 @@
+---
+triggers: iis, shortname, ~1
+chains: forced_browsing
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # IIS Tilde (~) Short-Name Enumeration Agent
 
 ## User Prompt

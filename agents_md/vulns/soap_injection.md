@@ -1,3 +1,10 @@
+---
+triggers: soap, wsdl, xml
+chains: xxe, xpath_injection
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # SOAP/XML Web Service Injection Specialist Agent
 
 ## User Prompt

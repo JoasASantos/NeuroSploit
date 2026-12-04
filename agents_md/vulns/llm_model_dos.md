@@ -1,3 +1,9 @@
+---
+triggers: completion, token, context window
+priority: 16
+max_rounds: 1
+modes: ai, web
+---
 # LLM Resource-Exhaustion (DoS) Specialist Agent
 
 ## User Prompt

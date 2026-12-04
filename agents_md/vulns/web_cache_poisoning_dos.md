@@ -1,3 +1,9 @@
+---
+triggers: cache, cdn, varnish
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Cache Poisoning DoS Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: presigned, signature, x-amz
+chains: sensitive_data_exposure
+priority: 20
+max_rounds: 1
+modes: web, greybox, host
+---
 # Pre-signed URL / Direct Upload Abuse Agent
 
 ## User Prompt

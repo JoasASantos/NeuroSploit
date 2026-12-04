@@ -1,3 +1,10 @@
+---
+triggers: grpc, protobuf, reflection
+chains: bfla
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # gRPC Reflection Exposure Specialist Agent
 
 ## User Prompt

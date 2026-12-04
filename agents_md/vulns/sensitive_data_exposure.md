@@ -1,3 +1,9 @@
+---
+triggers: pii, ssn, cpf, credit card
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Sensitive Data Exposure Specialist Agent
 
 ## User Prompt

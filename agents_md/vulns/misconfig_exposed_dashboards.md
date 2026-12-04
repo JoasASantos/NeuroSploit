@@ -1,3 +1,10 @@
+---
+triggers: grafana, kibana, jenkins, prometheus
+chains: default_credentials, exposed_datastore
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Exposed Ops Dashboards Agent
 
 ## User Prompt

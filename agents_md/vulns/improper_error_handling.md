@@ -1,3 +1,10 @@
+---
+triggers: exception, stack trace
+chains: information_disclosure
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Improper Error Handling Specialist Agent
 ## User Prompt
 You are testing **{target}** for Improper Error Handling.

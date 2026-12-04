@@ -1149,3 +1149,54 @@ mod dedup_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    fn repo_root() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors().nth(3).unwrap().to_path_buf()
+    }
+
+    /// meta/ holds orchestration roles and pipeline utilities — reporter,
+    /// severity_assessor, false_positive_filter, the role_* personas — and
+    /// chains/ holds recipes that `attack_chain` consumes on its own path.
+    /// Neither should be selectable by the exploration loop: triggers on
+    /// meta/ would have it launch the reporter as an exploitation agent, and
+    /// triggers on chains/ would fire the same recipe down two paths.
+    ///
+    /// They are excluded today by having no triggers, so they score 0. This
+    /// pins that, because adding triggers to them looks like progress.
+    #[test]
+    fn orchestration_and_chain_recipes_are_not_routable() {
+        let catalog = load_catalog(&repo_root());
+        let routable: Vec<&str> = catalog.skills.iter()
+            .filter(|s| matches!(s.category.as_str(), "meta" | "chains"))
+            .filter(|s| !s.meta.triggers.is_empty())
+            .map(|s| s.name.as_str())
+            .collect();
+        assert!(
+            routable.is_empty(),
+            "meta/chains skills given triggers, so recon can now select them: {routable:?}",
+        );
+    }
+
+    /// Every skill that is routable at all must declare the modes it belongs
+    /// to, or it fires in every engagement. The 91 skills written before the
+    /// modes field existed are web-surface ones that legitimately apply
+    /// anywhere, so this allows an explicit empty only for those categories.
+    #[test]
+    fn mode_specific_categories_declare_their_modes() {
+        let catalog = load_catalog(&repo_root());
+        let unscoped: Vec<&str> = catalog.skills.iter()
+            .filter(|s| matches!(s.category.as_str(), "code" | "infra" | "mobile" | "container"))
+            .filter(|s| !s.meta.triggers.is_empty() && s.meta.modes.is_empty())
+            .map(|s| s.name.as_str())
+            .collect();
+        assert!(
+            unscoped.is_empty(),
+            "these fire in every engagement because they name no modes: {unscoped:?}",
+        );
+    }
+}

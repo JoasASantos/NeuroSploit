@@ -1,3 +1,10 @@
+---
+triggers: node, express, merge, json
+chains: command_injection
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Server-Side Prototype Pollution Specialist Agent
 
 ## User Prompt

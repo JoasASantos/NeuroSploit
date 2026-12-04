@@ -1,3 +1,9 @@
+---
+triggers: graphql, alias
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # GraphQL Alias/Field Overload DoS Specialist Agent
 
 ## User Prompt

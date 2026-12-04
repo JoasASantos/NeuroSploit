@@ -1,3 +1,10 @@
+---
+triggers: package.json, requirements.txt, gemfile, pom.xml
+chains: outdated_dependency_cve, cve_known_exploitation
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Vulnerable Dependency Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: jwt, jwk, eyj
+chains: auth_bypass
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # JWT Embedded-JWK Injection Specialist Agent
 
 ## User Prompt

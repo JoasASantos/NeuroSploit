@@ -1,3 +1,10 @@
+---
+triggers: websocket, ws://, wss://
+chains: account_takeover_chain
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # WebSocket Hijacking Specialist Agent
 
 ## User Prompt

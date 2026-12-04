@@ -1,3 +1,10 @@
+---
+triggers: spa, fetch, path
+chains: ssrf
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Client-Side Path Traversal Agent
 
 ## User Prompt

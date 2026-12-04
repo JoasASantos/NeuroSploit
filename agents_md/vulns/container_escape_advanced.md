@@ -1,3 +1,10 @@
+---
+triggers: container, cgroup, namespace
+chains: linux_priv_esc
+priority: 24
+max_rounds: 1
+modes: container, host, web
+---
 # Container Escape Specialist Agent
 
 ## User Prompt

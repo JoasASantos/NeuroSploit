@@ -1,3 +1,9 @@
+---
+triggers: md5, sha1, hash
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Weak Hashing Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: register, signup, role
+chains: privilege_escalation
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Privileged Registration / Mass Assignment Agent
 
 ## User Prompt

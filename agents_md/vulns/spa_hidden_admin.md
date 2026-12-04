@@ -1,3 +1,10 @@
+---
+triggers: spa, react, admin, route
+chains: exposed_admin_panel, bfla
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Hidden Admin & Client-Side Access Control Agent
 
 ## User Prompt

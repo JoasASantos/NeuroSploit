@@ -1,3 +1,10 @@
+---
+triggers: coupon, discount, promo
+chains: price_manipulation
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Coupon/Discount Logic Specialist Agent
 
 ## User Prompt

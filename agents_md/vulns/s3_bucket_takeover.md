@@ -1,3 +1,10 @@
+---
+triggers: s3, bucket, nosuchbucket
+chains: subdomain_takeover
+priority: 22
+max_rounds: 1
+modes: web, greybox, host
+---
 # S3 Bucket Takeover Specialist Agent
 
 ## User Prompt

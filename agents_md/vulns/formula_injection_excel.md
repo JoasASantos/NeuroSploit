@@ -1,3 +1,9 @@
+---
+triggers: csv, xlsx, export
+priority: 14
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CSV/Formula Injection Specialist Agent
 
 ## User Prompt

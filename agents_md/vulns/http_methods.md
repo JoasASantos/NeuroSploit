@@ -1,3 +1,10 @@
+---
+triggers: options, put, delete, trace
+chains: iis_webdav, arbitrary_file_delete
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # HTTP Methods Testing Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: admin, login, dashboard
+chains: default_credentials, privilege_escalation
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Default / Weak Credentials on Panels Agent
 
 ## User Prompt

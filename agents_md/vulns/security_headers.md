@@ -1,3 +1,10 @@
+---
+triggers: csp, hsts, x-frame-options
+chains: clickjacking
+priority: 14
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Security Headers Specialist Agent
 
 ## User Prompt

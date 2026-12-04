@@ -1,3 +1,10 @@
+---
+triggers: spring, java, el, ognl
+chains: command_injection
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Expression Language Injection Specialist Agent
 ## User Prompt
 You are testing **{target}** for Expression Language (EL) Injection.

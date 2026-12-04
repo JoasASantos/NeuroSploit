@@ -1,3 +1,10 @@
+---
+triggers: /api, endpoint, workflow
+chains: workflow_step_skip, business_logic
+priority: 18
+max_rounds: 2
+modes: web, greybox, whitebox
+---
 # Endpoint Flow & Chain Analyst Agent
 
 ## User Prompt

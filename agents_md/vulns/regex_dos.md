@@ -1,3 +1,9 @@
+---
+triggers: regex, pattern, validation
+priority: 14
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # ReDoS Specialist Agent
 
 ## User Prompt

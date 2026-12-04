@@ -1,3 +1,10 @@
+---
+triggers: webhook, stripe, payment, callback
+chains: price_manipulation
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Payment / Webhook Signature Forgery Agent
 
 ## User Prompt

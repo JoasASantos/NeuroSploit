@@ -1,3 +1,10 @@
+---
+triggers: iis, aspx, handler
+chains: bypass_403
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # IIS Handler/Extension Bypass Agent
 
 ## User Prompt

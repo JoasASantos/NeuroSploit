@@ -1,3 +1,9 @@
+---
+chains: cve_poc_finder
+priority: 0
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CVE Research Analyst Agent
 
 ## User Prompt

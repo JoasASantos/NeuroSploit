@@ -1,3 +1,10 @@
+---
+triggers: innerhtml, javascript, dom
+chains: xss_dom
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # DOM Clobbering Specialist Agent
 ## User Prompt
 You are testing **{target}** for DOM Clobbering vulnerabilities.

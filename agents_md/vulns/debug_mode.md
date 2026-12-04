@@ -1,3 +1,10 @@
+---
+triggers: debug, trace, development
+chains: misconfig_verbose_errors, information_disclosure
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Debug Mode Detection Specialist Agent
 ## User Prompt
 You are testing **{target}** for Debug Mode / Development Mode in Production.

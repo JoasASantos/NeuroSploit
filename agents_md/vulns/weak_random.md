@@ -1,3 +1,10 @@
+---
+triggers: random, token, predictable
+chains: session_fixation
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Weak Random Number Generation Specialist Agent
 
 ## User Prompt

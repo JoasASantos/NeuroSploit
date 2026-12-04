@@ -1,3 +1,10 @@
+---
+triggers: jwt, jku, x5u, eyj
+chains: ssrf, auth_bypass
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # JWT jku / x5u Header Injection Agent
 ## User Prompt
 You are testing **{target}** for JWT verification that trusts a key location supplied inside the token.

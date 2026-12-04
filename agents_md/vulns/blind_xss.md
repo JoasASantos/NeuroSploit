@@ -1,3 +1,10 @@
+---
+triggers: comment, feedback, admin panel
+chains: account_takeover_chain
+priority: 22
+max_rounds: 2
+modes: web, greybox, whitebox
+---
 # Blind XSS Specialist Agent
 ## User Prompt
 You are testing **{target}** for Blind Cross-Site Scripting (Blind XSS) — payloads that fire later, in a context you can't see (admin panels, log viewers, back-office tools).

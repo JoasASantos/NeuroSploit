@@ -1,3 +1,10 @@
+---
+triggers: gcs, google, storage.googleapis
+chains: sensitive_data_exposure
+priority: 22
+max_rounds: 1
+modes: web, greybox, host
+---
 # GCS Bucket Misconfiguration Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: function call, tool, agent
+chains: command_injection
+priority: 24
+max_rounds: 1
+modes: ai, web
+---
 # Function-Calling Argument-Injection Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: cors, access-control-allow-origin
+chains: cors_misconfig
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Permissive CORS Misconfiguration Agent
 
 ## User Prompt

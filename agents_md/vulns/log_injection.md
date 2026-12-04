@@ -1,3 +1,10 @@
+---
+triggers: logger, syslog, log4j
+chains: log4shell_jndi
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Log Injection / Log4Shell Specialist Agent
 
 ## User Prompt

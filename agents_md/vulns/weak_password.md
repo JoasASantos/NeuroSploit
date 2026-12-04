@@ -1,3 +1,10 @@
+---
+triggers: login, password, register
+chains: brute_force
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Weak Password Policy Specialist Agent
 
 ## User Prompt

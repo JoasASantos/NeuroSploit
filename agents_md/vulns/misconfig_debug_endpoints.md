@@ -1,3 +1,10 @@
+---
+triggers: /debug, actuator, /trace
+chains: information_disclosure, exposed_datastore
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Debug / Management Endpoints Exposed Agent
 
 ## User Prompt

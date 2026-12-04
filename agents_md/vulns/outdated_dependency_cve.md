@@ -1,3 +1,10 @@
+---
+triggers: dependency, package, version
+chains: cve_known_exploitation
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Outdated Component CVE Specialist Agent
 
 ## User Prompt

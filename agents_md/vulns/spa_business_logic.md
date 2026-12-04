@@ -1,3 +1,10 @@
+---
+triggers: spa, react, checkout
+chains: business_logic, workflow_step_skip
+priority: 18
+max_rounds: 2
+modes: web, greybox, whitebox
+---
 # SPA Business-Logic Abuse Agent
 
 ## User Prompt

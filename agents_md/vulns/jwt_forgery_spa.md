@@ -1,3 +1,10 @@
+---
+triggers: jwt, spa, eyj
+chains: privilege_escalation
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # JWT Forgery & Verification Bypass Agent
 
 ## User Prompt

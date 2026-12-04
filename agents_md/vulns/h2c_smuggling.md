@@ -1,3 +1,10 @@
+---
+triggers: h2c, upgrade, http/2
+chains: cache_poisoning
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # h2c Smuggling Specialist Agent
 
 ## User Prompt
