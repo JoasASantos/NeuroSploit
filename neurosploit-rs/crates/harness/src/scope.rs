@@ -262,6 +262,22 @@ pub struct SoftScope {
     /// stricter engagement can turn this off in the scope YAML.
     #[serde(default = "yes")]
     pub allow_subdomains: bool,
+    /// Automatically expand hard scope when recon discovers assets that are
+    /// clearly related to the target (same registrable domain, same org IP
+    /// block). Off by default — an operator must opt in with
+    /// `auto_expand_discovered: true` or `NEUROSPLOIT_SCOPE_AUTO_EXPAND=1`.
+    /// Discovered hosts still respect exclusions.
+    #[serde(default)]
+    pub auto_expand_discovered: bool,
+    /// Allow following redirects to third-party SSO/OAuth providers for
+    /// authentication flows. These are observe-only by default (the redirect
+    /// is followed to complete auth, but no payloads are sent). Off by default.
+    #[serde(default)]
+    pub follow_auth_redirects: bool,
+    /// Permit scope expansion to same-org IP ranges discovered via ASN lookup.
+    /// Requires `auto_expand_discovered`. Off by default.
+    #[serde(default)]
+    pub expand_asn_ranges: bool,
     /// Payload substrings that are never acceptable, whatever the finding.
     /// Defaults cover data destruction and resource exhaustion — the two
     /// classes that damage a production target rather than demonstrate a bug.
@@ -296,6 +312,15 @@ fn default_forbidden_payloads() -> Vec<String> {
 
 impl Default for SoftScope {
     fn default() -> Self {
+        let auto_expand = std::env::var("NEUROSPLOIT_SCOPE_AUTO_EXPAND")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let follow_auth = std::env::var("NEUROSPLOIT_SCOPE_FOLLOW_AUTH")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let expand_asn = std::env::var("NEUROSPLOIT_SCOPE_EXPAND_ASN")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
         SoftScope {
             observe_only: Vec::new(),
             allow_destructive_methods: false,
@@ -303,6 +328,9 @@ impl Default for SoftScope {
             max_accounts: default_max_accounts(),
             max_requests_per_minute: default_rate(),
             allow_subdomains: true,
+            auto_expand_discovered: auto_expand,
+            follow_auth_redirects: follow_auth,
+            expand_asn_ranges: expand_asn,
             forbidden_payloads: default_forbidden_payloads(),
             notes: Vec::new(),
         }
@@ -498,6 +526,9 @@ impl ScopePolicy {
                 (false, "max_accounts") => { if let Ok(n) = value.parse() { p.soft.max_accounts = n; } sect = Sect::None; }
                 (false, "max_requests_per_minute") => { if let Ok(n) = value.parse() { p.soft.max_requests_per_minute = n; } sect = Sect::None; }
                 (false, "allow_subdomains") => { p.soft.allow_subdomains = truthy(&value); sect = Sect::None; }
+                (false, "auto_expand_discovered") => { p.soft.auto_expand_discovered = truthy(&value); sect = Sect::None; }
+                (false, "follow_auth_redirects") => { p.soft.follow_auth_redirects = truthy(&value); sect = Sect::None; }
+                (false, "expand_asn_ranges") => { p.soft.expand_asn_ranges = truthy(&value); sect = Sect::None; }
                 _ => { sect = Sect::None; }
             }
         }
@@ -721,6 +752,59 @@ impl ScopePolicy {
         s
     }
 
+    /// Expand scope with assets discovered during recon, if the operator opted in.
+    ///
+    /// Returns the list of newly-added patterns. Only adds hosts that share the
+    /// registrable domain with an existing hard-scope entry. Never adds anything
+    /// that matches an exclusion.
+    pub fn expand_from_recon(&mut self, discovered_hosts: &[String]) -> Vec<String> {
+        if !self.soft.auto_expand_discovered {
+            return Vec::new();
+        }
+        let existing_roots: Vec<String> = self.hard.iter().filter_map(|p| {
+            match p {
+                Pattern::Host(h) => Some(registrable_domain(h)),
+                Pattern::Wildcard(r) => Some(registrable_domain(r)),
+                Pattern::UrlPrefix(u) => {
+                    let h = host_of(u);
+                    if h.is_empty() { None } else { Some(registrable_domain(&h)) }
+                }
+                Pattern::Cidr { .. } => None,
+            }
+        }).collect();
+
+        let mut added = Vec::new();
+        for host in discovered_hosts {
+            let h = host.trim().to_lowercase();
+            if h.is_empty() { continue; }
+            let rd = registrable_domain(&h);
+            if !existing_roots.contains(&rd) { continue; }
+            if self.exclude.iter().any(|p| p.matches(&format!("https://{h}/"))) { continue; }
+            if self.in_hard_scope(&format!("https://{h}/")) { continue; }
+            if let Some(pat) = Pattern::parse(&h) {
+                self.hard.push(pat);
+                added.push(h);
+            }
+        }
+        added
+    }
+
+    /// Check if a redirect target (e.g. SSO provider) should be followed for
+    /// auth purposes even though it's out of scope. Returns true if the host
+    /// looks like a known auth provider and `follow_auth_redirects` is on.
+    pub fn allow_auth_redirect(&self, url: &str) -> bool {
+        if !self.soft.follow_auth_redirects {
+            return false;
+        }
+        let host = host_of(url);
+        const AUTH_PROVIDERS: &[&str] = &[
+            "login.microsoftonline.com", "accounts.google.com", "auth0.com",
+            "okta.com", "login.okta.com", "cognito-idp", "keycloak",
+            "sso.", "idp.", "auth.", "login.", "oauth.",
+        ];
+        AUTH_PROVIDERS.iter().any(|p| host.contains(p))
+    }
+
     /// One-line summary for `/scope` and the web console.
     pub fn summary(&self) -> String {
         format!(
@@ -761,6 +845,32 @@ pub fn looks_like_source_ref(s: &str) -> bool {
     let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let ext = base.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
     path.contains('/') || path.contains('\\') || CODE_EXT.contains(&ext.as_str())
+}
+
+/// Extract the registrable domain (eTLD+1) from a hostname.
+/// Simplified heuristic: for two-part TLDs (co.uk, com.br, etc.) take 3 labels,
+/// otherwise take 2. Good enough for scope expansion decisions.
+pub(crate) fn registrable_domain(host: &str) -> String {
+    let h = host.trim().trim_end_matches('.').to_lowercase();
+    let parts: Vec<&str> = h.split('.').collect();
+    if parts.len() <= 2 {
+        return h;
+    }
+    const TWO_PART_TLDS: &[&str] = &[
+        "co.uk", "co.jp", "co.kr", "co.in", "co.nz", "co.za", "co.id",
+        "com.br", "com.au", "com.mx", "com.cn", "com.tw", "com.sg",
+        "com.ar", "com.tr", "com.hk", "com.my", "com.pk", "com.ng",
+        "org.uk", "org.au", "org.br", "net.au", "net.br",
+        "gov.uk", "gov.br", "gov.au",
+        "ac.uk", "ac.jp", "ac.kr", "ac.in",
+        "edu.au", "edu.br", "edu.cn",
+    ];
+    let suffix = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1]);
+    if TWO_PART_TLDS.contains(&suffix.as_str()) && parts.len() >= 3 {
+        parts[parts.len() - 3..].join(".")
+    } else {
+        parts[parts.len() - 2..].join(".")
+    }
 }
 
 fn split_list(raw: &str) -> Vec<String> {
