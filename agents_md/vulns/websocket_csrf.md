@@ -1,3 +1,10 @@
+---
+triggers: websocket, ws://, wss://
+chains: websocket_hijacking
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Cross-Site WebSocket Hijacking Specialist Agent
 
 ## User Prompt

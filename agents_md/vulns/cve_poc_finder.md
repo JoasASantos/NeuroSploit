@@ -1,3 +1,9 @@
+---
+chains: cve_exploit_scripter
+priority: 0
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CVE PoC Finder Agent
 
 ## User Prompt

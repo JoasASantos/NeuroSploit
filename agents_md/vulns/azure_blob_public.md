@@ -1,3 +1,10 @@
+---
+triggers: azure, blob, storage account
+chains: sensitive_data_exposure
+priority: 22
+max_rounds: 1
+modes: web, greybox, host
+---
 # Azure Blob Public Exposure Specialist Agent
 
 ## User Prompt

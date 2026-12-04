@@ -1,3 +1,10 @@
+---
+triggers: php, ==, compare
+chains: auth_bypass
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Type Juggling Specialist Agent
 
 ## User Prompt

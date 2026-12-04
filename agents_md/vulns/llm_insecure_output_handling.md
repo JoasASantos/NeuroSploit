@@ -1,3 +1,10 @@
+---
+triggers: chatbot, render, markdown
+chains: xss_stored
+priority: 22
+max_rounds: 1
+modes: ai, web
+---
 # Insecure LLM Output Handling Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: vector, pinecone, weaviate, qdrant
+priority: 20
+max_rounds: 1
+modes: ai, web
+---
 # Vector DB Metadata-Filter Injection Specialist Agent
 
 ## User Prompt

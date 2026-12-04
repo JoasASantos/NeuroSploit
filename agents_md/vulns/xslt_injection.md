@@ -1,3 +1,10 @@
+---
+triggers: xslt, xsl, xml
+chains: arbitrary_file_read, command_injection
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # XSLT Injection Specialist Agent
 
 ## User Prompt

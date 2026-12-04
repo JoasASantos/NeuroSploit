@@ -1,3 +1,10 @@
+---
+triggers: html, markup, injection
+chains: blind_xss
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Dangling Markup Injection Specialist Agent
 
 ## User Prompt

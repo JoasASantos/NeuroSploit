@@ -1,3 +1,9 @@
+---
+triggers: http://, cleartext, 80
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Cleartext Transmission Specialist Agent
 
 ## User Prompt

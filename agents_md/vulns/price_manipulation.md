@@ -1,3 +1,10 @@
+---
+triggers: price, cart, checkout, amount
+chains: coupon_logic_abuse, payment_webhook_forgery
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Price/Quantity Tampering Specialist Agent
 
 ## User Prompt

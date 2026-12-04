@@ -1,3 +1,10 @@
+---
+triggers: /v1, /v2, /api, version
+chains: bfla, api_bola_numeric_ids
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Insecure API Version Exposure Specialist Agent
 
 ## User Prompt

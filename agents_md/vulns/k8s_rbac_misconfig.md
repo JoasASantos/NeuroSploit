@@ -1,3 +1,10 @@
+---
+triggers: kubernetes, rbac, serviceaccount
+chains: container_escape, cloud_iam_privesc
+priority: 24
+max_rounds: 1
+modes: container, host, web
+---
 # Kubernetes RBAC Misconfiguration Specialist Agent
 
 ## User Prompt

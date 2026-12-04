@@ -1,3 +1,10 @@
+---
+triggers: sqlcommand, .net, c#, ado.net
+chains: code_sqli, code_sql_format_string
+priority: 18
+max_rounds: 1
+modes: whitebox, greybox
+---
 # Source .NET SQLi Reviewer Agent
 
 ## User Prompt

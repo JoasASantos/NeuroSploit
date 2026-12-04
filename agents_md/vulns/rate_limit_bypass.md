@@ -1,3 +1,10 @@
+---
+triggers: rate, throttle, x-forwarded-for
+chains: brute_force, captcha_bypass
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Rate Limit Bypass Specialist Agent
 
 ## User Prompt

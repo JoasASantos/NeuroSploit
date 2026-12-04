@@ -1,3 +1,10 @@
+---
+triggers: email, smtp, sendmail
+chains: smtp_injection
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Email Injection Specialist Agent
 ## User Prompt
 You are testing **{target}** for Email Header Injection.

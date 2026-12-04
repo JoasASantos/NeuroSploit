@@ -1,3 +1,10 @@
+---
+triggers: oauth, redirect_uri, authorize
+chains: account_takeover_chain, open_redirect
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # OAuth Open-Redirect Token-Theft Specialist Agent
 
 ## User Prompt

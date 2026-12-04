@@ -1,3 +1,10 @@
+---
+triggers: oidc, openid, .well-known
+chains: oauth_misconfiguration, jwt_manipulation
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # OIDC Misconfiguration Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: role, permission, admin
+chains: bfla, access_control_bypass
+priority: 22
+max_rounds: 2
+modes: web, greybox, whitebox
+---
 # Authorization Matrix (BFLA / Function-Level / Missing-Auth) Specialist Agent
 
 ## User Prompt

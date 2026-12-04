@@ -1,3 +1,9 @@
+---
+triggers: range, accept-ranges
+priority: 14
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Range Header Amplification Specialist Agent
 
 ## User Prompt

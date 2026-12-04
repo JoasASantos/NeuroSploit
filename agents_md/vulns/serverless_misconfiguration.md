@@ -1,3 +1,10 @@
+---
+triggers: lambda, cloud function, serverless
+chains: serverless_event_injection, cloud_iam_privesc
+priority: 22
+max_rounds: 1
+modes: web, greybox, host
+---
 # Serverless Misconfiguration Specialist Agent
 
 ## User Prompt

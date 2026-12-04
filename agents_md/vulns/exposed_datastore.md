@@ -1,3 +1,10 @@
+---
+triggers: redis, mongodb, elasticsearch, memcached
+chains: default_credentials, excessive_data_exposure
+priority: 26
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Unauthenticated / Exposed Datastore Specialist Agent
 
 ## User Prompt

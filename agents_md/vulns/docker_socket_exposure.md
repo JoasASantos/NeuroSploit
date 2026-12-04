@@ -1,3 +1,10 @@
+---
+triggers: docker.sock, docker, 2375
+chains: container_escape
+priority: 28
+max_rounds: 1
+modes: container, host, web
+---
 # Docker Socket Exposure Specialist Agent
 
 ## User Prompt

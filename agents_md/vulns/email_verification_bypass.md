@@ -1,3 +1,10 @@
+---
+triggers: verify, email, confirm
+chains: account_takeover_chain, register_privilege_mass_assign
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Email Verification Bypass Agent
 ## User Prompt
 You are testing whether **{target}** actually requires a verified email before granting access or trust.

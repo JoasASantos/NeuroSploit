@@ -1,3 +1,10 @@
+---
+triggers: index of, autoindex
+chains: misconfig_exposed_files
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Directory Listing Enabled Agent
 
 ## User Prompt

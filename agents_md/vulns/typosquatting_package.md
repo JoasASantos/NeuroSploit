@@ -1,3 +1,9 @@
+---
+triggers: npm, pypi, package
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Typosquatting Detection Specialist Agent
 
 ## User Prompt

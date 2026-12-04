@@ -1,3 +1,10 @@
+---
+triggers: aspnet, trace.axd, .aspx
+chains: information_disclosure
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # ASP.NET Debug/Trace Exposure Agent
 
 ## User Prompt

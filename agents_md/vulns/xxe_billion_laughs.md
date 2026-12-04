@@ -1,3 +1,9 @@
+---
+triggers: xml, entity, dtd
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # XML Entity-Expansion DoS Specialist Agent
 
 ## User Prompt

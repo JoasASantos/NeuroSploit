@@ -1,3 +1,10 @@
+---
+triggers: pdf, screenshot, render, headless
+chains: ssrf, ssrf_cloud, cloud_metadata_exposure
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # SSRF via Render Pipeline Agent
 ## User Prompt
 You are testing **{target}** for SSRF through server-side renderers: PDF generators, screenshot services, HTML-to-image, link unfurlers and document converters.

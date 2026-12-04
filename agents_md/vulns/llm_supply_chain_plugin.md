@@ -1,3 +1,10 @@
+---
+triggers: plugin, huggingface, checkpoint
+chains: typosquatting_package
+priority: 18
+max_rounds: 1
+modes: ai, web
+---
 # LLM Plugin/MCP Supply-Chain Specialist Agent
 
 ## User Prompt

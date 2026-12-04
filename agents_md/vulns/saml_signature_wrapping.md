@@ -1,3 +1,10 @@
+---
+triggers: saml, sso, assertion
+chains: privilege_escalation, account_takeover_chain
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # SAML Signature Wrapping Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: jquery, angularjs, bootstrap
+chains: cve_known_exploitation, xss_dom
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # EOL Client-Side Library Exploitation Agent
 
 ## User Prompt

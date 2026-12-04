@@ -1,3 +1,10 @@
+---
+triggers: /admin, directory, hidden
+chains: exposed_admin_panel, bypass_403
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Forced Browsing Specialist Agent
 ## User Prompt
 You are testing **{target}** for Forced Browsing / Broken Access Control.

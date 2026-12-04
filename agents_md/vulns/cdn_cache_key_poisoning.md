@@ -1,3 +1,10 @@
+---
+triggers: cdn, cloudflare, cache key
+chains: web_cache_deception
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Unkeyed Header Cache Poisoning Specialist Agent
 
 ## User Prompt

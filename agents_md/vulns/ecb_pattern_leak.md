@@ -1,3 +1,10 @@
+---
+triggers: ecb, cipher, aes
+chains: weak_encryption
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # ECB Pattern Leakage Specialist Agent
 
 ## User Prompt

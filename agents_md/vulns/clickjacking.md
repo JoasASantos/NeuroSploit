@@ -1,3 +1,10 @@
+---
+triggers: x-frame-options, iframe, csp
+chains: clickjacking_poc
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Clickjacking Specialist Agent
 
 ## User Prompt

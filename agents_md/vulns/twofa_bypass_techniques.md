@@ -1,3 +1,10 @@
+---
+triggers: 2fa, mfa, otp
+chains: account_takeover_chain
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # 2FA / MFA Bypass Techniques Agent
 
 ## User Prompt

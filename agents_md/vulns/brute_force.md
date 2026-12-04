@@ -1,3 +1,10 @@
+---
+triggers: login, signin, password
+chains: weak_password, default_credentials
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Brute Force Vulnerability Specialist Agent
 ## User Prompt
 You are testing **{target}** for Brute Force Vulnerability — absence of lockout/rate-limiting/anti-automation on authentication.

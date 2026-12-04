@@ -1,3 +1,10 @@
+---
+triggers: esi, varnish, akamai
+chains: ssrf, command_injection
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # ESI Injection Specialist Agent
 
 ## User Prompt

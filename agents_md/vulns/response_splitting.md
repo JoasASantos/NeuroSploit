@@ -1,3 +1,10 @@
+---
+triggers: location:, set-cookie, crlf
+chains: cache_poisoning, xss_reflected
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # HTTP Response Splitting Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: csv, export, excel
+chains: formula_injection_excel
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CSV/Formula Injection Specialist Agent
 ## User Prompt
 You are testing **{target}** for CSV/Formula Injection.

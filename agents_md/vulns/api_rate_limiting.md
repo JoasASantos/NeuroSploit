@@ -1,3 +1,10 @@
+---
+triggers: /api, rate, throttle
+chains: rate_limit_bypass, brute_force
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Missing API Rate Limiting Specialist Agent
 ## User Prompt
 You are testing **{target}** for Missing API Rate Limiting — proving that a security-relevant endpoint accepts unbounded automated requests.

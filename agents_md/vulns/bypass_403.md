@@ -1,3 +1,10 @@
+---
+triggers: 403, forbidden, waf
+chains: forced_browsing, reverse_proxy_path_confusion
+priority: 22
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # 403 Bypass Specialist Agent
 
 CWE-285 (Improper Authorization) · CWE-863 (Incorrect Authorization)

@@ -1,3 +1,10 @@
+---
+triggers: html, render, markup
+chains: xss_reflected, dangling_markup_injection
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # HTML Injection Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: /api, rest, graphql
+chains: account_takeover_chain, privilege_escalation
+priority: 24
+max_rounds: 2
+modes: web, greybox, whitebox
+---
 # Chained BOLA Specialist Agent
 
 ## User Prompt

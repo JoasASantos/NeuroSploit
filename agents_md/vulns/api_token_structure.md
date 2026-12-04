@@ -1,3 +1,10 @@
+---
+triggers: token, bearer, apikey
+chains: jwt_manipulation, refresh_token_abuse
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Static / Structured API Token Analysis Specialist Agent
 
 ## User Prompt

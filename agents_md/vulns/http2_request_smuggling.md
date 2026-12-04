@@ -1,3 +1,10 @@
+---
+triggers: http/2, h2, alpn
+chains: h2c_smuggling, cache_poisoning
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # HTTP/2 Request Smuggling Specialist Agent
 
 ## User Prompt

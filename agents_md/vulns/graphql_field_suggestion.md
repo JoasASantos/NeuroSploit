@@ -1,3 +1,10 @@
+---
+triggers: graphql, apollo
+chains: graphql_injection, bfla
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # GraphQL Field-Suggestion Leak Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: webdav, iis, propfind
+chains: file_upload, arbitrary_file_delete
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # IIS WebDAV Misconfiguration Agent
 
 ## User Prompt

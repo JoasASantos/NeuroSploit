@@ -1,3 +1,10 @@
+---
+triggers: x-powered-by, server:, version
+chains: cve_version_fingerprint
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Version Disclosure Specialist Agent
 
 ## User Prompt

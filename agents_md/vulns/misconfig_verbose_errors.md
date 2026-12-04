@@ -1,3 +1,10 @@
+---
+triggers: stack trace, exception, traceback
+chains: information_disclosure, source_code_disclosure
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Verbose Errors / Stack Traces Agent
 
 ## User Prompt

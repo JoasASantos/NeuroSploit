@@ -1,3 +1,10 @@
+---
+triggers: sanitiz, dompurify, html
+chains: xss_stored
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Mutation XSS Specialist Agent
 
 ## User Prompt

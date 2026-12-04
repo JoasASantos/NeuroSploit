@@ -1,3 +1,10 @@
+---
+triggers: cdn, integrity, script src
+chains: dependency_confusion
+priority: 14
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Insecure CDN Resource Loading Specialist Agent
 ## User Prompt
 You are testing **{target}** for Insecure CDN Resource Loading.

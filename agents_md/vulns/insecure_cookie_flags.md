@@ -1,3 +1,10 @@
+---
+triggers: cookie, set-cookie, samesite
+chains: session_fixation, csrf
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Insecure Cookie Configuration Specialist Agent
 ## User Prompt
 You are testing **{target}** for Insecure Cookie Configuration.

@@ -1,3 +1,10 @@
+---
+triggers: spa, react, vue, angular, hash
+chains: dom_clobbering, postmessage_vulnerability
+priority: 22
+max_rounds: 2
+modes: web, greybox, whitebox
+---
 # SPA DOM-Based XSS Agent
 
 ## User Prompt

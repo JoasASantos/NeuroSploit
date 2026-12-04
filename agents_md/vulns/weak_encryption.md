@@ -1,3 +1,10 @@
+---
+triggers: cipher, aes, des, rc4
+chains: weak_hashing
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Weak Encryption Specialist Agent
 
 ## User Prompt

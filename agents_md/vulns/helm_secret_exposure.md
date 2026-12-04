@@ -1,3 +1,10 @@
+---
+triggers: helm, chart, values.yaml
+chains: api_key_exposure, k8s_rbac_misconfig
+priority: 22
+max_rounds: 1
+modes: container, host, web
+---
 # Helm Secret Exposure Specialist Agent
 
 ## User Prompt

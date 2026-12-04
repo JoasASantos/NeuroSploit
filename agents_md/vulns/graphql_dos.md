@@ -1,3 +1,10 @@
+---
+triggers: graphql, nested, depth
+chains: graphql_dos_alias_overload
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # GraphQL Denial of Service Specialist Agent
 
 ## User Prompt

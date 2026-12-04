@@ -1,3 +1,10 @@
+---
+triggers: tls, ssl, certificate, 443
+chains: cleartext_transmission
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # SSL/TLS Issues Specialist Agent
 ## User Prompt
 You are testing **{target}** for SSL/TLS vulnerabilities.

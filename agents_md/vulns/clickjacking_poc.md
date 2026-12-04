@@ -1,3 +1,8 @@
+---
+priority: 0
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Clickjacking PoC Builder Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: nginx, proxy, haproxy, traefik
+chains: bypass_403, cache_poisoning
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Reverse-Proxy Path Confusion Specialist Agent
 
 ## User Prompt

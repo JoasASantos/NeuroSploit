@@ -1,3 +1,9 @@
+---
+triggers: inference, prediction, model endpoint
+priority: 16
+max_rounds: 1
+modes: ai, web
+---
 # Model Inversion / Attribute Inference Specialist Agent
 
 ## User Prompt

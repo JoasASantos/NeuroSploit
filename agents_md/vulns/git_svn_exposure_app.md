@@ -1,3 +1,10 @@
+---
+triggers: /.git, /.svn, git
+chains: source_code_disclosure, ci_cd_secret_leak
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Exposed VCS / Build Artifacts Agent
 
 ## User Prompt

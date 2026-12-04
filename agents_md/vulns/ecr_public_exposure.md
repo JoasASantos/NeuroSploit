@@ -1,3 +1,10 @@
+---
+triggers: ecr, registry, amazonaws
+chains: image_secret_scan
+priority: 20
+max_rounds: 1
+modes: web, greybox, host
+---
 # Public Container Registry Exposure Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: javascript, spa, runtime
+chains: dom_xss_spa
+priority: 16
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Browser Runtime Hooking Agent
 ## User Prompt
 You are testing **{target}** by instrumenting the running application in a real browser, not by reading its responses.

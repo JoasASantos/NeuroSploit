@@ -1,3 +1,10 @@
+---
+triggers: angular, vue, template, {{
+chains: xss_dom
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Client-Side Template Injection Specialist Agent
 
 ## User Prompt

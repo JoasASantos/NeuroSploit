@@ -1,3 +1,10 @@
+---
+triggers: chatbot, assistant, rag
+chains: sensitive_data_exposure
+priority: 22
+max_rounds: 1
+modes: ai, web
+---
 # Cross-Tenant LLM PII Leakage Specialist Agent
 
 ## User Prompt

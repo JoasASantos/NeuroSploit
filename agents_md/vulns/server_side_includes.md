@@ -1,3 +1,10 @@
+---
+triggers: shtml, ssi, apache
+chains: command_injection
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # SSI Injection Specialist Agent
 
 ## User Prompt

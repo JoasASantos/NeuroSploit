@@ -1,3 +1,10 @@
+---
+triggers: npm, pypi, package.json, registry
+chains: typosquatting_package
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # Dependency Confusion Specialist Agent
 
 ## User Prompt

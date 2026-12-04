@@ -1,3 +1,10 @@
+---
+triggers: .gitlab-ci, jenkinsfile, github/workflows
+chains: api_key_exposure, cloud_iam_privesc
+priority: 26
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CI/CD Secret Leak Specialist Agent
 
 ## User Prompt

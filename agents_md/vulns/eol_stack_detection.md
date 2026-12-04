@@ -1,3 +1,10 @@
+---
+triggers: version, x-powered-by, server:
+chains: eol_framework_exploitation, eol_runtime_exploitation, eol_cms_exploitation
+priority: 24
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # EOL Stack Detection Agent
 
 ## User Prompt

@@ -1,3 +1,10 @@
+---
+triggers: /api, json, rest
+chains: excessive_data_exposure, sensitive_data_exposure
+priority: 22
+max_rounds: 2
+modes: web, greybox, whitebox
+---
 # Excessive Data Exposure Specialist Agent
 
 ## User Prompt

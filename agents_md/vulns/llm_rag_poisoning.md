@@ -1,3 +1,10 @@
+---
+triggers: rag, retrieval, embedding
+chains: vector_db_injection
+priority: 24
+max_rounds: 1
+modes: ai, web
+---
 # RAG / Vector-Store Poisoning Specialist Agent
 
 ## User Prompt

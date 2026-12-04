@@ -1,3 +1,10 @@
+---
+triggers: websocket, upgrade, proxy
+chains: http_smuggling
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # WebSocket Smuggling Specialist Agent
 
 ## User Prompt

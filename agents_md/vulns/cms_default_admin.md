@@ -1,3 +1,10 @@
+---
+triggers: wordpress, joomla, drupal, admin
+chains: default_credentials
+priority: 20
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CMS Admin Panel & Default Creds Agent
 
 ## User Prompt

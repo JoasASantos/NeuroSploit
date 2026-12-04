@@ -1,3 +1,10 @@
+---
+triggers: captcha, recaptcha, hcaptcha
+chains: brute_force
+priority: 18
+max_rounds: 1
+modes: web, greybox, whitebox
+---
 # CAPTCHA Bypass Specialist Agent
 
 ## User Prompt

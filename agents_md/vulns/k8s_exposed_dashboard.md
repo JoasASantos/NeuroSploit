@@ -1,3 +1,10 @@
+---
+triggers: kubernetes, k8s, dashboard
+chains: k8s_rbac_misconfig
+priority: 24
+max_rounds: 1
+modes: container, host, web
+---
 # Exposed Kubernetes Dashboard Specialist Agent
 
 ## User Prompt
