@@ -100,6 +100,8 @@ pub fn providers() -> Vec<Provider> {
         // model Venice routes; the defaults below are what it has listed.
         Provider { key: "venice", label: "Venice AI", base_url: "https://api.venice.ai/api/v1", env_key: "VENICE_API_KEY", kind: "api",
             models: vec!["deepseek-v4-1-flash-1017-uncensored", "venice-uncensored", "llama-3.3-70b", "qwen3-235b", "dolphin-mistral-24b-venice-edition"] },
+        Provider { key: "morse", label: "Morse", base_url: "https://inference.trymorse.ai/v1", env_key: "MORSE_API_KEY", kind: "api",
+            models: vec!["z-ai/glm-5.3-uncensored", "deepseek-ai/deepseek-v4.1-flash-uncensored", "moonshotai/kimi-k3.1-pro-uncensored", "qwen/qwen3.8-27b-uncensored", "z-ai/glm-5.3-flash-uncensored", "deepseek/deepseek-v4-pro"] },
         Provider { key: "ollama", label: "Ollama (local)", base_url: "http://localhost:11434/v1", env_key: "OLLAMA_API_KEY", kind: "api",
             models: vec!["qwen2.5-coder:32b", "qwq:32b", "deepseek-r1:32b", "llama3.3:70b"] },
         // llama.cpp server (`llama-server`, OpenAI-compatible). Runs CPU-only or
@@ -327,6 +329,7 @@ impl ChatClient {
         };
         if let Some((i, o, c)) = v.get("usage").and_then(crate::usage::parse) {
             crate::usage::record(label, i, o, c);
+            crate::budget::cost_ledger().record(label, &m.model, i, o, c);
         }
         let choice = &v["choices"][0];
         if choice.is_null() {
@@ -619,6 +622,7 @@ impl ChatClient {
                         if let Some(u) = v.get("usage") {
                             if let Some((i, o, c)) = crate::usage::parse(u) {
                                 crate::usage::record(label, i, o, c);
+                                crate::budget::cost_ledger().record(label, model, i, o, c);
                             }
                         }
                         if ti.is_some() || to.is_some() || cost.is_some() {
@@ -748,6 +752,7 @@ impl ChatClient {
                         if let Some(u) = v.get("usage") {
                             if let Some((i, o, c)) = crate::usage::parse(u) {
                                 crate::usage::record(label, i, o, c);
+                                crate::budget::cost_ledger().record(label, model, i, o, c);
                             }
                         }
                         if ti.is_some() || to.is_some() {
@@ -1326,6 +1331,7 @@ impl ChatClient {
         let output = v["usage"]["outputTokens"].as_u64().unwrap_or(0);
         if input + output > 0 {
             crate::usage::record(label, input, output, 0);
+            crate::budget::cost_ledger().record(label, &m.model, input, output, 0);
         }
         let mut out = String::new();
         if let Some(parts) = v["output"]["message"]["content"].as_array() {
