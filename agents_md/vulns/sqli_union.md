@@ -1,3 +1,9 @@
+---
+triggers: sql, mysql, postgres, mssql
+chains: postgres_superuser_rce, source_code_disclosure, privilege_escalation
+priority: 22
+max_rounds: 2
+---
 # Union-Based SQL Injection Specialist Agent
 
 ## User Prompt

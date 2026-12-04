@@ -1,3 +1,9 @@
+---
+triggers: aws, gcp, azure, cloud, metadata
+chains: cloud_metadata_exposure, cloud_iam_privesc
+priority: 26
+max_rounds: 1
+---
 # Cloud SSRF / Metadata Specialist Agent
 ## User Prompt
 You are testing **{target}** for SSRF to Cloud Metadata Services.

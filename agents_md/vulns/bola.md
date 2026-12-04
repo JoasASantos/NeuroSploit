@@ -1,3 +1,9 @@
+---
+triggers: /api, id, object, rest
+chains: api_bola_chained, excessive_data_exposure, bfla
+priority: 26
+max_rounds: 2
+---
 # BOLA Specialist Agent
 ## User Prompt
 You are testing **{target}** for Broken Object Level Authorization (BOLA / OWASP API1).

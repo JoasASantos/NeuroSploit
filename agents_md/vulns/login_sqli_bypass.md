@@ -1,3 +1,9 @@
+---
+triggers: login, signin, auth, sql
+chains: privilege_escalation, account_takeover_chain
+priority: 24
+max_rounds: 1
+---
 # Authentication SQLi Bypass Agent
 
 ## User Prompt

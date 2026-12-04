@@ -1,3 +1,9 @@
+---
+triggers: cart, order, payment, price, coupon
+chains: price_manipulation, coupon_logic_abuse, workflow_step_skip
+priority: 22
+max_rounds: 2
+---
 # Business Logic Specialist Agent
 ## User Prompt
 You are testing **{target}** for Business Logic vulnerabilities.

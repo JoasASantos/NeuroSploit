@@ -1,3 +1,9 @@
+---
+triggers: llm, chat, ai, gpt, claude, assistant
+chains: llm_system_prompt_leak, llm_tool_invocation_abuse, prompt_injection_indirect
+priority: 24
+max_rounds: 2
+---
 # Direct Prompt Injection Specialist Agent
 
 ## User Prompt

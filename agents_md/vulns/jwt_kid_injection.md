@@ -1,3 +1,9 @@
+---
+triggers: jwt, kid, eyj
+chains: auth_bypass, lfi
+priority: 20
+max_rounds: 1
+---
 # JWT kid Injection Specialist Agent
 
 ## User Prompt

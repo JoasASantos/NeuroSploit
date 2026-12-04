@@ -1,3 +1,9 @@
+---
+triggers: id=, user, account, /api, uuid, numeric
+chains: bola, excessive_data_exposure, account_takeover_chain
+priority: 28
+max_rounds: 2
+---
 # IDOR Specialist Agent
 ## User Prompt
 You are testing **{target}** for Insecure Direct Object References (IDOR).

@@ -1,3 +1,9 @@
+---
+triggers: .map, sourcemap, webpack, react, vue, angular
+chains: js_source_deep_analysis, api_key_exposure, spa_api_discovery
+priority: 28
+max_rounds: 2
+---
 # Sourcemap & Build Artifact Exposure Agent
 
 CWE-540 (Inclusion of Sensitive Information in Source Code) · CWE-200 (Information Exposure)

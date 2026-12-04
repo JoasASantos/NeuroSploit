@@ -1,3 +1,9 @@
+---
+triggers: llm, rag, retrieval, ai, agent
+chains: llm_rag_poisoning, llm_tool_invocation_abuse
+priority: 22
+max_rounds: 2
+---
 # Indirect Prompt Injection Specialist Agent
 
 ## User Prompt

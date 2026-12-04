@@ -1,3 +1,9 @@
+---
+triggers: redirect, url=, next=, return
+chains: oauth_open_redirect_chain, ssrf
+priority: 18
+max_rounds: 2
+---
 # Open Redirect Specialist Agent
 
 ## User Prompt

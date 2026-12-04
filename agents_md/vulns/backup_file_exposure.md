@@ -1,3 +1,9 @@
+---
+triggers: backup, .bak, .old, .zip, .sql
+chains: source_code_disclosure, api_key_exposure
+priority: 22
+max_rounds: 1
+---
 # Backup File Exposure Specialist Agent
 ## User Prompt
 You are testing **{target}** for Backup File Exposure.

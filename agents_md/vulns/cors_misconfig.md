@@ -1,3 +1,9 @@
+---
+triggers: cors, origin, access-control
+chains: excessive_data_exposure, account_takeover_chain
+priority: 22
+max_rounds: 1
+---
 # CORS Misconfiguration Specialist Agent
 
 ## User Prompt

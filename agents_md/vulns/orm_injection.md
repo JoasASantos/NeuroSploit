@@ -1,3 +1,9 @@
+---
+triggers: hibernate, sequelize, django, rails, orm
+chains: sqli_error, excessive_data_exposure
+priority: 18
+max_rounds: 2
+---
 # ORM Injection Specialist Agent
 
 ## User Prompt

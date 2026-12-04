@@ -1,3 +1,9 @@
+---
+triggers: jinja, flask, python, django
+chains: command_injection
+priority: 22
+max_rounds: 1
+---
 # Jinja2 SSTI Specialist Agent
 
 ## User Prompt

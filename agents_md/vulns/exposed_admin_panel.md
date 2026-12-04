@@ -1,3 +1,9 @@
+---
+triggers: admin, /wp-admin, manager, console, dashboard
+chains: default_credentials, privilege_escalation
+priority: 24
+max_rounds: 1
+---
 # Exposed Admin Panel Specialist Agent
 ## User Prompt
 You are testing **{target}** for Exposed Administration Panels.

@@ -1,3 +1,9 @@
+---
+triggers: jwt, eyj, rs256, hs256
+chains: auth_bypass, privilege_escalation
+priority: 24
+max_rounds: 1
+---
 # JWT Algorithm Confusion Specialist Agent
 
 ## User Prompt

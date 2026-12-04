@@ -1,3 +1,9 @@
+---
+triggers: jwt, bearer, eyj, token, authorization
+chains: jwt_alg_confusion, jwt_kid_injection, weak_jwt_secret_bruteforce, privilege_escalation
+priority: 28
+max_rounds: 2
+---
 # JWT Token Manipulation Specialist Agent
 ## User Prompt
 You are testing **{target}** for JWT Token Manipulation.

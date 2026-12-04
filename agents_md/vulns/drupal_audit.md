@@ -1,3 +1,9 @@
+---
+triggers: drupal, /sites/default
+chains: cve_known_exploitation, default_credentials
+priority: 22
+max_rounds: 1
+---
 # Drupal Security Audit Agent
 
 ## User Prompt

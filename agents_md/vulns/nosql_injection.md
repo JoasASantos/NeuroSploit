@@ -1,3 +1,9 @@
+---
+triggers: mongo, nosql, couch, elasticsearch
+chains: excessive_data_exposure, auth_bypass
+priority: 22
+max_rounds: 2
+---
 # NoSQL Injection Specialist Agent
 
 ## User Prompt

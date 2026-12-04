@@ -1,3 +1,9 @@
+---
+triggers: reset, forgot, password, host
+chains: account_takeover_chain
+priority: 22
+max_rounds: 1
+---
 # Password Reset Poisoning Specialist Agent
 
 ## User Prompt

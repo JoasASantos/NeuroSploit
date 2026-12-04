@@ -1,3 +1,9 @@
+---
+triggers: version, server, x-powered-by
+chains: cve_known_exploitation, vulnerable_dependency
+priority: 20
+max_rounds: 2
+---
 # Outdated Component Specialist Agent
 
 ## User Prompt

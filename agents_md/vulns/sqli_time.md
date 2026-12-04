@@ -1,3 +1,9 @@
+---
+triggers: sql, mysql, postgres
+chains: postgres_superuser_rce
+priority: 18
+max_rounds: 1
+---
 # Time-Based Blind SQL Injection Specialist Agent
 
 ## User Prompt

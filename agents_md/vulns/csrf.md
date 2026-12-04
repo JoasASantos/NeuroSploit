@@ -1,3 +1,9 @@
+---
+triggers: form, post, cookie, samesite
+chains: account_takeover_chain
+priority: 18
+max_rounds: 2
+---
 # CSRF Specialist Agent
 
 ## User Prompt

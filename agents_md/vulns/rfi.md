@@ -1,3 +1,9 @@
+---
+triggers: php, include, url=
+chains: command_injection
+priority: 22
+max_rounds: 1
+---
 # Remote File Inclusion Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: json, api, put, patch, register
+chains: privilege_escalation, register_privilege_mass_assign
+priority: 22
+max_rounds: 2
+---
 # Mass Assignment Specialist Agent
 
 ## User Prompt

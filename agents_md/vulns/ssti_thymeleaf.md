@@ -1,3 +1,9 @@
+---
+triggers: thymeleaf, spring, java
+chains: command_injection
+priority: 20
+max_rounds: 1
+---
 # Thymeleaf SSTI Specialist Agent
 
 ## User Prompt

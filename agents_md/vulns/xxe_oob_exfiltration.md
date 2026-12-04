@@ -1,3 +1,9 @@
+---
+triggers: xml, soap, xxe
+chains: arbitrary_file_read
+priority: 20
+max_rounds: 1
+---
 # OOB XXE Exfiltration Specialist Agent
 
 ## User Prompt

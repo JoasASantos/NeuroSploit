@@ -1,3 +1,9 @@
+---
+triggers: upload, multipart, attachment, file
+chains: command_injection, php2shell_exploit, zip_slip, path_traversal
+priority: 30
+max_rounds: 2
+---
 # File Upload Vulnerability Specialist Agent
 ## User Prompt
 You are testing **{target}** for Arbitrary File Upload vulnerabilities.

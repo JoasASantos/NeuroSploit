@@ -1,3 +1,9 @@
+---
+triggers: aws, ec2, imds, 169.254
+chains: cloud_iam_privesc, s3_bucket_misconfiguration
+priority: 24
+max_rounds: 1
+---
 # AWS IMDSv2 SSRF Specialist Agent
 
 ## User Prompt

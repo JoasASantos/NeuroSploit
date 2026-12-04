@@ -1,3 +1,9 @@
+---
+triggers: php, wordpress, laravel
+chains: php2shell_exploit
+priority: 22
+max_rounds: 1
+---
 # PHP2Shell CVE-2026-109618/109619 Scanner Agent
 
 CWE-416 (Use After Free) · CWE-119 (Buffer Overflow)

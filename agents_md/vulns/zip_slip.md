@@ -1,3 +1,9 @@
+---
+triggers: zip, archive, upload, extract
+chains: arbitrary_file_delete
+priority: 18
+max_rounds: 1
+---
 # Zip Slip Specialist Agent
 
 ## User Prompt

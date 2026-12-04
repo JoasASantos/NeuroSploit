@@ -1,3 +1,9 @@
+---
+triggers: wordpress, drupal, joomla, cms, magento
+chains: wordpress_audit, drupal_audit, joomla_audit, cms_default_admin
+priority: 24
+max_rounds: 1
+---
 # CMS Fingerprint & Version Agent
 
 ## User Prompt

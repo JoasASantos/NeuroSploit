@@ -1,3 +1,9 @@
+---
+triggers: api, transfer, coupon, balance, order
+chains: business_logic, price_manipulation
+priority: 20
+max_rounds: 1
+---
 # Race Condition Specialist Agent
 
 ## User Prompt

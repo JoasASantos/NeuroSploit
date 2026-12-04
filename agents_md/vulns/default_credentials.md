@@ -1,3 +1,9 @@
+---
+triggers: admin, login, cms, wordpress, jenkins, tomcat
+chains: privilege_escalation, exposed_admin_panel, command_injection
+priority: 26
+max_rounds: 1
+---
 # Default Credentials Specialist Agent
 ## User Prompt
 You are testing **{target}** for Default Credentials.

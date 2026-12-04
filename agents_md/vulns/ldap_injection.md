@@ -1,3 +1,9 @@
+---
+triggers: ldap, activedirectory, directory
+chains: auth_bypass
+priority: 18
+max_rounds: 1
+---
 # LDAP Injection Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: yaml, yml, snakeyaml, ruby
+chains: command_injection
+priority: 20
+max_rounds: 1
+---
 # Unsafe YAML Deserialization Specialist Agent
 
 ## User Prompt

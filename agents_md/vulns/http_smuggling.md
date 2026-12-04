@@ -1,3 +1,9 @@
+---
+triggers: cloudflare, akamai, proxy, cdn, keep-alive
+chains: http_desync_cl_te, http_desync_te_cl, cache_poisoning
+priority: 22
+max_rounds: 1
+---
 # HTTP Request Smuggling Specialist Agent
 
 ## User Prompt

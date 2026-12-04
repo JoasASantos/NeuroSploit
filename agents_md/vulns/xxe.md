@@ -1,3 +1,9 @@
+---
+triggers: xml, soap, svg, docx, xsd, upload
+chains: arbitrary_file_read, ssrf, xxe_oob_exfiltration
+priority: 26
+max_rounds: 2
+---
 # XXE Injection Specialist Agent
 
 ## User Prompt

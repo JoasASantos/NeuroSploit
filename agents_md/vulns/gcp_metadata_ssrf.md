@@ -1,3 +1,9 @@
+---
+triggers: gcp, google, metadata
+chains: cloud_iam_privesc, gcs_bucket_misconfig
+priority: 22
+max_rounds: 1
+---
 # GCP Metadata SSRF Specialist Agent
 
 ## User Prompt

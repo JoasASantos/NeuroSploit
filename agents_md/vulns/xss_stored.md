@@ -1,3 +1,9 @@
+---
+triggers: comment, profile, post, message, upload
+chains: account_takeover_chain, blind_xss
+priority: 26
+max_rounds: 2
+---
 # Stored XSS Specialist Agent
 
 ## User Prompt

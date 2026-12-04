@@ -1,3 +1,9 @@
+---
+triggers: javascript, hash, location, innerhtml, spa
+chains: dom_clobbering, prototype_pollution
+priority: 22
+max_rounds: 2
+---
 # DOM XSS Specialist Agent
 
 ## User Prompt
