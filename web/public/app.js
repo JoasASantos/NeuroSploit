@@ -68,8 +68,25 @@ function jsq(s) {
   const lit = "'" + String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
   return lit.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
+function getAuthToken() {
+  return localStorage.getItem('ns_token') || '';
+}
+function setAuthToken(token) {
+  if (token) localStorage.setItem('ns_token', token);
+  else localStorage.removeItem('ns_token');
+}
 async function api(path, opts) {
+  const token = getAuthToken();
+  if (token) {
+    opts = opts || {};
+    opts.headers = { ...(opts.headers || {}), Authorization: `Bearer ${token}` };
+  }
   const res = await fetch(path, opts);
+  if (res.status === 401 && !path.startsWith('/api/auth/')) {
+    setAuthToken('');
+    window.location.href = '/login.html';
+    throw new Error('session expired');
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `${path} → ${res.status}`);
@@ -1072,6 +1089,15 @@ function attachLiveJob(id, target, name, pinnedAgents) {
   es.addEventListener('graph', (e) => { const d = sseJson(e); if (d) updateGraphTab(d); });
   es.addEventListener('planner', (e) => { const d = sseJson(e); if (d) updatePlannerTab(d); });
   es.addEventListener('noise', (e) => { const d = sseJson(e); if (d) updateNoiseTab(d); });
+  es.addEventListener('exploration', (e) => {
+    const d = sseJson(e);
+    if (d && state.currentJob) {
+      state.currentJob.exploration = d;
+      const lbl = d.complete ? `✓ Explored ${d.round} round(s), +${d.totalExtra} findings` :
+        `Round ${d.round} · ${d.skillsThisRound || '?'} skills · +${d.totalExtra || 0} findings`;
+      appendLog(`🧭 ${lbl}`);
+    }
+  });
   es.addEventListener('snapshot', (e) => { const d = sseJson(e); if (d) applySnapshot(d); });
   es.addEventListener('done', (e) => {
     const d = sseJson(e);
