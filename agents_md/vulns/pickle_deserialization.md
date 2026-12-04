@@ -1,3 +1,9 @@
+---
+triggers: python, pickle, flask, django
+chains: command_injection
+priority: 22
+max_rounds: 1
+---
 # Python Pickle Deserialization Specialist Agent
 
 ## User Prompt

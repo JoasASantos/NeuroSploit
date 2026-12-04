@@ -1,3 +1,9 @@
+---
+triggers: file, path, download, ../, static
+chains: arbitrary_file_read, source_code_disclosure
+priority: 26
+max_rounds: 2
+---
 # Path Traversal Specialist Agent
 
 ## User Prompt

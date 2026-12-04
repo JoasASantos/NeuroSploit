@@ -1,3 +1,9 @@
+---
+triggers: server, x-powered-by, version, apache, nginx, iis
+chains: cve_known_exploitation, cve_poc_finder, outdated_component
+priority: 30
+max_rounds: 2
+---
 # CVE Version Fingerprint Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: llm, tool, function, agent, mcp
+chains: llm_excessive_agency, command_injection
+priority: 24
+max_rounds: 2
+---
 # LLM Tool-Invocation Abuse Specialist Agent
 
 ## User Prompt

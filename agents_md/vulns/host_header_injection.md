@@ -1,3 +1,9 @@
+---
+triggers: host, x-forwarded-host, proxy
+chains: password_reset_poisoning, cache_poisoning
+priority: 20
+max_rounds: 1
+---
 # Host Header Injection Specialist Agent
 
 ## User Prompt

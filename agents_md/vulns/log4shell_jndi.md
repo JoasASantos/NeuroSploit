@@ -1,3 +1,9 @@
+---
+triggers: java, log4j, spring, tomcat
+chains: command_injection, privilege_escalation
+priority: 26
+max_rounds: 1
+---
 # JNDI Lookup Injection Specialist Agent
 
 ## User Prompt

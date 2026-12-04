@@ -1,3 +1,9 @@
+---
+triggers: freemarker, java, spring
+chains: command_injection
+priority: 20
+max_rounds: 1
+---
 # FreeMarker SSTI Specialist Agent
 
 ## User Prompt

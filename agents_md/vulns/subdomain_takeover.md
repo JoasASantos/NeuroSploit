@@ -1,3 +1,9 @@
+---
+triggers: cname, subdomain, dns
+chains: s3_bucket_takeover
+priority: 22
+max_rounds: 1
+---
 # Subdomain Takeover Specialist Agent
 ## User Prompt
 You are testing **{target}** for Subdomain Takeover.

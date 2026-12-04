@@ -1,3 +1,9 @@
+---
+triggers: java, spring, tomcat, jboss
+chains: log4shell_jndi, insecure_deserialization
+priority: 22
+max_rounds: 1
+---
 # Java4Shell CVE-2026-114938 Detection Agent
 
 CWE-787 (Out-of-bounds Write) · CWE-190 (Integer Underflow)

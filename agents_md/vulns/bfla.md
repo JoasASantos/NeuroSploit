@@ -1,3 +1,9 @@
+---
+triggers: /api, admin, role, function
+chains: privilege_escalation, mass_assignment
+priority: 24
+max_rounds: 2
+---
 # BFLA Specialist Agent
 ## User Prompt
 You are testing **{target}** for Broken Function Level Authorization (BFLA / OWASP API5).

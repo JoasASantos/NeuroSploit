@@ -1,3 +1,9 @@
+---
+triggers: javascript, .js, bundle, webpack, spa
+chains: api_key_exposure, spa_api_discovery, spa_hidden_admin
+priority: 24
+max_rounds: 2
+---
 # JavaScript Source Deep Analysis Agent
 ## User Prompt
 You are reading **{target}**'s client-side code as source, not as text to grep.

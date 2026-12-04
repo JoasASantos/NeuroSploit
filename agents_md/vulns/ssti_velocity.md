@@ -1,3 +1,9 @@
+---
+triggers: velocity, java
+chains: command_injection
+priority: 18
+max_rounds: 1
+---
 # Velocity SSTI Specialist Agent
 
 ## User Prompt

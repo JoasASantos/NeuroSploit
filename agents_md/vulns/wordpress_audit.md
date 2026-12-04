@@ -1,3 +1,9 @@
+---
+triggers: wordpress, wp-content, wp-json, wp-admin
+chains: default_credentials, vulnerable_dependency, file_upload
+priority: 26
+max_rounds: 1
+---
 # WordPress Security Audit Agent
 
 ## User Prompt

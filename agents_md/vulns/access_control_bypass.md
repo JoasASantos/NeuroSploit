@@ -1,3 +1,9 @@
+---
+triggers: admin, role, permission, acl
+chains: privilege_escalation, bfla
+priority: 24
+max_rounds: 2
+---
 # Access-Control Bypass Agent
 
 ## User Prompt

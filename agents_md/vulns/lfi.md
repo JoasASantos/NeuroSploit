@@ -1,3 +1,9 @@
+---
+triggers: file, path, include, page=, template, php
+chains: source_code_disclosure, env_file_exposure, php2shell_exploit, arbitrary_file_read
+priority: 28
+max_rounds: 2
+---
 # Local File Inclusion Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: cmd, exec, ping, system, shell, upload
+chains: privilege_escalation, container_escape
+priority: 30
+max_rounds: 2
+---
 # OS Command Injection Specialist Agent
 
 ## User Prompt

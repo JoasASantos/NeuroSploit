@@ -1,3 +1,9 @@
+---
+triggers: oauth, openid, sso, authorize, client_id
+chains: oauth_open_redirect_chain, oauth_pkce_downgrade, account_takeover_chain
+priority: 24
+max_rounds: 2
+---
 # OAuth Misconfiguration Specialist Agent
 
 ## User Prompt

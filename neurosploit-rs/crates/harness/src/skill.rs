@@ -696,3 +696,168 @@ mod tests {
         assert_eq!(scored.len(), 2, "first round should include all skills even without triggers");
     }
 }
+
+#[cfg(test)]
+mod loop_reality_tests {
+    use super::*;
+
+    /// Build a catalogue in memory the way `load_catalog` builds it from disk.
+    fn catalog_of(skills: Vec<Skill>) -> SkillCatalog {
+        let by_name = skills.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
+        let chain_map = skills.iter()
+            .filter(|s| !s.meta.chains.is_empty())
+            .map(|s| (s.name.clone(), s.meta.chains.clone()))
+            .collect();
+        SkillCatalog { skills, by_name, chain_map }
+    }
+
+    /// Mirrors what the exploration loop actually does: skills carry no
+    /// frontmatter (none of the 530 shipped agents do) and the loop starts at
+    /// round 1, not 0. The initial-sweep fallback in `route` is gated on
+    /// round == 0, so it never fires here.
+    #[test]
+    fn no_frontmatter_at_round_one_routes_nothing() {
+        let skills: Vec<Skill> = ["sql_injection", "xss_reflected", "ssrf_basic"]
+            .iter()
+            .map(|n| Skill {
+                name: n.to_string(),
+                title: n.to_string(),
+                cwe: String::new(),
+                category: "vuln".into(),
+                meta: SkillMeta::default(),
+                system: String::new(),
+                user: String::new(),
+            })
+            .collect();
+        let catalog = catalog_of(skills);
+
+        let ctx = ExplorationContext {
+            recon: "nginx php mysql /login /api/users".into(),
+            findings: Vec::new(),
+            skills_ran: HashSet::new(),
+            round: 1,
+        };
+
+        let picked = route(&catalog, &ctx, 5);
+        assert!(
+            picked.is_empty(),
+            "expected nothing routable without frontmatter at round 1, got {:?}",
+            picked.iter().map(|s| (&s.skill.name, s.score)).collect::<Vec<_>>()
+        );
+    }
+
+    /// The same catalogue with triggers routes immediately.
+    #[test]
+    fn triggers_make_the_same_catalogue_routable() {
+        let mut meta = SkillMeta::default();
+        meta.triggers = vec!["php".into(), "mysql".into()];
+        meta.priority = 20;
+        meta.max_rounds = 2;
+
+        let catalog = catalog_of(vec![Skill {
+            name: "sql_injection".into(),
+            title: "SQL Injection".into(),
+            cwe: "CWE-89".into(),
+            category: "vuln".into(),
+            meta,
+            system: String::new(),
+            user: String::new(),
+        }]);
+
+        let ctx = ExplorationContext {
+            recon: "nginx php mysql /login".into(),
+            findings: Vec::new(),
+            skills_ran: HashSet::new(),
+            round: 1,
+        };
+
+        let picked = route(&catalog, &ctx, 5);
+        assert_eq!(picked.len(), 1);
+        // two trigger hits (20) + priority 20 * 0.5 (10) = 30, over the 15 gate
+        assert!(picked[0].score >= 15.0, "score {} below the round>0 gate", picked[0].score);
+    }
+}
+
+#[cfg(test)]
+mod shipped_catalog_tests {
+    use super::*;
+
+    fn repo_root() -> std::path::PathBuf {
+        // crates/harness -> crates -> neurosploit-rs -> repo root
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors().nth(3).unwrap().to_path_buf()
+    }
+
+    /// The shipped catalogue must route at round 1, where the exploration loop
+    /// actually starts. Before frontmatter existed this returned nothing, so
+    /// the loop broke on its first iteration and never ran a round.
+    #[test]
+    fn shipped_catalogue_routes_at_round_one() {
+        let catalog = load_catalog(&repo_root());
+        assert!(catalog.total() > 100, "catalogue did not load: {}", catalog.total());
+
+        let ctx = ExplorationContext {
+            recon: "nginx 1.18 php 7.4 mysql wordpress /wp-admin /api/users?id=1 \
+                    swagger jwt bearer eyJ upload multipart url=https://x"
+                .into(),
+            findings: Vec::new(),
+            skills_ran: HashSet::new(),
+            round: 1,
+        };
+
+        let picked = route(&catalog, &ctx, 10);
+        assert!(!picked.is_empty(), "nothing routed at round 1");
+
+        // next_round's gate for any round past the first.
+        let over_gate = picked.iter().filter(|s| s.score >= 15.0).count();
+        assert!(over_gate >= 5, "only {over_gate} skill(s) clear the score>=15 gate");
+    }
+
+    /// A confirmed finding must pull its chained skills in, which is what makes
+    /// the loop continue past the round that produced the finding.
+    #[test]
+    fn a_finding_chains_into_followup_skills() {
+        let catalog = load_catalog(&repo_root());
+
+        let mut f = crate::types::Finding::default();
+        f.agent = "ssrf".into();
+        f.id = "ssrf-1".into();
+        f.severity = "High".into();
+
+        let ctx = ExplorationContext {
+            recon: "api gateway".into(),
+            findings: vec![f],
+            skills_ran: ["ssrf".to_string()].into_iter().collect(),
+            round: 2,
+        };
+
+        let picked = route(&catalog, &ctx, 10);
+        let chained: Vec<&str> = picked.iter()
+            .filter(|s| s.reason.contains("chain:"))
+            .map(|s| s.skill.name.as_str())
+            .collect();
+
+        assert!(
+            chained.contains(&"cloud_metadata_exposure"),
+            "ssrf did not chain into cloud_metadata_exposure; chained: {chained:?}"
+        );
+    }
+
+    /// Every chain target must name a skill that exists, or the edge is dead.
+    #[test]
+    fn no_chain_points_at_a_missing_skill() {
+        let catalog = load_catalog(&repo_root());
+        let names: HashSet<&str> = catalog.skills.iter().map(|s| s.name.as_str()).collect();
+
+        let mut dangling = Vec::new();
+        for s in &catalog.skills {
+            for c in &s.meta.chains {
+                if !names.contains(c.as_str()) {
+                    dangling.push(format!("{} -> {}", s.name, c));
+                }
+            }
+        }
+        assert!(dangling.is_empty(), "dangling chain edges: {dangling:?}");
+    }
+}
+

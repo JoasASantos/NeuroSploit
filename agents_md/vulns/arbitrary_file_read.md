@@ -1,3 +1,9 @@
+---
+triggers: file, download, read, path
+chains: source_code_disclosure, env_file_exposure, api_key_exposure
+priority: 24
+max_rounds: 2
+---
 # Arbitrary File Read Specialist Agent
 ## User Prompt
 You are testing **{target}** for Arbitrary File Read / path traversal / LFI.

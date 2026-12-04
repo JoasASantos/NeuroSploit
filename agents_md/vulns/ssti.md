@@ -1,3 +1,9 @@
+---
+triggers: jinja, twig, freemarker, velocity, thymeleaf, handlebars, template
+chains: ssti_jinja2, ssti_freemarker, ssti_thymeleaf, ssti_velocity, command_injection
+priority: 26
+max_rounds: 1
+---
 # Server-Side Template Injection Specialist Agent
 
 ## User Prompt

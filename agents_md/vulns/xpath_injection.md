@@ -1,3 +1,9 @@
+---
+triggers: xpath, xml
+chains: auth_bypass
+priority: 16
+max_rounds: 1
+---
 # XPath Injection Specialist Agent
 
 ## User Prompt

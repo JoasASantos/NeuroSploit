@@ -1,3 +1,9 @@
+---
+triggers: azure, imds, metadata
+chains: cloud_iam_privesc, azure_blob_public
+priority: 22
+max_rounds: 1
+---
 # Azure IMDS SSRF Specialist Agent
 
 ## User Prompt

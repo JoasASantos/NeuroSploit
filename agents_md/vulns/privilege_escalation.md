@@ -1,3 +1,9 @@
+---
+triggers: admin, role, user, privilege
+chains: account_takeover_chain, exposed_admin_panel
+priority: 26
+max_rounds: 2
+---
 # Privilege Escalation Specialist Agent
 
 ## User Prompt

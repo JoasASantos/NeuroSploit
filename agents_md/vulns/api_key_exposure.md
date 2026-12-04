@@ -1,3 +1,9 @@
+---
+triggers: key, token, secret, api_key, bearer
+chains: cloud_iam_privesc, s3_bucket_misconfiguration, ai_api_key_exfiltration
+priority: 28
+max_rounds: 2
+---
 # API Key Exposure Specialist Agent
 ## User Prompt
 You are testing **{target}** for API Key Exposure — secrets shipped to the client or leaked in artifacts, and proving what they unlock.

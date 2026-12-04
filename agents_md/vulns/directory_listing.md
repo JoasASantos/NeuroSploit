@@ -1,3 +1,9 @@
+---
+triggers: index of, directory listing, autoindex
+chains: backup_file_exposure, source_code_disclosure
+priority: 18
+max_rounds: 1
+---
 # Directory Listing Specialist Agent
 ## User Prompt
 You are testing **{target}** for Directory Listing vulnerabilities.

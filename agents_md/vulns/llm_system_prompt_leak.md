@@ -1,3 +1,9 @@
+---
+triggers: llm, chat, ai, prompt
+chains: llm_excessive_agency, ai_api_key_exfiltration
+priority: 20
+max_rounds: 1
+---
 # System Prompt Leak Specialist Agent
 
 ## User Prompt

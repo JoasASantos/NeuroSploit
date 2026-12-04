@@ -1,3 +1,9 @@
+---
+triggers: swagger, openapi, /docs, redoc, api-docs
+chains: bfla, api_bola_numeric_ids, mass_assignment
+priority: 24
+max_rounds: 1
+---
 # Exposed API Documentation Specialist Agent
 ## User Prompt
 You are testing **{target}** for Exposed API Documentation.

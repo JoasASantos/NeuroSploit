@@ -1,3 +1,9 @@
+---
+triggers: login, auth, session, admin
+chains: privilege_escalation, account_takeover_chain, exposed_admin_panel
+priority: 28
+max_rounds: 2
+---
 # Authentication Bypass Specialist Agent
 ## User Prompt
 You are testing **{target}** for Authentication Bypass.

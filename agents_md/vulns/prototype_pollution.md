@@ -1,3 +1,9 @@
+---
+triggers: node, javascript, json, merge, lodash
+chains: prototype_pollution_gadget_hunt, xss_dom, command_injection
+priority: 22
+max_rounds: 2
+---
 # Prototype Pollution Specialist Agent
 
 ## User Prompt

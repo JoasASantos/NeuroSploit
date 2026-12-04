@@ -1,3 +1,9 @@
+---
+triggers: cache, cdn, varnish, cloudflare, age:
+chains: web_cache_deception, cdn_cache_key_poisoning
+priority: 20
+max_rounds: 2
+---
 # Web Cache Poisoning Specialist Agent
 
 ## User Prompt

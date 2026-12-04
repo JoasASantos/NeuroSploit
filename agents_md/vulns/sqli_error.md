@@ -1,3 +1,9 @@
+---
+triggers: sql, mysql, postgres, mssql, oracle, php, id=, query
+chains: sqli_union, sqli_blind, postgres_superuser_rce, source_code_disclosure
+priority: 26
+max_rounds: 2
+---
 # Error-Based SQL Injection Specialist Agent
 
 ## User Prompt

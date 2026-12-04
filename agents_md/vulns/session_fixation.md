@@ -1,3 +1,9 @@
+---
+triggers: session, cookie, jsessionid, phpsessid
+chains: account_takeover_chain
+priority: 18
+max_rounds: 1
+---
 # Session Fixation Specialist Agent
 
 ## User Prompt

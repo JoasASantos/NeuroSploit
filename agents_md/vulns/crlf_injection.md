@@ -1,3 +1,9 @@
+---
+triggers: header, location, redirect
+chains: response_splitting, cache_poisoning
+priority: 16
+max_rounds: 1
+---
 # CRLF Injection Specialist Agent
 
 ## User Prompt

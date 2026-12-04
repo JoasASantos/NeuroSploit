@@ -1,3 +1,9 @@
+---
+triggers: joomla, /administrator
+chains: default_credentials, cve_known_exploitation
+priority: 20
+max_rounds: 1
+---
 # Joomla Security Audit Agent
 
 ## User Prompt

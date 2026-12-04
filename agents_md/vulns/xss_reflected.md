@@ -1,3 +1,9 @@
+---
+triggers: search, q=, query, param, input, html
+chains: xss_stored, blind_xss, session_fixation
+priority: 24
+max_rounds: 2
+---
 # Reflected XSS Specialist Agent
 
 ## User Prompt

@@ -1,3 +1,9 @@
+---
+triggers: graphql, /graphql, apollo
+chains: graphql_injection, graphql_field_suggestion, bfla, api_excessive_data
+priority: 26
+max_rounds: 1
+---
 # GraphQL Introspection Specialist Agent
 
 ## User Prompt
