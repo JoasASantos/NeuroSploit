@@ -2912,9 +2912,10 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                     let _ = tx.send(format!("🛑 USD budget wrap-up — ${remaining:.4} left, stopping exploration")).await;
                     break;
                 }
+                let capabilities = read_capabilities(pool, &all_findings, &tx).await;
                 let next_skills = crate::skill::next_round(
-                    &skill_catalog, &all_findings, &skills_ran, explored, "web", &recon,
-                    round, &exploration_budget,
+                    &skill_catalog, &all_findings, &skills_ran, explored, &capabilities, "web",
+                    &recon, round, &exploration_budget,
                 );
                 if next_skills.is_empty() { break; }
                 let names: Vec<String> = next_skills.iter().map(|s| format!("{}({})", s.skill.name, s.reason)).collect();
@@ -3232,6 +3233,45 @@ struct ExploreCtx<'a> {
 
 /// Run the skill-based exploration loop on a set of initial findings.
 /// Returns extra findings discovered through chained skill execution.
+/// What the findings so far have yielded, read twice: once by keyword, and —
+/// unless NEUROSPLOIT_CAPABILITY_READ=off — once by a model.
+///
+/// The two are unioned. The keyword pass is free and catches the obvious
+/// cases; the model pass catches a credential phrased in words the keyword
+/// list does not carry. A failed or refused model call leaves the keyword
+/// result standing, so this can only widen what was already derived.
+async fn read_capabilities(
+    pool: &ModelPool,
+    findings: &[Finding],
+    tx: &Sender<String>,
+) -> std::collections::HashSet<String> {
+    let mut caps = crate::skill::capabilities_from(findings);
+
+    let off = std::env::var("NEUROSPLOIT_CAPABILITY_READ")
+        .map(|v| v.eq_ignore_ascii_case("off") || v == "0")
+        .unwrap_or(false);
+    if off || findings.is_empty() || pool.stop_exploiting()
+        || crate::budget::cost_ledger().wrap_up_mode()
+    {
+        return caps;
+    }
+
+    match crate::skill::capabilities_via_model(pool, findings).await {
+        Ok(model_caps) => {
+            let added: Vec<&String> = model_caps.difference(&caps).collect();
+            if !added.is_empty() {
+                let names = added.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+                let _ = tx.send(format!("🧬 capability read added: {names}")).await;
+            }
+            caps.extend(model_caps);
+        }
+        Err(e) => {
+            let _ = tx.send(format!("🧬 capability read unavailable ({e}) — keyword only")).await;
+        }
+    }
+    caps
+}
+
 async fn exploration_loop(
     ctx: &mut ExploreCtx<'_>,
     initial_findings: &[Finding],
@@ -3281,8 +3321,9 @@ async fn exploration_loop(
             let _ = ctx.tx.send(format!("🛑 USD budget wrap-up mode — ${remaining:.4} remaining, stopping exploration")).await;
             break;
         }
+        let capabilities = read_capabilities(ctx.pool, &all_findings, &ctx.tx).await;
         let next_skills = crate::skill::next_round(
-            &skill_catalog, &all_findings, &skills_ran, explored, ctx.mode,
+            &skill_catalog, &all_findings, &skills_ran, explored, &capabilities, ctx.mode,
             &ctx.recon_ctx, round, &budget,
         );
         if next_skills.is_empty() { break; }
@@ -4713,7 +4754,7 @@ const STRING_ELEMENT_KEYS: &[&str] = &["name", "agent", "id", "value"];
 /// when they stray from "reply with a JSON array of strings": a wrapper object
 /// around the array, and array elements that are objects carrying the string in a
 /// `name`/`agent`/`id` field.
-fn parse_string_array(text: &str) -> Vec<String> {
+pub(crate) fn parse_string_array(text: &str) -> Vec<String> {
     let arr = match crate::json_extract::parse_reply(text) {
         Some(serde_json::Value::Array(a)) => a,
         Some(serde_json::Value::Object(o)) => {

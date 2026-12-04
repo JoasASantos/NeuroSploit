@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// A skill's frontmatter metadata, parsed from the YAML block.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillMeta {
     /// Recon signals that make this skill relevant (e.g., "php", "graphql",
     /// "jwt", "upload", "api").  Matched case-insensitively against recon text.
@@ -88,6 +88,29 @@ pub struct SkillMeta {
 }
 
 fn default_max_rounds() -> u32 { 2 }
+
+/// Hand-written so it agrees with the serde defaults above.
+///
+/// A derived Default would give `max_rounds: 0`, and the key-value frontmatter
+/// parser starts from `Default::default()` and fills in only the keys the file
+/// names. A skill whose frontmatter omitted `max_rounds` would therefore load
+/// with 0, and `route` drops any skill whose runs so far have reached its
+/// max_rounds — so it would be silently unroutable, with nothing to show why.
+impl Default for SkillMeta {
+    fn default() -> Self {
+        Self {
+            triggers: Vec::new(),
+            cwe: Vec::new(),
+            chains: Vec::new(),
+            requires: Vec::new(),
+            priority: 0,
+            max_rounds: default_max_rounds(),
+            category: String::new(),
+            consumes: Vec::new(),
+            modes: Vec::new(),
+        }
+    }
+}
 
 /// A loaded skill — the markdown methodology + its metadata.
 #[derive(Debug, Clone, Serialize)]
@@ -328,6 +351,11 @@ fn extract_section(text: &str, header: &str) -> String {
 
 /// Context the router uses to score skills.
 pub struct ExplorationContext {
+    /// What the findings so far have yielded. The caller supplies this so a
+    /// model's reading of the findings can be unioned in alongside the
+    /// keyword deriver; leave it empty and `route` derives it itself.
+    pub capabilities: HashSet<String>,
+
     /// Engagement mode, matched against each skill's `modes`. Empty matches
     /// every skill, which keeps older callers working.
     pub mode: String,
@@ -350,8 +378,15 @@ pub struct ScoredSkill {
 pub fn route(catalog: &SkillCatalog, ctx: &ExplorationContext, limit: usize) -> Vec<ScoredSkill> {
     let recon_lower = ctx.recon.to_ascii_lowercase();
     // What the findings so far have yielded, independent of which skill found
-    // it or whether an edge was declared to anything.
-    let available = capabilities_from(&ctx.findings);
+    // it or whether an edge was declared to anything. The caller may have
+    // already widened this with a model's reading; fall back to deriving it.
+    let derived;
+    let available: &HashSet<String> = if ctx.capabilities.is_empty() {
+        derived = capabilities_from(&ctx.findings);
+        &derived
+    } else {
+        &ctx.capabilities
+    };
 
     let mut scored: Vec<ScoredSkill> = catalog.skills.iter()
         .filter_map(|skill| {
@@ -513,6 +548,7 @@ pub fn next_round(
     all_findings: &[crate::types::Finding],
     skills_ran: &HashSet<String>,
     explored: usize,
+    capabilities: &HashSet<String>,
     mode: &str,
     recon: &str,
     round: u32,
@@ -527,6 +563,7 @@ pub fn next_round(
     }
 
     let ctx = ExplorationContext {
+        capabilities: capabilities.clone(),
         mode: mode.to_string(),
         recon: recon.to_string(),
         findings: all_findings.to_vec(),
@@ -702,6 +739,7 @@ mod tests {
             test_skill("ssrf", vec!["api", "curl", "fetch"], vec![]),
         ]);
         let ctx = ExplorationContext {
+            capabilities: HashSet::new(),
             mode: String::new(),
             recon: "MySQL database detected on port 3306, PHP application".into(),
             findings: vec![],
@@ -732,6 +770,7 @@ mod tests {
         };
 
         let ctx = ExplorationContext {
+            capabilities: HashSet::new(),
             mode: String::new(),
             recon: String::new(),
             findings: vec![finding],
@@ -754,7 +793,7 @@ mod tests {
 
         // `round` is 1-based: max_rounds = 1 permits round 1 and refuses round 2.
         let budget = ExplorationBudget { max_rounds: 1, ..Default::default() };
-        let next = next_round(&catalog, &[], &ran, 0, "", "html page", 2, &budget);
+        let next = next_round(&catalog, &[], &ran, 0, &HashSet::new(), "", "html page", 2, &budget);
         assert!(next.is_empty(), "should stop after max_rounds");
     }
 
@@ -793,6 +832,7 @@ mod tests {
             test_skill("xss", vec![], vec![]),
         ]);
         let ctx = ExplorationContext {
+            capabilities: HashSet::new(),
             mode: String::new(),
             recon: "some target".into(),
             findings: vec![],
@@ -839,6 +879,7 @@ mod loop_reality_tests {
         let catalog = catalog_of(skills);
 
         let ctx = ExplorationContext {
+            capabilities: HashSet::new(),
             mode: String::new(),
             recon: "nginx php mysql /login /api/users".into(),
             findings: Vec::new(),
@@ -873,6 +914,7 @@ mod loop_reality_tests {
         }]);
 
         let ctx = ExplorationContext {
+            capabilities: HashSet::new(),
             mode: String::new(),
             recon: "nginx php mysql /login".into(),
             findings: Vec::new(),
@@ -906,6 +948,7 @@ mod shipped_catalog_tests {
         assert!(catalog.total() > 100, "catalogue did not load: {}", catalog.total());
 
         let ctx = ExplorationContext {
+            capabilities: HashSet::new(),
             mode: String::new(),
             recon: "nginx 1.18 php 7.4 mysql wordpress /wp-admin /api/users?id=1 \
                     swagger jwt bearer eyJ upload multipart url=https://x"
@@ -935,6 +978,7 @@ mod shipped_catalog_tests {
         f.severity = "High".into();
 
         let ctx = ExplorationContext {
+            capabilities: HashSet::new(),
             mode: String::new(),
             recon: "api gateway".into(),
             findings: vec![f],
@@ -1011,7 +1055,7 @@ mod budget_tests {
         // 40 agents already ran in the selection phase.
         let skills_ran: HashSet<String> = (0..40).map(|i| format!("opening_agent_{i}")).collect();
 
-        let picked = next_round(&catalog, &[], &skills_ran, 0, "", "php mysql", 1, &budget);
+        let picked = next_round(&catalog, &[], &skills_ran, 0, &HashSet::new(), "", "php mysql", 1, &budget);
         assert!(!picked.is_empty(), "exploration refused after a 40-agent opening selection");
     }
 
@@ -1022,7 +1066,7 @@ mod budget_tests {
         let budget = ExplorationBudget {
             max_rounds: 3, max_skills_per_round: 5, max_total_skills: 20,
         };
-        let picked = next_round(&catalog, &[], &HashSet::new(), 20, "", "php", 1, &budget);
+        let picked = next_round(&catalog, &[], &HashSet::new(), 20, &HashSet::new(), "", "php", 1, &budget);
         assert!(picked.is_empty(), "budget of 20 did not stop the loop at 20 explored");
     }
 
@@ -1035,12 +1079,12 @@ mod budget_tests {
         };
         for round in 1..=3 {
             assert!(
-                !next_round(&catalog, &[], &HashSet::new(), 0, "", "php", round, &budget).is_empty(),
+                !next_round(&catalog, &[], &HashSet::new(), 0, &HashSet::new(), "", "php", round, &budget).is_empty(),
                 "round {round} refused with max_rounds = 3",
             );
         }
         assert!(
-            next_round(&catalog, &[], &HashSet::new(), 0, "", "php", 4, &budget).is_empty(),
+            next_round(&catalog, &[], &HashSet::new(), 0, &HashSet::new(), "", "php", 4, &budget).is_empty(),
             "round 4 ran with max_rounds = 3",
         );
     }
@@ -1058,6 +1102,7 @@ mod mode_scoping_tests {
     fn pick(mode: &str, recon: &str, limit: usize) -> Vec<(String, f64)> {
         let catalog = load_catalog(&repo_root());
         let ctx = ExplorationContext {
+            capabilities: HashSet::new(),
             mode: mode.into(), recon: recon.into(),
             findings: Vec::new(), skills_ran: HashSet::new(), round: 1,
         };
@@ -1116,6 +1161,7 @@ mod mode_scoping_tests {
         let catalog = load_catalog(&repo_root());
         for mode in ["web", "whitebox", "host", "container", "mobile"] {
             let ctx = ExplorationContext {
+                capabilities: HashSet::new(),
                 mode: mode.into(),
                 recon: "the quick brown fox".into(),
                 findings: Vec::new(), skills_ran: HashSet::new(), round: 1,
@@ -1347,6 +1393,7 @@ mod capability_tests {
         let catalog = load_catalog(&repo_root());
         let skills_ran = findings.iter().map(|f| f.agent.clone()).collect();
         let ctx = ExplorationContext {
+            capabilities: HashSet::new(),
             mode: mode.into(), recon: recon.into(), findings, skills_ran, round: 2,
         };
         route(&catalog, &ctx, 15).into_iter()
@@ -1433,3 +1480,212 @@ mod capability_tests {
     }
 }
 
+
+/// The capability vocabulary, as the model is shown it.
+fn capability_menu() -> String {
+    [
+        ("credential",    "a username and password, hash or ticket that can now be used"),
+        ("secret",        "an API key, token or private key recovered"),
+        ("cloud_token",   "credentials for AWS, GCP or Azure specifically"),
+        ("internal_host", "an internal address or hostname that was not previously reachable"),
+        ("endpoint",      "an application endpoint or route not previously known"),
+        ("source_read",   "the ability to read files or source off the target"),
+        ("rce",           "command or code execution on the target"),
+        ("session",       "a session, cookie or account the tester can now act as"),
+        ("admin_access",  "administrative or privileged access"),
+    ]
+    .iter()
+    .map(|(k, d)| format!("  {k} — {d}"))
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+const CAPABILITY_SYS: &str = "\
+You read penetration-test findings and report only what the tester can now DO \
+that they could not before.
+
+Reply with a JSON array of capability names, drawn only from the list given. \
+Reply [] if the findings establish none of them.
+
+Judge what was actually achieved, not what a finding warns is possible. A report \
+that a parameter is vulnerable to command injection is not `rce`; a command whose \
+output is in the evidence is. A note that passwords are stored weakly is not \
+`credential`; a password the tester now holds is.";
+
+/// Ask a model what the findings yielded, as a second reader alongside
+/// `capabilities_from`.
+///
+/// The keyword deriver only knows the words it was written with: it misses a
+/// credential described in unfamiliar phrasing, and it will mint `rce` from a
+/// finding that merely discusses command execution. A model reads the prose.
+///
+/// Returns only names from [`CAPABILITIES`] — anything else the model says is
+/// dropped — and an error leaves the caller with the keyword result, so this
+/// can only widen what was already found, never narrow or break it.
+pub async fn capabilities_via_model(
+    pool: &crate::pool::ModelPool,
+    findings: &[crate::types::Finding],
+) -> Result<HashSet<String>, String> {
+    if findings.is_empty() {
+        return Ok(HashSet::new());
+    }
+
+    let digest: String = findings.iter()
+        .take(25)
+        .map(|f| {
+            let evidence: String = f.evidence.chars().take(600).collect();
+            format!(
+                "- [{}] {}\n  impact: {}\n  evidence: {}",
+                f.severity, f.title,
+                f.impact.chars().take(200).collect::<String>(),
+                evidence.replace('\n', " "),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let user = format!(
+        "CAPABILITIES:\n{}\n\nFINDINGS:\n{digest}\n\nJSON array only.",
+        capability_menu(),
+    );
+
+    let (_m, text) = pool
+        .complete_routed(crate::pool::Task::Validate, "capability-read", CAPABILITY_SYS, &user)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let known: HashSet<&str> = CAPABILITIES.iter().copied().collect();
+    Ok(crate::pipeline::parse_string_array(&text)
+        .into_iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| known.contains(s.as_str()))
+        .collect())
+}
+
+#[cfg(test)]
+mod capability_read_tests {
+    use super::*;
+
+    /// Whatever a model replies, only names from the closed vocabulary may
+    /// reach the router. The parse is shared with `capabilities_via_model`;
+    /// this pins the filter that guards it.
+    #[test]
+    fn only_known_capabilities_survive_the_filter() {
+        let known: HashSet<&str> = CAPABILITIES.iter().copied().collect();
+        let reply = r#"["credential", "RCE", "shell_access", "domain_admin", "secret", ""]"#;
+        let got: HashSet<String> = crate::pipeline::parse_string_array(reply)
+            .into_iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| known.contains(s.as_str()))
+            .collect();
+
+        assert!(got.contains("credential"));
+        assert!(got.contains("rce"), "lowercasing should admit RCE");
+        assert!(got.contains("secret"));
+        assert!(!got.contains("shell_access"), "invented capability admitted");
+        assert!(!got.contains("domain_admin"), "invented capability admitted");
+        assert_eq!(got.len(), 3);
+    }
+
+    /// A model reply that parses to nothing must leave the keyword result
+    /// untouched rather than clearing it.
+    #[test]
+    fn an_unusable_reply_cannot_narrow_the_keyword_result() {
+        let mut f = crate::types::Finding::default();
+        f.agent = "sqli_union".into();
+        f.title = "Dumped the users table".into();
+        f.impact = "Recovered credentials for the admin account".into();
+        let keyword = capabilities_from(std::slice::from_ref(&f));
+        assert!(keyword.contains("credential"), "fixture should derive a credential");
+
+        let known: HashSet<&str> = CAPABILITIES.iter().copied().collect();
+        let from_model: HashSet<String> = crate::pipeline::parse_string_array("I cannot help with that")
+            .into_iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| known.contains(s.as_str()))
+            .collect();
+
+        let mut merged = keyword.clone();
+        merged.extend(from_model);
+        assert!(merged.contains("credential"));
+        assert!(merged.len() >= keyword.len(), "the union narrowed the keyword result");
+    }
+
+    /// The router must use what the caller supplies rather than re-deriving,
+    /// or anything the model added is discarded on the way in.
+    #[test]
+    fn route_uses_the_capabilities_it_is_given() {
+        let mut meta = SkillMeta::default();
+        meta.consumes = vec!["rce".into()];
+        let catalog = {
+            let skills = vec![Skill {
+                name: "linux_priv_esc".into(), title: "x".into(), cwe: String::new(),
+                category: "infra".into(), meta, system: String::new(), user: String::new(),
+            }];
+            let by_name = skills.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
+            SkillCatalog { skills, by_name, chain_map: HashMap::new() }
+        };
+
+        // A finding whose words establish nothing the keyword deriver knows.
+        let mut f = crate::types::Finding::default();
+        f.agent = "obscure".into();
+        f.title = "Operator-supplied payload returned the expected marker".into();
+
+        assert!(
+            !capabilities_from(std::slice::from_ref(&f)).contains("rce"),
+            "fixture must not be derivable by keyword, or the test proves nothing",
+        );
+
+        let ctx = ExplorationContext {
+            capabilities: ["rce".to_string()].into_iter().collect(),
+            mode: String::new(),
+            recon: String::new(),
+            findings: vec![f],
+            skills_ran: HashSet::new(),
+            round: 2,
+        };
+
+        let picked = route(&catalog, &ctx, 5);
+        assert_eq!(picked.len(), 1, "supplied capability did not reach the router");
+        assert!(picked[0].reason.contains("yields:rce"));
+        assert!(picked[0].score >= 15.0, "score {} below the round gate", picked[0].score);
+    }
+}
+
+#[cfg(test)]
+mod default_tests {
+    use super::*;
+
+    /// The key-value frontmatter parser starts from `SkillMeta::default()` and
+    /// fills in only the keys a file names. A derived Default gives
+    /// `max_rounds: 0`, and `route` drops any skill that has reached its
+    /// max_rounds — so a skill whose frontmatter omitted the key would be
+    /// silently unroutable.
+    #[test]
+    fn frontmatter_without_max_rounds_is_still_routable() {
+        let text = "---\ntriggers: php\npriority: 20\n---\n# X\n";
+        let (meta, _body) = parse_frontmatter(text);
+        assert_eq!(meta.max_rounds, 2, "omitted max_rounds did not take the documented default");
+
+        let catalog = {
+            let skills = vec![Skill {
+                name: "x".into(), title: "X".into(), cwe: String::new(),
+                category: "vuln".into(), meta, system: String::new(), user: String::new(),
+            }];
+            let by_name = skills.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
+            SkillCatalog { skills, by_name, chain_map: HashMap::new() }
+        };
+        let ctx = ExplorationContext {
+            capabilities: HashSet::new(), mode: String::new(),
+            recon: "php nginx".into(), findings: Vec::new(),
+            skills_ran: HashSet::new(), round: 1,
+        };
+        assert_eq!(route(&catalog, &ctx, 5).len(), 1, "skill was dropped before scoring");
+    }
+
+    /// The two defaults must not drift apart again.
+    #[test]
+    fn the_struct_default_matches_the_serde_default() {
+        assert_eq!(SkillMeta::default().max_rounds, default_max_rounds());
+    }
+}
