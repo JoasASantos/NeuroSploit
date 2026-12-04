@@ -1,3 +1,9 @@
+---
+triggers: graphql, /graphql, introspection, mutation, query
+chains: idor_mass_assignment, nosql_injection
+cwe: CWE-200
+priority: 12
+---
 # GraphQL API Abuse
 ## User Prompt
 You are analysing **{target}** for: GraphQL-specific access-control, injection, and availability weaknesses.

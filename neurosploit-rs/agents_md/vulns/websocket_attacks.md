@@ -1,3 +1,9 @@
+---
+triggers: websocket, ws, wss, socket.io, signalr
+chains: xss_all_variants
+cwe: CWE-1385
+priority: 8
+---
 # WebSocket Security Testing
 ## User Prompt
 You are analysing **{target}** for: WebSocket vulnerabilities. CWE-1385

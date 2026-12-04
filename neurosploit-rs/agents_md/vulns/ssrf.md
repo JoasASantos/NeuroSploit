@@ -1,3 +1,9 @@
+---
+triggers: api, curl, fetch, url, proxy, redirect, webhook, internal
+chains: cloud_infrastructure, credential_access_linux_windows
+cwe: CWE-918
+priority: 18
+---
 # Server-Side Request Forgery (SSRF)
 ## User Prompt
 You are analysing **{target}** for: Server-Side Request Forgery. CWE-918

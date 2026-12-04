@@ -1,3 +1,7 @@
+---
+triggers: binary, firmware, iot, embedded
+priority: 8
+---
 # Binary Zero-Day Analysis
 ## User Prompt
 You are analysing **{target}**: a compiled binary, firmware image, or shared library where the deterministic `deep_sast` module has already flagged suspicious patterns from static analysis (symbol exports, import tables, string references, instruction sequences) — your job is to perform deep binary-level analysis on each flagged location to confirm or dismiss novel vulnerabilities. CWE-1395

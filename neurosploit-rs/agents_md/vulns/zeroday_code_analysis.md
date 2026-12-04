@@ -1,3 +1,9 @@
+---
+triggers: source, code, github, gitlab, bitbucket
+chains: command_injection, sql_injection
+cwe: CWE-0
+priority: 8
+---
 # Zero-Day Source Code Analysis (Deep SAST)
 ## User Prompt
 You are analysing **{target}**: a codebase or application source tree where the deterministic `deep_sast` module has already flagged suspicious code patterns — your job is to perform deep manual analysis on each flagged location to confirm or dismiss novel vulnerabilities that static rules alone cannot adjudicate. CWE-1395

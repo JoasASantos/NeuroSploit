@@ -1,3 +1,8 @@
+---
+triggers: ldap, kerberos, ad, domain, ntlm, dc, gpo
+chains: credential_access_linux_windows, privilege_escalation_linux_windows
+priority: 20
+---
 # Active Directory Attacks
 ## User Prompt
 You are analysing **{target}**: an Active Directory environment where you hold at least one authenticated domain-user credential, for escalation to Domain Admin / Enterprise Admin or equivalent domain-wide compromise. CWE-284

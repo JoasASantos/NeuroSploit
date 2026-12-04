@@ -1,3 +1,9 @@
+---
+triggers: cart, payment, checkout, coupon, discount, rate, limit
+chains: race_conditions
+cwe: CWE-840
+priority: 10
+---
 # Business Logic Abuse and Anti-Automation Bypass
 ## User Prompt
 You are analysing **{target}** for: business-logic flaws and anti-automation (rate-limit, CAPTCHA) bypass. CWE-840 / CWE-799

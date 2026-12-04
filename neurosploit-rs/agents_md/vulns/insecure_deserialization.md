@@ -1,3 +1,9 @@
+---
+triggers: java, deserial, serial, pickle, php, viewstate, .net, spring, struts
+chains: command_injection, privilege_escalation_linux_windows
+cwe: CWE-502
+priority: 18
+---
 # Insecure Deserialization
 ## User Prompt
 You are analysing **{target}** for: insecure deserialization leading to RCE, DoS, or object-injection logic abuse. CWE-502

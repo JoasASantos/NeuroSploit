@@ -1,3 +1,9 @@
+---
+triggers: http, proxy, haproxy, nginx, loadbalancer, cdn, cloudflare
+chains: cache_poisoning, xss_all_variants
+cwe: CWE-444
+priority: 12
+---
 # HTTP Request Smuggling
 ## User Prompt
 You are analysing **{target}** for: HTTP request smuggling (front-end/back-end parsing discrepancies). CWE-444

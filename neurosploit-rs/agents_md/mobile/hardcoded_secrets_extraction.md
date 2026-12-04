@@ -1,3 +1,8 @@
+---
+triggers: secret, key, api_key, password, token
+chains: credential_access_linux_windows
+priority: 12
+---
 # Hardcoded Secrets Extraction
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: Hardcoded Secrets Extraction. CWE-798

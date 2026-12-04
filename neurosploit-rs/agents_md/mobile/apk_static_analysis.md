@@ -1,3 +1,7 @@
+---
+triggers: apk, android, java, kotlin, smali
+priority: 10
+---
 # APK Static Analysis
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: APK Static Analysis. CWE-919

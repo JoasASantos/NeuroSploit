@@ -1,3 +1,8 @@
+---
+triggers: c2, beacon, implant, reverse, shell, callback
+chains: persistence_linux_windows, defense_evasion_linux_windows
+priority: 10
+---
 # Command and Control Operations
 ## User Prompt
 You are operating C2 infrastructure against **{target}** on an authorized engagement where post-exploitation requires establishing, maintaining, or leveraging implant sessions for lateral movement, persistence verification, or data access proof. CWE-284

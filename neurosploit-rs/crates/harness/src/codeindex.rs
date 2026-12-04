@@ -377,6 +377,7 @@ impl CodeIndex {
     }
 
     /// Callers of def `d`, by name resolution.
+    #[allow(dead_code)]
     fn callers(&self, d: usize) -> Vec<usize> {
         let name = &self.defs[d].name;
         (0..self.defs.len())

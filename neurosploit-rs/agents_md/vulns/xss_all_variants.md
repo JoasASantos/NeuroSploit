@@ -1,3 +1,9 @@
+---
+triggers: html, javascript, dom, react, angular, vue, svelte, nextjs, frontend
+chains: oauth_flow_abuse, jwt_attacks
+cwe: CWE-79
+priority: 15
+---
 # Cross-Site Scripting (All Variants)
 ## User Prompt
 You are analysing **{target}** for: XSS — reflected, DOM-based, stored/persisted, and mutation/filter-bypass variants. CWE-79

@@ -122,7 +122,7 @@ pub async fn start(config: &TunnelConfig) -> anyhow::Result<Tunnel> {
             }
         }
     }
-    let mut t = Tunnel { public_url: String::new(), local_port: config.port, child };
+    let t = Tunnel { public_url: String::new(), local_port: config.port, child };
     t.stop();
     anyhow::bail!("ngrok started but no public URL appeared on 127.0.0.1:4040 — check the authtoken and `ngrok diagnose`")
 }

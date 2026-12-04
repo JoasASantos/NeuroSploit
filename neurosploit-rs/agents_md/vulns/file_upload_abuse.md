@@ -1,3 +1,9 @@
+---
+triggers: upload, file, multipart, form, image, avatar
+chains: command_injection, path_traversal_file_handling
+cwe: CWE-434
+priority: 15
+---
 # File Upload Abuse
 ## User Prompt
 You are analysing **{target}** for: insecure file upload leading to RCE, stored XSS, or storage abuse. CWE-434

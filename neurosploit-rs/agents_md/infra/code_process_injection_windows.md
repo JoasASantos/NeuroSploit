@@ -1,3 +1,8 @@
+---
+triggers: windows, process, inject, dll, hollowing
+chains: defense_evasion_linux_windows, persistence_linux_windows
+priority: 10
+---
 # Code and Process Injection (Windows)
 ## User Prompt
 You are analysing **{target}**: a Windows host where you already have code execution, for demonstrating code/process injection techniques that place attacker code inside another process's address space. CWE-94

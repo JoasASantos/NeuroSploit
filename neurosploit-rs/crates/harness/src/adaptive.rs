@@ -566,7 +566,7 @@ fn stack_specific_payloads(class: &str, stack: &TargetStack) -> Vec<String> {
     payloads
 }
 
-fn bypass_encodings(blocked: &[String], successful: &[Encoding]) -> Vec<Encoding> {
+fn bypass_encodings(_blocked: &[String], successful: &[Encoding]) -> Vec<Encoding> {
     let mut encodings = Vec::new();
 
     // Prioritize encodings that already worked

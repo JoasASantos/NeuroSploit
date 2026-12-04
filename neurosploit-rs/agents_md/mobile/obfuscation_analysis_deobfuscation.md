@@ -1,3 +1,7 @@
+---
+triggers: obfuscation, proguard, dexguard
+priority: 8
+---
 # Obfuscation Analysis and Deobfuscation
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: Obfuscation Analysis and Deobfuscation. CWE-656

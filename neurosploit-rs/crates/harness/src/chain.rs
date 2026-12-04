@@ -431,7 +431,7 @@ mod tests {
         fs[1].endpoint = "https://other.example.org/login".into();
         let links = derive_links(&fs);
         assert!(
-            !links.iter().any(|l| (l.from == 1 || l.to == 1)),
+            !links.iter().any(|l| l.from == 1 || l.to == 1),
             "classes fitting is not a reason to chain across unrelated assets"
         );
     }

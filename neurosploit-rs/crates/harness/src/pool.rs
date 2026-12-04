@@ -1,4 +1,4 @@
-use crate::models::{cli_binary_for, ChatClient, ModelRef};
+use crate::models::{ChatClient, ModelRef};
 use anyhow::{anyhow, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

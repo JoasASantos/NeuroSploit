@@ -1,3 +1,9 @@
+---
+triggers: api, rest, id, user, account, profile, graphql
+chains: credential_access_linux_windows
+cwe: CWE-639
+priority: 12
+---
 # IDOR / BOLA / Mass Assignment
 ## User Prompt
 You are analysing **{target}** for: broken object-level authorization (IDOR/BOLA) and mass assignment. CWE-639 / CWE-915

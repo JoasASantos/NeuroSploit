@@ -1,3 +1,8 @@
+---
+triggers: password, hash, ntlm, kerberos, credential, shadow, sam
+chains: discovery_lateral_movement_linux_windows, privilege_escalation_linux_windows
+priority: 18
+---
 # Credential Access (Linux and Windows Hosts)
 ## User Prompt
 You are analysing **{target}**: a host where you already have a foothold, for harvesting credentials that extend access to other accounts, hosts, or services. CWE-522

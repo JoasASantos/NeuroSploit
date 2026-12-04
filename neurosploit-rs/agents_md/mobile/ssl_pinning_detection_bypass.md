@@ -1,3 +1,7 @@
+---
+triggers: ssl, pinning, certificate, tls
+priority: 10
+---
 # TLS Certificate Pinning Detection and Bypass
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: TLS Certificate Pinning Detection and Bypass. CWE-295

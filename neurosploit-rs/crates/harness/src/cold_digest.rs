@@ -156,7 +156,7 @@ impl DigestState {
             while p[c] != r { let n = p[c]; p[c] = r; c = n; }
             r
         }
-        let mut union = |a: usize, b: usize, parent: &mut Vec<usize>| {
+        let union = |a: usize, b: usize, parent: &mut Vec<usize>| {
             let (ra, rb) = (find(parent, a), find(parent, b));
             if ra != rb { parent[ra] = rb; }
         };

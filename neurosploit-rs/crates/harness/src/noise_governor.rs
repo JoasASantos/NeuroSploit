@@ -218,8 +218,9 @@ impl NoiseGovernor {
     /// Ask the governor whether to proceed with a request.
     pub fn check(&mut self, host: &str, request_hash: u64) -> RequestDecision {
         // Check cache first
-        if let Some(cached) = self.cache.get(&request_hash) {
+        if let Some(cached) = self.cache.get_mut(&request_hash) {
             if cached.cached_at.elapsed() < Duration::from_secs(self.config.cache_ttl_secs) {
+                cached.hit_count += 1;
                 self.global_stats.total_cached += 1;
                 return RequestDecision::UseCached {
                     status: cached.status,
@@ -375,6 +376,7 @@ impl NoiseGovernor {
             hosts_tracked: self.hosts.len(),
             hosts_blocked: self.hosts.values().filter(|h| h.blocked).count(),
             cache_entries: self.cache.len(),
+            cache_hit_count: self.cache.values().map(|c| c.hit_count as u64).sum(),
         }
     }
 
@@ -423,6 +425,7 @@ pub struct GovernorStats {
     pub hosts_tracked: usize,
     pub hosts_blocked: usize,
     pub cache_entries: usize,
+    pub cache_hit_count: u64,
 }
 
 fn jitter_ms(jitter_factor: f64, base: u64) -> u64 {

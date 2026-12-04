@@ -1,3 +1,7 @@
+---
+triggers: binary, native, .so, .dylib, arm
+priority: 10
+---
 # Static Binary Triage
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: Static Binary Triage. CWE-1329

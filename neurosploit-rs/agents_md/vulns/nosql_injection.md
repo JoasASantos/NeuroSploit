@@ -1,3 +1,9 @@
+---
+triggers: mongo, nosql, couchdb, redis, json, graphql
+chains: credential_access_linux_windows
+cwe: CWE-943
+priority: 15
+---
 # NoSQL Injection
 ## User Prompt
 You are analysing **{target}** for: NoSQL injection (MongoDB-style operator injection and equivalents). CWE-943

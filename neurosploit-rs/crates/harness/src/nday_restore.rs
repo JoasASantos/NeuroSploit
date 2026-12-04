@@ -609,7 +609,7 @@ vsftpd 2.3.4 - Backdoor Command Execution          | exploits/unix/remote/49757.
 
     #[test]
     fn content_based_reclassification_catches_traversal() {
-        let mut c = ExploitCandidate {
+        let _c = ExploitCandidate {
             edb_id: "1".into(), title: "Some Tool - Arbitrary File".into(),
             path: "x".into(), cve: None, exploit_type: ExploitType::Unknown,
         };

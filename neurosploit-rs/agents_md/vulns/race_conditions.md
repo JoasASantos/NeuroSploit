@@ -1,3 +1,9 @@
+---
+triggers: api, concurrent, parallel, async, transaction
+chains: idor_mass_assignment
+cwe: CWE-362
+priority: 10
+---
 # Race Conditions
 ## User Prompt
 You are analysing **{target}** for: race conditions (TOCTOU, limit/balance bypass, single-use-token reuse). CWE-362

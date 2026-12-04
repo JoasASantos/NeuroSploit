@@ -1,3 +1,8 @@
+---
+triggers: aws, azure, gcp, cloud, s3, ec2, lambda, blob, iam, metadata, imds
+chains: credential_access_linux_windows
+priority: 18
+---
 # Cloud Infrastructure Security Assessment
 ## User Prompt
 You are assessing cloud infrastructure for **{target}** on an authorized engagement. The goal is to identify misconfigurations, excessive permissions, exposed credentials, and insecure defaults across AWS, Azure, and GCP environments. CWE-16

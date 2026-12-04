@@ -30,10 +30,6 @@ pub struct CloudFacts {
     pub evidence: String,
 }
 
-fn sq(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 pub fn imds_v1_command(timeout: u64) -> String {
     format!("curl -s -m {} http://169.254.169.254/latest/meta-data/", timeout)
 }

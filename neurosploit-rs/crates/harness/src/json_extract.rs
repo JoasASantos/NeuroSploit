@@ -44,6 +44,125 @@ pub fn parse_reply(text: &str) -> Option<Value> {
     None
 }
 
+/// A tool call a model wrote as text instead of JSON. The harness resolves it
+/// against the toolbox catalog before executing anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextToolCall {
+    pub tool: String,
+    pub args: String,
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+fn param_value(inner: &str, keys: &[&str]) -> Option<String> {
+    let re = regex::Regex::new(
+        r#"(?s)<[^>]*parameter\s+name\s*=\s*["']([^"']+)["'][^>]*>(.*?)</[^>]*parameter>"#,
+    )
+    .ok()?;
+    let mut first = None;
+    for c in re.captures_iter(inner) {
+        let name = c.get(1).map(|m| m.as_str().trim().to_ascii_lowercase()).unwrap_or_default();
+        let val = xml_unescape(c.get(2).map(|m| m.as_str()).unwrap_or("").trim());
+        if keys.iter().any(|k| name == *k) {
+            return Some(val);
+        }
+        if first.is_none() && !val.is_empty() {
+            first = Some(val);
+        }
+    }
+    first
+}
+
+fn hermes_param(inner: &str, keys: &[&str]) -> Option<String> {
+    let re = regex::Regex::new(
+        r#"(?s)<parameter\s*=\s*([A-Za-z0-9_.:-]+)\s*>(.*?)</parameter>"#,
+    )
+    .ok()?;
+    let mut first = None;
+    for c in re.captures_iter(inner) {
+        let name = c.get(1).map(|m| m.as_str().trim().to_ascii_lowercase()).unwrap_or_default();
+        let val = xml_unescape(c.get(2).map(|m| m.as_str()).unwrap_or("").trim());
+        if keys.iter().any(|k| name == *k) {
+            return Some(val);
+        }
+        if first.is_none() && !val.is_empty() {
+            first = Some(val);
+        }
+    }
+    first
+}
+
+fn action_from_json(v: &Value) -> Option<TextToolCall> {
+    let o = v.as_object()?;
+    let (tool, args_v) = if let Some(t) = o.get("tool").or_else(|| o.get("name")).and_then(|v| v.as_str()) {
+        (t, o.get("args").or_else(|| o.get("arguments")).or_else(|| o.get("input")))
+    } else if let Some(f) = o.get("function").and_then(|v| v.as_object()) {
+        let t = f.get("name").and_then(|v| v.as_str())?;
+        (t, f.get("arguments").or_else(|| f.get("args")))
+    } else {
+        return None;
+    };
+    if tool.trim().is_empty() {
+        return None;
+    }
+    let args = match args_v {
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => serde_json::to_string(v).ok()?,
+        None => String::new(),
+    };
+    Some(TextToolCall { tool: tool.trim().to_string(), args: xml_unescape(args.trim()) })
+}
+
+/// Parse the common textual tool-call dialects into a name + argument string:
+/// DeepSeek DSML (`invoke`/`parameter`), Hermes (`function=`/`parameter=`),
+/// XML `function_call`, and JSON `{"tool":...}` action objects. Returns `None`
+/// for findings JSON, prose, or a call with no usable name.
+pub fn parse_text_tool_call(text: &str) -> Option<TextToolCall> {
+    let keys = ["command", "cmd", "args", "arguments", "url", "target", "input"];
+
+    let invoke = regex::Regex::new(
+        r#"(?s)<[^>]*invoke\s+name\s*=\s*["']([^"']+)["'][^>]*>(.*?)</[^>]*invoke>"#,
+    )
+    .ok()?;
+    if let Some(c) = invoke.captures(text) {
+        let tool = c.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+        let inner = c.get(2).map(|m| m.as_str()).unwrap_or("");
+        if !tool.is_empty() {
+            let args = param_value(inner, &keys).unwrap_or_default();
+            return Some(TextToolCall { tool: tool.to_string(), args });
+        }
+    }
+
+    let fun = regex::Regex::new(
+        r#"(?s)<function\s*=\s*([A-Za-z0-9_.:/-]+)\s*>(.*?)</function>"#,
+    )
+    .ok()?;
+    if let Some(c) = fun.captures(text) {
+        let tool = c.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+        let inner = c.get(2).map(|m| m.as_str()).unwrap_or("");
+        if !tool.is_empty() {
+            let args = hermes_param(inner, &keys).unwrap_or_default();
+            return Some(TextToolCall { tool: tool.to_string(), args });
+        }
+    }
+
+    // A JSON action object (`{"tool":"curl","args":"..."}`) may still be
+    // wrapped in a tool_call tag; parse_reply strips those wrappers.
+    if let Some(v) = parse_reply(text) {
+        if let Some(call) = action_from_json(&v) {
+            return Some(call);
+        }
+    }
+    None
+}
+
 /// Parse one slice: strict JSON, then json5, then a truncation-repair retry.
 pub fn parse_lenient(slice: &str) -> Option<Value> {
     let s = slice.trim();
@@ -437,5 +556,37 @@ mod tests {
         let t = "<|tool_call|>\ncurl http://t\n<|/tool_call|>\n```json\n[{\"title\":\"SSRF\"}]\n```";
         let v = parse_reply(t).unwrap();
         assert_eq!(v[0]["title"], "SSRF");
+    }
+
+    #[test]
+    fn parses_deepseek_dsml_tool_call() {
+        let d = "\u{FF5C}DSML\u{FF5C}";
+        let t = format!(
+            "<{d} calls>\n<{d} invoke name=\"Bash\">\n<{d} parameter name=\"command\" string=\"true\">curl -s http://t/config.json</{d} parameter>\n</{d} invoke>\n</{d} calls>",
+            d = d
+        );
+        let c = parse_text_tool_call(&t).expect("DSML call");
+        assert_eq!(c.tool, "Bash");
+        assert_eq!(c.args, "curl -s http://t/config.json");
+    }
+
+    #[test]
+    fn parses_hermes_tool_call() {
+        let t = "<tool_call>\n<function=Bash>\n<parameter=command>\ncurl -s http://t/config.json\n</parameter>\n</function>\n</tool_call>";
+        let c = parse_text_tool_call(t).expect("Hermes call");
+        assert_eq!(c.tool, "Bash");
+        assert_eq!(c.args, "curl -s http://t/config.json");
+    }
+
+    #[test]
+    fn parses_json_action_object() {
+        let c = parse_text_tool_call(r#"{"tool":"curl","args":"-s http://t"}"#).expect("JSON action");
+        assert_eq!(c.tool, "curl");
+        assert_eq!(c.args, "-s http://t");
+    }
+
+    #[test]
+    fn findings_json_is_not_a_tool_call() {
+        assert!(parse_text_tool_call(r#"[{"title":"XSS","severity":"High"}]"#).is_none());
     }
 }

@@ -1,3 +1,9 @@
+---
+triggers: saml, sso, adfs, okta, shibboleth, xml
+chains: oauth_flow_abuse
+cwe: CWE-287
+priority: 12
+---
 # SAML Authentication Bypass
 ## User Prompt
 You are analysing **{target}** for: SAML authentication and authorization bypass. CWE-290

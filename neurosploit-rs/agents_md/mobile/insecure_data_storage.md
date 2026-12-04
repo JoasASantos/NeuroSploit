@@ -1,3 +1,7 @@
+---
+triggers: sqlite, shared_preferences, keychain, plist
+priority: 10
+---
 # Insecure Local Data Storage
 ## User Prompt
 You are analysing **{target}** (a binary, APK or IPA on disk) for: Insecure Local Data Storage. CWE-312

@@ -1,3 +1,9 @@
+---
+triggers: javascript, node, express, prototype, __proto__, constructor
+chains: xss_all_variants, command_injection
+cwe: CWE-1321
+priority: 12
+---
 # Prototype Pollution
 ## User Prompt
 You are analysing **{target}** for: JavaScript prototype pollution (client-side and server-side/Node). CWE-1321

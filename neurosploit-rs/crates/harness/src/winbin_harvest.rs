@@ -55,8 +55,8 @@ async fn list_candidates(cfg: &RunConfig, win: &Win) -> Vec<String> {
          STATS_FILE=/tmp/.ns_spider.json 2>&1 || smbclient -L //{} {auth}{domain} -N 2>&1",
         sq(host), sq(host)
     );
-    let Some(out) = crate::pipeline::recon_tool_timed(cfg, "netexec", &cmd, 120).await else { return Vec::new() };
-    out.lines()
+    let spider_out = crate::pipeline::recon_tool_timed(cfg, "netexec", &cmd, 120).await.unwrap_or_default();
+    let mut results: Vec<String> = spider_out.lines()
         .filter(|l| {
             let lo = l.to_ascii_lowercase();
             (lo.ends_with(".sys") || lo.ends_with(".dll")) && !lo.contains("microsoft") && !lo.contains("\\winsxs\\")
@@ -64,7 +64,36 @@ async fn list_candidates(cfg: &RunConfig, win: &Win) -> Vec<String> {
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty())
         .take(MAX_HARVESTED)
-        .collect()
+        .collect();
+    // Fallback: when spider_plus yields nothing, probe known directories via smbclient.
+    if results.is_empty() {
+        for dir in CANDIDATE_DIRS {
+            let (share, pattern) = dir.splitn(2, '\\').collect::<Vec<_>>()
+                .split_first()
+                .map(|(s, r)| (*s, r.join("\\")))
+                .unwrap_or(("C$", dir.to_string()));
+            let ls_cmd = format!(
+                "smbclient //{} {auth}{domain} -N -c {} 2>&1",
+                sq(&format!("{host}/{share}")),
+                sq(&format!("ls \"{pattern}\"")),
+            );
+            if let Some(ls_out) = crate::pipeline::recon_tool_timed(cfg, "smbclient", &ls_cmd, 30).await {
+                for l in ls_out.lines() {
+                    let lo = l.to_ascii_lowercase().trim().to_string();
+                    if (lo.ends_with(".sys") || lo.ends_with(".dll")) && !lo.contains("microsoft") {
+                        let name = l.split_whitespace().next().unwrap_or("").trim();
+                        if !name.is_empty() {
+                            results.push(format!("{share}\\{pattern}\\{name}").replace("*\\", ""));
+                        }
+                    }
+                    if results.len() >= MAX_HARVESTED { break; }
+                }
+            }
+            if results.len() >= MAX_HARVESTED { break; }
+        }
+    }
+    results.truncate(MAX_HARVESTED);
+    results
 }
 
 /// Pull one remote file to `dest` over SMB. Returns `true` on success.

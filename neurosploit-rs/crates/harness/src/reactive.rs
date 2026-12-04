@@ -209,7 +209,7 @@ pub fn resume_state(dir: &std::path::Path) -> Option<(DualGraph, IntentQueue)> {
 }
 
 /// Create the control handle and engine state together.
-pub fn prepare(cfg: &ReactiveConfig, graph: DualGraph, queue: Option<IntentQueue>) -> Handle {
+pub fn prepare(_cfg: &ReactiveConfig, graph: DualGraph, queue: Option<IntentQueue>) -> Handle {
     let q = queue.unwrap_or_else(|| IntentQueue::new(2));
     Handle { s: new_shared(graph, q) }
 }
@@ -362,7 +362,7 @@ async fn planner_loop(s: Arc<Shared>, cfg: Arc<ReactiveConfig>) -> EndReason {
                     let chains = crate::graph_reasoning::find_chains(&g, 3);
                     if !chains.is_empty() {
                         let summary = crate::graph_reasoning::graph_summary(&g);
-                        let prompt = crate::graph_reasoning::decision_prompt(&chains, &summary, 5);
+                        let _prompt = crate::graph_reasoning::decision_prompt(&chains, &summary, 5);
                         // Parse the prompt itself won't generate intents — we build
                         // them directly from the top-scored chains instead of calling
                         // an LLM in the planner loop (that's the worker's job).

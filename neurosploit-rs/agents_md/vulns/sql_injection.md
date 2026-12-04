@@ -1,3 +1,9 @@
+---
+triggers: sql, mysql, postgres, mssql, oracle, database, mariadb, sqlite, jdbc, odbc
+chains: credential_access_linux_windows, discovery_lateral_movement_linux_windows
+cwe: CWE-89
+priority: 20
+---
 # SQL Injection
 ## User Prompt
 You are analysing **{target}** for: SQL injection, including blind, second-order, and out-of-band. CWE-89
