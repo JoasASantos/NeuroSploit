@@ -233,7 +233,7 @@ html,body{height:100%;font-family:'Inter',system-ui,sans-serif;background:var(--
   const pwInput = document.getElementById('password');
 
   // Check if already authenticated
-  const token = localStorage.getItem('ns-token');
+  const token = localStorage.getItem('ns_token');
   if (token) {
     fetch('/api/auth/verify', {
       headers: { 'Authorization': 'Bearer ' + token }

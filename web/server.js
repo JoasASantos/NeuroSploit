@@ -32,18 +32,26 @@ const { StringDecoder } = require('node:string_decoder');
 let pgPool = null;
 try {
   const pgUser = process.env.NS_PG_USER || process.env.POSTGRES_USER;
-  if (pgUser) {
+  if (pgUser || process.env.DATABASE_URL) {
     const { Pool } = require('pg');
-    pgPool = new Pool({
-      user: pgUser,
-      password: process.env.NS_PG_PASSWORD || process.env.POSTGRES_PASSWORD,
-      host: process.env.NS_PG_HOST || process.env.POSTGRES_HOST || 'localhost',
-      port: parseInt(process.env.NS_PG_PORT || process.env.POSTGRES_PORT || '5432'),
-      database: process.env.NS_PG_DBNAME || process.env.POSTGRES_DB || 'neurosploit',
-      ssl: (process.env.NS_PG_SSLMODE || 'disable') === 'disable' ? false : { rejectUnauthorized: false },
-      max: 10,
-    });
+    if (process.env.DATABASE_URL) {
+      pgPool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, idleTimeoutMillis: 30000, connectionTimeoutMillis: 5000 });
+    } else {
+      pgPool = new Pool({
+        user: pgUser,
+        password: process.env.NS_PG_PASSWORD || process.env.POSTGRES_PASSWORD,
+        host: process.env.NS_PG_HOST || process.env.POSTGRES_HOST || 'localhost',
+        port: parseInt(process.env.NS_PG_PORT || process.env.POSTGRES_PORT || '5432'),
+        database: process.env.NS_PG_DBNAME || process.env.POSTGRES_DB || 'neurosploit',
+        ssl: (process.env.NS_PG_SSLMODE || 'disable') === 'disable' ? false : { rejectUnauthorized: false },
+        max: 10, idleTimeoutMillis: 30000, connectionTimeoutMillis: 5000,
+      });
+    }
     pgPool.on('error', (err) => console.error('pg pool error:', err.message));
+    pgPool.query('SELECT 1').then(() => console.log('  pg     : connected')).catch((e) => {
+      console.warn('  pg     : connection failed, falling back to file storage —', e.message);
+      pgPool = null;
+    });
   }
 } catch { /* pg not installed — file fallback */ }
 
