@@ -78,20 +78,18 @@ fi
 ok "Docker Compose: $COMPOSE_CMD"
 
 # ── Build ──────────────────────────────────────────────────────────────
-info "Building images (this may take a few minutes on first run)..."
+# Order is load-bearing: the console image is FROM neurosploit-kali:local, so
+# the toolbox has to exist before the second build can resolve its base.
+info "Building the Kali toolbox image (first run pulls ~2GB, takes a while)..."
+$COMPOSE_CMD --profile build-only build kali-base
 
-# Build the Kali worker image first
-info "Building Kali worker image..."
-$COMPOSE_CMD build kali-worker 2>&1 | tail -5
-
-# Build the main app
-info "Building NeuroSploit..."
-$COMPOSE_CMD build neurosploit 2>&1 | tail -5
+info "Building the console on top of it..."
+$COMPOSE_CMD build neurosploit
 
 ok "Images built"
 
 # ── Start ──────────────────────────────────────────────────────────────
-info "Starting services..."
+info "Starting PostgreSQL and the console..."
 $COMPOSE_CMD up -d postgres neurosploit
 
 # Wait for healthy
@@ -104,14 +102,27 @@ for i in $(seq 1 30); do
   sleep 1
 done
 
+info "Waiting for the console..."
+PORT="$(grep -E '^NS_PORT=' .env 2>/dev/null | cut -d= -f2)"
+PORT="${PORT:-8787}"
+for _ in $(seq 1 30); do
+  if curl -fsS "http://127.0.0.1:${PORT}/api/auth/status" >/dev/null 2>&1; then
+    ok "Console ready"
+    break
+  fi
+  sleep 1
+done
+
 echo ""
-ok "NeuroSploit is running!"
+ok "NeuroSploit is running — console, harness and toolbox in one Kali container."
 echo ""
-printf '\033[1;36m  Web Console: \033[1;37mhttp://localhost:${NS_PORT:-8787}\033[0m\n'
-printf '\033[1;36m  Login:       \033[1;37mneurosploit / (see above or .env)\033[0m\n'
+printf '\033[1;36m  Web console: \033[1;37mhttp://localhost:%s\033[0m\n' "$PORT"
+printf '\033[1;36m  Login:       \033[1;37mneurosploit / (shown above, or in .env)\033[0m\n'
+printf '\033[1;36m  Database:    \033[1;37mPostgreSQL on 127.0.0.1:5432 (volume pgdata)\033[0m\n'
 echo ""
 printf '\033[0;33m  Commands:\033[0m\n'
-printf '    docker compose logs -f    # watch logs\n'
-printf '    docker compose down       # stop\n'
-printf '    docker compose up -d      # start\n'
+printf '    docker compose logs -f neurosploit   # watch logs\n'
+printf '    docker compose exec neurosploit bash # shell inside Kali\n'
+printf '    docker compose down                  # stop (keeps the database)\n'
+printf '    docker compose up -d                 # start again\n'
 echo ""
