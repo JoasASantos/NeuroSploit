@@ -40,7 +40,7 @@ pub struct Cors {
     pub allow_credentials: bool,
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, Debug)]
 pub struct PathHit {
     pub path: String,
     pub status: u16,
@@ -84,6 +84,11 @@ pub struct Probe {
     /// e.g. register a test account to reach the authenticated surface.
     pub form_details: Vec<FormInfo>,
     pub interesting_paths: Vec<PathHit>,
+    /// What those paths' bodies actually disclosed — paths to test, redacted
+    /// credentials, notes. A hit with an empty disclosure is a file we fetched
+    /// and understood to say nothing; a hit with no entry here was not read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disclosures: Vec<crate::disclosure::Disclosure>,
     /// Baseline for a random non-existent path (status + body length), so agents
     /// can tell a real hit from a soft-404 catch-all.
     pub baseline_404_status: u16,
@@ -259,9 +264,27 @@ pub async fn probe_in_scope(target: &str, policy: &crate::scope::ScopePolicy) ->
     if let crate::scope::Decision::Warn(w) = d {
         let mut p = probe(target).await;
         p.notes.push(format!("scope guard: {w}"));
+        scope_filter_disclosures(&mut p, policy);
         return p;
     }
-    probe(target).await
+    let mut p = probe(target).await;
+    scope_filter_disclosures(&mut p, policy);
+    p
+}
+
+/// The target was authorized; the hosts named inside the files it serves were
+/// not. A sitemap, a git remote or an OpenAPI `servers[].url` is written by
+/// whoever controls the target and can name anyone.
+fn scope_filter_disclosures(p: &mut Probe, policy: &crate::scope::ScopePolicy) {
+    let mut dropped = 0usize;
+    for d in &mut p.disclosures {
+        dropped += crate::disclosure::scope_filter(d, policy);
+    }
+    if dropped > 0 {
+        p.notes.push(format!(
+            "{dropped} path(s) named inside the fetched files are outside the authorized scope and were dropped"
+        ));
+    }
 }
 
 pub async fn probe(target: &str) -> Probe {
@@ -419,14 +442,25 @@ pub async fn probe(target: &str) -> Probe {
     }
 
     // A few high-signal paths (kept small to stay fast).
+    //
+    // The body is READ, not measured. This loop used to record `len` and drop
+    // the content, so a run could report "200 /robots.txt" without ever
+    // learning which paths it names, or "200 /.env" without noticing it
+    // carries a live credential. `disclosure::read` is the one parser; see
+    // that module for why each format is worth the bytes.
     for path in ["/robots.txt", "/sitemap.xml", "/.well-known/security.txt", "/.git/config", "/.env"] {
         let u = format!("{}{}", target.trim_end_matches('/'), path);
         if let Ok(rp) = c.get(&u).send().await {
             let st = rp.status().as_u16();
-            let len = rp.text().await.unwrap_or_default().len();
+            let body = rp.text().await.unwrap_or_default();
+            let len = body.len();
             // only report if it looks like a real hit (200 and unlike the 404 baseline)
             if st == 200 && !(st == p.baseline_404_status && len == p.baseline_404_len) {
                 p.interesting_paths.push(PathHit { path: path.to_string(), status: st, len });
+                let d = crate::disclosure::read(&u, &body);
+                if !d.is_empty() {
+                    p.disclosures.push(d);
+                }
             }
         }
     }
@@ -460,12 +494,50 @@ pub fn probe_summary(p: &Probe) -> String {
     if p.waf_challenge {
         s.push_str(&format!(" · ⚠ {} CHALLENGE (browser required)", if p.waf_vendor.is_empty() { "WAF" } else { &p.waf_vendor }));
     }
+    let disclosed: usize = p.disclosures.iter().map(|d| d.endpoints.len()).sum();
+    let secrets: usize = p.disclosures.iter().map(|d| d.secrets.len()).sum();
+    if disclosed > 0 || secrets > 0 {
+        s.push_str(&format!(
+            " · read: {disclosed} path(s) disclosed{}",
+            if secrets > 0 { format!(", {secrets} SECRET(S)") } else { String::new() }
+        ));
+    }
     s
 }
 
 #[cfg(test)]
 mod tests {
     use super::parse_forms;
+
+    /// Live check that the probe READS the files it fetches, against a real
+    /// host. Opt-in and off by default — it needs network and an authorized
+    /// target:
+    ///
+    ///   NEUROSPLOIT_LIVE_TARGET=https://host cargo test -p neurosploit-harness \
+    ///     the_probe_reads_the_files_it_fetches -- --ignored --nocapture
+    ///
+    /// Only run it against a target you are authorized to test.
+    #[tokio::test]
+    #[ignore]
+    async fn the_probe_reads_the_files_it_fetches() {
+        let Ok(target) = std::env::var("NEUROSPLOIT_LIVE_TARGET") else {
+            panic!("set NEUROSPLOIT_LIVE_TARGET to an authorized host");
+        };
+        let p = super::probe(&target).await;
+        println!("{}", super::probe_summary(&p));
+        for d in &p.disclosures {
+            print!("{}", d.to_block());
+        }
+        assert!(
+            !p.interesting_paths.is_empty(),
+            "no sensitive path answered — nothing to read on this host"
+        );
+        assert!(
+            !p.disclosures.is_empty(),
+            "files were fetched and none was parsed: {:?}",
+            p.interesting_paths
+        );
+    }
 
     #[test]
     fn parses_register_form_fields_and_kind() {

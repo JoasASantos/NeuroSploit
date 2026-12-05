@@ -120,6 +120,7 @@ pub mod svc_probe;
 pub mod jwt_probe;
 pub mod nday_restore;
 pub mod deep_sast;
+pub mod disclosure;
 pub mod dns_probe;
 pub mod finding_dedup;
 pub mod hypothesis;

@@ -992,7 +992,13 @@ impl CagCache {
                 challenge pages, NOT the real application — use this data instead.\n\n"
         );
         let mut budget = max_chars;
-        for r in &self.responses {
+        // Sensitive files are collected last (they are appended after the
+        // crawled URLs) but they are the highest-value bodies in the cache, so
+        // they are rendered FIRST — otherwise a handful of large HTML pages
+        // spend the whole budget and the .env never reaches the prompt.
+        let mut ordered: Vec<&CagResponse> = self.responses.iter().collect();
+        ordered.sort_by_key(|r| !crate::disclosure::is_sensitive(&r.url));
+        for r in ordered {
             let header_block: String = r.headers.iter()
                 .filter(|(k, _)| {
                     let lk = k.to_lowercase();
@@ -1012,7 +1018,11 @@ impl CagCache {
                 headers = if header_block.is_empty() { String::from("  (no security-relevant headers)") } else { header_block },
                 body = body_cap,
             );
-            if entry.len() > budget { break; }
+            // One oversized page used to END the block (`break`), so everything
+            // queued behind it was dropped — and the sensitive paths are
+            // appended last, so they were what got dropped. Skip the entry that
+            // does not fit and keep going.
+            if entry.len() > budget { continue; }
             budget -= entry.len();
             out.push_str(&entry);
         }
@@ -1070,13 +1080,12 @@ async fn cag_collect(
         }
     }
 
-    // Also collect common sensitive paths
-    let sensitive_paths = [
-        "/.env", "/.git/HEAD", "/robots.txt", "/.well-known/security.txt",
-        "/sitemap.xml", "/wp-login.php", "/xmlrpc.php", "/api/", "/graphql",
-    ];
+    // Also collect common sensitive paths — the same list the probe and the
+    // tool-recon pass use, so an agent is never shown a file one of them read
+    // and the others never heard of.
+    let sensitive_paths = crate::disclosure::SENSITIVE_PATHS;
     let base = target.trim_end_matches('/');
-    for path in &sensitive_paths {
+    for path in sensitive_paths {
         let url = format!("{base}{path}");
         if cache.responses.iter().any(|r| r.url == url) { continue; }
         if let Some(r) = cag_curl_one(&url, tx).await {
@@ -8515,6 +8524,8 @@ struct HostRecon {
     endpoints: std::collections::BTreeSet<String>,
     forms: Vec<String>,
     nuclei: Vec<String>,
+    /// What the sensitive files this host served actually said.
+    disclosures: Vec<crate::disclosure::Disclosure>,
     timed_out: bool,
 }
 
@@ -8567,6 +8578,93 @@ fn fair_take(lists: &[Vec<String>], total: usize) -> Vec<String> {
 }
 
 /// Run the recon commands for ONE host (sequential within the host).
+/// Paths asked for on every host: every file whose body we can parse, plus the
+/// navigational endpoints that are only worth a status code.
+///
+/// One list, shared with [`crate::disclosure::SENSITIVE_PATHS`], because the
+/// alternative is what this code used to do — probe a path here that the reader
+/// does not know about, or teach the reader a format nothing ever fetches.
+fn probe_path_list() -> String {
+    // Worth knowing exist; nothing to parse in the body.
+    const NAVIGATIONAL: &[&str] = &[
+        "/xmlrpc.php", "/api", "/api/v1", "/api/v2", "/server-info",
+        "/wp-login.php", "/wp-admin/", "/administrator/", "/admin/",
+        "/login", "/register", "/signup", "/feed", "/feed/atom", "/rss",
+    ];
+    let mut seen = std::collections::BTreeSet::new();
+    crate::disclosure::SENSITIVE_PATHS
+        .iter()
+        .chain(NAVIGATIONAL.iter())
+        .filter(|p| seen.insert(**p))
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Marker the body-reading pass wraps each file in. Long and arbitrary so a
+/// fetched file cannot plausibly contain it and forge a boundary.
+const NSFILE_OPEN: &str = "<<<NSFILE-b7f2e1";
+const NSFILE_CLOSE: &str = ">>>NSFILE-b7f2e1";
+
+/// How many sensitive files one host gets read in a run. The list is ordered by
+/// what it costs to be wrong about, so a cap takes the least valuable first.
+fn sensitive_read_cap() -> usize { env_usize("NEUROSPLOIT_READ_FILES", 12, 60) }
+
+/// Fetch the BODY of each sensitive hit and parse what it discloses.
+///
+/// Runs through the same `recon_tool` path as the rest of recon, so it inherits
+/// the sandbox, the egress route and the operator's constraints rather than
+/// opening a second, differently-governed way out to the network.
+///
+/// Every endpoint that comes back is put through the engagement scope before it
+/// is returned: a `Sitemap:` line, a git remote or an API `servers[].url` names
+/// whatever host its author chose, and none of them is an authorization.
+async fn read_sensitive_files(
+    cfg: &RunConfig,
+    host: &str,
+    paths: &[String],
+    ua_arg: &str,
+) -> Vec<crate::disclosure::Disclosure> {
+    let cap = crate::disclosure::BODY_CAP;
+    let script = paths
+        .iter()
+        .take(sensitive_read_cap())
+        .map(|p| {
+            format!(
+                "echo '{NSFILE_OPEN} {p}'; \
+                 curl -s -m 8 {ua_arg} \"https://{host}{p}\" 2>/dev/null | head -c {cap}; \
+                 echo; echo '{NSFILE_CLOSE}'"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    let Some(out) = recon_tool(cfg, "curl", &script).await else { return Vec::new() };
+
+    let scope = effective_scope(cfg);
+    let mut found = Vec::new();
+    let mut rest = out.as_str();
+    while let Some(i) = rest.find(NSFILE_OPEN) {
+        rest = &rest[i + NSFILE_OPEN.len()..];
+        let Some(nl) = rest.find('\n') else { break };
+        let path = rest[..nl].trim().to_string();
+        rest = &rest[nl + 1..];
+        let Some(end) = rest.find(NSFILE_CLOSE) else { break };
+        let body = &rest[..end];
+        rest = &rest[end + NSFILE_CLOSE.len()..];
+        if body.trim().is_empty() {
+            continue;
+        }
+        let url = format!("https://{host}{path}");
+        let mut d = crate::disclosure::read(&url, body);
+        crate::disclosure::scope_filter(&mut d, &scope);
+        if !d.is_empty() {
+            found.push(d);
+        }
+    }
+    found
+}
+
 async fn recon_one_host(cfg: &RunConfig, host: &str, crawl_depth: usize, url_cap: usize, intensity: usize, light: bool) -> HostRecon {
     let mut r = HostRecon { host: host.to_string(), ..Default::default() };
     // Under --evasion the UA is a browser UA; otherwise attribution is explicit.
@@ -8589,22 +8687,38 @@ async fn recon_one_host(cfg: &RunConfig, host: &str, crawl_depth: usize, url_cap
     // Each hit is recorded with its host: a bare "200 /admin/" cannot be
     // attributed once several hosts are merged.
     let common_paths = format!(
-        "for p in /robots.txt /sitemap.xml /sitemap_index.xml /.well-known/security.txt \
-         /wp-json/ /wp-json/wp/v2/posts /wp-json/wp/v2/users /xmlrpc.php \
-         /api /api/v1 /api/v2 /swagger.json /openapi.json /api-docs \
-         /graphql /.env /server-info /server-status /actuator /actuator/health \
-         /wp-login.php /wp-admin/ /administrator/ /admin/ /login /register /signup \
-         /feed /feed/atom /rss; do \
+        "for p in {paths}; do \
            code=$(curl -s -o /dev/null -w '%{{http_code}}' -m 5 {ua_arg} \"https://{host}$p\" 2>/dev/null); \
            if [ \"$code\" != \"000\" ] && [ \"$code\" != \"404\" ]; then \
              echo \"$code $p\"; \
            fi; \
-         done");
+         done",
+        paths = probe_path_list());
+    let mut sensitive_hits: Vec<String> = Vec::new();
     if let Some(out) = recon_tool(cfg, "curl", &common_paths).await {
         for l in out.lines() {
             let t = l.trim();
             if let Some((code, path)) = t.split_once(' ') {
                 r.endpoints.insert(format!("https://{host}{path} [HTTP {code}]"));
+                // A status code is not what these files are for. Queue the ones
+                // whose body we can actually read for a second pass.
+                if code.starts_with('2') && crate::disclosure::is_sensitive(path) {
+                    sensitive_hits.push(path.to_string());
+                }
+            }
+        }
+    }
+
+    // 2b. READ the sensitive hits. The loop above asks `curl -o /dev/null` and
+    // keeps the status; that is how a run reported "200 /robots.txt" and never
+    // learned it names /admin-backup/, while the extractor for sitemap.xml sat
+    // ten lines below doing exactly this for one format out of thirty.
+    if !sensitive_hits.is_empty() {
+        r.disclosures = read_sensitive_files(cfg, host, &sensitive_hits, &ua_arg).await;
+        for d in &r.disclosures {
+            for e in &d.endpoints {
+                let url = e.split_whitespace().next().unwrap_or(e);
+                r.urls.insert(url.to_string());
             }
         }
     }
@@ -8741,7 +8855,8 @@ async fn kali_tool_recon(cfg: &RunConfig, hosts: &[String], tx: &Sender<String>)
     let total_eps: usize = results.iter().map(|r| r.endpoints.len()).sum();
     let total_forms: usize = results.iter().map(|r| r.forms.len()).sum();
     let total_nuc: usize = results.iter().map(|r| r.nuclei.len()).sum();
-    if total_urls == 0 && total_eps == 0 && total_nuc == 0 {
+    let total_files: usize = results.iter().map(|r| r.disclosures.len()).sum();
+    if total_urls == 0 && total_eps == 0 && total_nuc == 0 && total_files == 0 {
         let _ = tx.send("🛠 tool-recon: no tools available or no output (LLM recon continues)".into()).await;
         return String::new();
     }
@@ -8764,9 +8879,12 @@ async fn kali_tool_recon(cfg: &RunConfig, hosts: &[String], tx: &Sender<String>)
         }
     }
 
+    let total_read: usize = results.iter().map(|r| r.disclosures.len()).sum();
+    let total_disclosed: usize = results.iter().flat_map(|r| &r.disclosures).map(|d| d.endpoints.len()).sum();
     let _ = tx.send(format!(
-        "🛠 tool-recon: {} host(s) — {total_urls} URL(s), {total_eps} endpoint(s), {total_forms} form(s), {total_nuc} nuclei hit(s){}",
+        "🛠 tool-recon: {} host(s) — {total_urls} URL(s), {total_eps} endpoint(s), {total_forms} form(s), {total_nuc} nuclei hit(s){}{}",
         results.len(),
+        if total_read == 0 { String::new() } else { format!(" · {total_read} file(s) read → {total_disclosed} path(s) disclosed") },
         if gf_block.is_empty() { String::new() } else { " · gf-flagged candidates added".into() }
     )).await;
 
@@ -8776,8 +8894,33 @@ async fn kali_tool_recon(cfg: &RunConfig, hosts: &[String], tx: &Sender<String>)
     block.push_str("Per-host coverage:\n");
     for r in &results {
         let note = if r.timed_out { " — timed out, not covered" } else { "" };
-        block.push_str(&format!("- {}: {} URL(s), {} endpoint(s), {} form(s), {} nuclei{note}\n",
+        let read = if r.disclosures.is_empty() { String::new() } else { format!(", {} file(s) read", r.disclosures.len()) };
+        block.push_str(&format!("- {}: {} URL(s), {} endpoint(s), {} form(s), {} nuclei{read}{note}\n",
             r.host, r.urls.len(), r.endpoints.len(), r.forms.len(), r.nuclei.len()));
+    }
+
+    // Files we actually read come first: an OpenAPI document or a served .env
+    // outranks anything a fuzzer found, and a secret outranks both.
+    let total_secrets: usize = results.iter().flat_map(|r| &r.disclosures).map(|d| d.secrets.len()).sum();
+    let read_block: String = results
+        .iter()
+        .flat_map(|r| &r.disclosures)
+        .map(|d| d.to_block())
+        .collect::<Vec<_>>()
+        .join("");
+    if !read_block.is_empty() {
+        block.push_str(
+            "Files read (the harness fetched these and parsed the body — paths below are \
+             CANDIDATES, already scope-filtered; confirm each with your own request):\n",
+        );
+        block.push_str(&read_block);
+        if total_secrets > 0 {
+            block.push_str(
+                "  ⚠ Secret-shaped values above are recorded REDACTED on purpose. Report the \
+                 exposure and the file; never paste a credential into a finding, and do not \
+                 authenticate with one.\n",
+            );
+        }
     }
 
     let eps = fair_take(&eps_by_host, 300);
@@ -9647,6 +9790,100 @@ mod dedup_tests {
         let h = default_scan_headers();
         assert_eq!(h.get("X-NeuroSploit-Scan").unwrap(), env!("CARGO_PKG_VERSION"));
         assert_eq!(h.get(reqwest::header::ACCEPT).unwrap(), "*/*");
+    }
+}
+
+/// The wiring between `disclosure` and the three places that fetch files.
+///
+/// The parser having a `robots.txt` branch is worth nothing if recon never asks
+/// for robots.txt, or asks and throws the body away, or reads it and then lets
+/// a large HTML page push it out of the prompt. Each of those was true.
+#[cfg(test)]
+mod file_reading_wiring_tests {
+    use super::*;
+
+    #[test]
+    fn everything_the_parser_understands_is_actually_fetched() {
+        let list = probe_path_list();
+        for p in crate::disclosure::SENSITIVE_PATHS {
+            assert!(
+                list.split_whitespace().any(|t| t == *p),
+                "{p} has a parser but recon never asks for it"
+            );
+        }
+    }
+
+    #[test]
+    fn the_probe_list_has_no_duplicates() {
+        let list = probe_path_list();
+        let toks: Vec<&str> = list.split_whitespace().collect();
+        let uniq: std::collections::BTreeSet<&&str> = toks.iter().collect();
+        assert_eq!(toks.len(), uniq.len(), "a duplicated path is a duplicated request per host");
+    }
+
+    fn resp(url: &str, body: &str) -> CagResponse {
+        CagResponse {
+            url: url.into(),
+            method: "GET".into(),
+            status: 200,
+            headers: Default::default(),
+            body: body.into(),
+            via: "curl".into(),
+        }
+    }
+
+    #[test]
+    fn a_sensitive_file_is_not_crowded_out_of_the_prompt() {
+        // Collected in real order: pages first, sensitive paths appended last.
+        let cache = CagCache {
+            responses: vec![
+                resp("https://t.test/", &"x".repeat(3000)),
+                resp("https://t.test/about", &"y".repeat(3000)),
+                resp("https://t.test/.env", "DB_PASSWORD=secret\n"),
+            ],
+        };
+        let ctx = cache.to_context(4000);
+        assert!(ctx.contains("/.env"), "the .env never reached the prompt:\n{ctx}");
+    }
+
+    #[test]
+    fn one_oversized_page_does_not_end_the_block() {
+        let cache = CagCache {
+            responses: vec![
+                resp("https://t.test/huge", &"x".repeat(9000)),
+                resp("https://t.test/small", "ok"),
+            ],
+        };
+        let ctx = cache.to_context(5000);
+        assert!(ctx.contains("/small"), "an entry after the oversized one was dropped:\n{ctx}");
+    }
+
+    #[test]
+    fn the_recon_block_shows_what_each_file_said() {
+        let mut r = HostRecon { host: "t.test".into(), ..Default::default() };
+        r.disclosures = vec![crate::disclosure::read(
+            "https://t.test/robots.txt",
+            "Disallow: /admin-backup/\n",
+        )];
+        let rendered: String = r.disclosures.iter().map(|d| d.to_block()).collect();
+        assert!(rendered.contains("/admin-backup/"), "{rendered}");
+        assert!(rendered.contains("robots.txt"), "{rendered}");
+    }
+
+    #[test]
+    fn a_disclosed_path_joins_the_url_set_recon_hands_on() {
+        // What `recon_one_host` does with a disclosure, without the network.
+        let mut r = HostRecon { host: "t.test".into(), ..Default::default() };
+        r.disclosures = vec![crate::disclosure::read(
+            "https://t.test/robots.txt",
+            "Disallow: /admin-backup/\n",
+        )];
+        for d in &r.disclosures {
+            for e in &d.endpoints {
+                r.urls.insert(e.split_whitespace().next().unwrap_or(e).to_string());
+            }
+        }
+        assert!(r.urls.contains("https://t.test/admin-backup/"), "{:?}", r.urls);
     }
 }
 
