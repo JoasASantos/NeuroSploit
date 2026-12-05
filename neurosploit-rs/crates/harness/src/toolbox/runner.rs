@@ -78,6 +78,12 @@ fn sandbox_for(cfg: &ToolRunConfig) -> Result<Option<Sandbox>, String> {
     if !image.trim().is_empty() {
         sc = sc.with_image(image);
     }
+    // The shared tool cache is on by default — a container that re-downloads
+    // the Go toolchain every run is not a toolbox. `NEUROSPLOIT_NO_TOOL_CACHE=1`
+    // gives a clean room for reproducing an install problem.
+    if std::env::var("NEUROSPLOIT_NO_TOOL_CACHE").ok().as_deref() == Some("1") {
+        sc = sc.without_tool_cache();
+    }
     Sandbox::new(sc).map(Some)
 }
 
@@ -126,6 +132,29 @@ fn toolchain_for(kind: &str) -> Option<(&'static str, &'static str)> {
         "gem" => Some(("gem", "ruby ca-certificates")),
         _ => None,
     }
+}
+
+/// Let apt keep the `.deb` files it downloads, so the cache volume mounted at
+/// `/var/cache/apt/archives` is worth having.
+///
+/// Debian's container images ship `/etc/apt/apt.conf.d/docker-clean`, a
+/// post-invoke hook that deletes every downloaded package the moment it is
+/// installed. With it in place the archive volume stays empty and each run
+/// re-downloads the same ~200 MB of toolchain. Removing it is a change to the
+/// container's own config and never runs on the host — which is why this takes
+/// a `&Sandbox` rather than going through `run_shell`.
+async fn enable_apt_cache(sb: &Sandbox) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let _ = sb
+        .exec(
+            "rm -f /etc/apt/apt.conf.d/docker-clean; \
+             printf 'Binary::apt::APT::Keep-Downloaded-Packages \"true\";\\n' \
+               > /etc/apt/apt.conf.d/99neurosploit-keep-cache",
+        )
+        .await;
 }
 
 /// Is `binary` on PATH, in the sandbox when there is one and on this host
@@ -248,6 +277,9 @@ pub async fn ensure_installed(
     }
     if !cfg.provision {
         return Ok((false, false));
+    }
+    if let Some(sb) = sandbox {
+        enable_apt_cache(sb).await;
     }
     let mut last_err = String::new();
     for (kind, pkg) in &spec.install {

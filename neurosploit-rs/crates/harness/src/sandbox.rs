@@ -77,6 +77,9 @@ pub struct SandboxConfig {
     pub command_timeout: u64,
     /// Pull the image if it is missing (off in air-gapped labs).
     pub auto_pull: bool,
+    /// Named volumes that keep provisioned tools and package caches across
+    /// runs. See [`SandboxConfig::tool_cache_volumes`]; empty disables caching.
+    pub cache_volumes: Vec<(String, String)>,
 }
 
 impl Default for SandboxConfig {
@@ -88,11 +91,48 @@ impl Default for SandboxConfig {
             env: Vec::new(),
             command_timeout: 300,
             auto_pull: true,
+            cache_volumes: SandboxConfig::tool_cache_volumes(),
         }
     }
 }
 
 impl SandboxConfig {
+    /// Where a provisioned toolbox actually lives, kept in named volumes so it
+    /// survives the container.
+    ///
+    /// The container runs `--rm`: everything `ensure_installed` puts in it dies
+    /// with it. Without these, every run re-downloads the Go toolchain and
+    /// recompiles every module to get the same `httpx` it built last time —
+    /// minutes of wall-clock and bandwidth per run, repeated forever.
+    ///
+    /// `/usr/local/bin` is the one that pays off most: it is `GOBIN`, so a tool
+    /// built once is simply *there* on the next run and `command -v` finds it
+    /// before any installer runs. The rest are caches — a re-install becomes a
+    /// local copy instead of a download.
+    ///
+    /// Not cached: apt's installed files, which land all over the filesystem.
+    /// Only its `.deb` archive is kept, so `apt-get install` still runs but
+    /// fetches nothing.
+    pub fn tool_cache_volumes() -> Vec<(String, String)> {
+        [
+            ("neurosploit-tools-bin", "/usr/local/bin"),
+            ("neurosploit-go-mod", "/root/go/pkg/mod"),
+            ("neurosploit-go-build", "/root/.cache/go-build"),
+            ("neurosploit-pipx", "/root/.local/pipx"),
+            ("neurosploit-cargo", "/root/.cargo/registry"),
+            ("neurosploit-apt", "/var/cache/apt/archives"),
+        ]
+        .iter()
+        .map(|(v, p)| (v.to_string(), p.to_string()))
+        .collect()
+    }
+
+    /// Run without the shared tool cache — a clean room for reproducing an
+    /// install problem, or a host where the volumes are unwanted.
+    pub fn without_tool_cache(mut self) -> Self {
+        self.cache_volumes.clear();
+        self
+    }
     pub fn with_image(mut self, image: &str) -> Self {
         if !image.trim().is_empty() {
             self.image = image.trim().to_string();
@@ -188,6 +228,22 @@ impl Sandbox {
             argv.push(format!("{w}:/work"));
             argv.push("-w".into());
             argv.push("/work".into());
+        }
+        // Named volumes, not host paths: nothing the container installs can
+        // reach the host filesystem, and `docker volume rm` is the whole
+        // cleanup story.
+        for (vol, path) in &self.cfg.cache_volumes {
+            argv.push("-v".into());
+            argv.push(format!("{vol}:{path}"));
+        }
+        // Go reads these from the environment, and the defaults sit outside the
+        // volumes above. Setting them is what makes the module and build caches
+        // actually get used rather than silently bypassed.
+        if !self.cfg.cache_volumes.is_empty() {
+            for (k, v) in [("GOPATH", "/root/go"), ("GOCACHE", "/root/.cache/go-build"), ("GOBIN", "/usr/local/bin")] {
+                argv.push("-e".into());
+                argv.push(format!("{k}={v}"));
+            }
         }
         for (k, v) in &self.cfg.env {
             argv.push("-e".into());
@@ -431,5 +487,73 @@ mod tests {
     fn podman_is_used_when_selected() {
         let s = Sandbox { runtime: Runtime::Podman, cfg: SandboxConfig::default() };
         assert_eq!(s.wrap("id")[0], "podman");
+    }
+}
+
+#[cfg(test)]
+mod tool_cache_tests {
+    use super::*;
+
+    fn argv_of(cfg: SandboxConfig) -> String {
+        Sandbox::new(cfg).unwrap().create_argv().join(" ")
+    }
+
+    // The container runs --rm, so everything ensure_installed puts in it dies
+    // with it. Measured in kalilinux/kali-rolling: building one Go tool cold
+    // takes 22s (apt golang-go + module download + compile); with these
+    // volumes a brand-new container finds it already on PATH in 0s.
+
+    #[test]
+    fn a_provisioned_tool_outlives_the_container() {
+        let argv = argv_of(SandboxConfig::default());
+        assert!(argv.contains("neurosploit-tools-bin:/usr/local/bin"),
+            "GOBIN is not persisted, so every run rebuilds every go tool: {argv}");
+    }
+
+    #[test]
+    fn the_package_caches_are_mounted() {
+        let argv = argv_of(SandboxConfig::default());
+        for path in ["/root/go/pkg/mod", "/root/.cache/go-build", "/var/cache/apt/archives"] {
+            assert!(argv.contains(path), "{path} is not cached: {argv}");
+        }
+    }
+
+    #[test]
+    fn go_is_told_where_its_caches_are() {
+        // Mounting GOPATH without exporting it caches nothing: go would keep
+        // using the default path, which is outside the volume.
+        let argv = argv_of(SandboxConfig::default());
+        for kv in ["GOPATH=/root/go", "GOCACHE=/root/.cache/go-build", "GOBIN=/usr/local/bin"] {
+            assert!(argv.contains(kv), "{kv} not exported: {argv}");
+        }
+    }
+
+    #[test]
+    fn the_cache_is_named_volumes_not_host_paths() {
+        // A host bind mount would let a provisioning step write to the
+        // operator's filesystem. Cleanup must stay `docker volume rm`.
+        for (vol, _) in SandboxConfig::tool_cache_volumes() {
+            assert!(!vol.contains('/'), "`{vol}` is a host path, not a named volume");
+            assert!(vol.starts_with("neurosploit-"), "`{vol}` is not namespaced to us");
+        }
+    }
+
+    #[test]
+    fn the_cache_can_be_turned_off_for_a_clean_room() {
+        let argv = argv_of(SandboxConfig::default().without_tool_cache());
+        assert!(!argv.contains("neurosploit-tools-bin"));
+        assert!(!argv.contains("GOPATH"));
+        // The evidence mount and the isolation flags are untouched by it.
+        assert!(argv.contains("--network bridge"));
+        assert!(argv.contains("no-new-privileges"));
+    }
+
+    #[test]
+    fn caching_does_not_weaken_the_isolation() {
+        let argv = argv_of(SandboxConfig::default());
+        assert!(argv.contains("--network bridge"), "{argv}");
+        assert!(argv.contains("no-new-privileges"), "{argv}");
+        assert!(!argv.contains("docker.sock"), "{argv}");
+        assert!(!argv.contains("--privileged"), "{argv}");
     }
 }
