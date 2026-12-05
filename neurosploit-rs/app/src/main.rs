@@ -1353,6 +1353,11 @@ async fn main() -> anyhow::Result<()> {
     if !cli.mcp_server.is_empty() {
         std::env::set_var("NEUROSPLOIT_MCP_SERVERS", cli.mcp_server.join(","));
     }
+    // An interactive session is handed only its SessionAuth — it never sees
+    // `cli`, so a global flag reaches it through the environment or not at all.
+    // Resolving the mode here is what makes `--validation` work in a session,
+    // and it rejects a typo at launch instead of running the default silently.
+    let _ = validation_mode(&cli)?;
 
     // No subcommand → launch the Claude-Code-style interactive session.
     let cmd = match cli.cmd.take() {
