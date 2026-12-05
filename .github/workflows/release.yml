@@ -27,8 +27,8 @@ jobs:
           - { os: ubuntu-22.04,      label: linux-x64,    ext: tar.gz, target: "" }
           - { os: ubuntu-24.04-arm,  label: linux-arm64,  ext: tar.gz, target: "" }
           # macOS x64 is cross-built on an Apple-Silicon runner (no scarce Intel runner).
-          - { os: macos-14,          label: macos-x64,    ext: tar.gz, target: x86_64-apple-darwin }
-          - { os: macos-14,          label: macos-arm64,  ext: tar.gz, target: "" }
+          - { os: macos-15,          label: macos-x64,    ext: tar.gz, target: x86_64-apple-darwin }
+          - { os: macos-15,          label: macos-arm64,  ext: tar.gz, target: "" }
           - { os: windows-latest,    label: windows-x64,  ext: zip,    target: "" }
     steps:
       - uses: actions/checkout@v4
