@@ -226,7 +226,9 @@ impl FailoverChain {
         let noise = NoiseLevel::from_env();
         let mut chain = Self::new(noise);
 
-        let defaults: &[(&str, f64, u32)] = &[
+        // Per-provider pacing where we have a reason for it; everything else
+        // takes the conservative default.
+        let tuned: &[(&str, f64, u32)] = &[
             ("anthropic", 60.0, 3),
             ("openai", 60.0, 3),
             ("gemini", 60.0, 3),
@@ -240,13 +242,27 @@ impl FailoverChain {
             ("ollama", 10.0, 10),
         ];
 
-        for &(name, rpm, thresh) in defaults {
-            let env_key = format!("{}_API_KEY", name.to_uppercase());
-            let has_key = name == "ollama"
-                || std::env::var(&env_key).map(|v| !v.is_empty()).unwrap_or(false);
-            if has_key {
-                chain.add_provider(name, rpm, thresh);
+        // Walk the provider registry rather than a list kept here by hand. The
+        // hand-kept list named eleven providers and did not name `orcarouter`,
+        // so a run driven entirely by OrcaRouter reported pool health for three
+        // providers it never called and none for the one it did. A provider
+        // added through the console was invisible here for the same reason.
+        let installed = crate::models::installed_cli_backends();
+        for pr in crate::models::providers() {
+            let usable = std::env::var(pr.env_key).map(|v| !v.trim().is_empty()).unwrap_or(false)
+                || (pr.kind == "cli"
+                    && crate::models::cli_binary_for(pr.key)
+                        .map(|b| installed.contains(&b))
+                        .unwrap_or(false));
+            if !usable {
+                continue;
             }
+            let (rpm, thresh) = tuned
+                .iter()
+                .find(|(n, _, _)| *n == pr.key)
+                .map(|&(_, r, t)| (r, t))
+                .unwrap_or((30.0, 5));
+            chain.add_provider(pr.key, rpm, thresh);
         }
 
         chain
@@ -269,17 +285,30 @@ impl FailoverChain {
         self.noise
     }
 
+    /// Health of the providers this run actually called.
+    ///
+    /// A provider that handled no request has no health to report, and listing
+    /// it reads as a failure: a run showed three providers `[Closed] reqs=0`
+    /// and looked like a pool-wide outage when nothing had gone wrong.
     pub fn status_report(&self) -> String {
         let mut s = String::new();
+        let mut idle: Vec<&str> = Vec::new();
         for p in &self.providers {
-            let state = p.breaker.state();
             let reqs = p.total_requests.load(Ordering::Relaxed);
+            if reqs == 0 {
+                idle.push(&p.name);
+                continue;
+            }
+            let state = p.breaker.state();
             let errs = p.total_errors.load(Ordering::Relaxed);
             let lat = p.latency_ms.load(Ordering::Relaxed);
             s.push_str(&format!(
-                "  {} [{:?}] reqs={} errs={} lat={}ms err_rate={:.1}%\n",
-                p.name, state, reqs, errs, lat, p.error_rate() * 100.0
+                "  {} [{:?}] reqs={reqs} errs={errs} lat={lat}ms err_rate={:.1}%\n",
+                p.name, state, p.error_rate() * 100.0
             ));
+        }
+        if !idle.is_empty() {
+            s.push_str(&format!("  unused this run: {}\n", idle.join(", ")));
         }
         s
     }
@@ -364,8 +393,28 @@ mod tests {
     fn failover_chain_status() {
         let mut chain = FailoverChain::new(NoiseLevel::Balanced);
         chain.add_provider("test-provider", 60.0, 3);
+        chain.provider("test-provider").unwrap().record_request(120, 50, false);
         let report = chain.status_report();
-        assert!(report.contains("test-provider"));
-        assert!(report.contains("Closed"));
+        assert!(report.contains("test-provider"), "{report}");
+        assert!(report.contains("Closed"), "{report}");
+        assert!(report.contains("reqs=1"), "{report}");
+    }
+
+    /// A provider that handled nothing has no health to report. Printing it as
+    /// `[Closed] reqs=0` made an untouched provider look like a failed one.
+    #[test]
+    fn a_provider_that_was_never_called_is_listed_as_unused() {
+        let mut chain = FailoverChain::new(NoiseLevel::Balanced);
+        chain.add_provider("called", 60.0, 3);
+        chain.add_provider("never-called", 60.0, 3);
+        chain.provider("called").unwrap().record_request(90, 10, false);
+
+        let report = chain.status_report();
+        assert!(report.contains("called [Closed] reqs=1"), "{report}");
+        assert!(report.contains("unused this run: never-called"), "{report}");
+        assert!(
+            !report.contains("never-called [Closed]"),
+            "an idle provider must not be reported as pool health: {report}"
+        );
     }
 }

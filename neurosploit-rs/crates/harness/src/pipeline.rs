@@ -1915,6 +1915,25 @@ fn looks_like_tool_call(text: &str) -> bool {
         || crate::json_extract::parse_text_tool_call(text).is_some()
 }
 
+/// Did the model only think out loud?
+///
+/// A reasoning-first model can spend its whole turn inside `<thinking>` and
+/// `<thought>`, deciding to run curl, and stop — no findings, no tool-call
+/// markup `looks_like_tool_call` recognises. That reply used to be dropped with
+/// "model may have produced malformed JSON", which is the wrong diagnosis and
+/// loses the agent's turn: the model has the evidence, it just never answered.
+/// Treat it like a tool call and ask once for the answer.
+fn looks_like_reasoning_only(text: &str) -> bool {
+    let has_block = crate::json_extract::REASONING_TAGS
+        .iter()
+        .any(|tag| text.to_ascii_lowercase().contains(&format!("<{tag}")));
+    if !has_block {
+        return false;
+    }
+    // Nothing of substance survives once the thinking is removed.
+    crate::json_extract::strip_reasoning_blocks(text).trim().len() < 24
+}
+
 /// Some API models answer with a tool call even when no tool executor is wired
 /// for that turn. Ask once for a JSON-only answer built from the evidence in the
 /// reply so the agent's work is not silently lost.
@@ -1928,8 +1947,17 @@ async fn recover_findings(
 ) -> Vec<Finding> {
     let system = "You extract confirmed security findings. Reply with ONLY a JSON array (may be []). No tool calls, no prose, no markdown.";
     let previous = original.chars().take(9000).collect::<String>();
+    // Name what the reply actually was. Telling a model that only thought out
+    // loud that it "contained tool-call markup" asks it to correct something it
+    // did not do.
+    let thinking_only = looks_like_reasoning_only(original);
+    let what = if thinking_only {
+        "stopped after thinking out loud and never gave an answer"
+    } else {
+        "contained tool-call markup instead of the findings JSON"
+    };
     let mut user = format!(
-        "Your previous reply contained tool-call markup instead of the findings JSON. Using ONLY the evidence already in that reply, return the confirmed findings as a JSON array. If none are proven, return [].\n\nPREVIOUS REPLY:\n{previous}"
+        "Your previous reply {what}. Using ONLY the evidence already in that reply, return the confirmed findings as a JSON array. If none are proven, return [].\n\nPREVIOUS REPLY:\n{previous}"
     );
     let mut ran = false;
     if let Some(call) = crate::json_extract::parse_text_tool_call(original) {
@@ -1955,7 +1983,8 @@ async fn recover_findings(
     if !ran {
         let _ = tx
             .send(format!(
-                "🔧 {agent}: reply was a tool call, not findings — asking for a JSON-only answer"
+                "🔧 {agent}: {} — asking for a JSON-only answer",
+                if thinking_only { "reply was reasoning with no answer" } else { "reply was a tool call, not findings" }
             ))
             .await;
     }
@@ -1965,10 +1994,24 @@ async fn recover_findings(
     }
 }
 
+/// Whether the toolbox may install a tool it finds missing.
+///
+/// `--provision` is the operator's explicit yes to installing software onto
+/// *their own machine*, and it stays required there. A sandboxed run needs no
+/// such ceremony: the install lands in a throwaway container, and the pipeline
+/// already provisions the recon suite into that same container before the first
+/// round. Without this, a sandboxed run announced "auto-installs tools", then
+/// spent its rounds discovering that gau, subfinder and amass were missing and
+/// telling the operator to "pass --provision" — for an install it was free to
+/// perform.
+fn provision_allowed(cfg: &RunConfig) -> bool {
+    std::env::var("NEUROSPLOIT_PROVISION").ok().as_deref() == Some("1") || cfg.sandbox.is_some()
+}
+
 fn tool_run_cfg(cfg: &RunConfig) -> crate::toolbox::ToolRunConfig {
     crate::toolbox::ToolRunConfig {
         sandbox: cfg.sandbox.clone(),
-        provision: std::env::var("NEUROSPLOIT_PROVISION").ok().as_deref() == Some("1"),
+        provision: provision_allowed(cfg),
         timeout_secs: Some(180),
         audit_dir: cfg.workdir.as_ref().map(|w| std::path::PathBuf::from(w).join("toolbox")),
         scope: Some(effective_scope(cfg)),
@@ -2808,7 +2851,7 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
                 match pool.complete_routed(Task::Exploit, &ag.name, &system_eff, &user).await {
                     Ok((m, text)) => {
                         let mut f = extract_findings(&text, &ag.name);
-                        if f.is_empty() && looks_like_tool_call(&text) {
+                        if f.is_empty() && (looks_like_tool_call(&text) || looks_like_reasoning_only(&text)) {
                             f = recover_findings(pool, &ag.name, &text, &target, &tool_rc, &txc).await;
                         }
                         // Agents pick their own ids ("F1"), which collide across
@@ -3831,7 +3874,7 @@ pub async fn run_greybox(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Se
                 );
                 match pool.complete_routed(Task::Exploit, &ag.name, &ag.system, &user).await {
                     Ok((m, text)) => { let mut f = extract_findings(&text, &ag.name);
-                        if f.is_empty() && looks_like_tool_call(&text) {
+                        if f.is_empty() && (looks_like_tool_call(&text) || looks_like_reasoning_only(&text)) {
                             f = recover_findings(pool, &ag.name, &text, &target, &tool_rc, &txc).await;
                         }
                         let _ = txc.send(format!("exploit {} via {} → {} candidate(s)", ag.name, m.label(), f.len())).await;
@@ -5188,7 +5231,8 @@ async fn validate_with_persist(cfg: Option<&RunConfig>, candidates: Vec<Finding>
                     "Finding: {} | severity {} | {} | at {} | payload {} | evidence {} | impact {}",
                     f.title, f.severity, f.cwe, f.endpoint, f.payload, f.evidence, f.impact
                 );
-                let (yes, total) = pool.vote(sys, &q, vote_n, finder.as_deref()).await;
+                let tally = pool.vote_detail(sys, &q, vote_n, finder.as_deref()).await;
+                let (yes, total) = (tally.confirmed, tally.total());
                 f.validated = crate::pool::quorum_confirmed(&f.severity, yes, total);
                 f.votes = format!("{yes}/{total}");
                 if f.confidence == 0.0 && total > 0 {
@@ -5202,6 +5246,17 @@ async fn validate_with_persist(cfg: Option<&RunConfig>, candidates: Vec<Finding>
                     if f.validation_level.is_empty() || f.validation_level == "source-detection" {
                         f.validation_level = "ai-consensus".into();
                     }
+                } else if tally.no_verdict() {
+                    // Models answered and none gave a verdict — prose, or
+                    // reasoning that never reached a conclusion. That is a
+                    // validator failure, not a judgement on the finding, and
+                    // calling it a rejection buries the candidate under a
+                    // verdict nobody reached.
+                    f.review_status = "needs-review".into();
+                    f.review_reason = format!(
+                        "validator gave no readable verdict ({}/{total} answered without one)",
+                        tally.unclear
+                    );
                 } else if yes >= 1 || total == 0 {
                     f.review_status = "needs-review".into();
                     f.review_reason = if total == 0 { "validator unavailable".into() }
@@ -5261,7 +5316,10 @@ async fn validate_with_persist(cfg: Option<&RunConfig>, candidates: Vec<Finding>
                     f.repro_steps = vec![format!("curl -i -s '{}'   # inspect the response (status + headers + body) that proves this finding", f.endpoint)];
                 }
                 let label = if f.validated { "CONFIRMED" } else if f.review_status == "needs-review" { "needs-review" } else { "rejected" };
-                let _ = txc.send(format!("vote {} → {} ({})", f.title, label, f.votes)).await;
+                // `0/1` reads as "the validator said no". Say so when it did not
+                // say anything the harness could read.
+                let why = if tally.no_verdict() { " — validator gave no verdict" } else { "" };
+                let _ = txc.send(format!("vote {} → {} ({}){why}", f.title, label, f.votes)).await;
                 f
             }
         })
@@ -8308,6 +8366,39 @@ async fn kali_provision_recon_tools(sb: &crate::sandbox::Sandbox, tx: &Sender<St
     }
     // nuclei templates (quietly).
     if missing.iter().any(|m| m == "nuclei") { let _ = sb.exec("nuclei -update-templates -silent 2>/dev/null; true").await; }
+
+    // Every install above ends in `2>/dev/null; true`, so none of them can fail
+    // loudly. That made "📦 provisioning Kali recon tools: …" a promise with no
+    // result attached: a run could print it, install nothing, and then spend its
+    // tool rounds rediscovering that the tools were missing. Check what actually
+    // landed and say so.
+    let after = sb
+        .exec(&format!(
+            "for t in {}; do command -v $t >/dev/null 2>&1 || echo $t; done",
+            missing.join(" ")
+        ))
+        .await;
+    let still_missing: Vec<String> = match after {
+        Ok(o) => o.stdout.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
+        // The check itself failed — say that rather than imply success.
+        Err(e) => {
+            let _ = tx.send(format!("⚠ could not verify the Kali toolbox install: {e}")).await;
+            return;
+        }
+    };
+    let installed = missing.len() - still_missing.len();
+    if still_missing.is_empty() {
+        let _ = tx.send(format!("📦 provisioned {installed} Kali recon tool(s)")).await;
+    } else {
+        let _ = tx
+            .send(format!(
+                "⚠ provisioned {installed} of {} Kali recon tool(s) — still missing: {}. \
+                 Tool-recon will run with what is present.",
+                missing.len(),
+                still_missing.join(", ")
+            ))
+            .await;
+    }
 }
 
 /// One host's tool-recon result. Kept per host so every URL, endpoint and form
@@ -8636,7 +8727,7 @@ async fn agent_tool_round(
     );
     let run_cfg = crate::toolbox::ToolRunConfig {
         sandbox: cfg.sandbox.clone(),
-        provision: std::env::var("NEUROSPLOIT_PROVISION").ok().as_deref() == Some("1"),
+        provision: provision_allowed(cfg),
         timeout_secs: Some(180),
         audit_dir: cfg.workdir.as_ref().map(|w| std::path::PathBuf::from(w).join("toolbox")),
         scope: Some(effective_scope(cfg)),
@@ -9536,6 +9627,52 @@ mod ops_wiring_tests {
         assert_eq!(clean_finding_title("Source map exposed", "sourcemap"), "Source map exposed");
         assert_eq!(clean_finding_title("Source CSRF-Disabled Reviewer at plugins/docker/views.py:95", "code_csrf_disabled"),
                    "CSRF-Disabled plugins/docker/views.py:95");
+    }
+
+    /// The `cleartext_transmission` reply from the evidelo run, verbatim in
+    /// shape: the model thought about running curl and stopped. It carried no
+    /// tool-call markup, so recovery never fired and the turn was dropped with
+    /// "model may have produced malformed JSON".
+    #[test]
+    fn a_reply_that_is_only_thinking_is_recognised_not_called_malformed() {
+        let reply = "<thinking>\nwith HTTP downgrade and HSTS. Use curl; target is in scope. \
+                     Need verify with real responses. Let's inspect HTTP and HTTPS headers.\n\
+                     </thinking>\n\n<thought>\nRun curl for HTTP and HTTPS headers.\n</thought>";
+        assert!(looks_like_reasoning_only(reply));
+        assert!(!looks_like_tool_call(reply), "it carries no tool-call markup — that was the gap");
+        assert!(extract_findings(reply, "cleartext_transmission").is_empty());
+    }
+
+    #[test]
+    fn thinking_followed_by_an_answer_is_not_reasoning_only() {
+        let reply = "<thinking>let me check the header</thinking>\n\
+                     [{\"title\":\"Missing HSTS\",\"severity\":\"Low\"}]";
+        assert!(!looks_like_reasoning_only(reply));
+        let f = extract_findings(reply, "security_headers");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].title, "Missing HSTS");
+    }
+
+    #[test]
+    fn a_plain_reply_with_no_reasoning_block_is_not_reasoning_only() {
+        assert!(!looks_like_reasoning_only("[]"));
+        assert!(!looks_like_reasoning_only("I could not reach the target."));
+    }
+
+    /// A one-model panel that answers with prose produced `0/1`, which the
+    /// pipeline read as a rejection. The two have to stay apart.
+    #[test]
+    fn a_panel_that_gave_no_verdict_is_not_a_rejection() {
+        use crate::pool::VoteTally;
+        let silent = VoteTally { confirmed: 0, rejected: 0, unclear: 1 };
+        assert!(silent.no_verdict());
+        assert_eq!(silent.total(), 1);
+
+        let said_no = VoteTally { confirmed: 0, rejected: 1, unclear: 0 };
+        assert!(!said_no.no_verdict(), "an explicit rejection is a verdict");
+
+        let nobody_answered = VoteTally::default();
+        assert!(!nobody_answered.no_verdict(), "an empty panel is 'unavailable', handled separately");
     }
 
     fn test_agent(n: &str) -> Agent {
