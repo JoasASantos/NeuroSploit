@@ -972,7 +972,7 @@ dependencies = [
 
 [[package]]
 name = "neurosploit"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -990,7 +990,7 @@ dependencies = [
 
 [[package]]
 name = "neurosploit-harness"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "anyhow",
  "base64",
