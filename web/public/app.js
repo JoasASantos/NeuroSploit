@@ -10428,7 +10428,7 @@ const EXTRA_UI = [
     { key: 'deepTestLimit', label: 'Deep-reasoning cap', type: 'number', min: 1, max: 500, placeholder: 'no cap', help: 'Max findings that receive deep reasoning.', modes: ['run'] },
   ] },
   { group: 'Validation & control', items: [
-    { key: 'noValidate', label: 'Skip adversarial validation', help: 'Keep every finding as the agent reported it (unvalidated). Faster, noisier.', warn: true },
+    { key: 'validation', label: 'False-positive filter', type: 'select', values: [['', 'Normal — report confirmed + needs-review'], ['strict', 'Strict — report only confirmed findings'], ['off', 'Off — report everything, agent severity']], help: 'How hard the validator cuts. Deterministic gates run either way: a claim measured false on the wire is never reported.' },
     { key: 'checkpoints', label: 'Operator checkpoints', type: 'select', values: [['', 'Off'], ['record', 'Record high-impact actions'], ['enforce', 'Ask before high-impact actions']], help: 'Enforce pauses before DCSync, ADCS abuse, persistence or destructive actions.' },
     { key: 'authzMatrix', label: 'Authorization matrix', type: 'select', values: [['', 'Auto'], ['on', 'On'], ['off', 'Off']], help: 'Cross-role access tests when 2+ identities are configured. No model calls.' },
     { key: 'decisionBackend', label: 'Decision backend', type: 'select', values: [['', 'Default'], ['laya', 'Laya (local, free)'], ['typesafe', 'TypeSafe (hosted)']] },

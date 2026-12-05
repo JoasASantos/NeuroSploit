@@ -1,7 +1,7 @@
 use crate::agents::{Agent, Library};
 use crate::pool::{ModelPool, Task};
 use crate::rl::{severity_reward, RlState};
-use crate::types::{Finding, RunConfig};
+use crate::types::{Finding, RunConfig, ValidationMode};
 use crate::report;
 use futures::stream::{self, StreamExt};
 use serde::{Serialize, Deserialize};
@@ -5170,21 +5170,32 @@ async fn validate(cfg: Option<&RunConfig>, candidates: Vec<Finding>, pool: &Mode
 }
 
 async fn validate_with_persist(cfg: Option<&RunConfig>, candidates: Vec<Finding>, pool: &ModelPool, sys: &str, vote_n: usize, tx: &Sender<String>, workdir: Option<&str>) -> Vec<Finding> {
-    // --no-validate: operator opted out of the adversarial vote. Keep every
-    // finding with the severity its agent assigned, marked `unvalidated` — the
-    // panel discards nothing. (Set by the launcher when cfg.no_validate.)
-    if std::env::var("NEUROSPLOIT_NO_VALIDATE").map(|v| v == "1").unwrap_or(false) {
-        let _ = tx.send(format!("⚠ --no-validate: skipping the vote — keeping all {} finding(s) with agent-assigned severity", candidates.len())).await;
-        return candidates.into_iter().map(|mut f| {
+    let mode = validation_mode(cfg);
+    // --validation off: the operator opted out of the adversarial vote. Keep
+    // every finding with the severity its agent assigned, marked `unvalidated`.
+    // The deterministic gates below still run — opting out of opinions is not
+    // the same as opting out of measurement.
+    if mode == ValidationMode::Off {
+        let _ = tx.send(format!(
+            "⚠ --validation off: skipping the vote — keeping all {} finding(s) with agent-assigned severity",
+            candidates.len()
+        )).await;
+        let mut kept: Vec<Finding> = candidates.into_iter().map(|mut f| {
             f.validated = false;
             if f.review_status.is_empty() || f.review_status == "rejected" {
                 f.review_status = "unvalidated".into();
             }
             if f.review_reason.is_empty() {
-                f.review_reason = "validation vote skipped (--no-validate); kept with agent severity".into();
+                f.review_reason = "validation vote skipped (--validation off); kept with agent severity".into();
             }
             f
         }).collect();
+        if let Some(cfg) = cfg {
+            kept = crate::gates::enforce(cfg, kept, tx).await;
+        }
+        let (report, leads): (Vec<_>, Vec<_>) = kept.into_iter().partition(|f| reportable(f, mode));
+        persist_leads(workdir, &leads);
+        return report;
     }
     // Stamp the clock. A path is a sequence in time as much as in dependency:
     // the attack-path builder refuses to let a later step enable an earlier
@@ -5347,10 +5358,51 @@ async fn validate_with_persist(cfg: Option<&RunConfig>, candidates: Vec<Finding>
     if let Some(cfg) = cfg {
         flagged = crate::gates::enforce(cfg, flagged, tx).await;
     }
-    // Only validated findings are reported. Candidates/leads stay in leads.json.
-    let (validated_only, leads): (Vec<_>, Vec<_>) = flagged.into_iter().partition(|f| f.validated);
+    // What reaches the report is the operator's call, not the panel's. Under
+    // `strict` only a confirmed finding counts; under `normal` a candidate the
+    // gates deliberately kept for a human is reported flagged, because filing
+    // it as a lead is the same as deleting it for anyone reading the report.
+    let (report, leads): (Vec<_>, Vec<_>) = flagged.into_iter().partition(|f| reportable(f, mode));
+    if mode == ValidationMode::Normal {
+        let flagged_n = report.iter().filter(|f| !f.validated).count();
+        if flagged_n > 0 {
+            let _ = tx.send(format!(
+                "{flagged_n} finding(s) kept as needs-review — not confirmed, not discarded. \
+                 --validation strict reports only confirmed ones."
+            )).await;
+        }
+    }
     persist_leads(workdir, &leads);
-    validated_only
+    report
+}
+
+/// The run's validation mode. `cfg` is authoritative when the caller has one;
+/// the env var carries it to the call sites that do not.
+fn validation_mode(cfg: Option<&RunConfig>) -> ValidationMode {
+    if let Some(cfg) = cfg {
+        return cfg.validation;
+    }
+    std::env::var("NEUROSPLOIT_VALIDATION")
+        .ok()
+        .and_then(|v| ValidationMode::parse(&v))
+        .unwrap_or_default()
+}
+
+/// A verdict the harness measured on the wire, not one a model had an opinion
+/// about. `--validation off` waives opinions; it does not waive measurement,
+/// so reporting "HSTS is missing" against a response that carried HSTS stays
+/// impossible at every setting.
+fn disproved_on_the_wire(f: &Finding) -> bool {
+    f.review_status == "rejected" && f.validation_level == "deterministic"
+}
+
+/// Whether a finding is reported, or filed as a lead.
+fn reportable(f: &Finding, mode: ValidationMode) -> bool {
+    match mode {
+        ValidationMode::Strict => f.validated,
+        ValidationMode::Normal => f.validated || f.review_status != "rejected",
+        ValidationMode::Off => !disproved_on_the_wire(f),
+    }
 }
 
 /// Persist unconfirmed candidates as leads — visible for review, but never
@@ -9780,5 +9832,108 @@ mod ops_wiring_tests {
         tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
         assert!(!marker.exists(), "a grandchild survived the timeout kill");
         let _ = std::fs::remove_file(&marker);
+    }
+
+    // --- what reaches the report -------------------------------------------
+    //
+    // Every one of these is a regression test for the same defect: the final
+    // partition kept only `validated` findings, so the salvage logic above it
+    // ("kept & FLAGGED (not deleted)", "never delete it") filed its survivors
+    // as leads. A run against a real target reported 0 findings while
+    // leads.json held three candidates the harness had deliberately kept.
+
+    fn candidate(status: &str, level: &str) -> Finding {
+        Finding {
+            title: "candidate".into(),
+            validated: status == "confirmed",
+            review_status: status.into(),
+            validation_level: level.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_finding_kept_for_human_review_is_reported_not_filed_away() {
+        let f = candidate("needs-review", "");
+        assert!(reportable(&f, ValidationMode::Normal),
+            "needs-review is the harness saying 'keep this' — it must reach the report");
+    }
+
+    #[test]
+    fn strict_reports_only_what_the_panel_confirmed() {
+        assert!(reportable(&candidate("confirmed", "ai-consensus"), ValidationMode::Strict));
+        assert!(!reportable(&candidate("needs-review", ""), ValidationMode::Strict));
+    }
+
+    #[test]
+    fn a_vote_rejection_is_not_reported_unless_validation_is_off() {
+        let f = candidate("rejected", "");
+        assert!(!reportable(&f, ValidationMode::Normal));
+        assert!(!reportable(&f, ValidationMode::Strict));
+        // The vote never ran under `off`, so its opinion does not bind.
+        assert!(reportable(&f, ValidationMode::Off));
+    }
+
+    #[test]
+    fn turning_validation_off_still_reports_the_findings() {
+        // The old `--no-validate` set validated=false on everything and then
+        // the partition dropped everything: opting out produced an empty run.
+        let f = candidate("unvalidated", "");
+        assert!(reportable(&f, ValidationMode::Off));
+        assert!(reportable(&f, ValidationMode::Normal));
+    }
+
+    #[test]
+    fn a_claim_disproved_on_the_wire_stays_out_at_every_setting() {
+        // "Missing HSTS" against a response that carried HSTS. Measured, not
+        // judged — no operator setting may publish it.
+        let f = candidate("rejected", "deterministic");
+        for mode in [ValidationMode::Strict, ValidationMode::Normal, ValidationMode::Off] {
+            assert!(!reportable(&f, mode), "{mode:?} reported a measured-false claim");
+        }
+    }
+
+    #[test]
+    fn an_out_of_scope_endpoint_is_never_reported() {
+        let mut f = candidate("rejected", "deterministic");
+        f.review_reason = "gate: endpoint is outside the authorized scope".into();
+        assert!(!reportable(&f, ValidationMode::Off),
+            "scope is the authorization boundary, not a severity opinion");
+    }
+
+    #[test]
+    fn a_misspelled_validation_mode_is_an_error_not_a_default() {
+        assert_eq!(ValidationMode::parse("strict"), Some(ValidationMode::Strict));
+        assert_eq!(ValidationMode::parse("OFF"), Some(ValidationMode::Off));
+        assert_eq!(ValidationMode::parse("stict"), None);
+        assert_eq!(ValidationMode::default(), ValidationMode::Normal);
+    }
+
+    #[test]
+    fn the_run_that_reported_nothing_now_reports_what_it_kept() {
+        // The four candidates of ns-1796416348-www_evidelo_com_br, as its own
+        // leads.json recorded them. The run printed "0 validated finding(s)"
+        // while holding three it had deliberately kept for a human.
+        let recorded = [
+            ("needs-review", "deterministic", "robots.txt discloses administrative and API paths"),
+            ("needs-review", "deterministic", "Content-Security-Policy permits inline scripts"),
+            ("needs-review", "deterministic", "CVE-2026-114938 (Java4Shell) not applicable"),
+            // Measured false: the response carried HSTS.
+            ("rejected", "deterministic", "Missing Strict-Transport-Security header"),
+        ];
+        let findings: Vec<Finding> = recorded
+            .iter()
+            .map(|(status, level, title)| Finding {
+                title: (*title).into(),
+                validated: false,
+                review_status: (*status).into(),
+                validation_level: (*level).into(),
+                ..Default::default()
+            })
+            .collect();
+        let count = |m| findings.iter().filter(|f| reportable(f, m)).count();
+        assert_eq!(count(ValidationMode::Normal), 3, "the three kept candidates must be reported");
+        assert_eq!(count(ValidationMode::Off), 3, "off waives the vote, not the HSTS measurement");
+        assert_eq!(count(ValidationMode::Strict), 0, "strict confirmed none of them");
     }
 }

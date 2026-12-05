@@ -2407,6 +2407,9 @@ const EXTRA_FLAGS = {
   evasion: { flag: '--evasion', type: 'bool' },
   provision: { flag: '--provision', type: 'bool' },
   economy: { flag: '--economy', type: 'bool' },
+  validation: { flag: '--validation', type: 'enum', values: ['strict', 'normal', 'off'] },
+  // Kept for runs saved before the three-way dial existed; `--no-validate` is
+  // an alias for `--validation off`.
   noValidate: { flag: '--no-validate', type: 'bool' },
   offline: { flag: '--offline', type: 'bool' },
   allAgents: { flag: '--all-agents', type: 'bool', modes: ['run'] },
