@@ -119,18 +119,48 @@ fn installer_command(kind: &str, pkg: &str) -> Option<String> {
 /// allowed as installing the tool, and refusing to is how a run ends with
 /// `sh: 1: go: not found` after announcing it auto-installs tools.
 ///
-/// `ca-certificates` is in every entry because `kalilinux/kali-rolling` ships
-/// without a CA store. Without it the toolchain installs fine and then every
-/// fetch dies on `x509: certificate signed by unknown authority` — a failure
-/// that reads like a broken package name and is not one.
+/// The CA store is NOT bundled here on purpose — see [`ensure_ca_certs`]. This
+/// bootstrap is skipped once the toolchain binary exists, and a container that
+/// has `go` but no CA store is exactly the case that needs the certificates.
 fn toolchain_for(kind: &str) -> Option<(&'static str, &'static str)> {
     match kind {
-        "go" => Some(("go", "golang-go ca-certificates")),
-        "pipx" => Some(("pipx", "pipx ca-certificates")),
-        "cargo" => Some(("cargo", "cargo ca-certificates")),
-        "npm" => Some(("npm", "npm ca-certificates")),
-        "gem" => Some(("gem", "ruby ca-certificates")),
+        "go" => Some(("go", "golang-go")),
+        "pipx" => Some(("pipx", "pipx")),
+        "cargo" => Some(("cargo", "cargo")),
+        "npm" => Some(("npm", "npm")),
+        "gem" => Some(("gem", "ruby")),
         _ => None,
+    }
+}
+
+/// Make sure the container can verify TLS at all.
+///
+/// `kalilinux/kali-rolling` ships without a CA store, so every package
+/// manager that fetches over HTTPS dies on
+/// `x509: certificate signed by unknown authority` — a failure that reads like
+/// a broken package name and is not one.
+///
+/// This is deliberately separate from [`toolchain_for`]. Bundling the
+/// certificates into the toolchain bootstrap looked right and was wrong: that
+/// bootstrap only runs when the toolchain binary is MISSING, so a container
+/// where a previous attempt had already installed `go` skipped it entirely and
+/// kept failing every fetch. Observed in run ns-1796482767, where the error
+/// moved from `code 127: go: not found` to `code 1: x509: …` and stayed.
+///
+/// A precondition for installing anything is checked on its own, not as a
+/// side-effect of installing something else.
+async fn ensure_ca_certs(sb: &Sandbox) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    // /etc/ssl/certs/ca-certificates.crt is what OpenSSL and Go both read.
+    if sb.exec("test -s /etc/ssl/certs/ca-certificates.crt").await.map(|o| o.code == 0).unwrap_or(false) {
+        return;
+    }
+    if let Some(cmd) = installer_command("apt", "ca-certificates") {
+        let _ = sb.exec(&cmd).await;
+        let _ = sb.exec("update-ca-certificates").await;
     }
 }
 
@@ -280,6 +310,7 @@ pub async fn ensure_installed(
     }
     if let Some(sb) = sandbox {
         enable_apt_cache(sb).await;
+        ensure_ca_certs(sb).await;
     }
     let mut last_err = String::new();
     for (kind, pkg) in &spec.install {
@@ -637,20 +668,26 @@ mod provisioning_tests {
 
     #[test]
     fn go_is_bootstrapped_from_the_distro_package() {
-        assert_eq!(toolchain_for("go"), Some(("go", "golang-go ca-certificates")));
+        assert_eq!(toolchain_for("go"), Some(("go", "golang-go")));
     }
 
     #[test]
-    fn every_bootstrap_brings_a_ca_store() {
-        // kalilinux/kali-rolling ships no CA store. Verified in that image:
-        // golang-go alone installs, then every module fetch dies on
-        // "x509: certificate signed by unknown authority"; adding
-        // ca-certificates makes the same install succeed.
+    fn the_ca_store_is_not_tied_to_the_toolchain_bootstrap() {
+        // Run ns-1796482767: a container where a previous attempt had already
+        // installed go skipped the bootstrap (it only runs when the binary is
+        // missing) and therefore never got the CA store. The error moved from
+        // "code 127: go: not found" to "code 1: x509: certificate signed by
+        // unknown authority" and stayed there.
+        //
+        // A precondition for installing anything is checked on its own.
         for kind in ["go", "pipx", "cargo", "npm", "gem"] {
             let (_, pkgs) = toolchain_for(kind).unwrap();
-            assert!(pkgs.contains("ca-certificates"),
-                "{kind} would install and then fail every TLS fetch");
+            assert!(!pkgs.contains("ca-certificates"),
+                "{kind} hides the CA store behind a check that is skipped once \
+                 the toolchain exists — the exact case that needs it");
         }
+        // It is still installable: ensure_ca_certs() uses this recipe.
+        assert!(installer_command("apt", "ca-certificates").is_some());
     }
 
     #[test]
