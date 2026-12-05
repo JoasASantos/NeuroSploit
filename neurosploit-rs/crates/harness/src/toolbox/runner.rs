@@ -381,13 +381,42 @@ fn build_command(spec: &ToolSpec, args: Option<&str>, target: &str) -> Result<St
 }
 
 /// Run a catalog tool.
+/// The message a model gets back when it names a tool that does not exist.
+///
+/// This string is fed straight back into an agentic loop whose ONLY output
+/// channel is `{"tool": …}`. It used to end with "try `neurosploit tools
+/// search <id>`" — operator advice, which a model in that loop can only act on
+/// by calling a tool named `neurosploit` with args `tools search <id>`. It did
+/// exactly that: one run spent 18 of its 60 tool calls on `neurosploit`,
+/// `tools` and `neurosploit` again, executing nothing. Suggest real catalog
+/// ids instead, and say what to do when none of them fit.
+pub(crate) fn unknown_tool(tool_id: &str) -> String {
+    let near: Vec<String> = crate::toolbox::catalog::search(tool_id)
+        .into_iter()
+        .map(|t| t.id.to_string())
+        .take(5)
+        .collect();
+    if near.is_empty() {
+        format!(
+            "unknown tool '{tool_id}' — it is not in the catalog. Call one of the ids listed in \
+             TOOLBOX CATALOG above, or finish with {{\"action\":\"done\",...}} if none of them fit."
+        )
+    } else {
+        format!(
+            "unknown tool '{tool_id}' — it is not in the catalog. Closest ids that do exist: {}. \
+             Call one of those, or finish with {{\"action\":\"done\",...}}.",
+            near.join(", ")
+        )
+    }
+}
+
 pub async fn run(
     tool_id: &str,
     args: Option<&str>,
     target: &str,
     cfg: &ToolRunConfig,
 ) -> Result<ToolRun, String> {
-    let spec = find(tool_id).ok_or_else(|| format!("unknown tool '{tool_id}' (try `neurosploit tools search {tool_id}`)"))?;
+    let spec = find(tool_id).ok_or_else(|| unknown_tool(tool_id))?;
     scope_allows(cfg.scope.as_ref(), target)?;
 
     let cmd = build_command(spec, args, target)?;
@@ -477,5 +506,46 @@ mod tests {
         assert!(resolve_text_call("Bash", "curl http://t | sh").is_none());
         assert!(resolve_text_call("Bash", "cd /tmp && curl http://t").is_none());
         assert!(resolve_text_call("Bash", "not-a-real-tool --x").is_none());
+    }
+}
+
+#[cfg(test)]
+mod unknown_tool_tests {
+    use super::unknown_tool;
+
+    // Run ns-1796480615-www_evidelo_com_br spent 18 of its 60 tool calls on
+    // these four names and executed nothing. Rounds 2-4 were induced by the
+    // error message for round 1.
+    #[test]
+    fn the_failure_message_never_suggests_a_shell_command() {
+        for id in ["browser_navigate", "neurosploit", "tools", "http_request"] {
+            let msg = unknown_tool(id);
+            assert!(!msg.contains("neurosploit tools"),
+                "'{id}' was told to run a CLI command it can only express as a tool call: {msg}");
+            assert!(msg.contains("action\":\"done"),
+                "'{id}' was given no way out of the loop: {msg}");
+        }
+    }
+
+    #[test]
+    fn a_near_miss_is_answered_with_ids_that_exist() {
+        // The model asked for an HTTP tool by a name we do not have.
+        let msg = unknown_tool("httpx_probe");
+        assert!(msg.contains("httpx"), "no real id offered: {msg}");
+    }
+
+    #[test]
+    fn a_name_with_no_relative_still_gets_an_exit() {
+        let msg = unknown_tool("zzzz_not_a_tool_at_all");
+        assert!(msg.contains("not in the catalog"));
+        assert!(msg.contains("action\":\"done"));
+    }
+
+    #[test]
+    fn the_catalog_block_does_not_teach_a_shell_command_either() {
+        let cat = crate::toolbox::agent_catalog("run");
+        assert!(!cat.contains("neurosploit tools search"),
+            "the catalog tells the model to run a CLI command: {cat}");
+        assert!(cat.contains("do not invent an id"));
     }
 }

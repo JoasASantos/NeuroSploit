@@ -372,7 +372,24 @@ pub async fn run_reactive(
             // Inject methodology from knowledge base when relevant
             let task_desc = format!("{:?} {}", intent.action, intent.rationale);
             let methodology = kb.methodology_for(&task_desc, 2, 3000);
-            let mcp_block = if mcp_context.is_empty() { String::new() } else { format!("\n{}\n", *mcp_context) };
+            // The MCP profile text names Playwright/REA tool ids (browser_navigate,
+            // browser_click…). Those are dispatched by an MCP client, NOT by
+            // `toolbox::run`, which is the only executor this worker's JSON
+            // protocol reaches. Showing both lists made the model pick the first
+            // one and fail every round on a name the loop cannot call, so when
+            // the tool loop is on the MCP block is marked as what it is: context
+            // about the engagement, not a menu of callable ids.
+            let mcp_block = if mcp_context.is_empty() {
+                String::new()
+            } else if tool_budget.is_some() {
+                format!(
+                    "\nENGAGEMENT CONTEXT (background — these tool names are NOT callable from \
+                     this loop; only TOOL CATALOG ids below are):\n{}\n",
+                    *mcp_context
+                )
+            } else {
+                format!("\n{}\n", *mcp_context)
+            };
             let probe_block = if probe_context.is_empty() { String::new() } else { (*probe_context).clone() };
             let activity_block = crate::activity::prompt_block(cfg.workdir.as_deref(), None);
             // With the worker tool loop on, the model must see the real catalog so
