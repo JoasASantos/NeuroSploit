@@ -105,6 +105,38 @@ fn installer_command(kind: &str, pkg: &str) -> Option<String> {
     }
 }
 
+/// The toolchain a package installer needs in order to run at all, and the
+/// Debian packages that provide it.
+///
+/// `go install …` is useless on an image without Go. A Kali container is a
+/// throwaway: if provisioning is allowed there, installing the toolchain is as
+/// allowed as installing the tool, and refusing to is how a run ends with
+/// `sh: 1: go: not found` after announcing it auto-installs tools.
+///
+/// `ca-certificates` is in every entry because `kalilinux/kali-rolling` ships
+/// without a CA store. Without it the toolchain installs fine and then every
+/// fetch dies on `x509: certificate signed by unknown authority` — a failure
+/// that reads like a broken package name and is not one.
+fn toolchain_for(kind: &str) -> Option<(&'static str, &'static str)> {
+    match kind {
+        "go" => Some(("go", "golang-go ca-certificates")),
+        "pipx" => Some(("pipx", "pipx ca-certificates")),
+        "cargo" => Some(("cargo", "cargo ca-certificates")),
+        "npm" => Some(("npm", "npm ca-certificates")),
+        "gem" => Some(("gem", "ruby ca-certificates")),
+        _ => None,
+    }
+}
+
+/// Is `binary` on PATH, in the sandbox when there is one and on this host
+/// otherwise?
+async fn have(binary: &str, sandbox: Option<&Sandbox>) -> Result<bool, String> {
+    match sandbox {
+        Some(sb) => Ok(sb.exec(&format!("command -v {}", shell_quote(binary))).await?.code == 0),
+        None => Ok(host_has(binary).await),
+    }
+}
+
 async fn run_shell(command: &str, timeout_secs: u64, sandbox: Option<&Sandbox>) -> Result<(i32, String, String, bool), String> {
     if let Some(sb) = sandbox {
         let out = sb.exec(command).await?;
@@ -211,15 +243,7 @@ pub async fn ensure_installed(
     cfg: &ToolRunConfig,
     sandbox: Option<&Sandbox>,
 ) -> Result<(bool, bool), String> {
-    let installed = if let Some(sb) = sandbox {
-        sb.exec(&format!("command -v {}", shell_quote(&spec.binary)))
-            .await?
-            .code
-            == 0
-    } else {
-        host_has(&spec.binary).await
-    };
-    if installed {
+    if have(&spec.binary, sandbox).await? {
         return Ok((true, false));
     }
     if !cfg.provision {
@@ -228,17 +252,23 @@ pub async fn ensure_installed(
     let mut last_err = String::new();
     for (kind, pkg) in &spec.install {
         let Some(cmd) = installer_command(kind, pkg) else { continue };
+        // Bootstrap the toolchain this recipe runs on, if the image lacks it.
+        if let Some((bin, tc_pkg)) = toolchain_for(kind) {
+            if !have(bin, sandbox).await? {
+                let Some(boot) = installer_command("apt", tc_pkg) else { continue };
+                let (c, o, e, t) = run_shell(&boot, INSTALL_TIMEOUT, sandbox).await?;
+                if c != 0 || t || !have(bin, sandbox).await? {
+                    last_err = format!(
+                        "{kind} is not installed and `{tc_pkg}` could not be added: {}",
+                        if t { "timed out".into() } else { e.lines().last().unwrap_or(&o).trim().to_string() }
+                    );
+                    continue;
+                }
+            }
+        }
         let (code, out, err, timed) = run_shell(&cmd, INSTALL_TIMEOUT, sandbox).await?;
         if code == 0 && !timed {
-            let now = if let Some(sb) = sandbox {
-                sb.exec(&format!("command -v {}", shell_quote(&spec.binary)))
-                    .await?
-                    .code
-                    == 0
-            } else {
-                host_has(&spec.binary).await
-            };
-            if now {
+            if have(&spec.binary, sandbox).await? {
                 return Ok((true, true));
             }
             last_err = format!("{kind} install succeeded but `{}` is still not on PATH", spec.binary);
@@ -547,5 +577,67 @@ mod unknown_tool_tests {
         assert!(!cat.contains("neurosploit tools search"),
             "the catalog tells the model to run a CLI command: {cat}");
         assert!(cat.contains("do not invent an id"));
+    }
+}
+
+#[cfg(test)]
+mod provisioning_tests {
+    use super::{installer_command, toolchain_for};
+    use crate::toolbox::catalog::find;
+
+    // Run ns-1796480615 inside a Kali container:
+    //   httpx  -> "go install failed (code 127): sh: 1: go: not found"
+    //   crt_sh -> "install `curl` manually and put it on PATH"
+    // Both while the run had announced it auto-installs tools.
+
+    #[test]
+    fn every_package_installer_names_the_toolchain_it_needs() {
+        for kind in ["go", "pipx", "cargo", "npm", "gem"] {
+            let (bin, pkg) = toolchain_for(kind)
+                .unwrap_or_else(|| panic!("{kind} can fail with 'not found' and has no bootstrap"));
+            assert!(!bin.is_empty() && !pkg.is_empty());
+            assert!(installer_command("apt", pkg).is_some(), "{pkg} is not apt-installable");
+        }
+        // apt and docker are not run through an interpreter of their own.
+        assert!(toolchain_for("apt").is_none());
+        assert!(toolchain_for("docker").is_none());
+    }
+
+    #[test]
+    fn go_is_bootstrapped_from_the_distro_package() {
+        assert_eq!(toolchain_for("go"), Some(("go", "golang-go ca-certificates")));
+    }
+
+    #[test]
+    fn every_bootstrap_brings_a_ca_store() {
+        // kalilinux/kali-rolling ships no CA store. Verified in that image:
+        // golang-go alone installs, then every module fetch dies on
+        // "x509: certificate signed by unknown authority"; adding
+        // ca-certificates makes the same install succeed.
+        for kind in ["go", "pipx", "cargo", "npm", "gem"] {
+            let (_, pkgs) = toolchain_for(kind).unwrap();
+            assert!(pkgs.contains("ca-certificates"),
+                "{kind} would install and then fail every TLS fetch");
+        }
+    }
+
+    #[test]
+    fn the_tools_that_sent_operators_to_a_shell_now_install_themselves() {
+        for id in ["crt_sh", "curl", "wget", "host", "file", "httprobe"] {
+            let spec = find(id).unwrap_or_else(|| panic!("{id} left the catalog"));
+            assert!(!spec.install.is_empty(),
+                "{id} still has no install recipe — in a throwaway container \
+                 'install it manually' is not an option the run has");
+            for kind in spec.install.keys() {
+                assert!(installer_command(kind, "x").is_some(), "{id}: unknown installer '{kind}'");
+            }
+        }
+    }
+
+    #[test]
+    fn httpx_still_installs_from_go() {
+        let spec = find("httpx").unwrap();
+        assert_eq!(spec.install.get("go").map(String::as_str),
+            Some("github.com/projectdiscovery/httpx/cmd/httpx"));
     }
 }
