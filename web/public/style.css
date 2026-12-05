@@ -3299,6 +3299,26 @@ a.chat-cite:hover { border-color: var(--accent, #7c5cff); color: var(--accent, #
 .chat-tools-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-dim); cursor: pointer; user-select: none; }
 .chat-tools-toggle input { accent-color: var(--accent, #7c5cff); }
 
+/* Custom LLM providers */
+.cp-list { display: flex; flex-direction: column; gap: 7px; }
+.cp-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+.cp-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 180px; flex: 1; }
+.cp-name { font-weight: 600; font-size: var(--fs-sm); }
+.cp-url { font-size: 11px; color: var(--text-dim); background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; }
+.cp-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.cp-tag { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 7px; border-radius: 4px; background: var(--surface-3, var(--surface)); border: 1px solid var(--border); color: var(--text-dim); }
+.cp-tag.ok { border-color: var(--sev-low-fg, #4ba3d4); color: var(--sev-low-fg, #4ba3d4); }
+.cp-tag.warn { border-color: var(--sev-medium-fg, #d4a84b); color: var(--sev-medium-fg, #d4a84b); }
+.cp-row-act { display: flex; gap: 5px; margin-left: auto; }
+
+.cp-form { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.cp-form-head { font-size: var(--fs-sm); font-weight: 600; }
+.cp-form input[readonly] { opacity: .65; cursor: not-allowed; }
+.cp-adv { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; }
+.cp-adv > summary { cursor: pointer; padding: 9px 0; font-size: var(--fs-sm); color: var(--text-dim); }
+.cp-adv[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 11px; }
+.cp-adv > :last-child { padding-bottom: 12px; }
+
 .chat-refs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 22px 10px; }
 .chat-ref { font-size: 11px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; color: var(--text-dim); }
 .chat-ref b { margin-left: 6px; cursor: pointer; color: var(--text-faint); }

@@ -1827,17 +1827,43 @@ async function listTree(abs, rel, depth = 0) {
 
 /// Run the real CLI against a run directory and capture its output. The web
 /// console never re-implements harness logic — it shells out, like `rebuild`.
-function runCli(args) {
+/// `timeoutMs` bounds commands that reach the network — verifying a key against
+/// an operator-supplied gateway can hang on a host that never answers, and an
+/// HTTP request of ours must not hang with it. 0 means wait indefinitely, which
+/// stays the default so existing callers are unchanged.
+function runCli(args, timeoutMs = 0) {
   return new Promise((resolve) => {
     if (!BIN) return resolve({ code: -1, buf: 'neurosploit binary not found — run `cargo build --release` in neurosploit-rs/' });
     const child = spawn(BIN, args, { cwd: ROOT, env: { ...process.env, ...envOverrides() } });
     let stdout = '';
     let stderr = '';
+    let timer = null;
+    let timedOut = false;
+    const done = (r) => { if (timer) clearTimeout(timer); resolve(r); };
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
+    }
     child.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
     child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
-    child.on('close', (code) => resolve({ code, buf: stripAnsi(stdout), stderr: stripAnsi(stderr) }));
-    child.on('error', (e) => resolve({ code: -1, buf: e.message, stderr: '' }));
+    child.on('close', (code) => done({
+      code: timedOut ? -1 : code,
+      buf: stripAnsi(stdout),
+      stderr: timedOut ? `timed out after ${timeoutMs}ms` : stripAnsi(stderr),
+    }));
+    child.on('error', (e) => done({ code: -1, buf: e.message, stderr: '' }));
   });
+}
+
+/// The reason a CLI call failed, fit to show a person. The binary prints an
+/// `[auto] …` configuration banner before anything else, and pasting that into
+/// a toast buries the one line that says what went wrong.
+function cliError(r, fallback) {
+  const lines = `${r.stderr || ''}\n${r.buf || ''}`
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('[auto]') && !l.startsWith('[*]'));
+  const named = lines.find((l) => l.startsWith('Error:') || l.startsWith('error:'));
+  return (named ? named.replace(/^[Ee]rror:\s*/, '') : lines[0]) || fallback;
 }
 
 /// The attack graph a run produced: chains, the dependency todolist and the
@@ -4358,7 +4384,21 @@ const server = http.createServer(async (req, res) => {
 
     // ---- providers / API keys (persisted to .neurosploit/keys.json) ----
     if (req.method === 'GET' && p === '/api/providers') {
-      return sendJson(res, 200, PROVIDERS.map(({ key, label, kind, models }) => ({ key, label, kind, models })));
+      // Custom providers are listed alongside the built-ins, which is the
+      // whole point of registering one: it becomes selectable everywhere a
+      // model is chosen, instead of only working if you type `name:model`.
+      const raw = await readJsonSafe(path.join(ROOT, '.neurosploit', 'custom_providers.json'), {});
+      const builtinKeys = new Set(PROVIDERS.map((x) => x.key));
+      const custom = Object.entries(raw || {})
+        .filter(([name]) => !builtinKeys.has(name))  // a custom name never shadows a built-in
+        .map(([name, v]) => {
+          const prof = typeof v === 'string' ? { base_url: v } : (v || {});
+          return { key: name, label: `${name} (custom)`, kind: 'custom', models: prof.models || [], custom: true };
+        });
+      return sendJson(res, 200, [
+        ...PROVIDERS.map(({ key, label, kind, models }) => ({ key, label, kind, models })),
+        ...custom,
+      ]);
     }
     {
       // Full catalog for any provider (live when a key/public endpoint exists,
@@ -4366,11 +4406,106 @@ const server = http.createServer(async (req, res) => {
       const pm = p.match(/^\/api\/providers\/([\w-]+)\/models$/);
       if (req.method === 'GET' && pm) {
         const key = pm[1];
-        if (!PROVIDERS.some((x) => x.key === key)) return sendJson(res, 404, { error: 'unknown provider' });
+        if (!PROVIDERS.some((x) => x.key === key)) {
+          // A registered custom provider answers with the ids the operator
+          // listed. An empty list is not an error: any id can still be typed.
+          const raw = await readJsonSafe(path.join(ROOT, '.neurosploit', 'custom_providers.json'), {});
+          const v = raw && raw[key];
+          if (v === undefined) return sendJson(res, 404, { error: 'unknown provider' });
+          const prof = typeof v === 'string' ? {} : (v || {});
+          return sendJson(res, 200, { key, models: prof.models || [], source: 'custom' });
+        }
         const r = await providerModels(key);
         return sendJson(res, 200, { key, models: r.models, source: r.source });
       }
     }
+    // ---- custom providers -------------------------------------------------
+    // Reads go straight to the registry the harness itself reads. Writes go
+    // through `neurosploit provider`, so the CLI keeps owning validation, the
+    // built-in-name collision check and the merge-don't-replace semantics —
+    // reimplementing those here is how the two drift apart.
+    if (p === '/api/custom-providers') {
+      if (req.method === 'GET') {
+        const raw = await readJsonSafe(path.join(ROOT, '.neurosploit', 'custom_providers.json'), {});
+        const keys = await readJsonSafe(path.join(ROOT, '.neurosploit', 'keys.json'), {});
+        const out = Object.entries(raw || {}).map(([name, v]) => {
+          // The registry started as {name: base_url}; both forms are live.
+          const prof = typeof v === 'string' ? { base_url: v } : (v || {});
+          return {
+            name,
+            base_url: prof.base_url || '',
+            format: prof.format || 'openai',
+            models: prof.models || [],
+            proxy: prof.proxy || '',
+            session_header: prof.session_header || '',
+            user_agent: prof.user_agent || '',
+            rps: prof.rps || 0,
+            rpm: prof.rpm || 0,
+            context_k: prof.context_k || 0,
+            price_input: prof.price_input || 0,
+            price_output: prof.price_output || 0,
+            price_cache_read: prof.price_cache_read || 0,
+            price_cache_write: prof.price_cache_write || 0,
+            key_set: !!(keys && keys[name]),
+          };
+        });
+        return sendJson(res, 200, out);
+      }
+      if (req.method === 'POST') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const b = await readBody(req);
+        const name = String(b.name || '').trim();
+        if (!/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(name)) {
+          return sendJson(res, 400, { error: 'name must be 1-32 chars: letters, digits, dash, underscore' });
+        }
+        const args = ['provider', 'add', name];
+        const str = { base_url: '--base-url', format: '--format', proxy: '--proxy',
+          session_header: '--session-header', user_agent: '--user-agent' };
+        for (const [k, flag] of Object.entries(str)) {
+          const v = String(b[k] ?? '').trim();
+          if (v) args.push(flag, v);
+        }
+        const num = { rps: '--rps', rpm: '--rpm', context_k: '--context-k',
+          price_input: '--price-input', price_output: '--price-output',
+          price_cache_read: '--price-cache-read', price_cache_write: '--price-cache-write' };
+        for (const [k, flag] of Object.entries(num)) {
+          // Only send what the form actually set: an omitted flag leaves the
+          // stored value alone, which is what makes editing one field safe.
+          if (b[k] === undefined || b[k] === null || b[k] === '') continue;
+          const n = Number(b[k]);
+          if (!Number.isFinite(n) || n < 0) return sendJson(res, 400, { error: `${k} must be a non-negative number` });
+          args.push(flag, String(n));
+        }
+        const models = Array.isArray(b.models) ? b.models
+          : String(b.models || '').split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+        for (const m of models) args.push('--model', m);
+
+        const r = await runCli(args);
+        if (r.code !== 0) {
+          return sendJson(res, 400, { error: cliError(r, 'provider add failed') });
+        }
+        // The key is a normal keystore entry under the provider's own name.
+        if (b.api_key) {
+          // Verification calls the operator's own gateway: bound it, and treat
+          // a failure as a warning rather than losing the saved provider.
+          const kr = await runCli(['key', 'add', '--provider', name, String(b.api_key)], 30000);
+          if (kr.code !== 0) {
+            return sendJson(res, 200, { ok: true, warning: `provider saved, key not verified: ${(kr.stderr || kr.buf).trim().slice(0, 300)}` });
+          }
+        }
+        return sendJson(res, 200, { ok: true, message: (r.buf || '').trim() });
+      }
+    }
+    {
+      const cpm = p.match(/^\/api\/custom-providers\/([\w-]{1,32})$/);
+      if (cpm && req.method === 'DELETE') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const r = await runCli(['provider', 'remove', cpm[1]]);
+        if (r.code !== 0) return sendJson(res, 400, { error: cliError(r, 'remove failed') });
+        return sendJson(res, 200, { ok: true });
+      }
+    }
+
     if (req.method === 'GET' && p === '/api/subscriptions') {
       return sendJson(res, 200, SUB_CLIS.map((c) => ({
         provider: c.provider, label: c.label, bin: c.bin, login: c.login,

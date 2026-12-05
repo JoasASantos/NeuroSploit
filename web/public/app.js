@@ -733,6 +733,7 @@ async function loadProviders() {
       if (cfg.reactive === 'off') rbox.checked = false;
       else if (cfg.reactive === 'on') rbox.checked = true;
     }
+    applyModelDefaults(cfg);
     if (cfg.defaultModel) {
       const parts = cfg.defaultModel.split(':');
       if (parts.length >= 2) {
@@ -749,6 +750,37 @@ async function loadProviders() {
   } catch {}
   onProviderChange();
 }
+/// Seed a new run from the saved routing defaults. These only ever pre-fill:
+/// anything the operator already typed into the wizard wins, because a default
+/// that overwrites a deliberate choice is worse than no default.
+function applyModelDefaults(cfg) {
+  if (!cfg) return;
+  if (Array.isArray(cfg.fallbackModels) && cfg.fallbackModels.length && !state.extraModels?.length) {
+    state.extraModels = cfg.fallbackModels.map((ref) => {
+      const i = ref.indexOf(':');
+      if (i < 0) return null;
+      let model = ref.slice(i + 1);
+      let authMode = 'api';
+      if (model.endsWith(':sub')) { model = model.slice(0, -4); authMode = 'subscription'; }
+      return { provider: ref.slice(0, i), model, authMode };
+    }).filter(Boolean);
+    if (typeof renderExtraModels === 'function') renderExtraModels();
+  }
+  if (cfg.budget) { const b = $('#fieldBudget'); if (b && !b.value) b.value = cfg.budget; }
+  const tl = $('#fieldTokenLimit');
+  if (tl && !Number(tl.value) && cfg.tokenLimit) tl.value = String(cfg.tokenLimit);
+  // Temperature has no field of its own in the wizard: it lives in the extra
+  // options bag the launcher reads, so that is where the default belongs.
+  if (cfg.temperature !== '' && cfg.temperature !== undefined && cfg.temperature !== null
+      && state.extra && state.extra.temperature === undefined) {
+    const t = Number(cfg.temperature);
+    if (Number.isFinite(t) && t >= 0 && t <= 2) {
+      state.extra.temperature = t;
+      if (typeof renderExtraOptions === 'function') renderExtraOptions();
+    }
+  }
+}
+
 function sanitizeModelSelect(prefer) {
   const ms = $('#fieldModelSelect');
   if (!ms) return;
@@ -7173,6 +7205,13 @@ async function saveSettings() {
     autonomy: $('#settingAutonomy')?.value || 'standard',
     mcpProfile: $('#settingMcpProfile')?.value || '',
     reactive: $('#settingReactive')?.value || 'off',
+    // The run launcher has taken these since budgets existed; only the wizard
+    // could set them, one run at a time. These are the defaults it starts from.
+    fallbackModels: ($('#settingFallback')?.value || '')
+      .split('\n').map((s) => s.trim()).filter(Boolean),
+    budget: $('#settingBudget')?.value || '',
+    tokenLimit: Number($('#settingTokenLimit')?.value || 0) || 0,
+    temperature: $('#settingTemp')?.value === '' ? '' : Number($('#settingTemp')?.value),
   };
   try { await api('/api/config/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }); toast('Settings saved', 'ok'); }
   catch (e) { toast(`Failed: ${e.message}`, 'error'); }
@@ -7903,6 +7942,52 @@ loadSettings = async function loadSettingsV5() {
         <div class="page-actions"><button class="btn btn-primary" id="btnSettingsSave">Save defaults</button></div>
       </section>
 
+      <section class="card" id="modelRoutingCard">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Model routing &amp; budget</div>
+            <div class="card-desc">Defaults for every new pentest. The run can still override them.</div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="settingFallback">Fallback models</label>
+          <textarea id="settingFallback" rows="3" spellcheck="false"
+            placeholder="anthropic:claude-sonnet-5&#10;mygw:llama-3.1-70b">${esc((cfg.fallbackModels || []).join('\n'))}</textarea>
+          <div class="field-help">One <code>provider:model</code> per line, tried in order after the default above. More than one also enables voting on a disputed finding. Append <code>:sub</code> to use a subscription CLI instead of an API key.</div>
+        </div>
+        <div class="field-row">
+          <div class="form-group">
+            <label for="settingBudget">Reasoning budget</label>
+            <select id="settingBudget">
+              ${opt('', cfg.budget || '', 'Unlimited (full run)')}${opt('eco', cfg.budget, 'Eco')}${opt('balanced', cfg.budget, 'Balanced')}${opt('aggressive', cfg.budget, 'Aggressive')}
+            </select>
+            <div class="field-help">How to spend reasoning, not how much exists.</div>
+          </div>
+          <div class="form-group">
+            <label for="settingTokenLimit">Token ceiling</label>
+            <input id="settingTokenLimit" type="number" min="0" step="1000" value="${esc(String(cfg.tokenLimit || 0))}">
+            <div class="field-help">Hard cap per run. 0 = none.</div>
+          </div>
+          <div class="form-group">
+            <label for="settingTemp">Temperature</label>
+            <input id="settingTemp" type="number" min="0" max="2" step="0.1" placeholder="0.2" value="${cfg.temperature === '' || cfg.temperature === undefined ? '' : esc(String(cfg.temperature))}">
+            <div class="field-help">0 is deterministic. API path only — subscription CLIs expose no such knob.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="customProvidersCard">
+        <div class="card-head">
+          <div>
+            <div class="card-title">Custom LLM providers</div>
+            <div class="card-desc">Any OpenAI- or Anthropic-compatible endpoint — a private gateway, vLLM, LM Studio, Ollama, a router. Registered here it becomes selectable everywhere, as <code>name:model</code>.</div>
+          </div>
+          <button class="btn btn-sm" id="btnCpNew">Add provider</button>
+        </div>
+        <div id="cpList"><div class="field-help">Loading…</div></div>
+        <form class="cp-form" id="cpForm" hidden></form>
+      </section>
+
       <div class="settings-side">
         <section class="card">
           <div class="card-head"><div><div class="card-title">Model keys</div><div class="card-desc">${connected ? `${connected} provider${connected === 1 ? '' : 's'} connected` : 'No provider connected yet'}</div></div>
@@ -7923,6 +8008,7 @@ loadSettings = async function loadSettingsV5() {
         </section>
       </div>
     </div>`;
+    renderCustomProviders();
     // Two-step picker: provider → model, with the live catalog when available.
     {
       const provSel = $('#settingProvider');
@@ -8126,6 +8212,184 @@ function syncAiSummary() {
   show($('#btnAiAddKey'), !sub && !hasKey);
   $('.ai-card')?.classList.toggle('needs-key', !sub && !hasKey);
 }
+
+// ---------------------------------------------------------------------------
+// custom LLM providers
+//
+// `neurosploit provider add` has taken a full profile for a while; the console
+// only ever offered a key box against the fixed provider list, so registering a
+// gateway meant dropping to a terminal. Every field the CLI accepts is here,
+// and nothing here is cosmetic — each one changes how a request is made, what
+// it costs or how fast it is allowed to go.
+// ---------------------------------------------------------------------------
+
+const CP_FIELDS = [
+  { k: 'base_url', label: 'Base URL', ph: 'https://gateway.internal/v1', req: true,
+    help: 'Endpoint root. The wire path (/chat/completions) is appended.' },
+  { k: 'models', label: 'Models', ph: 'gpt-4o, llama-3.1-70b',
+    help: 'Comma-separated, to fill the pickers. Any id can still be typed, so this is convenience, not a limit.' },
+];
+const CP_ADVANCED = [
+  { k: 'proxy', label: 'Proxy', ph: 'socks5://127.0.0.1:1080',
+    help: 'Routes only this provider. Empty connects directly.' },
+  { k: 'session_header', label: 'Session header', ph: 'X-Session-Id',
+    help: 'For gateways that pin prompt-cache routing on a stable per-run id.' },
+  { k: 'user_agent', label: 'User-Agent', ph: 'NeuroSploit/4.6' },
+];
+const CP_LIMITS = [
+  { k: 'rps', label: 'Requests / second', ph: '0', help: '0 = unlimited' },
+  { k: 'rpm', label: 'Requests / minute', ph: '0', help: '0 = unlimited' },
+  { k: 'context_k', label: 'Context (K tokens)', ph: '0', help: '0 = global default' },
+];
+const CP_PRICES = [
+  { k: 'price_input', label: 'Input' }, { k: 'price_output', label: 'Output' },
+  { k: 'price_cache_read', label: 'Cache read' }, { k: 'price_cache_write', label: 'Cache write' },
+];
+
+async function renderCustomProviders() {
+  const list = $('#cpList');
+  if (!list) return;
+  let all = [];
+  try { all = await api('/api/custom-providers'); } catch (e) {
+    list.innerHTML = `<div class="field-help">Could not read the registry: ${esc(e.message)}</div>`;
+    return;
+  }
+  list.innerHTML = all.length ? `<div class="cp-list">${all.map((c) => `
+    <div class="cp-row">
+      <div class="cp-row-main">
+        <span class="cp-name">${esc(c.name)}</span>
+        <code class="cp-url">${esc(c.base_url || '(no base URL)')}</code>
+      </div>
+      <div class="cp-tags">
+        <span class="cp-tag">${esc(c.format || 'openai')}</span>
+        <span class="cp-tag ${c.key_set ? 'ok' : 'warn'}">${c.key_set ? 'key set' : 'no key'}</span>
+        ${c.proxy ? '<span class="cp-tag">proxied</span>' : ''}
+        ${(c.rps || c.rpm) ? '<span class="cp-tag">rate-limited</span>' : ''}
+        ${(c.price_input || c.price_output) ? '<span class="cp-tag">priced</span>' : '<span class="cp-tag warn" title="The cost ledger will guess from the model name, which tells it nothing about a private gateway">unpriced</span>'}
+        ${c.models?.length ? `<span class="cp-tag">${c.models.length} model${c.models.length === 1 ? '' : 's'}</span>` : ''}
+      </div>
+      <div class="cp-row-act">
+        <button class="btn btn-ghost btn-sm" data-cp-edit="${esc(c.name)}">Edit</button>
+        <button class="btn btn-ghost btn-sm" data-cp-del="${esc(c.name)}">Remove</button>
+      </div>
+    </div>`).join('')}</div>`
+    : '<div class="field-help">None registered. Everything the CLI takes is here — base URL, wire format, proxy, rate limits and per-million-token prices.</div>';
+
+  state.customProviders = all;
+  $$('[data-cp-edit]', list).forEach((b) =>
+    b.addEventListener('click', () => cpOpenForm(all.find((x) => x.name === b.dataset.cpEdit))));
+  $$('[data-cp-del]', list).forEach((b) => b.addEventListener('click', async () => {
+    const name = b.dataset.cpDel;
+    if (!confirm(`Remove provider "${name}"? Runs that reference ${name}:<model> will stop resolving. Its API key is removed separately.`)) return;
+    try {
+      await api(`/api/custom-providers/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      toast(`${name} removed`, 'ok');
+      state.providers = await api('/api/providers').catch(() => state.providers);
+      renderCustomProviders();
+    } catch (e) { toast(e.message, 'error'); }
+  }));
+}
+
+function cpOpenForm(existing) {
+  const form = $('#cpForm');
+  if (!form) return;
+  const c = existing || {};
+  const editing = !!existing;
+  const val = (k) => (c[k] === undefined || c[k] === 0 ? '' : String(c[k]));
+  const text = (f, pre = '') => `
+    <div class="form-group">
+      <label for="cp_${f.k}">${esc(f.label)}${f.req ? ' <span class="req">required</span>' : ''}</label>
+      <input id="cp_${f.k}" type="text" spellcheck="false" placeholder="${esc(f.ph || '')}"
+             value="${esc(f.k === 'models' ? (c.models || []).join(', ') : val(f.k))}">
+      ${f.help ? `<div class="field-help">${esc(f.help)}</div>` : ''}${pre}
+    </div>`;
+
+  form.innerHTML = `
+    <div class="cp-form-head">${editing ? `Editing <b>${esc(c.name)}</b>` : 'New provider'}</div>
+    <div class="field-row">
+      <div class="form-group">
+        <label for="cp_name">Name${editing ? '' : ' <span class="req">required</span>'}</label>
+        <input id="cp_name" type="text" spellcheck="false" placeholder="mygw" value="${esc(c.name || '')}" ${editing ? 'readonly' : ''}>
+        <div class="field-help">Used as <code>name:model</code>. Cannot shadow a built-in provider.</div>
+      </div>
+      <div class="form-group">
+        <label for="cp_format">Wire format</label>
+        <select id="cp_format">
+          <option value="openai"${(c.format || 'openai') === 'openai' ? ' selected' : ''}>OpenAI (chat/completions)</option>
+          <option value="anthropic"${c.format === 'anthropic' ? ' selected' : ''}>Anthropic (messages)</option>
+        </select>
+      </div>
+    </div>
+    ${CP_FIELDS.map((f) => text(f)).join('')}
+    <div class="form-group">
+      <label for="cp_api_key">API key${editing ? ` <span class="req">${c.key_set ? 'set — leave blank to keep' : 'not set'}</span>` : ''}</label>
+      <input id="cp_api_key" type="password" spellcheck="false" placeholder="${editing && c.key_set ? '•••••••• (unchanged)' : 'Key, or any value for a local endpoint'}">
+      <div class="field-help">Verified against the endpoint when saved, with a 30s bound. A rejected key still leaves the provider registered.</div>
+    </div>
+    <details class="cp-adv">
+      <summary>Transport</summary>
+      ${CP_ADVANCED.map((f) => text(f)).join('')}
+    </details>
+    <details class="cp-adv">
+      <summary>Rate limits and context</summary>
+      <div class="field-row">${CP_LIMITS.map((f) => text(f)).join('')}</div>
+    </details>
+    <details class="cp-adv">
+      <summary>Pricing — USD per million tokens</summary>
+      <div class="field-help" style="margin-bottom:8px">Without these the cost ledger guesses from the model name, which tells it nothing about a private gateway.</div>
+      <div class="field-row">${CP_PRICES.map((f) => text({ ...f, ph: '0.00' })).join('')}</div>
+    </details>
+    <div class="btn-row">
+      <button class="btn btn-primary" type="submit">${editing ? 'Save changes' : 'Register provider'}</button>
+      <button class="btn btn-ghost" type="button" id="cpCancel">Cancel</button>
+    </div>`;
+  form.hidden = false;
+  form.dataset.editing = editing ? '1' : '';
+  $('#cpCancel', form).addEventListener('click', () => { form.hidden = true; });
+  $('#cp_name', form)?.focus();
+}
+
+// Delegated: the settings body is re-rendered wholesale on every load, so a
+// handler bound to the button itself would be thrown away with it.
+document.addEventListener('click', (e) => {
+  if (e.target?.id === 'btnCpNew') cpOpenForm(null);
+});
+document.addEventListener('submit', async (e) => {
+  if (e.target?.id !== 'cpForm') return;
+  e.preventDefault();
+  const form = e.target;
+  const v = (k) => $(`#cp_${k}`, form)?.value.trim() ?? '';
+  const name = v('name');
+  if (!name) return toast('Name is required', 'error');
+  // On a new provider the base URL is what makes it callable; on an edit an
+  // empty field means "leave it alone", so it must not be sent as a blank.
+  if (!form.dataset.editing && !v('base_url')) return toast('Base URL is required', 'error');
+
+  const body = { name, format: v('format') };
+  for (const k of ['base_url', 'proxy', 'session_header', 'user_agent', 'api_key']) {
+    if (v(k)) body[k] = v(k);
+  }
+  const models = v('models');
+  if (models) body.models = models.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+  for (const k of ['rps', 'rpm', 'context_k', 'price_input', 'price_output', 'price_cache_read', 'price_cache_write']) {
+    if (v(k) !== '') body[k] = Number(v(k));
+  }
+
+  const btn = $('button[type=submit]', form);
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    const r = await api('/api/custom-providers', { method: 'POST', body: JSON.stringify(body) });
+    toast(r.warning || `${name} saved`, r.warning ? 'warn' : 'ok');
+    form.hidden = true;
+    // Refresh the catalog so the new provider is immediately selectable.
+    state.providers = await api('/api/providers').catch(() => state.providers);
+    renderCustomProviders();
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = form.dataset.editing ? 'Save changes' : 'Register provider'; }
+  }
+});
 
 $('#btnAiAddKey')?.addEventListener('click', () => openProviderKeysModal());
 $('#fieldProvider')?.addEventListener('change', syncAiSummary);
