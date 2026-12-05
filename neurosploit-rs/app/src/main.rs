@@ -188,8 +188,17 @@ struct Cli {
     /// to trip AV/EDR), paces actions — without dropping test coverage.
     #[arg(long = "stealth", global = true)]
     stealth: bool,
-    /// Skip the adversarial validation vote. Keep every finding with the severity
-    /// its agent assigned (status `unvalidated`); discard nothing useful.
+    /// How much of what the agents found reaches the report.
+    /// `strict` — only findings the validator panel confirmed.
+    /// `normal` (default) — confirmed findings, plus candidates kept for a human,
+    /// reported flagged `needs-review`.
+    /// `off` — no vote at all; every candidate is reported with the severity its
+    /// agent assigned, flagged `unvalidated`.
+    /// Deterministic gates run at every setting: a claim measured to be false on
+    /// the wire is never reported.
+    #[arg(long = "validation", global = true, value_name = "MODE")]
+    validation: Option<String>,
+    /// Alias for `--validation off`.
     #[arg(long = "no-validate", global = true)]
     no_validate: bool,
     /// Route the planner/strategist role to a specific model (provider:model),
@@ -1166,6 +1175,26 @@ async fn ensure_agents(base: &Path) -> PathBuf {
 }
 
 /// Download the release tarball and extract only its `agents_md/` into `cache`.
+/// Resolve `--validation` / `--no-validate` into a mode, and publish it for the
+/// harness call sites that have no `RunConfig` to read. A misspelled mode is an
+/// error, never a silent default: the setting decides what the run reports, so
+/// `--validation stict` must not quietly become `normal`.
+fn validation_mode(cli: &Cli) -> anyhow::Result<harness::types::ValidationMode> {
+    use harness::types::ValidationMode;
+    let mode = if cli.no_validate {
+        ValidationMode::Off
+    } else {
+        match cli.validation.as_deref() {
+            None => ValidationMode::default(),
+            Some(s) => ValidationMode::parse(s).ok_or_else(|| {
+                anyhow::anyhow!("--validation {s}: expected one of strict, normal, off")
+            })?,
+        }
+    };
+    std::env::set_var("NEUROSPLOIT_VALIDATION", mode.as_str());
+    Ok(mode)
+}
+
 async fn fetch_agents(url: &str, cache: &Path) -> anyhow::Result<()> {
     let bytes = harness::fetch_bytes(url, 120).await?;
     std::fs::create_dir_all(cache)?;
@@ -1324,6 +1353,11 @@ async fn main() -> anyhow::Result<()> {
     if !cli.mcp_server.is_empty() {
         std::env::set_var("NEUROSPLOIT_MCP_SERVERS", cli.mcp_server.join(","));
     }
+    // An interactive session is handed only its SessionAuth — it never sees
+    // `cli`, so a global flag reaches it through the environment or not at all.
+    // Resolving the mode here is what makes `--validation` work in a session,
+    // and it rejects a typo at launch instead of running the default silently.
+    let _ = validation_mode(&cli)?;
 
     // No subcommand → launch the Claude-Code-style interactive session.
     let cmd = match cli.cmd.take() {
@@ -1610,11 +1644,10 @@ async fn main() -> anyhow::Result<()> {
             cfg.mcp_profile = mcp_profile;
             cfg.autonomy = autonomy;
             cfg.stealth = cli.stealth;
-            cfg.no_validate = cli.no_validate;
+            cfg.validation = validation_mode(&cli)?;
             cfg.planner_model = cli.planner_model.clone();
             cfg.engagement = cli.engagement.clone();
-            if cfg.no_validate { std::env::set_var("NEUROSPLOIT_NO_VALIDATE", "1"); }
-            if cfg.stealth && cfg.recon_intensity > 2 { cfg.recon_intensity = 2; }
+                        if cfg.stealth && cfg.recon_intensity > 2 { cfg.recon_intensity = 2; }
             apply_creds(&mut cfg, creds.as_deref()).await;
             let out = run_engagement(&base, cfg, mcp, false).await?;
             print_findings(&out);
@@ -1763,7 +1796,7 @@ async fn main() -> anyhow::Result<()> {
             cfg.neo4j = cli.neo4j.clone();
             cfg.stealth = cli.stealth;
             cfg.sandbox = cli.sandbox.clone();
-            cfg.no_validate = cli.no_validate;
+            cfg.validation = validation_mode(&cli)?;
             cfg.planner_model = cli.planner_model.clone();
             cfg.engagement = cli.engagement.clone();
             // A dedicated planner model also joins the pool so it actually runs
@@ -1774,8 +1807,7 @@ async fn main() -> anyhow::Result<()> {
                     cfg.models.push(pm);
                 }
             }
-            if cfg.no_validate { std::env::set_var("NEUROSPLOIT_NO_VALIDATE", "1"); }
-            if cfg.stealth && cfg.recon_intensity > 2 { cfg.recon_intensity = 2; }
+                        if cfg.stealth && cfg.recon_intensity > 2 { cfg.recon_intensity = 2; }
             let out = run_mode(&base, cfg, false, Mode::Host).await?;
             print_findings(&out);
         }
@@ -1930,7 +1962,7 @@ async fn build_infra_cfg(cli: &Cli, target: &str, a: InfraArgs, profile: &str) -
     cfg.neo4j = cli.neo4j.clone();
     cfg.stealth = cli.stealth;
     cfg.sandbox = cli.sandbox.clone();
-    cfg.no_validate = cli.no_validate;
+    cfg.validation = validation_mode(cli)?;
     cfg.planner_model = cli.planner_model.clone();
     cfg.engagement = cli.engagement.clone();
     if let Some(pm) = cfg.planner_model.clone() {
@@ -1938,8 +1970,7 @@ async fn build_infra_cfg(cli: &Cli, target: &str, a: InfraArgs, profile: &str) -
             cfg.models.push(pm);
         }
     }
-    if cfg.no_validate { std::env::set_var("NEUROSPLOIT_NO_VALIDATE", "1"); }
-    if cfg.stealth && cfg.recon_intensity > 2 { cfg.recon_intensity = 2; }
+        if cfg.stealth && cfg.recon_intensity > 2 { cfg.recon_intensity = 2; }
     Ok(cfg)
 }
 

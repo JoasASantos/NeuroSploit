@@ -1,7 +1,7 @@
 use crate::agents::{Agent, Library};
 use crate::pool::{ModelPool, Task};
 use crate::rl::{severity_reward, RlState};
-use crate::types::{Finding, RunConfig};
+use crate::types::{Finding, RunConfig, ValidationMode};
 use crate::report;
 use futures::stream::{self, StreamExt};
 use serde::{Serialize, Deserialize};
@@ -2704,12 +2704,17 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     let shots = if evidence_dir.is_empty() { String::new() } else { screenshot_doctrine(&evidence_dir) };
     // Each agent gets a capped recon context. When CAG evidence is available,
     // append pre-collected HTTP responses so agents analyze real data.
+    // The stack block rides with the recon every agent gets, because the
+    // conditions it resolves ("if Java identified") are written into agent
+    // methodologies the operator supplies — a pinned 8k-line playbook has a
+    // JNDI payload in it and no way to know the target has no JVM.
+    let stack = stack_block(&recon);
     let mut recon_ctx: String = if cag_context.is_empty() {
         let base = crate::recon_compact::compact_to(&recon, 8000);
-        format!("{base}{smap_block}")
+        format!("{base}{smap_block}{stack}")
     } else {
         let base: String = crate::recon_compact::compact_to(&recon, 6000);
-        format!("{base}{cag_context}{smap_block}")
+        format!("{base}{cag_context}{smap_block}{stack}")
     };
 
     // Resume support: skip agents that already ran in a previous invocation.
@@ -4848,6 +4853,69 @@ pub(crate) fn parse_string_array(text: &str) -> Vec<String> {
 /// first. Positive means the recon supports running it; zero or less means the
 /// recon gives no reason to, or actively argues against it (a PHP agent on a
 /// target with no PHP anywhere in it).
+/// Which server-side technologies this run's recon actually saw.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stack {
+    pub php: bool,
+    pub java: bool,
+    pub dotnet: bool,
+    pub python: bool,
+    pub node: bool,
+}
+
+/// Read the stack off the recon text.
+pub fn detect_stack(recon: &str) -> Stack {
+    let r = recon.to_ascii_lowercase();
+    // "javascript" contains "java". Matching it raw made every page with a
+    // script tag look like a JVM service, so the "no Java here" exclusion never
+    // fired and JVM-only agents kept winning slots on targets with no Java.
+    let r_nojs = r.replace("javascript", "");
+    Stack {
+        php: r.contains("php") || r.contains(".php") || r.contains("laravel")
+            || r.contains("wordpress") || r.contains("drupal"),
+        java: r_nojs.contains("java") || r_nojs.contains("spring") || r_nojs.contains("tomcat")
+            || r_nojs.contains("struts") || r_nojs.contains("jboss") || r_nojs.contains("jetty")
+            || r_nojs.contains("weblogic") || r_nojs.contains("jsessionid") || r_nojs.contains(".jsp"),
+        dotnet: r.contains(".net") || r.contains("aspnet") || r.contains("asp.net")
+            || r.contains(".aspx") || r.contains("iis"),
+        python: r.contains("python") || r.contains("django") || r.contains("flask")
+            || r.contains("fastapi") || r.contains("gunicorn") || r.contains("uvicorn"),
+        node: r.contains("node") || r.contains("express") || r.contains("koa")
+            || r.contains("next") || r.contains("npm"),
+    }
+}
+
+/// The stack block an agent gets alongside its methodology.
+///
+/// A methodology that says "Log4Shell (CVE-2021-44228) - if Log4j identified"
+/// or "Java Deserialization (if Java identified)" states a precondition the
+/// model cannot resolve: nothing in its prompt said what recon found, and
+/// nothing said what it did NOT find. So it ran them all — a JNDI payload at a
+/// site with no JVM anywhere near it. The harness already knows; it was
+/// computing these flags to rank agents and then throwing them away.
+///
+/// Empty when recon saw nothing either way: a confident "NOT present" from no
+/// evidence would suppress real testing.
+pub fn stack_block(recon: &str) -> String {
+    let s = detect_stack(recon);
+    let named = [("PHP", s.php), ("Java/JVM", s.java), (".NET", s.dotnet),
+                 ("Python", s.python), ("Node.js", s.node)];
+    let present: Vec<&str> = named.iter().filter(|(_, v)| *v).map(|(n, _)| *n).collect();
+    let absent: Vec<&str> = named.iter().filter(|(_, v)| !*v).map(|(n, _)| *n).collect();
+    if recon.trim().len() < 40 {
+        return String::new();
+    }
+    format!(
+        "\n\nTARGET STACK — what THIS run's recon found. Resolve every \"if X identified\" \
+         step against this list; do not guess and do not test for a technology that is not here.\n\
+         - identified: {}\n- NOT identified: {}\n\
+         A step conditioned on something in the NOT-identified list is skipped. Say you skipped \
+         it and why; do not report it as tested, and do not report its absence as a finding.\n",
+        if present.is_empty() { "nothing conclusive".to_string() } else { present.join(", ") },
+        absent.join(", ")
+    )
+}
+
 fn heuristic_scores<'a>(ranked: &'a [Agent], recon: &str, focus: &str) -> Vec<(i32, &'a Agent)> {
     let r = recon.to_lowercase();
     let f = focus.to_lowercase();
@@ -4873,27 +4941,12 @@ fn heuristic_scores<'a>(ranked: &'a [Agent], recon: &str, focus: &str) -> Vec<(i
     let has_spa = r.contains("react") || r.contains("angular") || r.contains("vue")
         || r.contains("next.js") || r.contains("nuxt") || r.contains("webpack")
         || r.contains("single-page") || r.contains("spa");
-    let has_php = r.contains("php") || r.contains(".php") || r.contains("laravel")
-        || r.contains("wordpress") || r.contains("drupal");
-    // "javascript" contains "java". Matching it raw made every page with a
-    // script tag look like a JVM service, so the "no Java here" exclusion never
-    // fired and JVM-only agents kept winning slots on targets with no Java.
-    let r_nojs = r.replace("javascript", "");
-    let has_java = r_nojs.contains("java")
-        || r_nojs.contains("spring")
-        || r_nojs.contains("tomcat")
-        || r_nojs.contains("struts")
-        || r_nojs.contains("jboss")
-        || r_nojs.contains("jetty")
-        || r_nojs.contains("weblogic")
-        || r_nojs.contains("jsessionid")
-        || r_nojs.contains(".jsp");
-    let has_dotnet = r.contains(".net") || r.contains("aspnet") || r.contains("asp.net")
-        || r.contains(".aspx") || r.contains("iis");
-    let has_python = r.contains("python") || r.contains("django") || r.contains("flask")
-        || r.contains("fastapi") || r.contains("gunicorn") || r.contains("uvicorn");
-    let has_node = r.contains("node") || r.contains("express") || r.contains("koa")
-        || r.contains("next") || r.contains("npm");
+    // One source of truth: the same detection drives agent exclusion AND the
+    // stack block an agent is told to resolve its "if X identified" steps
+    // against. Two copies would drift, and the drift would be invisible.
+    let stack = detect_stack(recon);
+    let (has_php, has_java, has_dotnet, has_python, has_node) =
+        (stack.php, stack.java, stack.dotnet, stack.python, stack.node);
     let has_cloud_aws = r.contains("aws") || r.contains("amazonaws") || r.contains("s3")
         || r.contains("ec2") || r.contains("lambda");
     let has_cloud_gcp = r.contains("gcp") || r.contains("googleapis") || r.contains("gcs");
@@ -5170,21 +5223,32 @@ async fn validate(cfg: Option<&RunConfig>, candidates: Vec<Finding>, pool: &Mode
 }
 
 async fn validate_with_persist(cfg: Option<&RunConfig>, candidates: Vec<Finding>, pool: &ModelPool, sys: &str, vote_n: usize, tx: &Sender<String>, workdir: Option<&str>) -> Vec<Finding> {
-    // --no-validate: operator opted out of the adversarial vote. Keep every
-    // finding with the severity its agent assigned, marked `unvalidated` — the
-    // panel discards nothing. (Set by the launcher when cfg.no_validate.)
-    if std::env::var("NEUROSPLOIT_NO_VALIDATE").map(|v| v == "1").unwrap_or(false) {
-        let _ = tx.send(format!("⚠ --no-validate: skipping the vote — keeping all {} finding(s) with agent-assigned severity", candidates.len())).await;
-        return candidates.into_iter().map(|mut f| {
+    let mode = validation_mode(cfg);
+    // --validation off: the operator opted out of the adversarial vote. Keep
+    // every finding with the severity its agent assigned, marked `unvalidated`.
+    // The deterministic gates below still run — opting out of opinions is not
+    // the same as opting out of measurement.
+    if mode == ValidationMode::Off {
+        let _ = tx.send(format!(
+            "⚠ --validation off: skipping the vote — keeping all {} finding(s) with agent-assigned severity",
+            candidates.len()
+        )).await;
+        let mut kept: Vec<Finding> = candidates.into_iter().map(|mut f| {
             f.validated = false;
             if f.review_status.is_empty() || f.review_status == "rejected" {
                 f.review_status = "unvalidated".into();
             }
             if f.review_reason.is_empty() {
-                f.review_reason = "validation vote skipped (--no-validate); kept with agent severity".into();
+                f.review_reason = "validation vote skipped (--validation off); kept with agent severity".into();
             }
             f
         }).collect();
+        if let Some(cfg) = cfg {
+            kept = crate::gates::enforce(cfg, kept, tx).await;
+        }
+        let (report, leads): (Vec<_>, Vec<_>) = kept.into_iter().partition(|f| reportable(f, mode));
+        persist_leads(workdir, &leads);
+        return report;
     }
     // Stamp the clock. A path is a sequence in time as much as in dependency:
     // the attack-path builder refuses to let a later step enable an earlier
@@ -5347,10 +5411,51 @@ async fn validate_with_persist(cfg: Option<&RunConfig>, candidates: Vec<Finding>
     if let Some(cfg) = cfg {
         flagged = crate::gates::enforce(cfg, flagged, tx).await;
     }
-    // Only validated findings are reported. Candidates/leads stay in leads.json.
-    let (validated_only, leads): (Vec<_>, Vec<_>) = flagged.into_iter().partition(|f| f.validated);
+    // What reaches the report is the operator's call, not the panel's. Under
+    // `strict` only a confirmed finding counts; under `normal` a candidate the
+    // gates deliberately kept for a human is reported flagged, because filing
+    // it as a lead is the same as deleting it for anyone reading the report.
+    let (report, leads): (Vec<_>, Vec<_>) = flagged.into_iter().partition(|f| reportable(f, mode));
+    if mode == ValidationMode::Normal {
+        let flagged_n = report.iter().filter(|f| !f.validated).count();
+        if flagged_n > 0 {
+            let _ = tx.send(format!(
+                "{flagged_n} finding(s) kept as needs-review — not confirmed, not discarded. \
+                 --validation strict reports only confirmed ones."
+            )).await;
+        }
+    }
     persist_leads(workdir, &leads);
-    validated_only
+    report
+}
+
+/// The run's validation mode. `cfg` is authoritative when the caller has one;
+/// the env var carries it to the call sites that do not.
+fn validation_mode(cfg: Option<&RunConfig>) -> ValidationMode {
+    if let Some(cfg) = cfg {
+        return cfg.validation;
+    }
+    std::env::var("NEUROSPLOIT_VALIDATION")
+        .ok()
+        .and_then(|v| ValidationMode::parse(&v))
+        .unwrap_or_default()
+}
+
+/// A verdict the harness measured on the wire, not one a model had an opinion
+/// about. `--validation off` waives opinions; it does not waive measurement,
+/// so reporting "HSTS is missing" against a response that carried HSTS stays
+/// impossible at every setting.
+fn disproved_on_the_wire(f: &Finding) -> bool {
+    f.review_status == "rejected" && f.validation_level == "deterministic"
+}
+
+/// Whether a finding is reported, or filed as a lead.
+fn reportable(f: &Finding, mode: ValidationMode) -> bool {
+    match mode {
+        ValidationMode::Strict => f.validated,
+        ValidationMode::Normal => f.validated || f.review_status != "rejected",
+        ValidationMode::Off => !disproved_on_the_wire(f),
+    }
 }
 
 /// Persist unconfirmed candidates as leads — visible for review, but never
@@ -9780,5 +9885,164 @@ mod ops_wiring_tests {
         tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
         assert!(!marker.exists(), "a grandchild survived the timeout kill");
         let _ = std::fs::remove_file(&marker);
+    }
+
+    // --- what reaches the report -------------------------------------------
+    //
+    // Every one of these is a regression test for the same defect: the final
+    // partition kept only `validated` findings, so the salvage logic above it
+    // ("kept & FLAGGED (not deleted)", "never delete it") filed its survivors
+    // as leads. A run against a real target reported 0 findings while
+    // leads.json held three candidates the harness had deliberately kept.
+
+    fn candidate(status: &str, level: &str) -> Finding {
+        Finding {
+            title: "candidate".into(),
+            validated: status == "confirmed",
+            review_status: status.into(),
+            validation_level: level.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_finding_kept_for_human_review_is_reported_not_filed_away() {
+        let f = candidate("needs-review", "");
+        assert!(reportable(&f, ValidationMode::Normal),
+            "needs-review is the harness saying 'keep this' — it must reach the report");
+    }
+
+    #[test]
+    fn strict_reports_only_what_the_panel_confirmed() {
+        assert!(reportable(&candidate("confirmed", "ai-consensus"), ValidationMode::Strict));
+        assert!(!reportable(&candidate("needs-review", ""), ValidationMode::Strict));
+    }
+
+    #[test]
+    fn a_vote_rejection_is_not_reported_unless_validation_is_off() {
+        let f = candidate("rejected", "");
+        assert!(!reportable(&f, ValidationMode::Normal));
+        assert!(!reportable(&f, ValidationMode::Strict));
+        // The vote never ran under `off`, so its opinion does not bind.
+        assert!(reportable(&f, ValidationMode::Off));
+    }
+
+    #[test]
+    fn turning_validation_off_still_reports_the_findings() {
+        // The old `--no-validate` set validated=false on everything and then
+        // the partition dropped everything: opting out produced an empty run.
+        let f = candidate("unvalidated", "");
+        assert!(reportable(&f, ValidationMode::Off));
+        assert!(reportable(&f, ValidationMode::Normal));
+    }
+
+    #[test]
+    fn a_claim_disproved_on_the_wire_stays_out_at_every_setting() {
+        // "Missing HSTS" against a response that carried HSTS. Measured, not
+        // judged — no operator setting may publish it.
+        let f = candidate("rejected", "deterministic");
+        for mode in [ValidationMode::Strict, ValidationMode::Normal, ValidationMode::Off] {
+            assert!(!reportable(&f, mode), "{mode:?} reported a measured-false claim");
+        }
+    }
+
+    #[test]
+    fn an_out_of_scope_endpoint_is_never_reported() {
+        let mut f = candidate("rejected", "deterministic");
+        f.review_reason = "gate: endpoint is outside the authorized scope".into();
+        assert!(!reportable(&f, ValidationMode::Off),
+            "scope is the authorization boundary, not a severity opinion");
+    }
+
+    #[test]
+    fn a_misspelled_validation_mode_is_an_error_not_a_default() {
+        assert_eq!(ValidationMode::parse("strict"), Some(ValidationMode::Strict));
+        assert_eq!(ValidationMode::parse("OFF"), Some(ValidationMode::Off));
+        assert_eq!(ValidationMode::parse("stict"), None);
+        assert_eq!(ValidationMode::default(), ValidationMode::Normal);
+    }
+
+    #[test]
+    fn the_run_that_reported_nothing_now_reports_what_it_kept() {
+        // The four candidates of ns-1796416348-www_evidelo_com_br, as its own
+        // leads.json recorded them. The run printed "0 validated finding(s)"
+        // while holding three it had deliberately kept for a human.
+        let recorded = [
+            ("needs-review", "deterministic", "robots.txt discloses administrative and API paths"),
+            ("needs-review", "deterministic", "Content-Security-Policy permits inline scripts"),
+            ("needs-review", "deterministic", "CVE-2026-114938 (Java4Shell) not applicable"),
+            // Measured false: the response carried HSTS.
+            ("rejected", "deterministic", "Missing Strict-Transport-Security header"),
+        ];
+        let findings: Vec<Finding> = recorded
+            .iter()
+            .map(|(status, level, title)| Finding {
+                title: (*title).into(),
+                validated: false,
+                review_status: (*status).into(),
+                validation_level: (*level).into(),
+                ..Default::default()
+            })
+            .collect();
+        let count = |m| findings.iter().filter(|f| reportable(f, m)).count();
+        assert_eq!(count(ValidationMode::Normal), 3, "the three kept candidates must be reported");
+        assert_eq!(count(ValidationMode::Off), 3, "off waives the vote, not the HSTS measurement");
+        assert_eq!(count(ValidationMode::Strict), 0, "strict confirmed none of them");
+    }
+
+    // --- the stack an agent is told to resolve its conditions against -------
+    //
+    // The operator pinned an 8k-line methodology containing a Log4Shell JNDI
+    // payload marked "if Log4j identified" and a Java deserialization section
+    // marked "if Java identified". Nothing in the prompt said what recon had
+    // found, let alone what it had NOT found, so the conditions were
+    // unresolvable and the model ran them against a site with no JVM.
+
+    #[test]
+    fn javascript_does_not_make_a_target_java() {
+        let s = detect_stack("Server: cloudflare; content-type: text/html; javascript bundle main.js");
+        assert!(!s.java, "the 'java' inside 'javascript' still reads as a JVM");
+        assert!(!s.php && !s.dotnet && !s.python);
+    }
+
+    #[test]
+    fn a_real_jvm_banner_is_still_detected() {
+        for recon in ["Set-Cookie: JSESSIONID=abc", "X-Powered-By: Servlet/3.1 Tomcat", "/app/index.jsp"] {
+            assert!(detect_stack(recon).java, "missed a JVM in {recon:?}");
+        }
+    }
+
+    #[test]
+    fn the_block_states_the_absence_that_the_methodology_asks_about() {
+        let recon = "https://www.evidelo.com.br — Server: cloudflare, content-type: text/html,                      javascript bundle, no server banner, 200 OK, cf-ray present";
+        let b = stack_block(recon);
+        assert!(b.contains("NOT identified"), "{b}");
+        assert!(b.contains("Java/JVM"), "the condition the playbook asks about is unanswered: {b}");
+        assert!(b.contains("do not test for a technology that is not here"), "{b}");
+        assert!(!b.contains("identified: Java/JVM"), "javascript was read as a JVM again: {b}");
+    }
+
+    #[test]
+    fn a_detected_stack_is_named_as_present() {
+        let b = stack_block("X-Powered-By: PHP/8.2 — Server: nginx, wordpress 6.4, /wp-admin reachable, 200 OK");
+        assert!(b.contains("identified: PHP"), "{b}");
+    }
+
+    #[test]
+    fn no_recon_means_no_claim_either_way() {
+        // Asserting "NOT identified: everything" from nothing would suppress
+        // real testing on a run whose recon failed.
+        assert!(stack_block("").is_empty());
+        assert!(stack_block("timeout").is_empty());
+    }
+
+    #[test]
+    fn the_block_and_the_agent_scorer_read_the_same_stack() {
+        // One detector, so an agent can never be excluded for "no Java" while
+        // its prompt says Java is present, or the reverse.
+        let recon = "Server: Apache-Coyote/1.1, Set-Cookie: JSESSIONID=1, javascript app.js";
+        let s = detect_stack(recon);
+        let b = stack_block(recon);
+        assert_eq!(s.java, b.contains("identified: Java/JVM"));
     }
 }

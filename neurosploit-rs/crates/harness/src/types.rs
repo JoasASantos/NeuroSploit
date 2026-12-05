@@ -189,6 +189,58 @@ impl Default for Finding {
     }
 }
 
+/// How much of what the agents found is allowed to reach the report.
+///
+/// The harness runs two different kinds of check on a candidate finding, and
+/// they do not deserve the same authority:
+///
+/// - **deterministic gates** ([`crate::gates`]) replay the request and measure
+///   the answer. "The response carries HSTS" disproves "HSTS is missing". That
+///   is a fact, and it is never overridden by this setting.
+/// - **the adversarial vote** ([`crate::pool::vote_detail`]) is a panel of
+///   models reading prose and giving an opinion. It is tuned to reject, so a
+///   real finding it does not care for looks exactly like a false positive.
+///
+/// This dial governs the second one, and how much of what survives it is
+/// reported rather than filed away as a lead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ValidationMode {
+    /// Only what the panel confirmed is reported. Everything else — including
+    /// candidates kept explicitly for a human to look at — becomes a lead.
+    Strict,
+    /// Confirmed findings are reported as confirmed, and candidates the gates
+    /// kept for a human are reported flagged `needs-review`. Only what was
+    /// rejected becomes a lead.
+    #[default]
+    Normal,
+    /// No adversarial vote at all. Every candidate is reported with the
+    /// severity its agent assigned, flagged `unvalidated`. The deterministic
+    /// gates still run: a claim measured to be false on the wire stays out.
+    Off,
+}
+
+impl ValidationMode {
+    /// Parse a CLI / env spelling. Unknown input is `None`, never a silent
+    /// default — a typo must not quietly change what the run reports.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "strict" => Some(Self::Strict),
+            "normal" | "default" | "on" => Some(Self::Normal),
+            "off" | "none" | "skip" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::Normal => "normal",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// Configuration for a single engagement run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunConfig {
@@ -402,11 +454,10 @@ pub struct RunConfig {
     /// tooling over noisy uploads — without dropping test coverage.
     #[serde(default)]
     pub stealth: bool,
-    /// Skip the adversarial validation vote entirely. Every finding is kept with
-    /// the severity its agent assigned and marked `unvalidated`. Nothing useful
-    /// is discarded by the panel.
+    /// How hard the false-positive filter is allowed to cut. See
+    /// [`ValidationMode`]; `Normal` by default.
     #[serde(default)]
-    pub no_validate: bool,
+    pub validation: ValidationMode,
     /// Route the planner / strategist role to a specific model (e.g. a second
     /// provider proposing alternative approaches), while executor and validator
     /// use the rest of the pool. Empty → the primary model plans.
@@ -490,7 +541,7 @@ impl RunConfig {
             reactive: false,
             mcp_profile: None,
             stealth: false,
-            no_validate: false,
+            validation: ValidationMode::Normal,
             planner_model: None,
             engagement: None,
         }

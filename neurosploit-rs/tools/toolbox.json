@@ -526,7 +526,9 @@
       ],
       "intrusive": false,
       "requires_root": false,
-      "install": {},
+      "install": {
+        "apt": "file"
+      },
       "mcp": null
     },
     {
@@ -2327,7 +2329,9 @@
       ],
       "intrusive": false,
       "requires_root": false,
-      "install": {},
+      "install": {
+        "apt": "curl"
+      },
       "mcp": null
     },
     {
@@ -2513,7 +2517,9 @@
       ],
       "intrusive": false,
       "requires_root": false,
-      "install": {},
+      "install": {
+        "apt": "dnsutils"
+      },
       "mcp": null
     },
     {
@@ -2955,7 +2961,9 @@
       ],
       "intrusive": false,
       "requires_root": false,
-      "install": {},
+      "install": {
+        "apt": "curl"
+      },
       "mcp": null
     },
     {
@@ -3276,7 +3284,9 @@
       ],
       "intrusive": false,
       "requires_root": false,
-      "install": {},
+      "install": {
+        "go": "github.com/tomnomnom/httprobe"
+      },
       "mcp": null
     },
     {
@@ -3766,7 +3776,9 @@
       ],
       "intrusive": false,
       "requires_root": false,
-      "install": {},
+      "install": {
+        "apt": "wget"
+      },
       "mcp": null
     },
     {
