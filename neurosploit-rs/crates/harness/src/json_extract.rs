@@ -34,14 +34,54 @@ use serde_json::Value;
 pub fn parse_reply(text: &str) -> Option<Value> {
     // Strip model-specific markup that wraps or replaces JSON output.
     let cleaned = strip_model_markup(text);
-    let text = &cleaned;
 
-    for cand in candidates(text) {
+    // Reasoning-first models draft inside <thinking>/<thought> blocks before
+    // answering, and those drafts contain braces and half-written JSON. Scanning
+    // them alongside the real answer lets a draft win, so try the reply with the
+    // reasoning removed first. Fall back to the whole thing: a model that put
+    // its only JSON inside a reasoning block still gets parsed.
+    let without_reasoning = strip_reasoning_blocks(&cleaned);
+    if without_reasoning.trim() != cleaned.trim() {
+        for cand in candidates(&without_reasoning) {
+            if let Some(v) = parse_lenient(&cand) {
+                return Some(v);
+            }
+        }
+    }
+
+    for cand in candidates(&cleaned) {
         if let Some(v) = parse_lenient(&cand) {
             return Some(v);
         }
     }
     None
+}
+
+/// Tags a model uses to think out loud before answering.
+pub(crate) const REASONING_TAGS: &[&str] =
+    &["thinking", "think", "thought", "reasoning", "reflection", "scratchpad", "analysis"];
+
+/// Remove reasoning blocks and everything inside them.
+///
+/// Unlike the wrappers `strip_model_markup` handles, the *content* here is prose
+/// the model never meant as output, so dropping the tags alone would leave the
+/// draft behind.
+pub(crate) fn strip_reasoning_blocks(text: &str) -> String {
+    let mut out = text.to_string();
+    for tag in REASONING_TAGS {
+        // Opening tag with or without attributes, through its closing tag.
+        let Ok(re) = regex::Regex::new(&format!(r"(?is)<{tag}(\s[^>]*)?>.*?</{tag}\s*>")) else {
+            continue;
+        };
+        out = re.replace_all(&out, "\n").to_string();
+        // An unterminated block (the model was cut off mid-thought) runs to the
+        // end of the reply.
+        let Ok(open) = regex::Regex::new(&format!(r"(?is)<{tag}(\s[^>]*)?>")) else { continue };
+        if let Some(m) = open.find(&out) {
+            out.truncate(m.start());
+        }
+    }
+    out
 }
 
 /// A tool call a model wrote as text instead of JSON. The harness resolves it
@@ -449,6 +489,38 @@ mod tests {
     fn strict_json_is_untouched() {
         let v = parse_reply(r#"[{"title":"x"}]"#).unwrap();
         assert!(v.is_array());
+    }
+
+    #[test]
+    fn a_draft_inside_thinking_does_not_beat_the_real_answer() {
+        let reply = r#"<thinking>
+Maybe [{"title":"draft guess","severity":"Critical"}] — no, I have not proven that.
+</thinking>
+
+[{"title":"Reflected XSS in search","severity":"High"}]"#;
+        let v = parse_reply(reply).unwrap();
+        assert_eq!(v[0]["title"], "Reflected XSS in search");
+        assert_eq!(v.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn json_that_only_exists_inside_a_reasoning_block_is_still_found() {
+        // Stripping must never cost us the one answer the model gave.
+        let reply = r#"<thought>[{"title":"Only here","severity":"Low"}]</thought>"#;
+        let v = parse_reply(reply).unwrap();
+        assert_eq!(v[0]["title"], "Only here");
+    }
+
+    #[test]
+    fn an_unterminated_reasoning_block_is_dropped_to_the_end() {
+        let out = strip_reasoning_blocks("answer\n<thinking>\ncut off mid-sentence and never");
+        assert_eq!(out.trim(), "answer");
+    }
+
+    #[test]
+    fn reasoning_tags_with_attributes_are_stripped() {
+        let out = strip_reasoning_blocks(r#"<reasoning depth="2">noise</reasoning>[]"#);
+        assert_eq!(out.trim(), "[]");
     }
 
     #[test]

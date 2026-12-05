@@ -596,7 +596,14 @@ impl ModelPool {
         out
     }
 
-    pub async fn vote(&self, system: &str, user: &str, n: usize, skip: Option<&str>) -> (usize, usize) {
+    /// Run the panel and keep the three answers apart.
+    pub async fn vote_detail(
+        &self,
+        system: &str,
+        user: &str,
+        n: usize,
+        skip: Option<&str>,
+    ) -> VoteTally {
         let mut ordered: Vec<ModelRef> = self.candidates.clone();
         if let Some(finder) = skip {
             if ordered.len() > 1 {
@@ -604,21 +611,51 @@ impl ModelPool {
             }
         }
         let panel = self.build_panel(ordered, n.max(1));
-        let mut confirmed = 0usize;
-        let mut total = 0usize;
+        let mut tally = VoteTally::default();
         for m in &panel {
             let _permit = match self.sem.acquire().await {
                 Ok(p) => p,
                 Err(_) => break,
             };
             if let Ok(text) = self.one("validate", m, system, user).await {
-                total += 1;
-                if parse_verdict(&text) == Verdict::Confirmed {
-                    confirmed += 1;
+                match parse_verdict(&text) {
+                    Verdict::Confirmed => tally.confirmed += 1,
+                    Verdict::Rejected => tally.rejected += 1,
+                    Verdict::Unclear => tally.unclear += 1,
                 }
             }
         }
-        (confirmed, total)
+        tally
+    }
+
+    pub async fn vote(&self, system: &str, user: &str, n: usize, skip: Option<&str>) -> (usize, usize) {
+        let t = self.vote_detail(system, user, n, skip).await;
+        (t.confirmed, t.total())
+    }
+}
+
+/// What a validation panel actually said.
+///
+/// A model that answers with prose, or with reasoning it never closed, produces
+/// `Unclear` — which is not the same as a model that read the evidence and said
+/// no. Collapsing them into `(confirmed, total)` made both arrive at the caller
+/// as `0/1`, so a panel that simply failed to answer was reported to the
+/// operator as a rejection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VoteTally {
+    pub confirmed: usize,
+    pub rejected: usize,
+    pub unclear: usize,
+}
+
+impl VoteTally {
+    pub fn total(&self) -> usize {
+        self.confirmed + self.rejected + self.unclear
+    }
+
+    /// Models answered, and not one of them gave a readable verdict.
+    pub fn no_verdict(&self) -> bool {
+        self.total() > 0 && self.confirmed == 0 && self.rejected == 0
     }
 }
 
