@@ -35,6 +35,88 @@ fn env_usize(key: &str, default: usize) -> usize {
 
 /// Rounds a worker may take for an intent, weighted by planner priority so the
 /// budget goes to the intents that matter (cost control).
+/// The three things a worker can report about a line of its own output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Label {
+    Finding,
+    Negative,
+    Fact,
+}
+
+/// Classify one line of a worker's reply.
+///
+/// This used to be `trimmed.strip_prefix("Finding:")`. Models write
+/// `**Finding:**`, `- Negative:`, `#### Fact:` — markdown, every time — so the
+/// prefix never matched, the structured parse found nothing, and control fell
+/// through to a substring fallback that asked whether the line contained the
+/// word "vulnerable".
+///
+/// Run ns-1796764101 shows what that costs. The model reported, correctly:
+///
+///   **Negative: No SPF, DMARC, or DNSSEC** — … leaving the domain spoofable
+///   in email and vulnerable to DNS cache poisoning.
+///
+/// The label was invisible behind `**`; the fallback saw "vulnerable"; the
+/// negative was published as a medium-severity FINDING. Three of that run's
+/// four findings were negatives promoted this way.
+fn classify(line: &str) -> Option<(Label, String)> {
+    // Strip list bullets, block quotes and headings, then emphasis.
+    let t = line.trim();
+    let t = t.trim_start_matches(|c| matches!(c, '-' | '*' | '+' | '>' | '#' | ' ' | '\t' | '•'));
+    let t = t.trim_start_matches(|c| matches!(c, '*' | '_' | '`'));
+    let lower = t.to_ascii_lowercase();
+    for (name, label) in [
+        ("negative", Label::Negative),
+        ("finding", Label::Finding),
+        ("fact", Label::Fact),
+    ] {
+        if let Some(rest) = lower.strip_prefix(name) {
+            // Accept `Finding:`, `Finding**:`, `Finding:**`, `Finding —`.
+            let skip = rest.len() - rest.trim_start_matches(|c| matches!(c, '*' | '_' | '`' | ' ')).len();
+            let after = &rest[skip..];
+            if !after.starts_with(':') {
+                continue;
+            }
+            let body = t[name.len() + skip + 1..]
+                .trim_start_matches(|c| matches!(c, '*' | '_' | '`' | ' ' | '—' | '-'))
+                .trim()
+                .to_string();
+            return Some((label, body));
+        }
+    }
+    None
+}
+
+/// Does this line deny something rather than assert it?
+///
+/// The old fallback only knew the exact phrase "not vulnerable", so every other
+/// way of saying nothing-was-found — "no evidence of", "were not requested",
+/// "could not be confirmed" — fell through to the branch that looks for the
+/// word "vulnerable" and publishes a finding.
+fn negated(lower: &str) -> bool {
+    [
+        "not vulnerable",
+        "no vulnerability",
+        "no vulnerabilities",
+        "not exploitable",
+        "no evidence",
+        "not reachable",
+        "not requested",
+        "not confirmed",
+        "could not",
+        "unable to",
+        "were not",
+        "was not",
+        "is not",
+        "are not",
+        "nothing was",
+        "no indication",
+        "unverified",
+    ]
+    .iter()
+    .any(|n| lower.contains(n))
+}
+
 /// What the model is asked for once the target has actually been measured.
 ///
 /// The instruction it replaces was "Perform reconnaissance and return
@@ -94,15 +176,36 @@ fn reactive_deadline() -> Option<std::time::Duration> {
     }
 }
 
+/// Tool-calling rounds one intent gets, by priority.
+///
+/// Two bugs lived here.
+///
+/// The tiers were `base.min(3)` and `base.min(2)`, which ignore `base`: with
+/// `NEUROSPLOIT_WORKER_TOOL_ROUNDS=10` a medium-priority intent still got 3 and
+/// a low one still got 2, so the documented knob did nothing for two of the
+/// three tiers. They are fractions of the base now, so raising it raises all
+/// of them.
+///
+/// And the base was 4 — one tool call per round — while the run-wide budget it
+/// shares a job with allows hundreds. Run ns-1796764101 finished having spent
+/// 47 of 320 permitted calls, because every worker hit this cap first: the
+/// looser limiter could never bind. In that run the worker was handed 37
+/// measured paths from the target's own robots.txt and sitemap and then cut
+/// off after spending its rounds on the two seed URLs — it said so itself, in
+/// a negative naming /admin, /api/, /conta, /go/ and /buscar as unverified.
+///
+/// 8 rounds costs more than 4. The shared budget, not this, is where an
+/// operator caps total spend.
 fn rounds_for(priority: u32) -> usize {
-    let base = env_usize("NEUROSPLOIT_WORKER_TOOL_ROUNDS", 4).clamp(1, 10);
-    if priority >= 80 {
+    let base = env_usize("NEUROSPLOIT_WORKER_TOOL_ROUNDS", 8).clamp(1, 20);
+    let n = if priority >= 80 {
         base
     } else if priority >= 40 {
-        base.min(3).max(1)
+        base * 3 / 4
     } else {
-        base.min(2).max(1)
-    }
+        base / 2
+    };
+    n.max(1)
 }
 
 /// Entry point for the reactive engine, matching pipeline::run()'s signature.
@@ -673,13 +776,11 @@ pub async fn run_reactive(
             let mut findings = Vec::new();
 
             for line in response.lines() {
-                let trimmed = line.trim();
-                if let Some(rest) = trimmed.strip_prefix("Finding:").or_else(|| trimmed.strip_prefix("FINDING:")) {
-                    findings.push(rest.trim().to_string());
-                } else if let Some(rest) = trimmed.strip_prefix("Negative:").or_else(|| trimmed.strip_prefix("NEGATIVE:")) {
-                    negatives.push(rest.trim().to_string());
-                } else if let Some(rest) = trimmed.strip_prefix("Fact:").or_else(|| trimmed.strip_prefix("FACT:")) {
-                    facts.push(rest.trim().to_string());
+                match classify(line) {
+                    Some((Label::Finding, rest)) => findings.push(rest),
+                    Some((Label::Negative, rest)) => negatives.push(rest),
+                    Some((Label::Fact, rest)) => facts.push(rest),
+                    None => {}
                 }
             }
 
@@ -687,10 +788,10 @@ pub async fn run_reactive(
             if findings.is_empty() && facts.is_empty() && negatives.is_empty() {
                 for line in response.lines() {
                     let lower = line.to_lowercase();
-                    if lower.contains("vulnerable") && !lower.contains("not vulnerable") {
-                        findings.push(line.trim().to_string());
-                    } else if lower.contains("not vulnerable") || lower.contains("no vulnerability") {
+                    if negated(&lower) {
                         negatives.push(line.trim().to_string());
+                    } else if lower.contains("vulnerable") {
+                        findings.push(line.trim().to_string());
                     } else if lower.contains("discovered") || lower.contains("found") || lower.contains("detected") {
                         facts.push(line.trim().to_string());
                     }
@@ -770,6 +871,114 @@ pub async fn run_reactive(
         agents_ran: vec!["reactive-engine".into()],
         workdir,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod round_budget_tests {
+    use super::rounds_for;
+
+    // Env-var-driven, so one test rather than several racing for the variable.
+    #[test]
+    fn the_documented_knob_moves_every_priority_tier() {
+        std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
+        let (hi, mid, lo) = (rounds_for(90), rounds_for(50), rounds_for(10));
+        assert_eq!((hi, mid, lo), (8, 6, 4), "default tiers changed");
+
+        std::env::set_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS", "20");
+        let (hi2, mid2, lo2) = (rounds_for(90), rounds_for(50), rounds_for(10));
+        std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
+
+        // The bug: mid and lo were `base.min(3)` / `base.min(2)`, so they
+        // stayed at 3 and 2 no matter what the operator set.
+        assert!(hi2 > hi, "high tier ignored the knob");
+        assert!(mid2 > mid, "medium tier ignores the knob: {mid} -> {mid2}");
+        assert!(lo2 > lo, "low tier ignores the knob: {lo} -> {lo2}");
+        assert!(hi2 >= mid2 && mid2 >= lo2, "priority no longer orders the tiers");
+    }
+
+    #[test]
+    fn no_tier_is_ever_starved_to_zero() {
+        std::env::set_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS", "1");
+        let got = [rounds_for(90), rounds_for(50), rounds_for(10)];
+        std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
+        assert!(got.iter().all(|&n| n >= 1), "a worker with zero rounds cannot act: {got:?}");
+    }
+
+    #[test]
+    fn a_worker_gets_enough_rounds_to_work_through_a_measured_surface() {
+        std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
+        // The run that motivated this was handed 37 paths and given 4 rounds,
+        // of which 2 went to the seed URLs. The floor is not "cover all 37",
+        // it is "more than the seeds".
+        assert!(rounds_for(90) >= 6, "a high-priority intent cannot get past its seed URLs");
+    }
+}
+
+#[cfg(test)]
+mod worker_output_tests {
+    //! Every string here is verbatim from run ns-1796764101 against the
+    //! engagement target, where three of four reported findings were negatives
+    //! the classifier had promoted.
+    use super::{classify, negated, Label};
+
+    #[test]
+    fn a_markdown_wrapped_negative_stays_a_negative() {
+        let line = "**Negative: No SPF, DMARC, or DNSSEC** — Per deterministic probe results,                     `www.evidelo.com.br` publishes no SPF record, no DMARC record, and has DNSSEC                     disabled, leaving the domain spoofable in email and vulnerable to DNS cache poisoning.";
+        let (label, body) = classify(line).expect("the label must be seen through the markdown");
+        assert_eq!(label, Label::Negative, "published as a finding: {body}");
+        assert!(body.starts_with("No SPF"), "{body}");
+    }
+
+    #[test]
+    fn the_other_promoted_negative_from_that_run() {
+        let line = "**Negative:** `/admin`, `/api/`, `/conta`, `/go/`, `/buscar` were **not**                     requested in this loop (tool budget exhausted on the two seed URLs).";
+        assert_eq!(classify(line).map(|(l, _)| l), Some(Label::Negative));
+    }
+
+    #[test]
+    fn every_markdown_shape_a_model_uses_is_understood() {
+        for (line, want) in [
+            ("Finding: SQL injection in /search", Label::Finding),
+            ("**Finding:** SQL injection in /search", Label::Finding),
+            ("**Finding**: SQL injection in /search", Label::Finding),
+            ("- Finding: SQL injection", Label::Finding),
+            ("  * **FINDING:** SQL injection", Label::Finding),
+            ("#### Fact: 12 scripts on /", Label::Fact),
+            ("> Negative: no listing on /assets", Label::Negative),
+            ("`Fact:` nginx 1.24", Label::Fact),
+        ] {
+            assert_eq!(classify(line).map(|(l, _)| l), Some(want), "misread: {line}");
+        }
+    }
+
+    #[test]
+    fn the_body_comes_back_without_its_decoration() {
+        let (_, body) = classify("**Finding:** — SQL injection in /search").unwrap();
+        assert_eq!(body, "SQL injection in /search");
+    }
+
+    #[test]
+    fn prose_that_merely_mentions_a_finding_is_not_one() {
+        assert!(classify("I will report each finding as required.").is_none());
+        assert!(classify("The findings are summarised below.").is_none());
+        assert!(classify("").is_none());
+        assert!(classify("   ").is_none());
+    }
+
+    #[test]
+    fn the_fallback_reads_a_denial_as_a_denial() {
+        // The branch that promoted the run's negatives: it asked only whether
+        // the line contained "vulnerable".
+        for line in [
+            "no evidence of exposed admin panels was obtained",
+            "/admin was not requested in this loop",
+            "the endpoint could not be confirmed as vulnerable",
+            "status codes are unverified",
+        ] {
+            assert!(negated(line), "still reads as an assertion: {line}");
+        }
+        assert!(!negated("sql injection is exploitable at /search?q="));
     }
 }
 
