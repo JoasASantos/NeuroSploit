@@ -71,8 +71,21 @@ fn classify(line: &str) -> Option<(Label, String)> {
         ("fact", Label::Fact),
     ] {
         if let Some(rest) = lower.strip_prefix(name) {
-            // Accept `Finding:`, `Finding**:`, `Finding:**`, `Finding —`.
-            let skip = rest.len() - rest.trim_start_matches(|c| matches!(c, '*' | '_' | '`' | ' ')).len();
+            // Accept `Finding:`, `Finding**:`, `Finding:**`, and the
+            // parenthetical the model actually writes:
+            //   **Finding (inherited from deterministic probe): …**
+            // Without this the line matched no label and was dropped entirely
+            // — neither finding nor fact, just gone.
+            let mut skip = rest.len() - rest.trim_start_matches(|c| matches!(c, '*' | '_' | '`' | ' ')).len();
+            if rest[skip..].starts_with('(') {
+                match rest[skip..].find(')') {
+                    Some(close) => {
+                        skip += close + 1;
+                        skip += rest[skip..].len() - rest[skip..].trim_start_matches(' ').len();
+                    }
+                    None => continue,
+                }
+            }
             let after = &rest[skip..];
             if !after.starts_with(':') {
                 continue;
@@ -950,6 +963,24 @@ mod worker_output_tests {
         ] {
             assert_eq!(classify(line).map(|(l, _)| l), Some(want), "misread: {line}");
         }
+    }
+
+    #[test]
+    fn a_qualified_label_is_still_a_label() {
+        // Verbatim from run ns-1796771382. Before this, the parenthetical made
+        // the line match nothing and it was dropped — silent data loss, which
+        // is worse than misfiling it.
+        let line = "**Finding (inherited from deterministic probe): Email/DNS hygiene gaps**";
+        let (label, body) = classify(line).expect("the qualifier hid the label");
+        assert_eq!(label, Label::Finding);
+        assert!(body.starts_with("Email/DNS"), "{body}");
+
+        assert_eq!(
+            classify("Negative (this pass): no content discovery was run").map(|(l, _)| l),
+            Some(Label::Negative)
+        );
+        // An unclosed parenthesis must not be read as a label.
+        assert!(classify("Finding (unterminated and then nothing").is_none());
     }
 
     #[test]
