@@ -35,6 +35,34 @@ fn env_usize(key: &str, default: usize) -> usize {
 
 /// Rounds a worker may take for an intent, weighted by planner priority so the
 /// budget goes to the intents that matter (cost control).
+/// Wall-clock bound on a reactive run.
+///
+/// `reactive::run` implements the entire deadline path — signal the workers to
+/// wrap up, drain what is in flight within `drain_grace`, stop, and report
+/// `EndReason::Deadline` — and `reactive.rs` has a test asserting it works.
+/// The bridge passed `None`, so none of it ever ran, and a reactive run had no
+/// wall-clock bound of any kind.
+///
+/// Run ns-1796743433 sat for 2h41m on 15s of CPU: every thread parked in the
+/// scheduler, no task runnable, nothing written for half an hour, and nothing
+/// in the process that would ever end it. The comment this replaces said to
+/// use the token budget instead, but a token budget cannot cover this — a run
+/// that stops making calls stops spending, and then waits forever.
+///
+/// The deadline asks for a wrap-up, it does not kill: a legitimately long run
+/// reaches it and still writes its report. `NEUROSPLOIT_RUN_SECS=0` opts out
+/// for an operator who wants to sit with a run indefinitely.
+fn reactive_deadline() -> Option<std::time::Duration> {
+    match std::env::var("NEUROSPLOIT_RUN_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        Some(0) => None,
+        Some(n) => Some(std::time::Duration::from_secs(n)),
+        None => Some(std::time::Duration::from_secs(90 * 60)),
+    }
+}
+
 fn rounds_for(priority: u32) -> usize {
     let base = env_usize("NEUROSPLOIT_WORKER_TOOL_ROUNDS", 4).clamp(1, 10);
     if priority >= 80 {
@@ -248,7 +276,7 @@ pub async fn run_reactive(
     let reactive_cfg = ReactiveConfig {
         target: cfg.target.clone(),
         workers: cfg.concurrency.min(8).max(1),
-        deadline: None, // use token budget instead of wall-clock for now
+        deadline: reactive_deadline(),
         state_dir: Some(graph_dir.clone()),
         workdir: Some(std::path::PathBuf::from(&workdir)),
         planner: PlannerConfig::default(),
@@ -672,5 +700,46 @@ pub async fn run_reactive(
         agents_ran: vec!["reactive-engine".into()],
         workdir,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::reactive_deadline;
+
+    fn with<T>(v: Option<&str>, f: impl FnOnce() -> T) -> T {
+        match v {
+            Some(v) => std::env::set_var("NEUROSPLOIT_RUN_SECS", v),
+            None => std::env::remove_var("NEUROSPLOIT_RUN_SECS"),
+        }
+        let out = f();
+        std::env::remove_var("NEUROSPLOIT_RUN_SECS");
+        out
+    }
+
+    // One test, not four: the knob is a process-wide environment variable, and
+    // four tests reading it in parallel race each other rather than the code.
+    #[test]
+    fn a_reactive_run_is_always_bounded_unless_the_operator_says_otherwise() {
+        // The defect: this returned None, so a stalled engine ran forever.
+        assert_eq!(
+            with(None, reactive_deadline).map(|d| d.as_secs()),
+            Some(5400),
+            "a run with no wall-clock bound has nothing to end it"
+        );
+
+        assert_eq!(with(Some("600"), reactive_deadline).map(|d| d.as_secs()), Some(600));
+
+        // 0 is an opt-out, not a deadline that has already passed.
+        assert!(with(Some("0"), reactive_deadline).is_none());
+
+        // Nonsense must fall back to the bound, never to no bound.
+        for bad in ["", "abc", "-5", "1.5", "99999999999999999999"] {
+            assert_eq!(
+                with(Some(bad), reactive_deadline).map(|d| d.as_secs()),
+                Some(5400),
+                "{bad:?} removed the bound"
+            );
+        }
     }
 }
