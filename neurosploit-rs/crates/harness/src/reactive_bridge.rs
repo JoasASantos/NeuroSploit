@@ -35,6 +35,37 @@ fn env_usize(key: &str, default: usize) -> usize {
 
 /// Rounds a worker may take for an intent, weighted by planner priority so the
 /// budget goes to the intents that matter (cost control).
+/// What the model is asked for once the target has actually been measured.
+///
+/// The instruction it replaces was "Perform reconnaissance and return
+/// structured JSON results" with no tool and no request available — so the
+/// answer was necessarily invented, and the planner built intents from it.
+/// Now the measurement is the fact and this asks only for leads.
+const CANDIDATE_SURFACE_SYS: &str =
+    "You are a web reconnaissance specialist. You are given what the harness MEASURED on the target. \
+     Propose ADDITIONAL surface worth probing that the measurement does not already name: likely \
+     subdomains, endpoints, parameters. Return JSON with keys: subdomains, endpoints, params, hosts. \
+     Everything you return is a hypothesis to be confirmed by a request, not a fact — do not restate \
+     the measured data as if you had found it.";
+
+/// Render a probe as the surface of record, including what its files disclosed.
+///
+/// `disclosure` is wired into `probe_in_scope`, so the paths a robots.txt or an
+/// OpenAPI document names are available here — and useless unless they are put
+/// where the planner reads them.
+fn measured_block(p: &crate::probe::Probe) -> String {
+    let files: String = p.disclosures.iter().map(|d| d.to_block()).collect();
+    format!(
+        "MEASURED SURFACE (the harness fetched this; treat as fact):\n{}\n{}",
+        crate::probe::probe_json(p),
+        if files.is_empty() {
+            String::new()
+        } else {
+            format!("\nFILES READ — paths below are already scope-filtered:\n{files}")
+        }
+    )
+}
+
 /// Wall-clock bound on a reactive run.
 ///
 /// `reactive::run` implements the entire deadline path — signal the workers to
@@ -99,20 +130,59 @@ pub async fn run_reactive(
         d
     };
 
-    // --- Recon (simplified: use pool.complete with a recon prompt) ---
+    // --- Recon ---
+    //
+    // This used to be one `pool.complete` call whose entire content was:
+    //
+    //   "You are a web reconnaissance specialist. Enumerate the target's
+    //    surface: subdomains, endpoints, technologies, open ports."
+    //   "Target: {t}\nPerform reconnaissance and return structured JSON."
+    //
+    // No tool, no request, no probe — the model was asked to perform recon on
+    // a host it cannot reach, and whatever it produced became the surface the
+    // planner built its intents from. Measured across four runs against a real
+    // target, that surface was 100, 710, 1154 and 1432 characters. The 100-char
+    // run yielded two intents, went quiescent, and idled until the deadline.
+    //
+    // The target is now actually fetched. `probe_in_scope` is the harness's own
+    // network chokepoint: it checks scope, measures headers, cookies, CORS, the
+    // 404 baseline and forms, and reads the sensitive files it finds rather than
+    // counting them (see `disclosure`). Its facts are the surface of record.
+    //
+    // The model's guesses are kept, because a plausible subdomain is worth
+    // trying, but they are labelled as guesses — the planner can tell a
+    // measurement from a hypothesis only if we tell it.
     let recon_text = if !cfg.offline {
-        let _ = tx.send("[reactive] running recon...".into()).await;
-        let system = "You are a web reconnaissance specialist. Enumerate the target's surface: subdomains, endpoints, technologies, open ports. Return JSON with keys: subdomains, endpoints, params, hosts.";
-        let user = format!("Target: {}\nPerform reconnaissance and return structured JSON results.", cfg.target);
-        match pool.complete(system, &user).await {
+        let _ = tx.send("[reactive] probing the target...".into()).await;
+        let measured = {
+            let p = crate::probe::probe_in_scope(&cfg.target, &crate::pipeline::effective_scope(&cfg)).await;
+            let _ = tx.send(format!("[reactive] {}", crate::probe::probe_summary(&p))).await;
+            let secrets: usize = p.disclosures.iter().map(|d| d.secrets.len()).sum();
+            if secrets > 0 {
+                let _ = tx
+                    .send(format!("[reactive] ⚠ {secrets} secret-shaped value(s) in files the target serves"))
+                    .await;
+            }
+            measured_block(&p)
+        };
+
+        let _ = tx.send("[reactive] asking for candidate surface...".into()).await;
+        let user = format!("Target: {}\n\n{measured}\n\nWhat else is worth probing?", cfg.target);
+        let system = CANDIDATE_SURFACE_SYS;
+        let guessed = match pool.complete(system, &user).await {
             Ok((_, text)) => {
-                let _ = tx.send(format!("[reactive] recon complete ({} chars)", text.len())).await;
+                let _ = tx.send(format!("[reactive] candidate surface: {} chars (unverified)", text.len())).await;
                 text
             }
             Err(e) => {
-                let _ = tx.send(format!("[reactive] recon failed: {e} — continuing with empty surface")).await;
+                let _ = tx.send(format!("[reactive] candidate surface failed: {e} — continuing on measured facts alone")).await;
                 String::new()
             }
+        };
+        if guessed.trim().is_empty() {
+            measured
+        } else {
+            format!("{measured}\n\nCANDIDATE SURFACE (a model's guesses — CONFIRM each with a request before reporting anything about it):\n{guessed}")
         }
     } else {
         let _ = tx.send("[reactive] offline mode — skipping recon".into()).await;
@@ -700,6 +770,56 @@ pub async fn run_reactive(
         agents_ran: vec!["reactive-engine".into()],
         workdir,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod recon_surface_tests {
+    //! The reactive engine is the DEFAULT engine (`autoconfig` turns it on),
+    //! so what it calls "recon" is what a default run is built from. It used
+    //! to be a single model call with no tool and no request: measured over
+    //! four runs against a real target, that surface was 100, 710, 1154 and
+    //! 1432 characters, and the 100-char run produced two intents and then
+    //! idled until its deadline.
+    use super::{measured_block, CANDIDATE_SURFACE_SYS};
+
+    #[test]
+    fn the_model_is_asked_for_leads_not_for_facts_it_cannot_gather() {
+        let s = CANDIDATE_SURFACE_SYS;
+        assert!(s.contains("MEASURED"), "the measurement is not handed to it: {s}");
+        assert!(s.contains("hypothesis"), "its output is not framed as unconfirmed: {s}");
+        assert!(
+            !s.contains("Perform reconnaissance"),
+            "it is still being told to enumerate with nothing to enumerate with"
+        );
+    }
+
+    #[test]
+    fn the_measured_surface_is_labelled_as_fact() {
+        let p = crate::probe::Probe::default();
+        let b = measured_block(&p);
+        assert!(b.contains("MEASURED SURFACE"), "{b}");
+        assert!(b.contains("treat as fact"), "{b}");
+    }
+
+    #[test]
+    fn what_a_file_disclosed_reaches_the_planner() {
+        // A robots.txt naming /admin is the case that motivated `disclosure`;
+        // reading it is pointless if the block never enters the surface.
+        let mut p = crate::probe::Probe::default();
+        p.disclosures = vec![crate::disclosure::read(
+            "https://t.test/robots.txt",
+            "Disallow: /admin-backup/\n",
+        )];
+        let b = measured_block(&p);
+        assert!(b.contains("FILES READ"), "{b}");
+        assert!(b.contains("/admin-backup/"), "the disclosed path never reaches the planner: {b}");
+    }
+
+    #[test]
+    fn a_probe_that_found_no_files_says_nothing_about_files() {
+        let b = measured_block(&crate::probe::Probe::default());
+        assert!(!b.contains("FILES READ"), "an empty file list is announced as a section: {b}");
     }
 }
 
