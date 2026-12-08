@@ -411,6 +411,10 @@ pub async fn enforce(
         if !matches!(scope.check(url.as_str(), crate::scope::Action::Probe), crate::scope::Decision::Allow) {
             f.validated = false;
             f.review_status = "rejected".into();
+            // Marked deterministic so no `--validation` setting can report it:
+            // scope is the engagement's authorization boundary, not an opinion
+            // about whether the finding is interesting.
+            f.validation_level = "deterministic".into();
             f.review_reason = "gate: endpoint is outside the authorized scope".into();
             continue;
         }

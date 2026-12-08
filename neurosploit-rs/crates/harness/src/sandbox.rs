@@ -77,6 +77,9 @@ pub struct SandboxConfig {
     pub command_timeout: u64,
     /// Pull the image if it is missing (off in air-gapped labs).
     pub auto_pull: bool,
+    /// Named volumes that keep provisioned tools and package caches across
+    /// runs. See [`SandboxConfig::tool_cache_volumes`]; empty disables caching.
+    pub cache_volumes: Vec<(String, String)>,
 }
 
 impl Default for SandboxConfig {
@@ -88,11 +91,48 @@ impl Default for SandboxConfig {
             env: Vec::new(),
             command_timeout: 300,
             auto_pull: true,
+            cache_volumes: SandboxConfig::tool_cache_volumes(),
         }
     }
 }
 
 impl SandboxConfig {
+    /// Where a provisioned toolbox actually lives, kept in named volumes so it
+    /// survives the container.
+    ///
+    /// The container runs `--rm`: everything `ensure_installed` puts in it dies
+    /// with it. Without these, every run re-downloads the Go toolchain and
+    /// recompiles every module to get the same `httpx` it built last time —
+    /// minutes of wall-clock and bandwidth per run, repeated forever.
+    ///
+    /// `/usr/local/bin` is the one that pays off most: it is `GOBIN`, so a tool
+    /// built once is simply *there* on the next run and `command -v` finds it
+    /// before any installer runs. The rest are caches — a re-install becomes a
+    /// local copy instead of a download.
+    ///
+    /// Not cached: apt's installed files, which land all over the filesystem.
+    /// Only its `.deb` archive is kept, so `apt-get install` still runs but
+    /// fetches nothing.
+    pub fn tool_cache_volumes() -> Vec<(String, String)> {
+        [
+            ("neurosploit-tools-bin", "/usr/local/bin"),
+            ("neurosploit-go-mod", "/root/go/pkg/mod"),
+            ("neurosploit-go-build", "/root/.cache/go-build"),
+            ("neurosploit-pipx", "/root/.local/pipx"),
+            ("neurosploit-cargo", "/root/.cargo/registry"),
+            ("neurosploit-apt", "/var/cache/apt/archives"),
+        ]
+        .iter()
+        .map(|(v, p)| (v.to_string(), p.to_string()))
+        .collect()
+    }
+
+    /// Run without the shared tool cache — a clean room for reproducing an
+    /// install problem, or a host where the volumes are unwanted.
+    pub fn without_tool_cache(mut self) -> Self {
+        self.cache_volumes.clear();
+        self
+    }
     pub fn with_image(mut self, image: &str) -> Self {
         if !image.trim().is_empty() {
             self.image = image.trim().to_string();
@@ -189,6 +229,22 @@ impl Sandbox {
             argv.push("-w".into());
             argv.push("/work".into());
         }
+        // Named volumes, not host paths: nothing the container installs can
+        // reach the host filesystem, and `docker volume rm` is the whole
+        // cleanup story.
+        for (vol, path) in &self.cfg.cache_volumes {
+            argv.push("-v".into());
+            argv.push(format!("{vol}:{path}"));
+        }
+        // Go reads these from the environment, and the defaults sit outside the
+        // volumes above. Setting them is what makes the module and build caches
+        // actually get used rather than silently bypassed.
+        if !self.cfg.cache_volumes.is_empty() {
+            for (k, v) in [("GOPATH", "/root/go"), ("GOCACHE", "/root/.cache/go-build"), ("GOBIN", "/usr/local/bin")] {
+                argv.push("-e".into());
+                argv.push(format!("{k}={v}"));
+            }
+        }
         for (k, v) in &self.cfg.env {
             argv.push("-e".into());
             argv.push(format!("{k}={v}"));
@@ -261,6 +317,17 @@ impl Sandbox {
     }
 
     pub async fn ensure(&self) -> Result<String, String> {
+        // Two workers reaching this together both saw `is_up() == false` and
+        // both ran `docker run --name <same>`; one lost. Run ns-1796741749:
+        //
+        //   httpx failed: could not start the container:
+        //     Run 'docker run --help' for more information
+        //
+        // Creating the container is once-per-run setup, so it is serialized
+        // and the liveness check is repeated inside the gate — by then the
+        // other worker has usually already started it.
+        let _gate = create_gate().lock().await;
+
         // Bring the engine up first — installed-but-not-running is the common case.
         self.start_engine().await?;
         if self.is_up().await {
@@ -278,7 +345,7 @@ impl Sandbox {
         let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         let out = run(bin, &args_ref, Duration::from_secs(120)).await.map_err(|e| e.to_string())?;
         if out.code != 0 {
-            return Err(format!("could not start the container: {}", out.stderr.lines().last().unwrap_or("").trim()));
+            return Err(format!("could not start the container: {}", most_telling(&out.stderr)));
         }
         Ok(format!("started {} container `{}` from {}", self.runtime.bin(), self.cfg.name, self.cfg.image))
     }
@@ -431,5 +498,143 @@ mod tests {
     fn podman_is_used_when_selected() {
         let s = Sandbox { runtime: Runtime::Podman, cfg: SandboxConfig::default() };
         assert_eq!(s.wrap("id")[0], "podman");
+    }
+}
+
+#[cfg(test)]
+mod tool_cache_tests {
+    use super::*;
+
+    // The runtime is named rather than detected. These tests assert what argv
+    // the config produces — they never start a container — but going through
+    // `Sandbox::new` made them require a docker or podman binary on PATH, so
+    // all five passed on a developer's Mac and on Linux CI (docker present)
+    // and failed on macOS CI (neither). A test for argv must not depend on
+    // what happens to be installed.
+    fn argv_of(cfg: SandboxConfig) -> String {
+        Sandbox { runtime: Runtime::Docker, cfg }.create_argv().join(" ")
+    }
+
+    // The container runs --rm, so everything ensure_installed puts in it dies
+    // with it. Measured in kalilinux/kali-rolling: building one Go tool cold
+    // takes 22s (apt golang-go + module download + compile); with these
+    // volumes a brand-new container finds it already on PATH in 0s.
+
+    #[test]
+    fn a_provisioned_tool_outlives_the_container() {
+        let argv = argv_of(SandboxConfig::default());
+        assert!(argv.contains("neurosploit-tools-bin:/usr/local/bin"),
+            "GOBIN is not persisted, so every run rebuilds every go tool: {argv}");
+    }
+
+    #[test]
+    fn the_package_caches_are_mounted() {
+        let argv = argv_of(SandboxConfig::default());
+        for path in ["/root/go/pkg/mod", "/root/.cache/go-build", "/var/cache/apt/archives"] {
+            assert!(argv.contains(path), "{path} is not cached: {argv}");
+        }
+    }
+
+    #[test]
+    fn go_is_told_where_its_caches_are() {
+        // Mounting GOPATH without exporting it caches nothing: go would keep
+        // using the default path, which is outside the volume.
+        let argv = argv_of(SandboxConfig::default());
+        for kv in ["GOPATH=/root/go", "GOCACHE=/root/.cache/go-build", "GOBIN=/usr/local/bin"] {
+            assert!(argv.contains(kv), "{kv} not exported: {argv}");
+        }
+    }
+
+    #[test]
+    fn the_cache_is_named_volumes_not_host_paths() {
+        // A host bind mount would let a provisioning step write to the
+        // operator's filesystem. Cleanup must stay `docker volume rm`.
+        for (vol, _) in SandboxConfig::tool_cache_volumes() {
+            assert!(!vol.contains('/'), "`{vol}` is a host path, not a named volume");
+            assert!(vol.starts_with("neurosploit-"), "`{vol}` is not namespaced to us");
+        }
+    }
+
+    #[test]
+    fn the_cache_can_be_turned_off_for_a_clean_room() {
+        let argv = argv_of(SandboxConfig::default().without_tool_cache());
+        assert!(!argv.contains("neurosploit-tools-bin"));
+        assert!(!argv.contains("GOPATH"));
+        // The evidence mount and the isolation flags are untouched by it.
+        assert!(argv.contains("--network bridge"));
+        assert!(argv.contains("no-new-privileges"));
+    }
+
+    #[test]
+    fn caching_does_not_weaken_the_isolation() {
+        let argv = argv_of(SandboxConfig::default());
+        assert!(argv.contains("--network bridge"), "{argv}");
+        assert!(argv.contains("no-new-privileges"), "{argv}");
+        assert!(!argv.contains("docker.sock"), "{argv}");
+        assert!(!argv.contains("--privileged"), "{argv}");
+    }
+}
+
+/// Serializes container creation across concurrent workers: `docker run` with
+/// a name that already exists fails rather than attaching.
+fn create_gate() -> &'static tokio::sync::Mutex<()> {
+    static GATE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// The line of a failed command's stderr that says WHY.
+///
+/// `stderr.lines().last()` is the obvious choice and the wrong one for docker,
+/// whose errors end with the usage footer "Run 'docker run --help' for more
+/// information". Run ns-1796741749 reported that footer twice and the real
+/// cause — a name conflict on the line above — was thrown away, which is why
+/// the failure could not be read from the log at all.
+pub(crate) fn most_telling(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let noise = |l: &str| {
+        let low = l.to_ascii_lowercase();
+        low.starts_with("run '") || low.starts_with("see '") || low.starts_with("usage:")
+    };
+    lines
+        .iter()
+        .find(|l| {
+            let low = l.to_ascii_lowercase();
+            !noise(l) && (low.contains("error") || low.contains("conflict") || low.contains("denied") || low.contains("cannot"))
+        })
+        .or_else(|| lines.iter().rev().find(|l| !noise(l)))
+        .map(|l| l.to_string())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod error_reporting_tests {
+    use super::most_telling;
+
+    #[test]
+    fn the_usage_footer_is_not_the_reason() {
+        // Verbatim shape of what run ns-1796741749 could not diagnose.
+        let stderr = "docker: Error response from daemon: Conflict. The container name \
+                      \"/neurosploit-kali\" is already in use by container \"a1b2c3\".\n\
+                      See 'docker run --help'.\n\
+                      Run 'docker run --help' for more information";
+        let out = most_telling(stderr);
+        assert!(out.contains("Conflict"), "the footer won again: {out}");
+        assert!(!out.starts_with("Run '"), "{out}");
+    }
+
+    #[test]
+    fn a_single_line_error_is_returned_as_is() {
+        assert_eq!(most_telling("permission denied"), "permission denied");
+    }
+
+    #[test]
+    fn nothing_but_noise_yields_nothing_rather_than_noise() {
+        assert_eq!(most_telling("Run 'docker run --help' for more information"), "");
+        assert_eq!(most_telling("   \n  \n"), "");
+    }
+
+    #[test]
+    fn the_last_real_line_is_the_fallback() {
+        assert_eq!(most_telling("first thing\nlast thing\nUsage: docker run"), "last thing");
     }
 }

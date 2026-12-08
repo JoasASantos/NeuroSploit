@@ -2400,44 +2400,118 @@ const HOST_LIKE_MODES = ['host', 'network', 'ad', 'cloud', 'aitest', 'internal']
 // nothing the operator types can become an arbitrary argv entry.
 // ---------------------------------------------------------------------------
 const ALL_MODES = ['run', 'whitebox', 'greybox', 'host', 'network', 'ad', 'mobile', 'aitest', 'cloud'];
+//
+// `repl` says how the option reaches an interactive REPL session, which is
+// launched as `neurosploit <global flags>` with no subcommand:
+//   'global' — a clap global flag; it goes straight into that argv.
+//   'env'    — carried by an environment variable instead.
+//   'cmd'    — no global flag, but the REPL has an equivalent `/command`.
+//   absent   — only the one-shot subcommand accepts it, so choosing it costs
+//              the live session.
+//
+// A session is launched with no subcommand and is handed only its SessionAuth,
+// so a global flag reaches it through the environment bridge main.rs sets
+// before dispatch, or not at all. Mark an option 'global' ONLY when that
+// bridge exists: carrying a flag the session then ignores is worse than
+// telling the operator it costs the live keyboard.
 const EXTRA_FLAGS = {
-  tools: { flag: '--tools', type: 'bool' },
-  agentTools: { flag: '--agent-tools', type: 'bool' },
-  workerTools: { flag: '--worker-tools', type: 'bool' },
-  evasion: { flag: '--evasion', type: 'bool' },
-  provision: { flag: '--provision', type: 'bool' },
-  economy: { flag: '--economy', type: 'bool' },
-  noValidate: { flag: '--no-validate', type: 'bool' },
-  offline: { flag: '--offline', type: 'bool' },
-  allAgents: { flag: '--all-agents', type: 'bool', modes: ['run'] },
+  tools: { flag: '--tools', type: 'bool', repl: 'global' },
+  agentTools: { flag: '--agent-tools', type: 'bool', repl: 'global' },
+  workerTools: { flag: '--worker-tools', type: 'bool', repl: 'global' },
+  evasion: { flag: '--evasion', type: 'bool', repl: 'global' },
+  provision: { flag: '--provision', type: 'bool', repl: 'global' },
+  economy: { flag: '--economy', type: 'bool', repl: 'global' },
+  validation: { flag: '--validation', type: 'enum', values: ['strict', 'normal', 'off'], repl: 'global' },
+  // Kept for runs saved before the three-way dial existed; `--no-validate` is
+  // an alias for `--validation off`.
+  noValidate: { flag: '--no-validate', type: 'bool', repl: 'global' },
+  offline: { flag: '--offline', type: 'bool', repl: 'cmd', cmd: '/offline on' },
+  allAgents: { flag: '--all-agents', type: 'bool', modes: ['run'], repl: 'env', env: 'NEUROSPLOIT_ALL_AGENTS' },
   jira: { flag: '--jira', type: 'bool', modes: ['run', 'whitebox'] },
   deepTestLimit: { flag: '--deep-test-limit', type: 'int', min: 1, max: 500, modes: ['run'] },
   temperature: { flag: '--temperature', type: 'float', min: 0, max: 2 },
-  checkpoints: { flag: '--checkpoints', type: 'enum', values: ['off', 'record', 'enforce'] },
+  checkpoints: { flag: '--checkpoints', type: 'enum', values: ['off', 'record', 'enforce'], repl: 'global' },
   authzMatrix: { flag: '--authz-matrix', type: 'enum', values: ['auto', 'on', 'off'] },
   decisionBackend: { flag: '--decision-backend', type: 'enum', values: ['typesafe', 'laya'] },
   plannerModel: { flag: '--planner-model', type: 're', re: /^[a-z0-9_]+:[\w.:/-]{1,80}$/i },
   neo4j: { flag: '--neo4j', type: 're', re: /^(bolt|neo4j|https?):\/\/[\w.-]+(:\d+)?\/?$/i },
   engagement: { flag: '--engagement', type: 're', re: /^[\w .:-]{1,64}$/ },
-  mcpServers: { flag: '--mcp-server', type: 'multi', values: ['nmap', 'kali', 'playwright', 'burp', 'rea', 'neurosploit'] },
+  mcpServers: { flag: '--mcp-server', type: 'multi', values: ['nmap', 'kali', 'playwright', 'burp', 'rea', 'neurosploit'], repl: 'global' },
 };
-function extraRunArgs(extra, mode) {
-  const out = [];
-  if (!extra || typeof extra !== 'object') return out;
+
+/// The flag pair(s) one option contributes, after type and range checking.
+/// Nothing the operator types can become an arbitrary argv entry.
+function extraFlagArgs(spec, v) {
+  if (spec.type === 'bool') return v === true ? [spec.flag] : [];
+  if (spec.type === 'int') { const n = Number(v); return Number.isInteger(n) && n >= spec.min && n <= spec.max ? [spec.flag, String(n)] : []; }
+  if (spec.type === 'float') { const n = Number(v); return Number.isFinite(n) && n >= spec.min && n <= spec.max ? [spec.flag, String(n)] : []; }
+  if (spec.type === 'enum') return spec.values.includes(String(v)) ? [spec.flag, String(v)] : [];
+  if (spec.type === 're') return spec.re.test(String(v)) ? [spec.flag, String(v)] : [];
+  if (spec.type === 'multi') return (Array.isArray(v) ? v : []).flatMap((x) => (spec.values.includes(x) ? [spec.flag, x] : []));
+  return [];
+}
+
+/// Walk the options the operator actually set, in declaration order.
+function* setExtras(extra, mode) {
+  if (!extra || typeof extra !== 'object') return;
   for (const [key, spec] of Object.entries(EXTRA_FLAGS)) {
-    // buildArgs() always appends --agent-tools; adding it again is a clap error.
-    if (key === 'agentTools') continue;
     const v = extra[key];
     if (v === undefined || v === null || v === '' || v === false) continue;
     if (!(spec.modes || ALL_MODES).includes(mode)) continue;
-    if (spec.type === 'bool') { if (v === true) out.push(spec.flag); }
-    else if (spec.type === 'int') { const n = Number(v); if (Number.isInteger(n) && n >= spec.min && n <= spec.max) out.push(spec.flag, String(n)); }
-    else if (spec.type === 'float') { const n = Number(v); if (Number.isFinite(n) && n >= spec.min && n <= spec.max) out.push(spec.flag, String(n)); }
-    else if (spec.type === 'enum') { if (spec.values.includes(String(v))) out.push(spec.flag, String(v)); }
-    else if (spec.type === 're') { if (spec.re.test(String(v))) out.push(spec.flag, String(v)); }
-    else if (spec.type === 'multi') { for (const x of Array.isArray(v) ? v : []) if (spec.values.includes(x)) out.push(spec.flag, x); }
+    yield [key, spec, v];
+  }
+}
+
+function extraRunArgs(extra, mode) {
+  const out = [];
+  for (const [key, spec, v] of setExtras(extra, mode)) {
+    // buildArgs() always appends --agent-tools; adding it again is a clap error.
+    if (key === 'agentTools') continue;
+    out.push(...extraFlagArgs(spec, v));
   }
   return out;
+}
+
+/// The same options as global flags for an interactive session, skipping any
+/// flag the authorization argv already carries — clap rejects a repeated flag,
+/// and the launcher-level copy is the one that must win.
+function extraReplArgs(extra, mode, already = []) {
+  const out = [];
+  for (const [, spec, v] of setExtras(extra, mode)) {
+    if (spec.repl !== 'global') continue;
+    const args = extraFlagArgs(spec, v);
+    if (args.length && !already.includes(args[0]) && !out.includes(args[0])) out.push(...args);
+  }
+  return out;
+}
+
+/// Environment carried into an interactive session for options that have no
+/// global flag.
+function extraReplEnv(extra, mode) {
+  const env = {};
+  for (const [, spec, v] of setExtras(extra, mode)) {
+    if (spec.repl === 'env' && v === true) env[spec.env] = '1';
+  }
+  return env;
+}
+
+/// REPL commands for options with no global flag, scripted before `/run`.
+function extraReplCommands(extra, mode) {
+  const out = [];
+  for (const [, spec, v] of setExtras(extra, mode)) {
+    if (spec.repl === 'cmd' && v === true) out.push(spec.cmd);
+  }
+  return out;
+}
+
+/// Options that only the one-shot subcommand accepts. Choosing one of these —
+/// and ONLY one of these — costs the live session. Everything else now rides
+/// along into the REPL, so turning on a toolbox option or naming an engagement
+/// no longer silently takes the operator's keyboard away mid-run.
+function replBlockers(extra, mode) {
+  return [...setExtras(extra, mode)]
+    .filter(([, spec, v]) => !spec.repl && extraFlagArgs(spec, v).length)
+    .map(([key]) => key);
 }
 
 function buildArgs(body) {
@@ -2666,6 +2740,10 @@ function sanitizeLaunch(body) {
     quick: !!body.quick,
     research: !!body.research,
     allAgents: !!body.allAgents,
+    // The operator's "More options". Allow-listed scalars, no secrets — kept
+    // so a resumed session runs with the settings it was launched with
+    // instead of silently reverting to the defaults.
+    extraArgs: body.extraArgs && typeof body.extraArgs === 'object' ? body.extraArgs : undefined,
     maxAgents: body.maxAgents || undefined,
     c2: !!body.c2,
     c2Authorization: body.c2Authorization || undefined,
@@ -2707,6 +2785,8 @@ function buildReplScript(body) {
   lines.push((body.agents || []).length ? `/only ${body.agents.join(',')}` : '/only clear');
   // Economy preset last, so it wins over the per-knob settings above.
   if (body.quick) lines.push('/quick');
+  // Options with no global flag, set through the session's own commands.
+  for (const cmd of extraReplCommands(body.extraArgs, body.mode || 'run')) lines.push(cmd);
   lines.push('/run');
   return lines;
 }
@@ -2740,7 +2820,13 @@ async function startJobViaRepl(body) {
 
   // The REPL session inherits the engagement's authorization from argv, so the
   // ceiling is set before the first command is scripted into it.
-  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(body.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}), ...autoOptOutEnv(body) } });
+  // The operator's "More options" ride into the session as global flags, so
+  // choosing one no longer costs the live keyboard. replBlockers() already
+  // sent anything that cannot be carried down the one-shot path.
+  const replMode = body.mode || 'run';
+  const argv = [...auth, ...extraReplArgs(body.extraArgs, replMode, auth)];
+  job.args = argv;
+  const child = spawn(BIN, argv, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(body.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}), ...extraReplEnv(body.extraArgs, replMode), ...autoOptOutEnv(body) } });
   job.child = child;
   let buf = '';
   const onData = (chunk) => {
@@ -2787,7 +2873,10 @@ function relaunchJobViaRepl(job) {
   job.phase = 'resuming';
   job.push({ type: 'log', line: '[web] resuming — recovering the on-disk checkpoint and continuing…' });
 
-  const child = spawn(BIN, auth, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(launch.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}), NEUROSPLOIT_AUTO_RESUME: '1', ...autoOptOutEnv(launch) } });
+  const resumeMode = launch.mode || 'run';
+  const resumeArgv = [...auth, ...extraReplArgs(launch.extraArgs, resumeMode, auth)];
+  job.args = resumeArgv;
+  const child = spawn(BIN, resumeArgv, { cwd: ROOT, env: { ...process.env, ...envOverrides(), ...(launch.allAgents ? { NEUROSPLOIT_ALL_AGENTS: '1' } : {}), ...extraReplEnv(launch.extraArgs, resumeMode), NEUROSPLOIT_AUTO_RESUME: '1', ...autoOptOutEnv(launch) } });
   job.child = child;
   let buf = '';
   const onData = (chunk) => {
@@ -3457,7 +3546,9 @@ const server = http.createServer(async (req, res) => {
       // can keep sending it input while it streams; host/aitest/skills need
       // the onboarding scope picker (an interactive menu that only works on
       // a real TTY), so they stay on the plain one-shot CLI subprocess.
-      const replCapable = ['run', 'whitebox', 'greybox'].includes(body.mode || 'run') && !extraRunArgs(body.extraArgs, body.mode || 'run').length;
+      const replMode = body.mode || 'run';
+      const replCapable = ['run', 'whitebox', 'greybox'].includes(replMode)
+        && !replBlockers(body.extraArgs, replMode).length;
       const job = replCapable ? await startJobViaRepl(body) : await startJob(body);
       return sendJson(res, 200, { id: job.id, interactive: !!job.repl });
     }

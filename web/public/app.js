@@ -10428,7 +10428,7 @@ const EXTRA_UI = [
     { key: 'deepTestLimit', label: 'Deep-reasoning cap', type: 'number', min: 1, max: 500, placeholder: 'no cap', help: 'Max findings that receive deep reasoning.', modes: ['run'] },
   ] },
   { group: 'Validation & control', items: [
-    { key: 'noValidate', label: 'Skip adversarial validation', help: 'Keep every finding as the agent reported it (unvalidated). Faster, noisier.', warn: true },
+    { key: 'validation', label: 'False-positive filter', type: 'select', values: [['', 'Normal — report confirmed + needs-review'], ['strict', 'Strict — report only confirmed findings'], ['off', 'Off — report everything, agent severity']], help: 'How hard the validator cuts. Deterministic gates run either way: a claim measured false on the wire is never reported.' },
     { key: 'checkpoints', label: 'Operator checkpoints', type: 'select', values: [['', 'Off'], ['record', 'Record high-impact actions'], ['enforce', 'Ask before high-impact actions']], help: 'Enforce pauses before DCSync, ADCS abuse, persistence or destructive actions.' },
     { key: 'authzMatrix', label: 'Authorization matrix', type: 'select', values: [['', 'Auto'], ['on', 'On'], ['off', 'Off']], help: 'Cross-role access tests when 2+ identities are configured. No model calls.' },
     { key: 'decisionBackend', label: 'Decision backend', type: 'select', values: [['', 'Default'], ['laya', 'Laya (local, free)'], ['typesafe', 'TypeSafe (hosted)']] },
@@ -10474,9 +10474,20 @@ function renderExtraOptions() {
     }
   };
   const active = Object.values(state.extra).filter((v) => v !== '' && v !== false && v !== undefined && !(Array.isArray(v) && !v.length)).length;
+  // Only these two have no global flag and no REPL command, so only these two
+  // cost the live keyboard. Mirrors replBlockers() in server.js — keep in step.
+  const REPL_BLOCKERS = {
+    jira: 'Open a Jira card per finding', deepTestLimit: 'Deep-reasoning cap',
+    temperature: 'Temperature', plannerModel: 'Planner model',
+    authzMatrix: 'Authorization matrix', decisionBackend: 'Decision backend',
+    neo4j: 'Neo4j URL', engagement: 'Engagement ID',
+  };
+  const blockers = Object.entries(REPL_BLOCKERS)
+    .filter(([k]) => { const v = state.extra[k]; return v !== '' && v !== false && v !== undefined && v !== null; })
+    .map(([, label]) => label);
   sec.innerHTML = `<h3 class="form-section-title">More options ${active ? `<span class="xo-count">${active} on</span>` : ''}
       <button class="btn btn-sm" id="btnFullPower" style="margin-left:auto;">Enable full power</button></h3>
-    ${active && repl ? '<div class="callout xo-note">With these options on, the run starts without live input (you cannot type to it mid-run).</div>' : ''}
+    ${repl && blockers.length ? `<div class="callout xo-note">${blockers.map((b) => esc(b)).join(' and ')} ${blockers.length > 1 ? 'are' : 'is'} only accepted by the one-shot runner, so the run starts without live input (you cannot type to it mid-run). Every other option here keeps the interactive session.</div>` : ''}
     <div class="xo-groups">${EXTRA_UI.map((g) => { const items = g.items.map(field).join(''); return items ? `<div class="xo-group"><div class="xo-gt">${esc(g.group)}</div>${items}</div>` : ''; }).join('')}</div>`;
   $('#btnFullPower', sec)?.addEventListener('click', () => {
     state.extra = { ...state.extra, tools: true, agentTools: true, workerTools: true, provision: true, economy: true, checkpoints: 'record' };

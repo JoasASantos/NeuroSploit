@@ -1,0 +1,114 @@
+name: CI
+
+# Verifies every pull request and every push to main. Until this existed the
+# repository had exactly one workflow, release.yml, which fires on a `v*` tag:
+# `gh pr checks` answered "no checks reported" on an open PR carrying twelve
+# commits, so nothing on GitHub had ever compiled or tested them.
+#
+# Jobs are split so a red check names what broke: `test` is the gate, `lint`
+# and `fmt` are advisory where the tree is not yet clean.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to a PR cancels the run still working on the previous commit.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+# RUSTFLAGS deliberately does NOT carry -D warnings: the tree has pre-existing
+# lint debt, and turning it on would have failed this very workflow's first run
+# on a dead-code warning no pull request introduced. Warnings are the clippy
+# job's business, and that job is advisory.
+
+jobs:
+  test:
+    name: test (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, label: linux-x64 }
+          # The harness shells out and reads a container; macOS is where it is
+          # developed, so it is tested too rather than assumed.
+          - { os: macos-15,     label: macos-arm64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            neurosploit-rs/target
+          key: ci-${{ matrix.label }}-cargo-${{ hashFiles('neurosploit-rs/Cargo.lock') }}
+          restore-keys: ci-${{ matrix.label }}-cargo-
+
+      - name: Build
+        working-directory: neurosploit-rs
+        run: cargo build --workspace --all-targets
+
+      # The suite is hermetic. The one test that touches a live host is
+      # #[ignore]d and demands NEUROSPLOIT_LIVE_TARGET, so a default run
+      # reaches no network and no real target — which is what lets this job
+      # run on every pull request.
+      - name: Test
+        working-directory: neurosploit-rs
+        run: cargo test --workspace
+
+  lint:
+    name: clippy
+    runs-on: ubuntu-22.04
+    # Advisory: the tree has pre-existing lint debt, and a PR should not be
+    # blocked by warnings it did not introduce. Flip to required once clean.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            neurosploit-rs/target
+          key: ci-clippy-cargo-${{ hashFiles('neurosploit-rs/Cargo.lock') }}
+          restore-keys: ci-clippy-cargo-
+      - name: Clippy
+        working-directory: neurosploit-rs
+        env:
+          RUSTFLAGS: ""
+        run: cargo clippy --workspace --all-targets -- -W clippy::all
+
+  console:
+    name: console (node)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # web/ has no test suite yet. Parsing it still catches the class of
+      # mistake that matters here: server.js and public/app.js are edited
+      # together with the Rust flags they drive, and a syntax error there
+      # takes the whole console down at start-up.
+      - name: Syntax-check the console
+        run: |
+          for f in web/server.js web/public/app.js; do
+            node --check "$f" && echo "ok  $f"
+          done

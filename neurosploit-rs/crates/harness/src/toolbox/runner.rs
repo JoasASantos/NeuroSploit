@@ -78,6 +78,12 @@ fn sandbox_for(cfg: &ToolRunConfig) -> Result<Option<Sandbox>, String> {
     if !image.trim().is_empty() {
         sc = sc.with_image(image);
     }
+    // The shared tool cache is on by default — a container that re-downloads
+    // the Go toolchain every run is not a toolbox. `NEUROSPLOIT_NO_TOOL_CACHE=1`
+    // gives a clean room for reproducing an install problem.
+    if std::env::var("NEUROSPLOIT_NO_TOOL_CACHE").ok().as_deref() == Some("1") {
+        sc = sc.without_tool_cache();
+    }
     Sandbox::new(sc).map(Some)
 }
 
@@ -102,6 +108,91 @@ fn installer_command(kind: &str, pkg: &str) -> Option<String> {
         "gem" => Some(format!("gem install --no-document {pkg}")),
         "docker" => Some(format!("docker pull {pkg}")),
         _ => None,
+    }
+}
+
+/// The toolchain a package installer needs in order to run at all, and the
+/// Debian packages that provide it.
+///
+/// `go install …` is useless on an image without Go. A Kali container is a
+/// throwaway: if provisioning is allowed there, installing the toolchain is as
+/// allowed as installing the tool, and refusing to is how a run ends with
+/// `sh: 1: go: not found` after announcing it auto-installs tools.
+///
+/// The CA store is NOT bundled here on purpose — see [`ensure_ca_certs`]. This
+/// bootstrap is skipped once the toolchain binary exists, and a container that
+/// has `go` but no CA store is exactly the case that needs the certificates.
+fn toolchain_for(kind: &str) -> Option<(&'static str, &'static str)> {
+    match kind {
+        "go" => Some(("go", "golang-go")),
+        "pipx" => Some(("pipx", "pipx")),
+        "cargo" => Some(("cargo", "cargo")),
+        "npm" => Some(("npm", "npm")),
+        "gem" => Some(("gem", "ruby")),
+        _ => None,
+    }
+}
+
+/// Make sure the container can verify TLS at all.
+///
+/// `kalilinux/kali-rolling` ships without a CA store, so every package
+/// manager that fetches over HTTPS dies on
+/// `x509: certificate signed by unknown authority` — a failure that reads like
+/// a broken package name and is not one.
+///
+/// This is deliberately separate from [`toolchain_for`]. Bundling the
+/// certificates into the toolchain bootstrap looked right and was wrong: that
+/// bootstrap only runs when the toolchain binary is MISSING, so a container
+/// where a previous attempt had already installed `go` skipped it entirely and
+/// kept failing every fetch. Observed in run ns-1796482767, where the error
+/// moved from `code 127: go: not found` to `code 1: x509: …` and stayed.
+///
+/// A precondition for installing anything is checked on its own, not as a
+/// side-effect of installing something else.
+async fn ensure_ca_certs(sb: &Sandbox) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    // /etc/ssl/certs/ca-certificates.crt is what OpenSSL and Go both read.
+    if sb.exec("test -s /etc/ssl/certs/ca-certificates.crt").await.map(|o| o.code == 0).unwrap_or(false) {
+        return;
+    }
+    if let Some(cmd) = installer_command("apt", "ca-certificates") {
+        let _ = sb.exec(&cmd).await;
+        let _ = sb.exec("update-ca-certificates").await;
+    }
+}
+
+/// Let apt keep the `.deb` files it downloads, so the cache volume mounted at
+/// `/var/cache/apt/archives` is worth having.
+///
+/// Debian's container images ship `/etc/apt/apt.conf.d/docker-clean`, a
+/// post-invoke hook that deletes every downloaded package the moment it is
+/// installed. With it in place the archive volume stays empty and each run
+/// re-downloads the same ~200 MB of toolchain. Removing it is a change to the
+/// container's own config and never runs on the host — which is why this takes
+/// a `&Sandbox` rather than going through `run_shell`.
+async fn enable_apt_cache(sb: &Sandbox) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let _ = sb
+        .exec(
+            "rm -f /etc/apt/apt.conf.d/docker-clean; \
+             printf 'Binary::apt::APT::Keep-Downloaded-Packages \"true\";\\n' \
+               > /etc/apt/apt.conf.d/99neurosploit-keep-cache",
+        )
+        .await;
+}
+
+/// Is `binary` on PATH, in the sandbox when there is one and on this host
+/// otherwise?
+async fn have(binary: &str, sandbox: Option<&Sandbox>) -> Result<bool, String> {
+    match sandbox {
+        Some(sb) => Ok(sb.exec(&format!("command -v {}", shell_quote(binary))).await?.code == 0),
+        None => Ok(host_has(binary).await),
     }
 }
 
@@ -133,6 +224,12 @@ fn clip(s: String) -> String {
     crate::limits::clip(&s, crate::limits::env_cap("NEUROSPLOIT_CMD_CAP", OUTPUT_CAP))
 }
 
+/// Every placeholder name the catalog's `usage` templates use: 115 `{target}`,
+/// 66 `{host}`, 15 `{user}`, 14 `{password}`, 12 `{domain}`, 1 `{url}`.
+/// `target`/`host`/`url` are filled from the engagement; the rest must come
+/// from the caller, and a leftover one of those is a real error.
+const PLACEHOLDERS: &[&str] = &["target", "host", "url", "user", "password", "domain"];
+
 fn substitute(template: &str, target: &str) -> Result<String, String> {
     let host = if target.trim().is_empty() {
         String::new()
@@ -147,12 +244,93 @@ fn substitute(template: &str, target: &str) -> Result<String, String> {
         .replace("{target}", target)
         .replace("{host}", &host)
         .replace("{url}", target);
-    if out.contains('{') {
+    // Only a NAME from the catalog's own vocabulary is an unresolved
+    // placeholder. Rejecting every `{` rejected the most ordinary thing anyone
+    // asks curl for — run ns-1796740423:
+    //
+    //   curl failed: unresolved placeholder in command:
+    //     -s -o /dev/null -w '%{http_code}\n' -X GET https://.../api/v1/status
+    //
+    // The harness's own recon passes that exact format string. It did it and
+    // forbade the model from doing it. A brace that is not one of these six is
+    // a format string or a JSON literal the tool wants.
+    if let Some(name) = PLACEHOLDERS.iter().find(|n| out.contains(&format!("{{{n}}}"))) {
         return Err(format!(
-            "unresolved placeholder in command: {out}\nPass explicit `--args` for templates that need credentials/domains."
+            "unresolved placeholder `{{{name}}}` in command: {out}\n\
+             Pass a concrete value for it in the args."
         ));
     }
     Ok(out)
+}
+
+/// Hosts the model named in its OWN argument string, checked against the
+/// engagement scope.
+///
+/// `scope_allows` reads the engagement target, which the operator chose. It
+/// says nothing about the arguments, and the arguments are where a model puts
+/// a URL it read somewhere — a `Sitemap:` line in robots.txt, a git remote in
+/// .git/config, a `servers[].url` in an OpenAPI document. Those are written by
+/// whoever controls the target, and they routinely name other people's hosts.
+/// Until this check existed, naming one was enough to have it fetched.
+fn scope_allows_args(scope: Option<&ScopePolicy>, args: &str) -> Result<(), String> {
+    let Some(scope) = scope else { return Ok(()) };
+    if scope.hard.is_empty() || args.trim().is_empty() {
+        return Ok(());
+    }
+    // Split on commas as well as whitespace: httpx, nuclei and others take a
+    // comma-separated target list, and run ns-1796741749 refused a legitimate
+    // one — `https://evidelo.com.br,https://www.evidelo.com.br` is a single
+    // whitespace token, so `host_of` read the host as "evidelo.com.br,https"
+    // and nothing in it could ever be in scope.
+    for tok in args.split([' ', '\t', '\n', ',']) {
+        let tok = tok.trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')'));
+        if !(tok.starts_with("http://") || tok.starts_with("https://")) {
+            continue;
+        }
+        if !scope.in_hard_scope(tok) {
+            return Err(format!(
+                "argument names '{}', which is outside the engagement's hard scope — \
+                 a URL read out of a file or a page is not an authorization",
+                crate::scope::host_of(tok)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Shell constructs allowed in a model-written argument string.
+///
+/// The catalog's own usage lines pipe (`echo {host} | gau`), so a blanket ban
+/// on `|` would reject idiomatic calls. Everything else that turns one command
+/// into two is refused, and each side of a pipe must be a catalog binary or a
+/// plain text filter — otherwise `… | sh` is a command injection wearing a
+/// pipe, and the bodies that reach the model now include files written by the
+/// target.
+fn args_shell_allowed(args: &str) -> Result<(), String> {
+    for bad in [";", "&&", "||", "`", "$(", ">", "<", "\n", "\r"] {
+        if args.contains(bad) {
+            return Err(format!("argument contains `{bad}`, which would start a second command"));
+        }
+    }
+    if args.trim_end().ends_with('&') {
+        return Err("argument backgrounds the command with `&`".into());
+    }
+    const FILTERS: &[&str] = &[
+        "echo", "printf", "cat", "sort", "uniq", "head", "tail", "grep", "egrep",
+        "cut", "tr", "sed", "awk", "wc", "tee", "jq", "xargs", "rev", "tac",
+    ];
+    for seg in args.split('|').skip(1) {
+        let Some(bin) = seg.split_whitespace().next() else {
+            return Err("argument pipes into nothing".into());
+        };
+        let bin = bin.rsplit('/').next().unwrap_or(bin).to_ascii_lowercase();
+        if !FILTERS.contains(&bin.as_str()) && find(&bin).is_none() {
+            return Err(format!(
+                "argument pipes into `{bin}`, which is neither a catalog tool nor a text filter"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn scope_allows(scope: Option<&ScopePolicy>, target: &str) -> Result<(), String> {
@@ -204,6 +382,17 @@ fn audit(cfg: &ToolRunConfig, run: &ToolRun) {
     }
 }
 
+/// Serializes provisioning across concurrent workers.
+///
+/// Every worker shares one container, and apt/dpkg are not re-entrant: a
+/// second `apt-get install` while the first holds the frontend lock does not
+/// wait, it fails with code 100. The gate is process-wide because the
+/// contention is container-wide.
+fn install_gate() -> &'static tokio::sync::Mutex<()> {
+    static GATE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 /// Detect a tool and (when allowed) provision it. Returns whether it is now
 /// available.
 pub async fn ensure_installed(
@@ -211,34 +400,57 @@ pub async fn ensure_installed(
     cfg: &ToolRunConfig,
     sandbox: Option<&Sandbox>,
 ) -> Result<(bool, bool), String> {
-    let installed = if let Some(sb) = sandbox {
-        sb.exec(&format!("command -v {}", shell_quote(&spec.binary)))
-            .await?
-            .code
-            == 0
-    } else {
-        host_has(&spec.binary).await
-    };
-    if installed {
+    if have(&spec.binary, sandbox).await? {
         return Ok((true, false));
     }
     if !cfg.provision {
         return Ok((false, false));
     }
+
+    // apt and dpkg hold machine-wide locks, and the reactive engine runs four
+    // workers inside ONE container. Four of them reaching this point together
+    // produced, in run ns-1796740423:
+    //
+    //   go is not installed and `golang-go` could not be added:
+    //     E: Unable to lock directory /var/lib/apt/lists/
+    //   apt install failed (code 100):
+    //     E: Unable to acquire the dpkg frontend lock
+    //
+    // Four of the first five rounds died there, and the workers fell back to
+    // reasoning without tools. Installation is serialized run-wide — it is
+    // I/O-bound setup, not the work, so nothing is lost by queueing it.
+    let _gate = install_gate().lock().await;
+
+    // Another worker may have installed it while we waited for the gate; that
+    // is the common case once several workers want the same tool.
+    if have(&spec.binary, sandbox).await? {
+        return Ok((true, false));
+    }
+
+    if let Some(sb) = sandbox {
+        enable_apt_cache(sb).await;
+        ensure_ca_certs(sb).await;
+    }
     let mut last_err = String::new();
     for (kind, pkg) in &spec.install {
         let Some(cmd) = installer_command(kind, pkg) else { continue };
+        // Bootstrap the toolchain this recipe runs on, if the image lacks it.
+        if let Some((bin, tc_pkg)) = toolchain_for(kind) {
+            if !have(bin, sandbox).await? {
+                let Some(boot) = installer_command("apt", tc_pkg) else { continue };
+                let (c, o, e, t) = run_shell(&boot, INSTALL_TIMEOUT, sandbox).await?;
+                if c != 0 || t || !have(bin, sandbox).await? {
+                    last_err = format!(
+                        "{kind} is not installed and `{tc_pkg}` could not be added: {}",
+                        if t { "timed out".into() } else { e.lines().last().unwrap_or(&o).trim().to_string() }
+                    );
+                    continue;
+                }
+            }
+        }
         let (code, out, err, timed) = run_shell(&cmd, INSTALL_TIMEOUT, sandbox).await?;
         if code == 0 && !timed {
-            let now = if let Some(sb) = sandbox {
-                sb.exec(&format!("command -v {}", shell_quote(&spec.binary)))
-                    .await?
-                    .code
-                    == 0
-            } else {
-                host_has(&spec.binary).await
-            };
-            if now {
+            if have(&spec.binary, sandbox).await? {
                 return Ok((true, true));
             }
             last_err = format!("{kind} install succeeded but `{}` is still not on PATH", spec.binary);
@@ -381,14 +593,49 @@ fn build_command(spec: &ToolSpec, args: Option<&str>, target: &str) -> Result<St
 }
 
 /// Run a catalog tool.
+/// The message a model gets back when it names a tool that does not exist.
+///
+/// This string is fed straight back into an agentic loop whose ONLY output
+/// channel is `{"tool": …}`. It used to end with "try `neurosploit tools
+/// search <id>`" — operator advice, which a model in that loop can only act on
+/// by calling a tool named `neurosploit` with args `tools search <id>`. It did
+/// exactly that: one run spent 18 of its 60 tool calls on `neurosploit`,
+/// `tools` and `neurosploit` again, executing nothing. Suggest real catalog
+/// ids instead, and say what to do when none of them fit.
+pub(crate) fn unknown_tool(tool_id: &str) -> String {
+    let near: Vec<String> = crate::toolbox::catalog::search(tool_id)
+        .into_iter()
+        .map(|t| t.id.to_string())
+        .take(5)
+        .collect();
+    if near.is_empty() {
+        format!(
+            "unknown tool '{tool_id}' — it is not in the catalog. Call one of the ids listed in \
+             TOOLBOX CATALOG above, or finish with {{\"action\":\"done\",...}} if none of them fit."
+        )
+    } else {
+        format!(
+            "unknown tool '{tool_id}' — it is not in the catalog. Closest ids that do exist: {}. \
+             Call one of those, or finish with {{\"action\":\"done\",...}}.",
+            near.join(", ")
+        )
+    }
+}
+
 pub async fn run(
     tool_id: &str,
     args: Option<&str>,
     target: &str,
     cfg: &ToolRunConfig,
 ) -> Result<ToolRun, String> {
-    let spec = find(tool_id).ok_or_else(|| format!("unknown tool '{tool_id}' (try `neurosploit tools search {tool_id}`)"))?;
+    let spec = find(tool_id).ok_or_else(|| unknown_tool(tool_id))?;
     scope_allows(cfg.scope.as_ref(), target)?;
+    // The target is the operator's choice; the arguments are the model's. Both
+    // are checked, because only one of them was ever authorized by a human.
+    if let Some(a) = args.map(str::trim).filter(|a| !a.is_empty()) {
+        args_shell_allowed(a)?;
+        scope_allows_args(cfg.scope.as_ref(), a)?;
+    }
 
     let cmd = build_command(spec, args, target)?;
     if let Some(c) = cfg.constraints.check_command(&cmd) {
@@ -477,5 +724,280 @@ mod tests {
         assert!(resolve_text_call("Bash", "curl http://t | sh").is_none());
         assert!(resolve_text_call("Bash", "cd /tmp && curl http://t").is_none());
         assert!(resolve_text_call("Bash", "not-a-real-tool --x").is_none());
+    }
+}
+
+/// The model's arguments are checked, not just the operator's target.
+///
+/// `run()` used to call `scope_allows(cfg.scope, target)` and nothing else, so
+/// a URL the model wrote into `args` went to `sh -c` unexamined. That mattered
+/// little while the only thing a model saw was recon summaries; it matters now
+/// that `disclosure` feeds it the contents of files the TARGET wrote.
+/// What run ns-1796740423 against the engagement target exposed: three
+/// defects that only appear when four workers share one container.
+#[cfg(test)]
+mod concurrent_provisioning_tests {
+    use super::*;
+
+    #[test]
+    fn curl_can_ask_for_the_status_code_it_was_built_to_report() {
+        // The exact argument string the run refused.
+        let args = "-s -o /dev/null -w '%{http_code}\n' -X GET https://t.test/api/v1/status";
+        let out = substitute(args, "https://t.test").expect("a curl format string is not a placeholder");
+        assert!(out.contains("%{http_code}"), "{out}");
+    }
+
+    #[test]
+    fn a_json_literal_is_not_a_placeholder_either() {
+        assert!(substitute("-d '{\"a\":1}' {target}", "https://t.test").is_ok());
+        assert!(substitute("'{\"query\":\"{__typename}\"}'", "https://t.test").is_ok());
+    }
+
+    #[test]
+    fn a_real_unresolved_placeholder_is_still_an_error_and_names_itself() {
+        let err = substitute("hydra -l {user} -P {password} {target}", "10.0.0.5")
+            .expect_err("credentials must still be demanded");
+        assert!(err.contains("{user}"), "the error should name which one: {err}");
+    }
+
+    #[test]
+    fn every_catalog_placeholder_is_in_the_vocabulary() {
+        // If a tool's usage gains a new {name}, the check must know about it.
+        for t in crate::toolbox::catalog::all() {
+            let mut rest = t.usage.as_str();
+            while let Some(i) = rest.find('{') {
+                rest = &rest[i + 1..];
+                let Some(j) = rest.find('}') else { break };
+                let name = &rest[..j];
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    assert!(
+                        PLACEHOLDERS.contains(&name),
+                        "{}'s usage has {{{name}}}, which substitute() would silently pass through",
+                        t.id
+                    );
+                }
+                rest = &rest[j + 1..];
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn provisioning_is_serialized_across_concurrent_callers() {
+        // Four callers racing the gate the way four workers race apt. The test
+        // asserts the gate is exclusive; without it, apt returns code 100.
+        let gate = install_gate();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..4 {
+            let (h, pk) = (hits.clone(), peak.clone());
+            tasks.push(tokio::spawn(async move {
+                let _g = gate.lock().await;
+                let n = h.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                pk.fetch_max(n, std::sync::atomic::Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                h.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        assert_eq!(peak.load(std::sync::atomic::Ordering::SeqCst), 1, "two installs ran at once");
+    }
+}
+
+#[cfg(test)]
+mod agent_arg_authority_tests {
+    use super::*;
+
+    fn only(host: &str) -> ScopePolicy {
+        ScopePolicy::for_target(host)
+    }
+
+    #[tokio::test]
+    async fn a_url_from_a_file_cannot_pull_the_run_off_scope() {
+        let cfg = ToolRunConfig { scope: Some(only("https://example.com")), ..Default::default() };
+        // Exactly the shape of a `Sitemap:` line pointing at someone else.
+        let err = run("curl", Some("-s https://cdn.elsewhere.test/sitemap.xml"), "https://example.com", &cfg)
+            .await
+            .expect_err("an out-of-scope URL in args must not run");
+        assert!(err.contains("outside the engagement's hard scope"), "{err}");
+        assert!(err.contains("elsewhere.test"), "the error should name the host: {err}");
+    }
+
+    #[test]
+    fn an_in_scope_argument_is_untouched() {
+        let scope = only("https://example.com");
+        assert!(scope_allows_args(Some(&scope), "-s https://example.com/admin").is_ok());
+        // A wordlist path is not a URL and is none of this check's business.
+        assert!(scope_allows_args(Some(&scope), "-w /usr/share/wordlists/common.txt -t 20").is_ok());
+    }
+
+    #[test]
+    fn no_scope_configured_means_no_opinion() {
+        assert!(scope_allows_args(None, "-s https://anything.test").is_ok());
+        assert!(scope_allows_args(Some(&ScopePolicy::default()), "-s https://anything.test").is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_second_command_in_the_arguments_is_refused() {
+        let cfg = ToolRunConfig { scope: Some(only("https://example.com")), ..Default::default() };
+        for args in ["-s https://example.com; id", "-s https://example.com && id", "-s $(id)"] {
+            let err = run("curl", Some(args), "https://example.com", &cfg)
+                .await
+                .expect_err("{args} must not run");
+            assert!(err.contains("second command") || err.contains("`$(`"), "{args} → {err}");
+        }
+    }
+
+    #[test]
+    fn a_comma_separated_target_list_is_not_off_scope() {
+        // httpx/nuclei take `-u a,b`. Run ns-1796741749 refused this exact
+        // shape because the whole thing was read as one host.
+        let scope = only("https://www.evidelo.com.br");
+        let mut s2 = scope;
+        s2.allow("evidelo.com.br");
+        assert!(
+            scope_allows_args(Some(&s2), "-u https://evidelo.com.br,https://www.evidelo.com.br").is_ok(),
+            "a legitimate target list was refused"
+        );
+    }
+
+    #[test]
+    fn a_comma_list_hiding_a_foreign_host_is_still_refused() {
+        let scope = only("https://example.com");
+        let err = scope_allows_args(Some(&scope), "-u https://example.com,https://evil.test")
+            .expect_err("splitting on commas must not become a bypass");
+        assert!(err.contains("evil.test"), "{err}");
+    }
+
+    #[test]
+    fn a_pipe_into_a_text_filter_is_still_allowed() {
+        // The catalog's own usage lines pipe; rejecting that would break
+        // idiomatic calls the harness itself taught the model.
+        assert!(args_shell_allowed("echo example.com | gau --threads 20").is_ok());
+        assert!(args_shell_allowed("-s https://example.com | grep -i token").is_ok());
+    }
+
+    #[test]
+    fn a_pipe_into_a_shell_is_not() {
+        let err = args_shell_allowed("-s https://example.com | sh").expect_err("pipe to sh");
+        assert!(err.contains("neither a catalog tool nor a text filter"), "{err}");
+        assert!(args_shell_allowed("-s https://example.com | bash -i").is_err());
+    }
+
+    #[test]
+    fn redirection_cannot_write_a_file() {
+        assert!(args_shell_allowed("-s https://example.com > /etc/cron.d/x").is_err());
+        assert!(args_shell_allowed("-s https://example.com < /etc/passwd").is_err());
+    }
+}
+
+#[cfg(test)]
+mod unknown_tool_tests {
+    use super::unknown_tool;
+
+    // Run ns-1796480615-www_evidelo_com_br spent 18 of its 60 tool calls on
+    // these four names and executed nothing. Rounds 2-4 were induced by the
+    // error message for round 1.
+    #[test]
+    fn the_failure_message_never_suggests_a_shell_command() {
+        for id in ["browser_navigate", "neurosploit", "tools", "http_request"] {
+            let msg = unknown_tool(id);
+            assert!(!msg.contains("neurosploit tools"),
+                "'{id}' was told to run a CLI command it can only express as a tool call: {msg}");
+            assert!(msg.contains("action\":\"done"),
+                "'{id}' was given no way out of the loop: {msg}");
+        }
+    }
+
+    #[test]
+    fn a_near_miss_is_answered_with_ids_that_exist() {
+        // The model asked for an HTTP tool by a name we do not have.
+        let msg = unknown_tool("httpx_probe");
+        assert!(msg.contains("httpx"), "no real id offered: {msg}");
+    }
+
+    #[test]
+    fn a_name_with_no_relative_still_gets_an_exit() {
+        let msg = unknown_tool("zzzz_not_a_tool_at_all");
+        assert!(msg.contains("not in the catalog"));
+        assert!(msg.contains("action\":\"done"));
+    }
+
+    #[test]
+    fn the_catalog_block_does_not_teach_a_shell_command_either() {
+        let cat = crate::toolbox::agent_catalog("run");
+        assert!(!cat.contains("neurosploit tools search"),
+            "the catalog tells the model to run a CLI command: {cat}");
+        assert!(cat.contains("do not invent an id"));
+    }
+}
+
+#[cfg(test)]
+mod provisioning_tests {
+    use super::{installer_command, toolchain_for};
+    use crate::toolbox::catalog::find;
+
+    // Run ns-1796480615 inside a Kali container:
+    //   httpx  -> "go install failed (code 127): sh: 1: go: not found"
+    //   crt_sh -> "install `curl` manually and put it on PATH"
+    // Both while the run had announced it auto-installs tools.
+
+    #[test]
+    fn every_package_installer_names_the_toolchain_it_needs() {
+        for kind in ["go", "pipx", "cargo", "npm", "gem"] {
+            let (bin, pkg) = toolchain_for(kind)
+                .unwrap_or_else(|| panic!("{kind} can fail with 'not found' and has no bootstrap"));
+            assert!(!bin.is_empty() && !pkg.is_empty());
+            assert!(installer_command("apt", pkg).is_some(), "{pkg} is not apt-installable");
+        }
+        // apt and docker are not run through an interpreter of their own.
+        assert!(toolchain_for("apt").is_none());
+        assert!(toolchain_for("docker").is_none());
+    }
+
+    #[test]
+    fn go_is_bootstrapped_from_the_distro_package() {
+        assert_eq!(toolchain_for("go"), Some(("go", "golang-go")));
+    }
+
+    #[test]
+    fn the_ca_store_is_not_tied_to_the_toolchain_bootstrap() {
+        // Run ns-1796482767: a container where a previous attempt had already
+        // installed go skipped the bootstrap (it only runs when the binary is
+        // missing) and therefore never got the CA store. The error moved from
+        // "code 127: go: not found" to "code 1: x509: certificate signed by
+        // unknown authority" and stayed there.
+        //
+        // A precondition for installing anything is checked on its own.
+        for kind in ["go", "pipx", "cargo", "npm", "gem"] {
+            let (_, pkgs) = toolchain_for(kind).unwrap();
+            assert!(!pkgs.contains("ca-certificates"),
+                "{kind} hides the CA store behind a check that is skipped once \
+                 the toolchain exists — the exact case that needs it");
+        }
+        // It is still installable: ensure_ca_certs() uses this recipe.
+        assert!(installer_command("apt", "ca-certificates").is_some());
+    }
+
+    #[test]
+    fn the_tools_that_sent_operators_to_a_shell_now_install_themselves() {
+        for id in ["crt_sh", "curl", "wget", "host", "file", "httprobe"] {
+            let spec = find(id).unwrap_or_else(|| panic!("{id} left the catalog"));
+            assert!(!spec.install.is_empty(),
+                "{id} still has no install recipe — in a throwaway container \
+                 'install it manually' is not an option the run has");
+            for kind in spec.install.keys() {
+                assert!(installer_command(kind, "x").is_some(), "{id}: unknown installer '{kind}'");
+            }
+        }
+    }
+
+    #[test]
+    fn httpx_still_installs_from_go() {
+        let spec = find("httpx").unwrap();
+        assert_eq!(spec.install.get("go").map(String::as_str),
+            Some("github.com/projectdiscovery/httpx/cmd/httpx"));
     }
 }

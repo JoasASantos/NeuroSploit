@@ -53,6 +53,14 @@ pub fn agent_catalog(mode: &str) -> String {
             out.push_str(&format!("- {} [{}] {} — {}\n", t.id, t.category, t.name, t.description));
         }
     }
-    out.push_str("\nOther categories are available via `neurosploit tools search <term>`.\n");
+    // No shell command here. This block is read by a model whose only output
+    // channel is {"tool": …}; "run `neurosploit tools search x`" is an
+    // instruction it can only follow by calling a tool named `neurosploit`,
+    // which does not exist — and it did, round after round.
+    out.push_str(
+        "\nThese ids are the complete set you can call in this loop. \
+         If none of them fits the task, finish with {\"action\":\"done\",...} \
+         and say what you needed — do not invent an id.\n",
+    );
     out
 }

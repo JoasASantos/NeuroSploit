@@ -35,15 +35,190 @@ fn env_usize(key: &str, default: usize) -> usize {
 
 /// Rounds a worker may take for an intent, weighted by planner priority so the
 /// budget goes to the intents that matter (cost control).
+/// The three things a worker can report about a line of its own output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Label {
+    Finding,
+    Negative,
+    Fact,
+}
+
+/// Classify one line of a worker's reply.
+///
+/// This used to be `trimmed.strip_prefix("Finding:")`. Models write
+/// `**Finding:**`, `- Negative:`, `#### Fact:` — markdown, every time — so the
+/// prefix never matched, the structured parse found nothing, and control fell
+/// through to a substring fallback that asked whether the line contained the
+/// word "vulnerable".
+///
+/// Run ns-1796764101 shows what that costs. The model reported, correctly:
+///
+///   **Negative: No SPF, DMARC, or DNSSEC** — … leaving the domain spoofable
+///   in email and vulnerable to DNS cache poisoning.
+///
+/// The label was invisible behind `**`; the fallback saw "vulnerable"; the
+/// negative was published as a medium-severity FINDING. Three of that run's
+/// four findings were negatives promoted this way.
+fn classify(line: &str) -> Option<(Label, String)> {
+    // Strip list bullets, block quotes and headings, then emphasis.
+    let t = line.trim();
+    let t = t.trim_start_matches(|c| matches!(c, '-' | '*' | '+' | '>' | '#' | ' ' | '\t' | '•'));
+    let t = t.trim_start_matches(|c| matches!(c, '*' | '_' | '`'));
+    let lower = t.to_ascii_lowercase();
+    for (name, label) in [
+        ("negative", Label::Negative),
+        ("finding", Label::Finding),
+        ("fact", Label::Fact),
+    ] {
+        if let Some(rest) = lower.strip_prefix(name) {
+            // Accept `Finding:`, `Finding**:`, `Finding:**`, and the
+            // parenthetical the model actually writes:
+            //   **Finding (inherited from deterministic probe): …**
+            // Without this the line matched no label and was dropped entirely
+            // — neither finding nor fact, just gone.
+            let mut skip = rest.len() - rest.trim_start_matches(|c| matches!(c, '*' | '_' | '`' | ' ')).len();
+            if rest[skip..].starts_with('(') {
+                match rest[skip..].find(')') {
+                    Some(close) => {
+                        skip += close + 1;
+                        skip += rest[skip..].len() - rest[skip..].trim_start_matches(' ').len();
+                    }
+                    None => continue,
+                }
+            }
+            let after = &rest[skip..];
+            if !after.starts_with(':') {
+                continue;
+            }
+            let body = t[name.len() + skip + 1..]
+                .trim_start_matches(|c| matches!(c, '*' | '_' | '`' | ' ' | '—' | '-'))
+                .trim()
+                .to_string();
+            return Some((label, body));
+        }
+    }
+    None
+}
+
+/// Does this line deny something rather than assert it?
+///
+/// The old fallback only knew the exact phrase "not vulnerable", so every other
+/// way of saying nothing-was-found — "no evidence of", "were not requested",
+/// "could not be confirmed" — fell through to the branch that looks for the
+/// word "vulnerable" and publishes a finding.
+fn negated(lower: &str) -> bool {
+    [
+        "not vulnerable",
+        "no vulnerability",
+        "no vulnerabilities",
+        "not exploitable",
+        "no evidence",
+        "not reachable",
+        "not requested",
+        "not confirmed",
+        "could not",
+        "unable to",
+        "were not",
+        "was not",
+        "is not",
+        "are not",
+        "nothing was",
+        "no indication",
+        "unverified",
+    ]
+    .iter()
+    .any(|n| lower.contains(n))
+}
+
+/// What the model is asked for once the target has actually been measured.
+///
+/// The instruction it replaces was "Perform reconnaissance and return
+/// structured JSON results" with no tool and no request available — so the
+/// answer was necessarily invented, and the planner built intents from it.
+/// Now the measurement is the fact and this asks only for leads.
+const CANDIDATE_SURFACE_SYS: &str =
+    "You are a web reconnaissance specialist. You are given what the harness MEASURED on the target. \
+     Propose ADDITIONAL surface worth probing that the measurement does not already name: likely \
+     subdomains, endpoints, parameters. Return JSON with keys: subdomains, endpoints, params, hosts. \
+     Everything you return is a hypothesis to be confirmed by a request, not a fact — do not restate \
+     the measured data as if you had found it.";
+
+/// Render a probe as the surface of record, including what its files disclosed.
+///
+/// `disclosure` is wired into `probe_in_scope`, so the paths a robots.txt or an
+/// OpenAPI document names are available here — and useless unless they are put
+/// where the planner reads them.
+fn measured_block(p: &crate::probe::Probe) -> String {
+    let files: String = p.disclosures.iter().map(|d| d.to_block()).collect();
+    format!(
+        "MEASURED SURFACE (the harness fetched this; treat as fact):\n{}\n{}",
+        crate::probe::probe_json(p),
+        if files.is_empty() {
+            String::new()
+        } else {
+            format!("\nFILES READ — paths below are already scope-filtered:\n{files}")
+        }
+    )
+}
+
+/// Wall-clock bound on a reactive run.
+///
+/// `reactive::run` implements the entire deadline path — signal the workers to
+/// wrap up, drain what is in flight within `drain_grace`, stop, and report
+/// `EndReason::Deadline` — and `reactive.rs` has a test asserting it works.
+/// The bridge passed `None`, so none of it ever ran, and a reactive run had no
+/// wall-clock bound of any kind.
+///
+/// Run ns-1796743433 sat for 2h41m on 15s of CPU: every thread parked in the
+/// scheduler, no task runnable, nothing written for half an hour, and nothing
+/// in the process that would ever end it. The comment this replaces said to
+/// use the token budget instead, but a token budget cannot cover this — a run
+/// that stops making calls stops spending, and then waits forever.
+///
+/// The deadline asks for a wrap-up, it does not kill: a legitimately long run
+/// reaches it and still writes its report. `NEUROSPLOIT_RUN_SECS=0` opts out
+/// for an operator who wants to sit with a run indefinitely.
+fn reactive_deadline() -> Option<std::time::Duration> {
+    match std::env::var("NEUROSPLOIT_RUN_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        Some(0) => None,
+        Some(n) => Some(std::time::Duration::from_secs(n)),
+        None => Some(std::time::Duration::from_secs(90 * 60)),
+    }
+}
+
+/// Tool-calling rounds one intent gets, by priority.
+///
+/// Two bugs lived here.
+///
+/// The tiers were `base.min(3)` and `base.min(2)`, which ignore `base`: with
+/// `NEUROSPLOIT_WORKER_TOOL_ROUNDS=10` a medium-priority intent still got 3 and
+/// a low one still got 2, so the documented knob did nothing for two of the
+/// three tiers. They are fractions of the base now, so raising it raises all
+/// of them.
+///
+/// And the base was 4 — one tool call per round — while the run-wide budget it
+/// shares a job with allows hundreds. Run ns-1796764101 finished having spent
+/// 47 of 320 permitted calls, because every worker hit this cap first: the
+/// looser limiter could never bind. In that run the worker was handed 37
+/// measured paths from the target's own robots.txt and sitemap and then cut
+/// off after spending its rounds on the two seed URLs — it said so itself, in
+/// a negative naming /admin, /api/, /conta, /go/ and /buscar as unverified.
+///
+/// 8 rounds costs more than 4. The shared budget, not this, is where an
+/// operator caps total spend.
 fn rounds_for(priority: u32) -> usize {
-    let base = env_usize("NEUROSPLOIT_WORKER_TOOL_ROUNDS", 4).clamp(1, 10);
-    if priority >= 80 {
+    let base = env_usize("NEUROSPLOIT_WORKER_TOOL_ROUNDS", 8).clamp(1, 20);
+    let n = if priority >= 80 {
         base
     } else if priority >= 40 {
-        base.min(3).max(1)
+        base * 3 / 4
     } else {
-        base.min(2).max(1)
-    }
+        base / 2
+    };
+    n.max(1)
 }
 
 /// Entry point for the reactive engine, matching pipeline::run()'s signature.
@@ -71,20 +246,59 @@ pub async fn run_reactive(
         d
     };
 
-    // --- Recon (simplified: use pool.complete with a recon prompt) ---
+    // --- Recon ---
+    //
+    // This used to be one `pool.complete` call whose entire content was:
+    //
+    //   "You are a web reconnaissance specialist. Enumerate the target's
+    //    surface: subdomains, endpoints, technologies, open ports."
+    //   "Target: {t}\nPerform reconnaissance and return structured JSON."
+    //
+    // No tool, no request, no probe — the model was asked to perform recon on
+    // a host it cannot reach, and whatever it produced became the surface the
+    // planner built its intents from. Measured across four runs against a real
+    // target, that surface was 100, 710, 1154 and 1432 characters. The 100-char
+    // run yielded two intents, went quiescent, and idled until the deadline.
+    //
+    // The target is now actually fetched. `probe_in_scope` is the harness's own
+    // network chokepoint: it checks scope, measures headers, cookies, CORS, the
+    // 404 baseline and forms, and reads the sensitive files it finds rather than
+    // counting them (see `disclosure`). Its facts are the surface of record.
+    //
+    // The model's guesses are kept, because a plausible subdomain is worth
+    // trying, but they are labelled as guesses — the planner can tell a
+    // measurement from a hypothesis only if we tell it.
     let recon_text = if !cfg.offline {
-        let _ = tx.send("[reactive] running recon...".into()).await;
-        let system = "You are a web reconnaissance specialist. Enumerate the target's surface: subdomains, endpoints, technologies, open ports. Return JSON with keys: subdomains, endpoints, params, hosts.";
-        let user = format!("Target: {}\nPerform reconnaissance and return structured JSON results.", cfg.target);
-        match pool.complete(system, &user).await {
+        let _ = tx.send("[reactive] probing the target...".into()).await;
+        let measured = {
+            let p = crate::probe::probe_in_scope(&cfg.target, &crate::pipeline::effective_scope(&cfg)).await;
+            let _ = tx.send(format!("[reactive] {}", crate::probe::probe_summary(&p))).await;
+            let secrets: usize = p.disclosures.iter().map(|d| d.secrets.len()).sum();
+            if secrets > 0 {
+                let _ = tx
+                    .send(format!("[reactive] ⚠ {secrets} secret-shaped value(s) in files the target serves"))
+                    .await;
+            }
+            measured_block(&p)
+        };
+
+        let _ = tx.send("[reactive] asking for candidate surface...".into()).await;
+        let user = format!("Target: {}\n\n{measured}\n\nWhat else is worth probing?", cfg.target);
+        let system = CANDIDATE_SURFACE_SYS;
+        let guessed = match pool.complete(system, &user).await {
             Ok((_, text)) => {
-                let _ = tx.send(format!("[reactive] recon complete ({} chars)", text.len())).await;
+                let _ = tx.send(format!("[reactive] candidate surface: {} chars (unverified)", text.len())).await;
                 text
             }
             Err(e) => {
-                let _ = tx.send(format!("[reactive] recon failed: {e} — continuing with empty surface")).await;
+                let _ = tx.send(format!("[reactive] candidate surface failed: {e} — continuing on measured facts alone")).await;
                 String::new()
             }
+        };
+        if guessed.trim().is_empty() {
+            measured
+        } else {
+            format!("{measured}\n\nCANDIDATE SURFACE (a model's guesses — CONFIRM each with a request before reporting anything about it):\n{guessed}")
         }
     } else {
         let _ = tx.send("[reactive] offline mode — skipping recon".into()).await;
@@ -248,7 +462,7 @@ pub async fn run_reactive(
     let reactive_cfg = ReactiveConfig {
         target: cfg.target.clone(),
         workers: cfg.concurrency.min(8).max(1),
-        deadline: None, // use token budget instead of wall-clock for now
+        deadline: reactive_deadline(),
         state_dir: Some(graph_dir.clone()),
         workdir: Some(std::path::PathBuf::from(&workdir)),
         planner: PlannerConfig::default(),
@@ -316,11 +530,22 @@ pub async fn run_reactive(
     let constraints = Arc::new(operator_constraints(&cfg));
     // Cost-aware worker tool loop (opt-in): one shared budget across all workers
     // bounds total LLM rounds, tool executions and concurrency.
+    //
+    // The budget is run-wide but was sized as if it were per-worker: a flat 60
+    // calls whether one worker or eight shared it. In run ns-1796740423 four
+    // workers burned it inside the first few intents, and from then on the log
+    // is `tool-call budget exhausted ... 0 execution(s)` and `falling back to
+    // single-shot` — the cost governor starved the work it exists to govern,
+    // and the run reported no candidates at all.
+    //
+    // It scales with the workers that draw on it. Both env vars still set an
+    // absolute run-wide ceiling when an operator wants one.
     let tool_budget: Option<Arc<crate::agentic_tools::ToolBudget>> =
         if std::env::var("NEUROSPLOIT_WORKER_TOOLS").ok().as_deref() == Some("1") {
+            let workers = cfg.concurrency.min(8).max(1);
             Some(crate::agentic_tools::ToolBudget::new(
-                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_CALLS", 60),
-                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_ROUNDS", 80),
+                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_CALLS", 40 * workers),
+                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_ROUNDS", 50 * workers),
                 env_usize("NEUROSPLOIT_WORKER_TOOL_CONCURRENCY", 3),
             ))
         } else {
@@ -372,7 +597,24 @@ pub async fn run_reactive(
             // Inject methodology from knowledge base when relevant
             let task_desc = format!("{:?} {}", intent.action, intent.rationale);
             let methodology = kb.methodology_for(&task_desc, 2, 3000);
-            let mcp_block = if mcp_context.is_empty() { String::new() } else { format!("\n{}\n", *mcp_context) };
+            // The MCP profile text names Playwright/REA tool ids (browser_navigate,
+            // browser_click…). Those are dispatched by an MCP client, NOT by
+            // `toolbox::run`, which is the only executor this worker's JSON
+            // protocol reaches. Showing both lists made the model pick the first
+            // one and fail every round on a name the loop cannot call, so when
+            // the tool loop is on the MCP block is marked as what it is: context
+            // about the engagement, not a menu of callable ids.
+            let mcp_block = if mcp_context.is_empty() {
+                String::new()
+            } else if tool_budget.is_some() {
+                format!(
+                    "\nENGAGEMENT CONTEXT (background — these tool names are NOT callable from \
+                     this loop; only TOOL CATALOG ids below are):\n{}\n",
+                    *mcp_context
+                )
+            } else {
+                format!("\n{}\n", *mcp_context)
+            };
             let probe_block = if probe_context.is_empty() { String::new() } else { (*probe_context).clone() };
             let activity_block = crate::activity::prompt_block(cfg.workdir.as_deref(), None);
             // With the worker tool loop on, the model must see the real catalog so
@@ -547,13 +789,11 @@ pub async fn run_reactive(
             let mut findings = Vec::new();
 
             for line in response.lines() {
-                let trimmed = line.trim();
-                if let Some(rest) = trimmed.strip_prefix("Finding:").or_else(|| trimmed.strip_prefix("FINDING:")) {
-                    findings.push(rest.trim().to_string());
-                } else if let Some(rest) = trimmed.strip_prefix("Negative:").or_else(|| trimmed.strip_prefix("NEGATIVE:")) {
-                    negatives.push(rest.trim().to_string());
-                } else if let Some(rest) = trimmed.strip_prefix("Fact:").or_else(|| trimmed.strip_prefix("FACT:")) {
-                    facts.push(rest.trim().to_string());
+                match classify(line) {
+                    Some((Label::Finding, rest)) => findings.push(rest),
+                    Some((Label::Negative, rest)) => negatives.push(rest),
+                    Some((Label::Fact, rest)) => facts.push(rest),
+                    None => {}
                 }
             }
 
@@ -561,10 +801,10 @@ pub async fn run_reactive(
             if findings.is_empty() && facts.is_empty() && negatives.is_empty() {
                 for line in response.lines() {
                     let lower = line.to_lowercase();
-                    if lower.contains("vulnerable") && !lower.contains("not vulnerable") {
-                        findings.push(line.trim().to_string());
-                    } else if lower.contains("not vulnerable") || lower.contains("no vulnerability") {
+                    if negated(&lower) {
                         negatives.push(line.trim().to_string());
+                    } else if lower.contains("vulnerable") {
+                        findings.push(line.trim().to_string());
                     } else if lower.contains("discovered") || lower.contains("found") || lower.contains("detected") {
                         facts.push(line.trim().to_string());
                     }
@@ -644,5 +884,222 @@ pub async fn run_reactive(
         agents_ran: vec!["reactive-engine".into()],
         workdir,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod round_budget_tests {
+    use super::rounds_for;
+
+    // Env-var-driven, so one test rather than several racing for the variable.
+    #[test]
+    fn the_documented_knob_moves_every_priority_tier() {
+        std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
+        let (hi, mid, lo) = (rounds_for(90), rounds_for(50), rounds_for(10));
+        assert_eq!((hi, mid, lo), (8, 6, 4), "default tiers changed");
+
+        std::env::set_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS", "20");
+        let (hi2, mid2, lo2) = (rounds_for(90), rounds_for(50), rounds_for(10));
+        std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
+
+        // The bug: mid and lo were `base.min(3)` / `base.min(2)`, so they
+        // stayed at 3 and 2 no matter what the operator set.
+        assert!(hi2 > hi, "high tier ignored the knob");
+        assert!(mid2 > mid, "medium tier ignores the knob: {mid} -> {mid2}");
+        assert!(lo2 > lo, "low tier ignores the knob: {lo} -> {lo2}");
+        assert!(hi2 >= mid2 && mid2 >= lo2, "priority no longer orders the tiers");
+    }
+
+    #[test]
+    fn no_tier_is_ever_starved_to_zero() {
+        std::env::set_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS", "1");
+        let got = [rounds_for(90), rounds_for(50), rounds_for(10)];
+        std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
+        assert!(got.iter().all(|&n| n >= 1), "a worker with zero rounds cannot act: {got:?}");
+    }
+
+    #[test]
+    fn a_worker_gets_enough_rounds_to_work_through_a_measured_surface() {
+        std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
+        // The run that motivated this was handed 37 paths and given 4 rounds,
+        // of which 2 went to the seed URLs. The floor is not "cover all 37",
+        // it is "more than the seeds".
+        assert!(rounds_for(90) >= 6, "a high-priority intent cannot get past its seed URLs");
+    }
+}
+
+#[cfg(test)]
+mod worker_output_tests {
+    //! Every string here is verbatim from run ns-1796764101 against the
+    //! engagement target, where three of four reported findings were negatives
+    //! the classifier had promoted.
+    use super::{classify, negated, Label};
+
+    #[test]
+    fn a_markdown_wrapped_negative_stays_a_negative() {
+        let line = "**Negative: No SPF, DMARC, or DNSSEC** — Per deterministic probe results,                     `www.evidelo.com.br` publishes no SPF record, no DMARC record, and has DNSSEC                     disabled, leaving the domain spoofable in email and vulnerable to DNS cache poisoning.";
+        let (label, body) = classify(line).expect("the label must be seen through the markdown");
+        assert_eq!(label, Label::Negative, "published as a finding: {body}");
+        assert!(body.starts_with("No SPF"), "{body}");
+    }
+
+    #[test]
+    fn the_other_promoted_negative_from_that_run() {
+        let line = "**Negative:** `/admin`, `/api/`, `/conta`, `/go/`, `/buscar` were **not**                     requested in this loop (tool budget exhausted on the two seed URLs).";
+        assert_eq!(classify(line).map(|(l, _)| l), Some(Label::Negative));
+    }
+
+    #[test]
+    fn every_markdown_shape_a_model_uses_is_understood() {
+        for (line, want) in [
+            ("Finding: SQL injection in /search", Label::Finding),
+            ("**Finding:** SQL injection in /search", Label::Finding),
+            ("**Finding**: SQL injection in /search", Label::Finding),
+            ("- Finding: SQL injection", Label::Finding),
+            ("  * **FINDING:** SQL injection", Label::Finding),
+            ("#### Fact: 12 scripts on /", Label::Fact),
+            ("> Negative: no listing on /assets", Label::Negative),
+            ("`Fact:` nginx 1.24", Label::Fact),
+        ] {
+            assert_eq!(classify(line).map(|(l, _)| l), Some(want), "misread: {line}");
+        }
+    }
+
+    #[test]
+    fn a_qualified_label_is_still_a_label() {
+        // Verbatim from run ns-1796771382. Before this, the parenthetical made
+        // the line match nothing and it was dropped — silent data loss, which
+        // is worse than misfiling it.
+        let line = "**Finding (inherited from deterministic probe): Email/DNS hygiene gaps**";
+        let (label, body) = classify(line).expect("the qualifier hid the label");
+        assert_eq!(label, Label::Finding);
+        assert!(body.starts_with("Email/DNS"), "{body}");
+
+        assert_eq!(
+            classify("Negative (this pass): no content discovery was run").map(|(l, _)| l),
+            Some(Label::Negative)
+        );
+        // An unclosed parenthesis must not be read as a label.
+        assert!(classify("Finding (unterminated and then nothing").is_none());
+    }
+
+    #[test]
+    fn the_body_comes_back_without_its_decoration() {
+        let (_, body) = classify("**Finding:** — SQL injection in /search").unwrap();
+        assert_eq!(body, "SQL injection in /search");
+    }
+
+    #[test]
+    fn prose_that_merely_mentions_a_finding_is_not_one() {
+        assert!(classify("I will report each finding as required.").is_none());
+        assert!(classify("The findings are summarised below.").is_none());
+        assert!(classify("").is_none());
+        assert!(classify("   ").is_none());
+    }
+
+    #[test]
+    fn the_fallback_reads_a_denial_as_a_denial() {
+        // The branch that promoted the run's negatives: it asked only whether
+        // the line contained "vulnerable".
+        for line in [
+            "no evidence of exposed admin panels was obtained",
+            "/admin was not requested in this loop",
+            "the endpoint could not be confirmed as vulnerable",
+            "status codes are unverified",
+        ] {
+            assert!(negated(line), "still reads as an assertion: {line}");
+        }
+        assert!(!negated("sql injection is exploitable at /search?q="));
+    }
+}
+
+#[cfg(test)]
+mod recon_surface_tests {
+    //! The reactive engine is the DEFAULT engine (`autoconfig` turns it on),
+    //! so what it calls "recon" is what a default run is built from. It used
+    //! to be a single model call with no tool and no request: measured over
+    //! four runs against a real target, that surface was 100, 710, 1154 and
+    //! 1432 characters, and the 100-char run produced two intents and then
+    //! idled until its deadline.
+    use super::{measured_block, CANDIDATE_SURFACE_SYS};
+
+    #[test]
+    fn the_model_is_asked_for_leads_not_for_facts_it_cannot_gather() {
+        let s = CANDIDATE_SURFACE_SYS;
+        assert!(s.contains("MEASURED"), "the measurement is not handed to it: {s}");
+        assert!(s.contains("hypothesis"), "its output is not framed as unconfirmed: {s}");
+        assert!(
+            !s.contains("Perform reconnaissance"),
+            "it is still being told to enumerate with nothing to enumerate with"
+        );
+    }
+
+    #[test]
+    fn the_measured_surface_is_labelled_as_fact() {
+        let p = crate::probe::Probe::default();
+        let b = measured_block(&p);
+        assert!(b.contains("MEASURED SURFACE"), "{b}");
+        assert!(b.contains("treat as fact"), "{b}");
+    }
+
+    #[test]
+    fn what_a_file_disclosed_reaches_the_planner() {
+        // A robots.txt naming /admin is the case that motivated `disclosure`;
+        // reading it is pointless if the block never enters the surface.
+        let mut p = crate::probe::Probe::default();
+        p.disclosures = vec![crate::disclosure::read(
+            "https://t.test/robots.txt",
+            "Disallow: /admin-backup/\n",
+        )];
+        let b = measured_block(&p);
+        assert!(b.contains("FILES READ"), "{b}");
+        assert!(b.contains("/admin-backup/"), "the disclosed path never reaches the planner: {b}");
+    }
+
+    #[test]
+    fn a_probe_that_found_no_files_says_nothing_about_files() {
+        let b = measured_block(&crate::probe::Probe::default());
+        assert!(!b.contains("FILES READ"), "an empty file list is announced as a section: {b}");
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::reactive_deadline;
+
+    fn with<T>(v: Option<&str>, f: impl FnOnce() -> T) -> T {
+        match v {
+            Some(v) => std::env::set_var("NEUROSPLOIT_RUN_SECS", v),
+            None => std::env::remove_var("NEUROSPLOIT_RUN_SECS"),
+        }
+        let out = f();
+        std::env::remove_var("NEUROSPLOIT_RUN_SECS");
+        out
+    }
+
+    // One test, not four: the knob is a process-wide environment variable, and
+    // four tests reading it in parallel race each other rather than the code.
+    #[test]
+    fn a_reactive_run_is_always_bounded_unless_the_operator_says_otherwise() {
+        // The defect: this returned None, so a stalled engine ran forever.
+        assert_eq!(
+            with(None, reactive_deadline).map(|d| d.as_secs()),
+            Some(5400),
+            "a run with no wall-clock bound has nothing to end it"
+        );
+
+        assert_eq!(with(Some("600"), reactive_deadline).map(|d| d.as_secs()), Some(600));
+
+        // 0 is an opt-out, not a deadline that has already passed.
+        assert!(with(Some("0"), reactive_deadline).is_none());
+
+        // Nonsense must fall back to the bound, never to no bound.
+        for bad in ["", "abc", "-5", "1.5", "99999999999999999999"] {
+            assert_eq!(
+                with(Some(bad), reactive_deadline).map(|d| d.as_secs()),
+                Some(5400),
+                "{bad:?} removed the bound"
+            );
+        }
     }
 }

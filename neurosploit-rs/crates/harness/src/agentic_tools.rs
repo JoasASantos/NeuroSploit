@@ -76,11 +76,24 @@ impl ToolBudget {
             permits: tokio::sync::Semaphore::new(max_concurrent.max(1)),
         })
     }
+    // `fetch_add` incremented even when it refused, so a rejection consumed a
+    // slot number it never used. Run ns-1796740423 reported
+    //
+    //   worker-tool budget: 69/60 tool calls, 79 rounds, 6 cache hit(s)
+    //
+    // and 69 of 60 is not a thing: nine of those were refusals counted as
+    // calls. The operator reads this number to size the budget, so it has to
+    // be the number of calls actually made.
+    fn claim(counter: &AtomicUsize, max: usize) -> bool {
+        counter
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < max).then_some(n + 1))
+            .is_ok()
+    }
     fn try_round(&self) -> bool {
-        self.rounds.fetch_add(1, Ordering::Relaxed) < self.max_rounds
+        Self::claim(&self.rounds, self.max_rounds)
     }
     fn try_call(&self) -> bool {
-        self.calls.fetch_add(1, Ordering::Relaxed) < self.max_calls
+        Self::claim(&self.calls, self.max_calls)
     }
     fn note_cache_hit(&self) {
         self.cache_hits.fetch_add(1, Ordering::Relaxed);
@@ -117,6 +130,49 @@ fn action_key(tool: &str, args: &str) -> String {
     format!("{tool}\u{1}{args}")
 }
 
+/// Ask the model for its answer before abandoning the loop.
+///
+/// Every exit that is not the model's own `{"action":"done"}` used to hand back
+/// the TRANSCRIPT — the raw stdout of the tools it had run — as the worker's
+/// reply. Nothing downstream can read that as findings, so the intent was
+/// marked failed however much real work it had done.
+///
+/// Run ns-1796741749 made 86 real tool executions and completed 0 of 20
+/// intents: every worker ended on "round limit reached", 2-4 tool calls in,
+/// having never been given a turn to say what it saw. The run before it only
+/// completed 3 because budget exhaustion took a different exit that happened
+/// to ask the model a plain question — an accident, and the only reason the
+/// engine ever produced anything.
+///
+/// The conclusion turn is deliberately not charged to the tool budget: it is
+/// one call, it is what makes the preceding calls worth paying for, and
+/// refusing it is how a well-funded run reports nothing.
+async fn conclude(
+    pool: &ModelPool,
+    label: &str,
+    system: &str,
+    user: &str,
+    transcript: &str,
+    why: &str,
+) -> Option<String> {
+    if transcript.trim().is_empty() {
+        return None;
+    }
+    let ask = format!(
+        "{user}\n\n--- TOOL OUTPUT YOU GATHERED ---\n{}\n--- END ---\n\n\
+         The tool loop is over ({why}). Answer the task NOW from what those tools \
+         actually returned. Do not ask for another tool and do not reply with the \
+         tool-call JSON — give the findings JSON or the summary the task asked for. \
+         If the output supports no finding, say so plainly and say what you could \
+         not reach.",
+        transcript.chars().rev().take(12000).collect::<String>().chars().rev().collect::<String>()
+    );
+    match pool.complete_routed(Task::Exploit, label, system, &ask).await {
+        Ok((_, text)) if !text.trim().is_empty() => Some(text),
+        _ => None,
+    }
+}
+
 /// Run the iterative loop. `system`/`user` seed the first turn exactly like a
 /// normal `pool.complete_routed` call would; `target` is what tool args
 /// substitute `{target}`/`{host}` with and what stealth pacing keys on.
@@ -139,12 +195,16 @@ pub async fn run(
 
     for round in 1..=cfg.max_rounds {
         if pool.stop_exploiting() {
-            return AgenticResult { final_text: transcript, runs, rounds_used: round - 1, stopped_reason: "budget exhausted".into() };
+            let why = "the run's token budget is spent";
+            let final_text = conclude(pool, label, system, user, &transcript, why).await.unwrap_or(transcript);
+            return AgenticResult { final_text, runs, rounds_used: round - 1, stopped_reason: "budget exhausted".into() };
         }
         // Run-wide cost governor: cap total LLM rounds across all workers.
         if let Some(b) = &cfg.budget {
             if !b.try_round() {
-                return AgenticResult { final_text: transcript, runs, rounds_used: round - 1, stopped_reason: "run-wide round budget exhausted".into() };
+                let why = "the run-wide round budget is spent";
+                let final_text = conclude(pool, label, system, user, &transcript, why).await.unwrap_or(transcript);
+                return AgenticResult { final_text, runs, rounds_used: round - 1, stopped_reason: "run-wide round budget exhausted".into() };
             }
         }
         let reply = match pool.complete_routed(Task::Exploit, label, &sys, &turn_user).await {
@@ -183,7 +243,9 @@ pub async fn run(
         let key = action_key(tool, &args);
         if !seen_actions.insert(key) {
             let _ = tx.send(format!("agentic[{label}] round {round}: repeated {tool} {args} — stopping the loop")).await;
-            return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: "repeated action — loop detected".into() };
+            let why = "it was about to repeat a call it already made";
+            let final_text = conclude(pool, label, system, user, &transcript, why).await.unwrap_or(transcript);
+            return AgenticResult { final_text, runs, rounds_used: round, stopped_reason: "repeated action — loop detected".into() };
         }
 
         // Cross-worker memoization: if another worker already ran the exact same
@@ -219,7 +281,9 @@ pub async fn run(
             let allowed = crate::noise_governor::pace(true, &host, round as u64).await;
             if !allowed {
                 let _ = tx.send(format!("agentic[{label}]: {host} paced out (blocked) — stopping")).await;
-                return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: format!("{host} blocked by stealth governor") };
+                let why = "the stealth governor stopped further requests to this host";
+                let final_text = conclude(pool, label, system, user, &transcript, why).await.unwrap_or(transcript);
+                return AgenticResult { final_text, runs, rounds_used: round, stopped_reason: format!("{host} blocked by stealth governor") };
             }
         }
         // Operator checkpoint: high-impact actions are recorded or blocked before
@@ -268,7 +332,9 @@ pub async fn run(
         if let Some(b) = &cfg.budget {
             if !b.try_call() {
                 let _ = tx.send(format!("agentic[{label}] tool-call budget exhausted — stopping the loop")).await;
-                return AgenticResult { final_text: transcript, runs, rounds_used: round, stopped_reason: "run-wide tool-call budget exhausted".into() };
+                let why = "the run-wide tool-call budget is spent";
+                let final_text = conclude(pool, label, system, user, &transcript, why).await.unwrap_or(transcript);
+                return AgenticResult { final_text, runs, rounds_used: round, stopped_reason: "run-wide tool-call budget exhausted".into() };
             }
         }
         let _permit = match &cfg.budget {
@@ -306,7 +372,10 @@ pub async fn run(
             if ok { "" } else { "(it failed — try a different tool or args, or stop)\n" }
         );
     }
-    AgenticResult { final_text: transcript, runs, rounds_used: cfg.max_rounds, stopped_reason: "round limit reached".into() }
+    // The exit that failed every intent of run ns-1796741749.
+    let why = "it used all its rounds on tool calls";
+    let final_text = conclude(pool, label, system, user, &transcript, why).await.unwrap_or(transcript);
+    AgenticResult { final_text, runs, rounds_used: cfg.max_rounds, stopped_reason: "round limit reached".into() }
 }
 
 /// A reply in a model's native tool-call markup (DSML, Hermes, function_call)
@@ -368,7 +437,10 @@ mod tests {
         assert!(!b.try_call()); // 3rd call over the cap
         b.note_cache_hit();
         let (calls, rounds, hits, max_calls) = b.stats();
-        assert_eq!((calls, rounds, hits, max_calls), (3, 4, 1, 2));
+        // This used to assert (3, 4, 1, 2) — three calls against a cap of two,
+        // four rounds against a cap of three. It pinned the over-count: the
+        // refusals were being added to the totals the operator reads.
+        assert_eq!((calls, rounds, hits, max_calls), (2, 3, 1, 2));
     }
 
     #[test]
@@ -378,6 +450,57 @@ mod tests {
             .expect("preview");
         assert!(cmd.starts_with("nmap -Pn -p 443"));
         assert!(cmd.contains("10.0.0.5"));
+    }
+
+    #[test]
+    fn a_refused_call_does_not_consume_a_slot() {
+        // Run ns-1796740423 printed "69/60 tool calls". The number an operator
+        // reads to size the budget has to be the number of calls made.
+        let b = ToolBudget::new(3, 3, 1);
+        for _ in 0..3 {
+            assert!(b.try_call());
+        }
+        for _ in 0..6 {
+            assert!(!b.try_call(), "past the cap it must refuse");
+        }
+        let (calls, _, _, max) = b.stats();
+        assert_eq!(calls, 3, "refusals were counted as calls");
+        assert!(calls <= max, "{calls}/{max} is not a possible report");
+    }
+
+    #[test]
+    fn a_refused_round_does_not_consume_a_slot_either() {
+        let b = ToolBudget::new(10, 2, 1);
+        assert!(b.try_round());
+        assert!(b.try_round());
+        assert!(!b.try_round());
+        assert!(!b.try_round());
+        assert_eq!(b.stats().1, 2);
+    }
+
+    #[tokio::test]
+    async fn the_cap_holds_under_concurrent_claims() {
+        // Eight workers racing a budget of 5 must make exactly 5 calls.
+        let b = ToolBudget::new(5, 100, 8);
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let b2 = b.clone();
+            tasks.push(tokio::spawn(async move {
+                let mut got = 0;
+                for _ in 0..10 {
+                    if b2.try_call() {
+                        got += 1;
+                    }
+                }
+                got
+            }));
+        }
+        let mut total = 0;
+        for t in tasks {
+            total += t.await.unwrap();
+        }
+        assert_eq!(total, 5, "the budget was over- or under-spent under contention");
+        assert_eq!(b.stats().0, 5);
     }
 
     #[test]
