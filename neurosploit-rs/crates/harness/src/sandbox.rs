@@ -505,8 +505,14 @@ mod tests {
 mod tool_cache_tests {
     use super::*;
 
+    // The runtime is named rather than detected. These tests assert what argv
+    // the config produces — they never start a container — but going through
+    // `Sandbox::new` made them require a docker or podman binary on PATH, so
+    // all five passed on a developer's Mac and on Linux CI (docker present)
+    // and failed on macOS CI (neither). A test for argv must not depend on
+    // what happens to be installed.
     fn argv_of(cfg: SandboxConfig) -> String {
-        Sandbox::new(cfg).unwrap().create_argv().join(" ")
+        Sandbox { runtime: Runtime::Docker, cfg }.create_argv().join(" ")
     }
 
     // The container runs --rm, so everything ensure_installed puts in it dies
