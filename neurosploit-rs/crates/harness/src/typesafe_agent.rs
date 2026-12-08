@@ -323,10 +323,6 @@ pub fn handles(cwe: &str, title: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn f(cwe: &str, endpoint: &str) -> Finding {
-        Finding { cwe: cwe.into(), endpoint: endpoint.into(), ..Default::default() }
-    }
-
     #[test]
     fn only_enumerable_classes_are_handled() {
         assert!(handles("CWE-79", "Reflected XSS"));
