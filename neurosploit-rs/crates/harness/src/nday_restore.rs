@@ -63,12 +63,50 @@ pub fn extract_cves(text: &str) -> Vec<String> {
     cves
 }
 
+/// Where a nuclei template collection may live.
+///
+/// This list used to be three literals, one of which was
+/// `/Users/joas/nuclei-templates` — a developer's own home directory, in
+/// shipped code. `find_nuclei_template` therefore returned None for every
+/// other user and on every Linux host that is not running as root, and
+/// `probe_nday` skips nuclei verification when it gets None: n-day
+/// verification silently did nothing for everyone but one account on one
+/// laptop. The accompanying test was green only on that laptop, which is how
+/// it survived — the first CI run on Linux failed it.
+fn template_roots() -> Vec<String> {
+    let over = std::env::var("NEUROSPLOIT_NUCLEI_TEMPLATES").ok();
+    let home = std::env::var("HOME").ok().or_else(|| std::env::var("USERPROFILE").ok());
+    template_roots_from(over.as_deref(), home.as_deref())
+}
+
+/// The pure part, so the property can be tested without mutating the
+/// process environment — which is shared, and makes parallel tests race each
+/// other instead of exercising the code.
+fn template_roots_from(override_dir: Option<&str>, home: Option<&str>) -> Vec<String> {
+    let mut roots: Vec<String> = Vec::new();
+    let clean = |v: &str| v.trim().trim_end_matches('/').to_string();
+    // An explicit override wins, for a collection unpacked somewhere odd.
+    if let Some(v) = override_dir.map(clean).filter(|v| !v.is_empty()) {
+        roots.push(v);
+    }
+    // Where nuclei itself puts them, for whoever is actually running.
+    if let Some(h) = home.map(clean).filter(|h| !h.is_empty()) {
+        roots.push(format!("{h}/nuclei-templates"));
+    }
+    // Running as root, and the sandbox image's root.
+    roots.push("/root/nuclei-templates".to_string());
+    roots.push("/private/var/root/nuclei-templates".to_string());
+    roots.push("/usr/share/nuclei-templates".to_string());
+    roots.dedup();
+    roots
+}
+
 /// Find a nuclei CVE template on disk. Checks standard locations.
 pub fn find_nuclei_template(cve: &str) -> Option<String> {
     let re = regex::Regex::new(r"CVE-(\d{4})-\d+").unwrap();
     let year = re.captures(cve)?.get(1)?.as_str();
     let cve_lower = cve.to_lowercase();
-    for base in ["/private/var/root/nuclei-templates", "/root/nuclei-templates", "/Users/joas/nuclei-templates"] {
+    for base in template_roots() {
         for sub in ["http/cves", "network/cves"] {
             let path = format!("{base}/{sub}/{year}/{cve_lower}.yaml");
             if std::path::Path::new(&path).exists() { return Some(path); }
@@ -794,8 +832,46 @@ backup = target + "/backup/db.sql"
         assert!(!cmd.contains(":443"));
     }
 
+    /// Lay down a real template tree in a temp dir and point the lookup at it,
+    /// so the test asserts the code rather than the machine it runs on. Returns
+    /// the root; the caller keeps it alive for the duration.
+    fn staged_template(cve: &str, year: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("ns-tmpl-{}-{}", std::process::id(), cve));
+        let dir = root.join("http/cves").join(year);
+        std::fs::create_dir_all(&dir).expect("temp template dir");
+        std::fs::write(dir.join(format!("{}.yaml", cve.to_lowercase())), "id: stub\n").expect("temp template");
+        std::env::set_var("NEUROSPLOIT_NUCLEI_TEMPLATES", &root);
+        root
+    }
+
+    #[test]
+    fn the_template_lookup_follows_the_running_user_not_a_literal() {
+        // The bug: "/Users/joas/nuclei-templates" was a literal in shipped
+        // code, so this found nothing for every other user and every Linux
+        // host not running as root — and probe_nday skips verification when it
+        // finds nothing. Green on one laptop; the first CI run on Linux failed
+        // it. The property is that the list DERIVES from the environment.
+        let roots = super::template_roots_from(None, Some("/home/someone-else"));
+        assert!(
+            roots.contains(&"/home/someone-else/nuclei-templates".to_string()),
+            "the running user's own templates are not looked for: {roots:?}"
+        );
+        assert!(
+            !roots.iter().any(|r| r.contains("/Users/joas")),
+            "a specific developer's home is hard-coded again: {roots:?}"
+        );
+        // The root and sandbox locations must survive, and an override wins.
+        assert!(roots.iter().any(|r| r.starts_with("/root/")), "{roots:?}");
+        let with_over = super::template_roots_from(Some("/opt/tmpl/"), Some("/home/x"));
+        assert_eq!(with_over[0], "/opt/tmpl", "the override must be tried first, trailing slash trimmed");
+        // No home at all (a daemon with no HOME) must still yield the system paths.
+        let bare = super::template_roots_from(None, None);
+        assert!(!bare.is_empty() && bare.iter().all(|r| r.starts_with('/')), "{bare:?}");
+    }
+
     #[tokio::test]
     async fn nuclei_verified_becomes_loot() {
+        let _tmpl = staged_template("CVE-2021-41773", "2021");
         let facts = vec![PortFact { port: 80, proto: "tcp".into(), service: "http".into(), version: "Apache 2.4.49".into() }];
         let searchsploit = "Apache 2.4.49 CVE-2021-41773 - Path Traversal | exploits/linux/remote/50383.sh\n";
         let result = probe_nday(&facts, searchsploit, "10.0.0.5", 10, |cmd| async move {
