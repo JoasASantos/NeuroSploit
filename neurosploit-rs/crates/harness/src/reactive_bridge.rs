@@ -316,11 +316,22 @@ pub async fn run_reactive(
     let constraints = Arc::new(operator_constraints(&cfg));
     // Cost-aware worker tool loop (opt-in): one shared budget across all workers
     // bounds total LLM rounds, tool executions and concurrency.
+    //
+    // The budget is run-wide but was sized as if it were per-worker: a flat 60
+    // calls whether one worker or eight shared it. In run ns-1796740423 four
+    // workers burned it inside the first few intents, and from then on the log
+    // is `tool-call budget exhausted ... 0 execution(s)` and `falling back to
+    // single-shot` — the cost governor starved the work it exists to govern,
+    // and the run reported no candidates at all.
+    //
+    // It scales with the workers that draw on it. Both env vars still set an
+    // absolute run-wide ceiling when an operator wants one.
     let tool_budget: Option<Arc<crate::agentic_tools::ToolBudget>> =
         if std::env::var("NEUROSPLOIT_WORKER_TOOLS").ok().as_deref() == Some("1") {
+            let workers = cfg.concurrency.min(8).max(1);
             Some(crate::agentic_tools::ToolBudget::new(
-                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_CALLS", 60),
-                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_ROUNDS", 80),
+                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_CALLS", 40 * workers),
+                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_ROUNDS", 50 * workers),
                 env_usize("NEUROSPLOIT_WORKER_TOOL_CONCURRENCY", 3),
             ))
         } else {
