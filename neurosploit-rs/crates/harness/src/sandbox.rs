@@ -317,6 +317,17 @@ impl Sandbox {
     }
 
     pub async fn ensure(&self) -> Result<String, String> {
+        // Two workers reaching this together both saw `is_up() == false` and
+        // both ran `docker run --name <same>`; one lost. Run ns-1796741749:
+        //
+        //   httpx failed: could not start the container:
+        //     Run 'docker run --help' for more information
+        //
+        // Creating the container is once-per-run setup, so it is serialized
+        // and the liveness check is repeated inside the gate — by then the
+        // other worker has usually already started it.
+        let _gate = create_gate().lock().await;
+
         // Bring the engine up first — installed-but-not-running is the common case.
         self.start_engine().await?;
         if self.is_up().await {
@@ -334,7 +345,7 @@ impl Sandbox {
         let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         let out = run(bin, &args_ref, Duration::from_secs(120)).await.map_err(|e| e.to_string())?;
         if out.code != 0 {
-            return Err(format!("could not start the container: {}", out.stderr.lines().last().unwrap_or("").trim()));
+            return Err(format!("could not start the container: {}", most_telling(&out.stderr)));
         }
         Ok(format!("started {} container `{}` from {}", self.runtime.bin(), self.cfg.name, self.cfg.image))
     }
@@ -555,5 +566,69 @@ mod tool_cache_tests {
         assert!(argv.contains("no-new-privileges"), "{argv}");
         assert!(!argv.contains("docker.sock"), "{argv}");
         assert!(!argv.contains("--privileged"), "{argv}");
+    }
+}
+
+/// Serializes container creation across concurrent workers: `docker run` with
+/// a name that already exists fails rather than attaching.
+fn create_gate() -> &'static tokio::sync::Mutex<()> {
+    static GATE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// The line of a failed command's stderr that says WHY.
+///
+/// `stderr.lines().last()` is the obvious choice and the wrong one for docker,
+/// whose errors end with the usage footer "Run 'docker run --help' for more
+/// information". Run ns-1796741749 reported that footer twice and the real
+/// cause — a name conflict on the line above — was thrown away, which is why
+/// the failure could not be read from the log at all.
+pub(crate) fn most_telling(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let noise = |l: &str| {
+        let low = l.to_ascii_lowercase();
+        low.starts_with("run '") || low.starts_with("see '") || low.starts_with("usage:")
+    };
+    lines
+        .iter()
+        .find(|l| {
+            let low = l.to_ascii_lowercase();
+            !noise(l) && (low.contains("error") || low.contains("conflict") || low.contains("denied") || low.contains("cannot"))
+        })
+        .or_else(|| lines.iter().rev().find(|l| !noise(l)))
+        .map(|l| l.to_string())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod error_reporting_tests {
+    use super::most_telling;
+
+    #[test]
+    fn the_usage_footer_is_not_the_reason() {
+        // Verbatim shape of what run ns-1796741749 could not diagnose.
+        let stderr = "docker: Error response from daemon: Conflict. The container name \
+                      \"/neurosploit-kali\" is already in use by container \"a1b2c3\".\n\
+                      See 'docker run --help'.\n\
+                      Run 'docker run --help' for more information";
+        let out = most_telling(stderr);
+        assert!(out.contains("Conflict"), "the footer won again: {out}");
+        assert!(!out.starts_with("Run '"), "{out}");
+    }
+
+    #[test]
+    fn a_single_line_error_is_returned_as_is() {
+        assert_eq!(most_telling("permission denied"), "permission denied");
+    }
+
+    #[test]
+    fn nothing_but_noise_yields_nothing_rather_than_noise() {
+        assert_eq!(most_telling("Run 'docker run --help' for more information"), "");
+        assert_eq!(most_telling("   \n  \n"), "");
+    }
+
+    #[test]
+    fn the_last_real_line_is_the_fallback() {
+        assert_eq!(most_telling("first thing\nlast thing\nUsage: docker run"), "last thing");
     }
 }

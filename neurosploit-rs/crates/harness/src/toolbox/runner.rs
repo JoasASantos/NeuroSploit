@@ -224,6 +224,12 @@ fn clip(s: String) -> String {
     crate::limits::clip(&s, crate::limits::env_cap("NEUROSPLOIT_CMD_CAP", OUTPUT_CAP))
 }
 
+/// Every placeholder name the catalog's `usage` templates use: 115 `{target}`,
+/// 66 `{host}`, 15 `{user}`, 14 `{password}`, 12 `{domain}`, 1 `{url}`.
+/// `target`/`host`/`url` are filled from the engagement; the rest must come
+/// from the caller, and a leftover one of those is a real error.
+const PLACEHOLDERS: &[&str] = &["target", "host", "url", "user", "password", "domain"];
+
 fn substitute(template: &str, target: &str) -> Result<String, String> {
     let host = if target.trim().is_empty() {
         String::new()
@@ -238,9 +244,20 @@ fn substitute(template: &str, target: &str) -> Result<String, String> {
         .replace("{target}", target)
         .replace("{host}", &host)
         .replace("{url}", target);
-    if out.contains('{') {
+    // Only a NAME from the catalog's own vocabulary is an unresolved
+    // placeholder. Rejecting every `{` rejected the most ordinary thing anyone
+    // asks curl for — run ns-1796740423:
+    //
+    //   curl failed: unresolved placeholder in command:
+    //     -s -o /dev/null -w '%{http_code}\n' -X GET https://.../api/v1/status
+    //
+    // The harness's own recon passes that exact format string. It did it and
+    // forbade the model from doing it. A brace that is not one of these six is
+    // a format string or a JSON literal the tool wants.
+    if let Some(name) = PLACEHOLDERS.iter().find(|n| out.contains(&format!("{{{n}}}"))) {
         return Err(format!(
-            "unresolved placeholder in command: {out}\nPass explicit `--args` for templates that need credentials/domains."
+            "unresolved placeholder `{{{name}}}` in command: {out}\n\
+             Pass a concrete value for it in the args."
         ));
     }
     Ok(out)
@@ -260,8 +277,13 @@ fn scope_allows_args(scope: Option<&ScopePolicy>, args: &str) -> Result<(), Stri
     if scope.hard.is_empty() || args.trim().is_empty() {
         return Ok(());
     }
-    for tok in args.split_whitespace() {
-        let tok = tok.trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')' | ','));
+    // Split on commas as well as whitespace: httpx, nuclei and others take a
+    // comma-separated target list, and run ns-1796741749 refused a legitimate
+    // one — `https://evidelo.com.br,https://www.evidelo.com.br` is a single
+    // whitespace token, so `host_of` read the host as "evidelo.com.br,https"
+    // and nothing in it could ever be in scope.
+    for tok in args.split([' ', '\t', '\n', ',']) {
+        let tok = tok.trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')'));
         if !(tok.starts_with("http://") || tok.starts_with("https://")) {
             continue;
         }
@@ -360,6 +382,17 @@ fn audit(cfg: &ToolRunConfig, run: &ToolRun) {
     }
 }
 
+/// Serializes provisioning across concurrent workers.
+///
+/// Every worker shares one container, and apt/dpkg are not re-entrant: a
+/// second `apt-get install` while the first holds the frontend lock does not
+/// wait, it fails with code 100. The gate is process-wide because the
+/// contention is container-wide.
+fn install_gate() -> &'static tokio::sync::Mutex<()> {
+    static GATE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 /// Detect a tool and (when allowed) provision it. Returns whether it is now
 /// available.
 pub async fn ensure_installed(
@@ -373,6 +406,27 @@ pub async fn ensure_installed(
     if !cfg.provision {
         return Ok((false, false));
     }
+
+    // apt and dpkg hold machine-wide locks, and the reactive engine runs four
+    // workers inside ONE container. Four of them reaching this point together
+    // produced, in run ns-1796740423:
+    //
+    //   go is not installed and `golang-go` could not be added:
+    //     E: Unable to lock directory /var/lib/apt/lists/
+    //   apt install failed (code 100):
+    //     E: Unable to acquire the dpkg frontend lock
+    //
+    // Four of the first five rounds died there, and the workers fell back to
+    // reasoning without tools. Installation is serialized run-wide — it is
+    // I/O-bound setup, not the work, so nothing is lost by queueing it.
+    let _gate = install_gate().lock().await;
+
+    // Another worker may have installed it while we waited for the gate; that
+    // is the common case once several workers want the same tool.
+    if have(&spec.binary, sandbox).await? {
+        return Ok((true, false));
+    }
+
     if let Some(sb) = sandbox {
         enable_apt_cache(sb).await;
         ensure_ca_certs(sb).await;
@@ -679,6 +733,79 @@ mod tests {
 /// a URL the model wrote into `args` went to `sh -c` unexamined. That mattered
 /// little while the only thing a model saw was recon summaries; it matters now
 /// that `disclosure` feeds it the contents of files the TARGET wrote.
+/// What run ns-1796740423 against the engagement target exposed: three
+/// defects that only appear when four workers share one container.
+#[cfg(test)]
+mod concurrent_provisioning_tests {
+    use super::*;
+
+    #[test]
+    fn curl_can_ask_for_the_status_code_it_was_built_to_report() {
+        // The exact argument string the run refused.
+        let args = "-s -o /dev/null -w '%{http_code}\n' -X GET https://t.test/api/v1/status";
+        let out = substitute(args, "https://t.test").expect("a curl format string is not a placeholder");
+        assert!(out.contains("%{http_code}"), "{out}");
+    }
+
+    #[test]
+    fn a_json_literal_is_not_a_placeholder_either() {
+        assert!(substitute("-d '{\"a\":1}' {target}", "https://t.test").is_ok());
+        assert!(substitute("'{\"query\":\"{__typename}\"}'", "https://t.test").is_ok());
+    }
+
+    #[test]
+    fn a_real_unresolved_placeholder_is_still_an_error_and_names_itself() {
+        let err = substitute("hydra -l {user} -P {password} {target}", "10.0.0.5")
+            .expect_err("credentials must still be demanded");
+        assert!(err.contains("{user}"), "the error should name which one: {err}");
+    }
+
+    #[test]
+    fn every_catalog_placeholder_is_in_the_vocabulary() {
+        // If a tool's usage gains a new {name}, the check must know about it.
+        for t in crate::toolbox::catalog::all() {
+            let mut rest = t.usage.as_str();
+            while let Some(i) = rest.find('{') {
+                rest = &rest[i + 1..];
+                let Some(j) = rest.find('}') else { break };
+                let name = &rest[..j];
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    assert!(
+                        PLACEHOLDERS.contains(&name),
+                        "{}'s usage has {{{name}}}, which substitute() would silently pass through",
+                        t.id
+                    );
+                }
+                rest = &rest[j + 1..];
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn provisioning_is_serialized_across_concurrent_callers() {
+        // Four callers racing the gate the way four workers race apt. The test
+        // asserts the gate is exclusive; without it, apt returns code 100.
+        let gate = install_gate();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..4 {
+            let (h, pk) = (hits.clone(), peak.clone());
+            tasks.push(tokio::spawn(async move {
+                let _g = gate.lock().await;
+                let n = h.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                pk.fetch_max(n, std::sync::atomic::Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                h.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        assert_eq!(peak.load(std::sync::atomic::Ordering::SeqCst), 1, "two installs ran at once");
+    }
+}
+
 #[cfg(test)]
 mod agent_arg_authority_tests {
     use super::*;
@@ -721,6 +848,27 @@ mod agent_arg_authority_tests {
                 .expect_err("{args} must not run");
             assert!(err.contains("second command") || err.contains("`$(`"), "{args} → {err}");
         }
+    }
+
+    #[test]
+    fn a_comma_separated_target_list_is_not_off_scope() {
+        // httpx/nuclei take `-u a,b`. Run ns-1796741749 refused this exact
+        // shape because the whole thing was read as one host.
+        let scope = only("https://www.evidelo.com.br");
+        let mut s2 = scope;
+        s2.allow("evidelo.com.br");
+        assert!(
+            scope_allows_args(Some(&s2), "-u https://evidelo.com.br,https://www.evidelo.com.br").is_ok(),
+            "a legitimate target list was refused"
+        );
+    }
+
+    #[test]
+    fn a_comma_list_hiding_a_foreign_host_is_still_refused() {
+        let scope = only("https://example.com");
+        let err = scope_allows_args(Some(&scope), "-u https://example.com,https://evil.test")
+            .expect_err("splitting on commas must not become a bypass");
+        assert!(err.contains("evil.test"), "{err}");
     }
 
     #[test]
