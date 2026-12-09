@@ -66,7 +66,7 @@ impl Ui {
         else if low.starts_with("exploit") || low.contains("launching agent") || low.starts_with("analyze") { self.phase = "🧪 exploiting".into(); }
         else if low.starts_with("vote") || low.contains("validating") { self.phase = "✓ validating".into(); }
         else if low.starts_with("chain") { self.phase = "🔗 chaining".into(); }
-        else if low.contains("phase complete") || low.contains("validated finding(s)") { self.phase = "✓ complete".into(); }
+        else if low.contains("phase complete") || low.contains("✓ complete") { self.phase = "✓ complete".into(); }
 
         // live findings
         if let Some(rest) = line.strip_prefix("finding: ") {
@@ -217,7 +217,7 @@ pub async fn run(base: &Path, mut cfg: RunConfig, mcp: bool, mode: Mode) -> anyh
     // generate report unless discarded; print a plain summary after leaving the TUI
     if let Ok(p) = harness::report::typst_report(&out.target, &out.findings, &workdir) { println!("  report → {}", p.display()) }
     crate::write_status_pub(&workdir, if cancel.load(Ordering::Relaxed) { "stopped" } else { "complete" }, "");
-    println!("  ✓ {} validated finding(s) · {}", out.findings.len(), workdir.display());
+    println!("  ✓ COMPLETE — {} · {}", crate::findings_summary(&out.findings), workdir.display());
     Ok(())
 }
 

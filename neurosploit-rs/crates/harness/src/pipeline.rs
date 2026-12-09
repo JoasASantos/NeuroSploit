@@ -5918,7 +5918,13 @@ async fn finish(cfg: RunConfig, _lib: &Library, pool: &ModelPool, recon: String,
         let _ = tx.send(format!("belief gate: {gated} finding(s) held for review — asserted above what the evidence supports")).await;
     }
 
-    let _ = tx.send(format!("{} validated finding(s)", findings.len())).await;
+    // Not every reported finding is a validated one — under `--validation off`
+    // none are, and `--no-gates` waives measurement too. Say which.
+    let _ = tx.send(format!(
+        "{} finding(s) ({} validated)",
+        findings.len(),
+        findings.iter().filter(|f| f.validated).count()
+    )).await;
     // Grey-zone dedup via System One (TypeSafe or local Laya). The fixed 0.4
     // Jaccard threshold cannot settle near-duplicates; when a decision backend
     // is configured, a calibrated Noul judges each same-endpoint/CWE pair that
@@ -6407,7 +6413,12 @@ async fn finish(cfg: RunConfig, _lib: &Library, pool: &ModelPool, recon: String,
         for f in &findings { *by.entry(f.severity.as_str()).or_insert(0) += 1; }
         let sev = if by.is_empty() { "none".to_string() }
                   else { by.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" ") };
-        let _ = tx.send(format!("notify: phase complete — {} validated finding(s) [{}]", findings.len(), sev)).await;
+        let _ = tx.send(format!(
+            "notify: phase complete — {} finding(s) ({} validated) [{}]",
+            findings.len(),
+            findings.iter().filter(|f| f.validated).count(),
+            sev
+        )).await;
     }
 
     // Tear the Kali sandbox down at the end of the engagement (spin up for the

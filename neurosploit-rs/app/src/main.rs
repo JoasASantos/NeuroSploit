@@ -2389,9 +2389,40 @@ async fn run_mode(base: &Path, cfg: RunConfig, mcp: bool, mode: Mode) -> anyhow:
     }
 
     let out = finalize_run(out, &workdir);
-    println!("  ✓ COMPLETE — {} validated finding(s)", out.findings.len());
+    println!("  ✓ COMPLETE — {}", findings_summary(&out.findings));
     println!("  \x1b[36mreport: {}\x1b[0m", report_url(&workdir));
     Ok(out)
+}
+
+/// How the run's findings actually stand, for the closing banner.
+///
+/// The banner used to call every reported finding "validated", counting
+/// `findings.len()`. In the reactive engine nothing validates anything, so a
+/// run whose six findings all carried `validated=false` still announced "6
+/// validated finding(s)". A count nobody earned is worse than no count: it
+/// tells the operator a probe confirmed the claim when none ran.
+pub(crate) fn findings_summary(findings: &[harness::types::Finding]) -> String {
+    let n = findings.len();
+    if n == 0 {
+        return "0 finding(s)".into();
+    }
+    let ok = findings.iter().filter(|f| f.validated).count();
+    let ungated = findings
+        .iter()
+        .filter(|f| f.validation_level == "ungated")
+        .count();
+    let mut s = format!("{n} finding(s)");
+    if ok == n {
+        s.push_str(", all validated");
+    } else if ok == 0 {
+        s.push_str(", none validated");
+    } else {
+        s.push_str(&format!(", {ok} validated"));
+    }
+    if ungated > 0 {
+        s.push_str(&format!(" · {ungated} ungated (not measured)"));
+    }
+    s
 }
 
 pub(crate) fn print_findings(out: &RunOutput) {
@@ -2400,7 +2431,7 @@ pub(crate) fn print_findings(out: &RunOutput) {
         eprintln!("  The target was not authorized. Nothing was tested. See audit.jsonl.");
         return;
     }
-    println!("\n=== {} validated finding(s) ===", out.findings.len());
+    println!("\n=== {} ===", findings_summary(&out.findings));
     if !out.findings.is_empty() {
         let mut by = std::collections::BTreeMap::new();
         for f in &out.findings { *by.entry(f.severity.as_str()).or_insert(0) += 1; }
@@ -3653,8 +3684,8 @@ fn pr_comment_body(out: &RunOutput) -> String {
     for f in &out.findings { *by.entry(f.severity.as_str()).or_insert(0) += 1; }
     let chips: Vec<String> = by.iter().map(|(k, v)| format!("{k}: {v}")).collect();
     let mut s = format!(
-        "### 🧠 NeuroSploit white-box review\n\n**{} validated finding(s)** — {}\n\n",
-        out.findings.len(),
+        "### 🧠 NeuroSploit white-box review\n\n**{}** — {}\n\n",
+        findings_summary(&out.findings),
         if chips.is_empty() { "none".into() } else { chips.join(" · ") }
     );
     if out.findings.is_empty() {
@@ -3810,7 +3841,7 @@ fn render_untagged(l: &str) {
     let low = l.to_lowercase();
     if l.starts_with("===") {
         println!("\n\x1b[1;35m▌ {}\x1b[0m", l.trim_matches('=').trim());
-    } else if low.contains("✓ complete") || low.contains("validated finding(s)") {
+    } else if low.contains("✓ complete") || low.contains("phase complete") {
         println!("  \x1b[1;32m✓\x1b[0m {l}");
     } else if low.starts_with("recon") {
         state("🔍", "reconning", l.trim_start_matches("recon").trim_start_matches(' '), "\x1b[36m");
