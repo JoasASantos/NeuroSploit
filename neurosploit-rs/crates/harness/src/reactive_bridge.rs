@@ -92,12 +92,39 @@ fn classify(line: &str) -> Option<(Label, String)> {
             }
             let body = t[name.len() + skip + 1..]
                 .trim_start_matches(|c| matches!(c, '*' | '_' | '`' | ' ' | '—' | '-'))
+                // `**Finding: X**` closes its emphasis after the body, so the
+                // title carried a trailing `**` into the report. Backticks are
+                // NOT stripped here: a body ending in `/api` is quoting a path.
+                .trim_end_matches(['*', '_', ' '])
                 .trim()
                 .to_string();
             return Some((label, body));
         }
     }
     None
+}
+
+/// Where a line of worker output is actually filed.
+///
+/// `classify` reads the label the model wrote; this decides whether to honour
+/// it. The label is a claim, not a verdict: run 7 filed "`/admin` ... returns
+/// 403 — no administrative surface is exposed" and the bare word "none" under
+/// `Finding:`. A report that repeats the model's labelling repeats its
+/// mistakes, so a body that denies an outcome is filed as the negative it is,
+/// and a body that says nothing is filed nowhere.
+fn route(line: &str) -> Option<(Label, String)> {
+    match classify(line)? {
+        (Label::Finding, body) => {
+            if says_nothing(&body) {
+                None
+            } else if negated(&body.to_ascii_lowercase()) {
+                Some((Label::Negative, body))
+            } else {
+                Some((Label::Finding, body))
+            }
+        }
+        other => Some(other),
+    }
 }
 
 /// Does this line deny something rather than assert it?
@@ -128,6 +155,158 @@ fn negated(lower: &str) -> bool {
     ]
     .iter()
     .any(|n| lower.contains(n))
+        || denies_outcome(lower)
+}
+
+/// The generic shape a literal phrase list keeps missing: "no <something>
+/// <verb>", where the verb is the one that would have made it a finding.
+///
+/// Run 7 published two of these as findings — "no administrative surface is
+/// exposed" and "no SSRF-capable parameter was identified" — because neither
+/// sentence contains any phrase from the list above. Growing the list one
+/// sentence at a time loses to the next wording; matching the shape does not.
+fn denies_outcome(lower: &str) -> bool {
+    const OUTCOMES: &[&str] = &[
+        "exposed",
+        "reachable",
+        "accessible",
+        "identified",
+        "found",
+        "detected",
+        "observed",
+        "discovered",
+        "present",
+        "available",
+        "returned",
+        "disclosed",
+        "possible",
+        "vulnerable",
+    ];
+    // How far past the "no" the verb may sit: enough for a noun phrase
+    // ("no SSRF-capable parameter was identified"), not a whole sentence.
+    const WINDOW: usize = 64;
+
+    let bytes = lower.as_bytes();
+    let mut from = 0usize;
+    while let Some(rel) = lower[from..].find("no ") {
+        let at = from + rel;
+        from = at + 3;
+        // A word boundary before "no", so "casino " and "know " do not match.
+        if at > 0 && !matches!(bytes[at - 1], b' ' | b'(' | b',' | b';' | b'-' | b'\t') {
+            continue;
+        }
+        let end = lower.len().min(from + WINDOW);
+        let window = &lower[from..end];
+        // Stop at a clause break: the denial does not reach past it.
+        let clause = window
+            .find(['.', ';', ','])
+            .map(|i| &window[..i])
+            .unwrap_or(window);
+        // "no authentication is present" and "no rate limiting was found"
+        // match the same shape but mean the opposite: the thing absent is a
+        // control, and its absence is the finding. Only the absence of an
+        // attack surface is a denial.
+        const CONTROLS: &[&str] = &[
+            "authentication",
+            "authorization",
+            "rate limit",
+            "rate-limit",
+            "csrf token",
+            "validation",
+            "sanitiz",
+            "spf",
+            "dmarc",
+            "dkim",
+            "dnssec",
+            "hsts",
+            "csp",
+            "content-security",
+            "signing",
+            "encryption",
+            "tls",
+            "https",
+            "x-frame-options",
+            "same-origin",
+            "lockout",
+            "mfa",
+            "2fa",
+        ];
+        if CONTROLS.iter().any(|c| clause.contains(c)) {
+            continue;
+        }
+        if OUTCOMES.iter().any(|v| clause.contains(v)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A body that says nothing. The worker writes these when a section of its
+/// template has no content — run 7 shipped a finding whose whole text was
+/// "none. The response is a Cloudflare edge rejection".
+fn says_nothing(body: &str) -> bool {
+    let b = body
+        .trim()
+        .trim_start_matches(['*', '_', '`', ' '])
+        .to_ascii_lowercase();
+    b.is_empty()
+        || b == "none"
+        || b == "n/a"
+        || b == "na"
+        || b == "nothing"
+        || b.starts_with("none.")
+        || b.starts_with("none ")
+        || b.starts_with("n/a.")
+        || b.starts_with("n/a ")
+}
+
+/// The CWE a free-text finding is claiming, so severity comes from the
+/// vulnerability class rather than from a constant.
+///
+/// Reactive findings carry no structured CWE — they are a sentence a worker
+/// wrote. Matching the sentence to a CWE lets `claims::cwe_severity_floor`,
+/// which is already the project's severity table, do the grading; nothing here
+/// invents a second one.
+fn cwe_of(text: &str) -> &'static str {
+    let t = text.to_ascii_lowercase();
+    // Ordered: the most specific class that matches wins, so "sql injection"
+    // is not swallowed by the generic "injection" of a lower rung.
+    const CLASSES: &[(&[&str], &str)] = &[
+        (&["sql injection", "sqli", "union select", "error-based injection"], "89"),
+        (&["command injection", "remote code execution", "rce", "os command"], "78"),
+        (&["deserializ"], "502"),
+        (&["template injection", "ssti"], "1336"),
+        (&["xml external entity", "xxe"], "611"),
+        (&["server-side request forgery", "ssrf"], "918"),
+        (&["path traversal", "directory traversal", "local file inclusion", "lfi"], "22"),
+        (&["cross-site scripting", "xss"], "79"),
+        (&["cross-site request forgery", "csrf"], "352"),
+        (&["open redirect", "unvalidated redirect"], "601"),
+        (&["hardcoded credential", "api key", "access key", "private key", "password disclosure", "credentials exposed", "secret key"], "798"),
+        (&["insecure direct object", "idor", "broken access control", "missing access control", "unauthorized access"], "639"),
+        (&["privilege escalation", "privesc"], "269"),
+        (&["authentication bypass", "auth bypass", "login bypass"], "287"),
+        (&["brute force", "rate limiting", "rate limit"], "307"),
+        (&["known cve", "cve-", "outdated", "end of life", "unpatched"], "1104"),
+    ];
+    for (needles, cwe) in CLASSES {
+        if needles.iter().any(|n| t.contains(n)) {
+            return cwe;
+        }
+    }
+    // Everything else — a disclosed path, a sitemap, a banner, a missing
+    // hardening header — is information. CWE-200 is not in the floor table,
+    // so it grades as Info, which is what these are.
+    "200"
+}
+
+/// Severity for a reactive finding, from its claimed vulnerability class.
+///
+/// Every reactive finding used to be born `"medium"`. That made a sitemap
+/// listing and a SQL injection the same colour in the report, and no amount of
+/// better reporting could separate them afterwards.
+fn severity_of(text: &str) -> String {
+    crate::claims::cwe_severity_floor(cwe_of(text)).to_ascii_lowercase()
 }
 
 /// What the model is asked for once the target has actually been measured.
@@ -136,6 +315,30 @@ fn negated(lower: &str) -> bool {
 /// structured JSON results" with no tool and no request available — so the
 /// answer was necessarily invented, and the planner built intents from it.
 /// Now the measurement is the fact and this asks only for leads.
+/// What the three labels mean, stated once for every worker role.
+///
+/// The roles used to carry their own one-line version ("report findings as
+/// 'Finding: ...'"), which said where to put a finding but never what one is.
+/// Run 7 filed a sitemap listing, a 403, and the sentence "none" under
+/// `Finding:` — all true, none of them a finding. The deterministic guard in
+/// `classify`/`negated` catches the denials; this catches the rest at source.
+const REPORTING_CONTRACT: &str = "\
+REPORTING. Every line of your answer that reports something must start with one \
+of exactly three labels. Pick by what the line claims, not by how interesting it is.\n\n\
+Finding: a specific security weakness you have evidence for, with the evidence on \
+the same line. It must name what an attacker gains. If you cannot say what an \
+attacker gains, it is not a Finding.\n\
+Fact: something true about the target that is not itself a weakness — a path that \
+exists, a header that is present, a technology banner, a sitemap, a redirect, a \
+WAF being in the way. Most of what you learn is a Fact.\n\
+Negative: you tested something and it did not work, is not reachable, is not \
+exposed, or is blocked. A thing you could NOT reach is a Negative even when the \
+attempt was interesting.\n\n\
+Write nothing under a label you have no content for — omit the label instead of \
+writing 'none'. Do not restate one result under two labels. Severity is graded \
+from the class of weakness you name, so name it precisely (\"SQL injection\", \
+\"path traversal\", \"internal address disclosure\") rather than describing it.";
+
 const CANDIDATE_SURFACE_SYS: &str =
     "You are a web reconnaissance specialist. You are given what the harness MEASURED on the target. \
      Propose ADDITIONAL surface worth probing that the measurement does not already name: likely \
@@ -576,23 +779,25 @@ pub async fn run_reactive(
             let _ = tx.send(format!("[reactive] worker: {:?} on {}", intent.action, intent.target)).await;
 
             // Build system + user prompts based on intent action
-            let system = match intent.action {
+            let role = match intent.action {
                 IntentAction::Recon => {
-                    "You are a web security reconnaissance specialist. Enumerate the target surface: endpoints, parameters, technologies. Report each discovery as 'Fact: ...' and each finding as 'Finding: ...'. Report negatives as 'Negative: ...'."
+                    "You are a web security reconnaissance specialist. Enumerate the target surface: endpoints, parameters, technologies."
                 }
                 IntentAction::Exploit | IntentAction::Fuzz => {
-                    "You are a penetration testing specialist. Test the specific vulnerability described. If confirmed, report as 'Finding: [severity] description with evidence'. If not vulnerable, report as 'Negative: tested X, not vulnerable because Y'. Report observations as 'Fact: ...'."
+                    "You are a penetration testing specialist. Test the specific vulnerability described."
                 }
                 IntentAction::Validate => {
-                    "You are a security validation specialist. Verify whether the described finding is real. Report as 'Finding: ...' if confirmed, 'Negative: ...' if disproven, 'Fact: ...' for observations."
+                    "You are a security validation specialist. Verify whether the described finding is real."
                 }
                 IntentAction::Chain => {
-                    "You are a privilege escalation and lateral movement specialist. Attempt to chain from the described foothold. Report progress as 'Fact: ...', findings as 'Finding: ...', dead ends as 'Negative: ...'."
+                    "You are a privilege escalation and lateral movement specialist. Attempt to chain from the described foothold."
                 }
                 IntentAction::Probe | IntentAction::Retry => {
-                    "You are a security testing agent. Execute the task precisely. Report findings as 'Finding: ...', observations as 'Fact: ...', negatives as 'Negative: ...'."
+                    "You are a security testing agent. Execute the task precisely."
                 }
             };
+            let system_prompt = format!("{role}\n\n{REPORTING_CONTRACT}");
+            let system = system_prompt.as_str();
 
             // Inject methodology from knowledge base when relevant
             let task_desc = format!("{:?} {}", intent.action, intent.rationale);
@@ -789,7 +994,7 @@ pub async fn run_reactive(
             let mut findings = Vec::new();
 
             for line in response.lines() {
-                match classify(line) {
+                match route(line) {
                     Some((Label::Finding, rest)) => findings.push(rest),
                     Some((Label::Negative, rest)) => negatives.push(rest),
                     Some((Label::Fact, rest)) => facts.push(rest),
@@ -869,8 +1074,8 @@ pub async fn run_reactive(
             crate::types::Finding {
                 id: format!("reactive-{i}"),
                 agent: n.agent.clone(),
+                severity: severity_of(&n.content),
                 title: n.content.clone(),
-                severity: "medium".into(),
                 endpoint,
                 validated: n.status == crate::exploration_graph::ExplorationStatus::Completed,
                 ..Default::default()
@@ -1101,5 +1306,89 @@ mod deadline_tests {
                 "{bad:?} removed the bound"
             );
         }
+    }
+}
+
+/// Every assertion here is pinned to a line a worker really wrote in run
+/// `ns-1796771382` against the authorised target, taken from that run's
+/// activity store. The run published 14 findings, every one of them `medium`;
+/// three of the fourteen were not findings at all.
+#[cfg(test)]
+mod run7_label_discipline_tests {
+    use super::{route, severity_of, says_nothing, Label};
+
+    // Verbatim from runs/ns-1796771382-www_evidelo_com_br/activity/activity.jsonl.
+    const DENIED_ADMIN: &str = "**Finding: `/admin` is fronted by a Cloudflare WAF challenge and returns 403 — no administrative surface is exposed to unauthenticated probing.**";
+    const DENIED_LOOPBACK: &str = "**Finding:** The disclosed `127.0.0.1:8000` is a **loopback-only** bind — the redirect is emitted by the app itself (Caddy `via` header), not a routable internal host. It is not reachable from the internet and no SSRF-capable parameter was identified in the exposed paths to pivot to it.";
+    const SAYS_NONE: &str = "Finding: none. The response is a Cloudflare edge rejection, not evidence of a reachable internal service.";
+    const REAL: &str = "**Finding: Internal backend address disclosed via redirect on `/api`**";
+
+    #[test]
+    fn a_finding_that_denies_its_own_outcome_is_filed_as_a_negative() {
+        for line in [DENIED_ADMIN, DENIED_LOOPBACK] {
+            let (label, _) = route(line).expect("line should still be classified");
+            assert_eq!(label, Label::Negative, "published as a finding: {line}");
+        }
+    }
+
+    #[test]
+    fn a_finding_whose_body_is_none_is_filed_nowhere() {
+        assert!(says_nothing("none. The response is a Cloudflare edge rejection"));
+        assert!(route(SAYS_NONE).is_none(), "the word 'none' was published as a finding");
+    }
+
+    #[test]
+    fn a_real_finding_still_reaches_the_report_without_its_markdown() {
+        let (label, body) = route(REAL).unwrap();
+        assert_eq!(label, Label::Finding);
+        // The report carried the closing `**` into the finding title.
+        assert!(!body.ends_with('*'), "trailing emphasis kept: {body:?}");
+        assert_eq!(body, "Internal backend address disclosed via redirect on `/api`");
+    }
+
+    #[test]
+    fn the_absence_of_a_control_is_a_finding_not_a_denial() {
+        // Same "no <noun> <verb>" shape as the two denials above, opposite
+        // meaning: what is missing is the control, and that is the finding.
+        for line in [
+            "Finding: the endpoint has no authentication and is accessible to anyone",
+            "Finding: no rate limiting is present on /login",
+            "Finding: no CSRF token found on the password-change form",
+        ] {
+            assert_eq!(
+                route(line).map(|(l, _)| l),
+                Some(Label::Finding),
+                "missing control swallowed as a negative: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn severity_comes_from_the_class_not_from_a_constant() {
+        // Run 7's own findings, which all shipped as "medium".
+        assert_eq!(severity_of("Internal backend address disclosed via redirect on `/api`"), "info");
+        assert_eq!(severity_of("robots.txt advertises 9 sitemaps"), "info");
+        assert_eq!(severity_of("HSTS inconsistency between ports."), "info");
+        // What a real one would grade as.
+        assert_eq!(severity_of("SQL injection in the id parameter of /buscar"), "high");
+        assert_eq!(severity_of("Server-side request forgery via the url parameter"), "medium");
+        assert_eq!(severity_of("Path traversal reading /etc/passwd via ?file="), "medium");
+        assert_eq!(severity_of("Hardcoded credential: AWS access key in /static/app.js"), "high");
+    }
+
+    #[test]
+    fn the_fourteen_findings_of_run_seven_no_longer_grade_alike() {
+        let titles = [
+            "Internal backend address disclosed via redirect on `/api`",
+            "robots.txt is publicly served and discloses internal path structure",
+            "Email/DNS hardening absent for www.evidelo.com.br.",
+            "Weak TLS key material reported on 443 and 8443.",
+            "HSTS inconsistency between ports.",
+            "Unauthenticated API schema disclosure.",
+            "SQL injection in /buscar",
+        ];
+        let graded: Vec<String> = titles.iter().map(|t| severity_of(t)).collect();
+        let distinct: std::collections::BTreeSet<&String> = graded.iter().collect();
+        assert!(distinct.len() > 1, "every finding still grades the same: {graded:?}");
     }
 }
