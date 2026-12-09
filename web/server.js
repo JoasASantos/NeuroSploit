@@ -1476,7 +1476,7 @@ async function contScan(repo, { baseline = false, force = false } = {}) {
 }
 
 // Scheduler: each enabled repository at its own interval (minimum 2 minutes).
-setInterval(async () => {
+async function contPoll() {
   if (!Object.values(contState.repos).some((c) => c.enabled)) return;
   let repos = [];
   try { repos = await readConfig('repos'); } catch { return; }
@@ -1486,7 +1486,7 @@ setInterval(async () => {
     const every = Math.max(120, Number(c.interval) || 600) * 1000;
     if (Date.now() - (c.lastScan || 0) >= every) await contScan(r).catch(() => {});
   }
-}, 60000);
+}
 
 // ---------------------------------------------------------------------------
 // Source excerpts for white-box findings — the real file around the line the
@@ -3107,8 +3107,8 @@ const MIME = {
 
 // ---------------------------------------------------------------------------
 // Authentication layer — JWT + scrypt, zero external deps.
-// When NS_JWT_SECRET is set, every /api/* request (except /api/auth/*) must
-// carry a valid Bearer token. When unset, auth is disabled (local dev mode).
+// When NS_JWT_SECRET is set, /api/* requires authentication except /api/auth/*
+// and public version metadata. When unset, auth is disabled (local dev mode).
 // ---------------------------------------------------------------------------
 const AUTH_ENABLED = !!process.env.NS_JWT_SECRET;
 const JWT_SECRET = process.env.NS_JWT_SECRET || 'dev-insecure-do-not-use';
@@ -3268,7 +3268,22 @@ async function serveRunAsset(req, res, id, rest) {
   }
 }
 
-const server = http.createServer(async (req, res) => {
+function isLoopback(address) {
+  return address === '::1' || /^(?:::ffff:)?127\./.test(address);
+}
+
+function getMeta(req) {
+  const meta = { version: VERSION };
+  if (!isLoopback(req.socket.remoteAddress)) return meta;
+  if (AUTH_ENABLED) {
+    const token = extractToken(req);
+    try { if (!token || !jwtVerify(token)) return meta; }
+    catch { return meta; }
+  }
+  return { ...meta, binary: BIN, root: ROOT };
+}
+
+async function handleRequest(req, res) {
   const u = new URL(req.url, 'http://localhost');
   const p = u.pathname;
 
@@ -3344,6 +3359,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true });
       }
       return sendJson(res, 404, { error: 'not found' });
+    }
+
+    if (req.method === 'GET' && p === '/api/meta') {
+      return sendJson(res, 200, getMeta(req));
     }
 
     // ---- auth gate: everything below /api/ requires a valid token ----
@@ -4378,10 +4397,6 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, await stats());
     }
 
-    if (req.method === 'GET' && p === '/api/meta') {
-      return sendJson(res, 200, { version: VERSION, binary: BIN, root: ROOT });
-    }
-
     // ---- providers / API keys (persisted to .neurosploit/keys.json) ----
     if (req.method === 'GET' && p === '/api/providers') {
       // Custom providers are listed alongside the built-ins, which is the
@@ -4949,21 +4964,34 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     sendJson(res, err.status || 500, { error: err.message });
   }
-});
+}
 
-loadPersistedJobs();
-loadKeys();
-ensureDefaultUser().catch(e => console.error('auth init error:', e.message));
+function startServer({ port = PORT, host = process.env.NEUROSPLOIT_WEB_HOST } = {}) {
+  loadPersistedJobs();
+  loadKeys();
+  ensureDefaultUser().catch(e => console.error('auth init error:', e.message));
 
-// NEUROSPLOIT_WEB_HOST pins the bind address (the installer's launcher uses
-// 127.0.0.1); unset keeps the historical all-interfaces bind.
-server.listen(PORT, process.env.NEUROSPLOIT_WEB_HOST || undefined, async () => {
-  console.log(`NeuroSploit v${VERSION} web console → http://${process.env.NEUROSPLOIT_WEB_HOST && process.env.NEUROSPLOIT_WEB_HOST !== '0.0.0.0' ? process.env.NEUROSPLOIT_WEB_HOST : 'localhost'}:${PORT}`);
-  console.log(`  binary : ${BIN || '(not found — build neurosploit-rs first)'}`);
-  console.log(`  agents : ${AGENTS_DIR}`);
-  console.log(`  runs   : ${RUNS_DIR}`);
-  console.log(`  db     : ${pgPool ? 'PostgreSQL connected' : 'file storage (no PostgreSQL)'}`);
-  const resumable = [...jobs.values()].filter((j) => j.interrupted && j.resumable).length;
-  if (resumable) console.log(`  jobs   : ${resumable} interrupted run(s) can be resumed`);
-  await pgInitSchema();
-});
+  const server = http.createServer(handleRequest);
+  return server.listen(port, host || '127.0.0.1', async () => {
+    const { address, port: boundPort } = server.address();
+    const urlHost = address.includes(':') ? `[${address}]` : address;
+    console.log(`NeuroSploit v${VERSION} web console → http://${urlHost}:${boundPort}`);
+    if (!isLoopback(address)) {
+      console.log(`  WARNING: non-loopback web console bind at ${urlHost}:${boundPort} (auth: ${AUTH_ENABLED ? 'JWT' : 'none'})`);
+    }
+    console.log(`  binary : ${BIN || '(not found — build neurosploit-rs first)'}`);
+    console.log(`  agents : ${AGENTS_DIR}`);
+    console.log(`  runs   : ${RUNS_DIR}`);
+    console.log(`  db     : ${pgPool ? 'PostgreSQL connected' : 'file storage (no PostgreSQL)'}`);
+    const resumable = [...jobs.values()].filter((j) => j.interrupted && j.resumable).length;
+    if (resumable) console.log(`  jobs   : ${resumable} interrupted run(s) can be resumed`);
+    const scheduler = setInterval(contPoll, 60000);
+    scheduler.unref();
+    server.once('close', () => clearInterval(scheduler));
+    await pgInitSchema();
+  });
+}
+
+if (require.main === module) startServer();
+
+module.exports = { startServer };

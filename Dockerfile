@@ -48,7 +48,9 @@ RUN set -eux; \
 
 USER 10001:10001
 
-ENV NODE_ENV=production
+ENV NODE_ENV=production \
+    NEUROSPLOIT_WEB_HOST=0.0.0.0 \
+    PORT=8787
 
 EXPOSE 8787
 

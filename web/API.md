@@ -8,10 +8,10 @@ Backend: `web/server.js` (Node, zero external dependencies). It does three thing
    for every exploitation run and for the REPL — the web UI never reimplements harness logic,
    it only drives the real CLI and parses its stdout.
 
-Base URL: `http://localhost:4173` (override with `PORT` or `NEUROSPLOIT_WEB_PORT`).
+Base URL: `http://127.0.0.1:4173` (override the port with `PORT` or `NEUROSPLOIT_WEB_PORT`).
 
-All responses are JSON unless noted. All endpoints are same-origin; there is no auth layer —
-run this only on a trusted machine/network, same trust model as the CLI itself.
+All responses are JSON unless noted. When JWT auth is enabled via `NS_JWT_SECRET`, API requests
+require authentication except for auth endpoints and public version metadata.
 
 ---
 
@@ -19,7 +19,8 @@ run this only on a trusted machine/network, same trust model as the CLI itself.
 
 ### `GET /api/meta`
 
-Server/version info.
+The version is public. `root` and `binary` are returned only to loopback socket peers, and only
+with a valid session when JWT auth is enabled. Forwarding headers do not affect this check.
 
 ```json
 { "version": "4.2.0", "binary": "/opt/neurosploit-rs/neurosploit-rs/target/release/neurosploit", "root": "/opt/neurosploit-rs" }
@@ -279,12 +280,17 @@ or rename any field:
 
 ```bash
 cd neurosploit-rs && cargo build --release   # once, or after a harness change
-node web/server.js                            # http://localhost:4173
+node web/server.js                            # http://127.0.0.1:4173
 ```
 
 `PORT` (or `NEUROSPLOIT_WEB_PORT`) overrides the port. The server auto-locates the compiled binary
 under `neurosploit-rs/target/{release,debug}/neurosploit` relative to the repo root; if neither
 exists, `/api/exploit` and `/api/repl` return a 500 with a build hint.
+
+`NEUROSPLOIT_WEB_HOST` overrides the loopback bind. The startup banner reports the address and port
+actually bound, and a non-loopback bind warns with the active auth mode. The application image
+listens internally on `0.0.0.0:8787`; Compose still publishes on `127.0.0.1` unless `NS_BIND_ADDR`
+is set separately.
 
 ## Attack graph, traffic, traces, re-test
 
