@@ -5453,7 +5453,9 @@ fn validation_mode(cfg: Option<&RunConfig>) -> ValidationMode {
 /// A verdict the harness measured on the wire, not one a model had an opinion
 /// about. `--validation off` waives opinions; it does not waive measurement,
 /// so reporting "HSTS is missing" against a response that carried HSTS stays
-/// impossible at every setting.
+/// impossible at every validation mode. `--no-gates` is the one switch that
+/// does waive it: with no re-probe there is no wire verdict to contradict the
+/// claim, and the finding is reported stamped `ungated`.
 fn disproved_on_the_wire(f: &Finding) -> bool {
     f.review_status == "rejected" && f.validation_level == "deterministic"
 }

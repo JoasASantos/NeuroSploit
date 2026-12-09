@@ -378,6 +378,28 @@ pub async fn enforce(
     if cfg.offline {
         return findings;
     }
+    // `--no-gates`: the operator waived measurement, not just opinion. Nothing
+    // is re-probed, so nothing can be disproved on the wire — every candidate
+    // reaches the report on the agent's word alone. Stamp that on each finding
+    // rather than letting it pass as a measured one: a report that cannot be
+    // told apart from a gated report is the whole risk of this switch.
+    if cfg.skip_gates {
+        let n = findings.len();
+        for f in &mut findings {
+            f.validation_level = "ungated".into();
+            if f.review_reason.is_empty() {
+                f.review_reason =
+                    "deterministic gates skipped (--no-gates); claim not measured on the wire"
+                        .into();
+            }
+        }
+        let _ = tx
+            .send(format!(
+                "gates skipped (--no-gates): {n} finding(s) reported unmeasured"
+            ))
+            .await;
+        return findings;
+    }
     let scope = effective_scope(cfg);
     let client = client(cfg);
     let mut probes = 0usize;
@@ -462,5 +484,70 @@ mod tests {
         assert!(matches!(class_of(&sm), Class::Sourcemap));
         let rate = Finding { title: "Missing Rate Limiting on /api/login".into(), ..Default::default() };
         assert!(matches!(class_of(&rate), Class::RateLimit));
+    }
+}
+
+/// `--no-gates` waives measurement. These pin the two things that must stay
+/// true when it does: nothing is dropped, and nothing passes as measured.
+#[cfg(test)]
+mod no_gates_tests {
+    use super::*;
+    use crate::types::RunConfig;
+
+    fn cfg_skipping() -> RunConfig {
+        let mut c = RunConfig::new("https://app.example.com/");
+        c.skip_gates = true;
+        c
+    }
+
+    /// A rate-limit claim with no burst receipt is exactly what the gate
+    /// demotes to `needs-review`. With gates waived it must survive untouched
+    /// — the operator asked for the agent's word, not for a quieter report.
+    #[tokio::test]
+    async fn a_claim_the_gate_would_demote_survives_unmeasured() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(64);
+        let f = Finding {
+            endpoint: "https://app.example.com/login".into(),
+            title: "No rate limiting on login".into(),
+            ..Default::default()
+        };
+        let out = enforce(&cfg_skipping(), vec![f], &tx).await;
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].review_status, "", "nothing was demoted");
+        assert_eq!(out[0].validation_level, "ungated");
+        assert!(out[0].review_reason.contains("--no-gates"));
+    }
+
+    /// The stamp is the whole safety of the switch: a reader must be able to
+    /// tell an unmeasured finding from one a probe confirmed.
+    #[tokio::test]
+    async fn every_finding_is_stamped_ungated() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(64);
+        let fs = vec![
+            Finding { endpoint: "https://app.example.com/a".into(), ..Default::default() },
+            Finding { endpoint: "https://app.example.com/b".into(), ..Default::default() },
+        ];
+        let out = enforce(&cfg_skipping(), fs, &tx).await;
+        assert!(out.iter().all(|f| f.validation_level == "ungated"));
+    }
+
+    /// A reason the gate already wrote is the more specific one; waiving
+    /// measurement must not overwrite it.
+    #[tokio::test]
+    async fn an_existing_review_reason_is_kept() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(64);
+        let f = Finding {
+            endpoint: "https://app.example.com/a".into(),
+            review_reason: "agent: observed in the response body".into(),
+            ..Default::default()
+        };
+        let out = enforce(&cfg_skipping(), vec![f], &tx).await;
+        assert_eq!(out[0].review_reason, "agent: observed in the response body");
+    }
+
+    /// Default-off is the contract: nobody gets unmeasured findings by accident.
+    #[test]
+    fn gates_are_on_unless_asked_otherwise() {
+        assert!(!RunConfig::new("https://app.example.com/").skip_gates);
     }
 }
