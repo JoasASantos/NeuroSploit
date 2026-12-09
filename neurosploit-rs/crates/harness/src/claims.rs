@@ -444,6 +444,7 @@ pub fn cwe_severity_floor(cwe: &str) -> &'static str {
         287 | 288 | 289 | 306 => "Medium",  // auth bypass
         22 | 23 | 35 | 73 | 98 => "Medium", // path traversal
         1104 | 1395 => "Medium",            // outdated dependencies / components
+        326 | 327 => "Medium",              // inadequate / broken crypto strength
         611 | 776 | 827 => "Medium",        // XXE
         639 | 862 | 863 | 284 => "Medium",  // IDOR / access control
         269 | 266 => "Medium",              // privilege escalation

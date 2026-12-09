@@ -260,6 +260,59 @@ fn says_nothing(body: &str) -> bool {
         || b.starts_with("n/a ")
 }
 
+/// The part of a finding that states the weakness, with the impact clause cut off.
+///
+/// The reporting contract asks for "<weakness> — <what an attacker gains>", so
+/// every finding now ends in a sentence naming the attacks the weakness could
+/// feed. Grading on the whole line read those as the finding's own class:
+/// "Internal address disclosure — … to aim SSRF … attacks at" graded as an
+/// SSRF, and "allows inline script — … becomes directly exploitable XSS"
+/// graded as an XSS. Neither is the weakness that was found.
+fn claim_head(text: &str) -> &str {
+    const CUTS: &[&str] = &[
+        "—", "–", " - ", ";", "an attacker", "allowing", "letting", "enabling",
+        "which allows", "so that", "so an", "giving an", "to aim",
+    ];
+    let lower = text.to_ascii_lowercase();
+    let mut end = text.len();
+    for m in CUTS {
+        if let Some(i) = lower.find(m) {
+            end = end.min(i);
+        }
+    }
+    text[..end].trim()
+}
+
+/// `haystack.contains(needle)` with word boundaries.
+///
+/// Without this, the three-letter needle "rce" matched inside "policy
+/// enforcement", so "no DMARC record" graded as OS command injection — high.
+/// Short acronyms are exactly the needles a severity table needs and exactly
+/// the ones a substring match gets wrong.
+fn contains_word(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    // A needle that starts or ends on punctuation ("cve-") carries its own
+    // boundary there; requiring another would never match.
+    let open_bounded = !needle.as_bytes()[0].is_ascii_alphanumeric();
+    let close_bounded = !needle.as_bytes()[needle.len() - 1].is_ascii_alphanumeric();
+    let bytes = hay.as_bytes();
+    let mut from = 0usize;
+    while let Some(rel) = hay[from..].find(needle) {
+        let at = from + rel;
+        from = at + 1;
+        let after = at + needle.len();
+        let before_ok = open_bounded || at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
+        let after_ok =
+            close_bounded || after >= bytes.len() || !bytes[after].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+    }
+    false
+}
+
 /// The CWE a free-text finding is claiming, so severity comes from the
 /// vulnerability class rather than from a constant.
 ///
@@ -268,7 +321,7 @@ fn says_nothing(body: &str) -> bool {
 /// which is already the project's severity table, do the grading; nothing here
 /// invents a second one.
 fn cwe_of(text: &str) -> &'static str {
-    let t = text.to_ascii_lowercase();
+    let t = claim_head(text).to_ascii_lowercase();
     // Ordered: the most specific class that matches wins, so "sql injection"
     // is not swallowed by the generic "injection" of a lower rung.
     const CLASSES: &[(&[&str], &str)] = &[
@@ -287,10 +340,11 @@ fn cwe_of(text: &str) -> &'static str {
         (&["privilege escalation", "privesc"], "269"),
         (&["authentication bypass", "auth bypass", "login bypass"], "287"),
         (&["brute force", "rate limiting", "rate limit"], "307"),
+        (&["weak tls", "weak key", "weak cipher", "weak ssl", "inadequate encryption", "rsa 256", "rsa 512", "rc4", "sslv2", "sslv3", "md5 signature"], "326"),
         (&["known cve", "cve-", "outdated", "end of life", "unpatched"], "1104"),
     ];
     for (needles, cwe) in CLASSES {
-        if needles.iter().any(|n| t.contains(n)) {
+        if needles.iter().any(|n| contains_word(&t, n)) {
             return cwe;
         }
     }
@@ -337,7 +391,9 @@ attempt was interesting.\n\n\
 Write nothing under a label you have no content for — omit the label instead of \
 writing 'none'. Do not restate one result under two labels. Severity is graded \
 from the class of weakness you name, so name it precisely (\"SQL injection\", \
-\"path traversal\", \"internal address disclosure\") rather than describing it.";
+\"path traversal\", \"internal address disclosure\") rather than describing it, and \
+name it at the START of the line, before the dash — everything after the dash is \
+read as impact, not as the class.";
 
 const CANDIDATE_SURFACE_SYS: &str =
     "You are a web reconnaissance specialist. You are given what the harness MEASURED on the target. \
@@ -1392,3 +1448,74 @@ mod run7_label_discipline_tests {
         assert!(distinct.len() > 1, "every finding still grades the same: {graded:?}");
     }
 }
+
+
+/// Run `ns-1796789239` was the first run graded by `severity_of`, and it
+/// misgraded every weakness class it met. Both causes are pinned here.
+#[cfg(test)]
+mod run8_grading_tests {
+    use super::{claim_head, contains_word, cwe_of, severity_of};
+
+    // Verbatim from runs/ns-1796789239-www_evidelo_com_br/report.json.
+    const DMARC: &str = "no DMARC record for `www.evidelo.com.br` — email spoofing/domain impersonation with no policy enforcement or aggregate reporting to detect it.";
+    const DISCLOSURE: &str = "Internal address disclosure — `GET https://www.evidelo.com.br/api` returns `HTTP/2 307` with `location: http://127.0.0.1:8000/api/`, revealing that the API backend is bound to loopback port 8000 behind the edge; an attacker gains the internal host:port to aim SSRF, host-header, and cache-poisoning attacks at.";
+    const TLS: &str = "Weak TLS key — the deterministic probe reports RSA 256-bit keys on `www.evidelo.com.br:443` and `:8443`; an attacker who captures a session can recover the private key and decrypt/impersonate (MITM).";
+    const CSP: &str = "CSP delivered on `/` allows inline script (`content-security-policy: ... script-src 'self' 'unsafe-inline' ...`) — any HTML-injection bug elsewhere becomes directly exploitable XSS.";
+
+    #[test]
+    fn an_acronym_does_not_match_inside_a_word() {
+        // "rce" inside "policy enforcement" graded a missing DMARC record as
+        // OS command injection, severity high.
+        assert!(!contains_word("no policy enforcement", "rce"));
+        assert!(contains_word("led to rce on the host", "rce"));
+        assert!(!contains_word("the sqlite file", "sqli"));
+        assert!(contains_word("sqli in the id parameter", "sqli"));
+        // A needle carrying its own boundary still matches.
+        assert!(contains_word("affected by cve-2021-44228", "cve-"));
+        assert_eq!(cwe_of(DMARC), "200", "graded as command injection");
+        assert_eq!(severity_of(DMARC), "info");
+    }
+
+    #[test]
+    fn a_class_named_in_the_impact_clause_is_not_the_finding() {
+        assert_eq!(claim_head(DISCLOSURE), "Internal address disclosure");
+        // Graded as SSRF (medium) because the impact clause says an attacker
+        // could aim SSRF at what was disclosed.
+        assert_eq!(severity_of(DISCLOSURE), "info");
+        // Graded as XSS (medium) because a permissive CSP would make an
+        // injection bug elsewhere exploitable. The CSP is not the XSS.
+        assert_eq!(severity_of(CSP), "info");
+    }
+
+    #[test]
+    fn weak_key_material_grades_as_weak_crypto_not_as_a_leaked_key() {
+        // "recover the private key" matched the hardcoded-credential class.
+        assert_eq!(cwe_of(TLS), "326");
+        assert_eq!(severity_of(TLS), "medium");
+    }
+
+    #[test]
+    fn a_class_named_up_front_still_grades_on_its_class() {
+        assert_eq!(severity_of("SQL injection in the id parameter of /buscar — dumps the user table"), "high");
+        assert_eq!(severity_of("Server-side request forgery via ?url= — reaches 127.0.0.1:8000"), "medium");
+        assert_eq!(severity_of("Path traversal via ?file= — reads /etc/passwd"), "medium");
+        assert_eq!(severity_of("Hardcoded credential: AWS access key in /static/app.js"), "high");
+        assert_eq!(severity_of("Reflected XSS on /buscar?q= — executes in the victim's session"), "medium");
+    }
+
+    #[test]
+    fn the_sixteen_findings_of_run_eight_regrade_consistently() {
+        // The same weakness said three ways must land on the same severity.
+        let spf = [
+            "no SPF record for `www.evidelo.com.br` — email spoofing",
+            "Email spoofing exposure — no SPF and no DMARC record for `www.evidelo.com.br`",
+            DMARC,
+        ];
+        let graded: Vec<String> = spf.iter().map(|t| severity_of(t)).collect();
+        assert!(
+            graded.windows(2).all(|w| w[0] == w[1]),
+            "one weakness, three severities: {graded:?}"
+        );
+    }
+}
+
