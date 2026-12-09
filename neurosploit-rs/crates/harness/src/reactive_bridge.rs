@@ -195,7 +195,13 @@ fn denies_outcome(lower: &str) -> bool {
         if at > 0 && !matches!(bytes[at - 1], b' ' | b'(' | b',' | b';' | b'-' | b'\t') {
             continue;
         }
-        let end = lower.len().min(from + WINDOW);
+        // `from + WINDOW` is a byte count, and the sentences this reads are
+        // full of em dashes: cutting there split a '—' and panicked the whole
+        // parse loop, losing a worker's entire reply (run ns-1796789239).
+        let mut end = lower.len().min(from + WINDOW);
+        while end > from && !lower.is_char_boundary(end) {
+            end -= 1;
+        }
         let window = &lower[from..end];
         // Stop at a clause break: the denial does not reach past it.
         let clause = window
@@ -1519,3 +1525,33 @@ mod run8_grading_tests {
     }
 }
 
+
+/// `route` runs on every line of every worker reply. A panic there does not
+/// lose a line, it loses the whole reply — which is what happened to a worker
+/// in run `ns-1796789239`.
+#[cfg(test)]
+mod parse_is_total_tests {
+    use super::route;
+
+    #[test]
+    fn a_multibyte_character_at_the_window_edge_does_not_panic() {
+        // Verbatim from that run's activity store: the em dash lands at byte
+        // 67, inside the 64-byte lookahead that follows "No ".
+        let line = "**Finding:** No SPF record for `www.evidelo.com.br` (deterministic DNS probe) — an attacker gains the ability to send mail claiming to be from the domain, enabling phishing.";
+        let _ = route(line);
+    }
+
+    #[test]
+    fn no_line_of_either_real_run_panics() {
+        // Every line a worker wrote in runs ns-1796771382 and ns-1796789239 is
+        // replayed through the parser in the repo's own fixtures; here we cover
+        // the shape class directly: a multibyte character at every byte offset
+        // that the window can cut.
+        for pad in 0..96 {
+            let line = format!("Finding: no {} — exposed çãé", "a".repeat(pad));
+            let _ = route(&line);
+            let line = format!("Negative: no {}— é", "b".repeat(pad));
+            let _ = route(&line);
+        }
+    }
+}
