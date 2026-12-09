@@ -89,6 +89,70 @@ fn absolute(cfg: &crate::types::RunConfig, endpoint: &str) -> Option<reqwest::Ur
     base.join(path).ok()
 }
 
+/// The port a finding's own wording claims, when it names one.
+///
+/// `Missing HSTS on port 8443 — tls:no-hsts:host:8443` is a claim about a
+/// different service from the one on 443. The gate probes the finding's
+/// endpoint; if that endpoint is the bare host it lands on 443, measures *that*
+/// service, and confirms — a confirmation of something it never looked at.
+///
+/// Parsing fails toward noticing a port rather than missing one: the cost of a
+/// spurious match is a finding demoted to `needs-review`, which is still
+/// reported, while the cost of a miss is a false confirmation in a report.
+fn claim_port(title: &str) -> Option<u16> {
+    // Byte-only, deliberately. An earlier draft sliced `t[i..]` with offsets
+    // from a byte loop and panicked inside an em dash — the same defect that
+    // once cost a worker's whole reply. Digits and "port" are ASCII, so there
+    // is no reason to touch a char boundary at all.
+    let t = title.to_ascii_lowercase();
+    let b = t.as_bytes();
+    let alnum = |c: Option<&u8>| c.map(|c| c.is_ascii_alphanumeric()).unwrap_or(false);
+    let mut best: Option<u16> = None;
+    let mut i = 0usize;
+    while i < b.len() {
+        // `port 8443`, `port: 8443`
+        let mut start = None;
+        if b[i..].starts_with(b"port") {
+            let mut j = i + 4;
+            if b.get(j) == Some(&b':') {
+                j += 1;
+            }
+            while b.get(j) == Some(&b' ') {
+                j += 1;
+            }
+            if alnum(b.get(j)) && b[j].is_ascii_digit() {
+                start = Some(j);
+            }
+        }
+        // `:8443` — the colon must follow something host-like.
+        if start.is_none()
+            && b[i] == b':'
+            && i > 0
+            && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'.')
+            && b.get(i + 1).map(|c| c.is_ascii_digit()).unwrap_or(false)
+        {
+            start = Some(i + 1);
+        }
+        let Some(start) = start else {
+            i += 1;
+            continue;
+        };
+        let end = start + b[start..].iter().take_while(|c| c.is_ascii_digit()).count();
+        // The digits must be the whole token. `sha:9a6662c` is a commit, not
+        // port 9, and `build:1796842667` is a timestamp, not a port.
+        let whole_token = !alnum(b.get(end));
+        if whole_token && end - start <= 5 {
+            if let Ok(p) = t[start..end].parse::<u16>() {
+                if p > 0 {
+                    best = Some(p);
+                }
+            }
+        }
+        i = end.max(i + 1);
+    }
+    best
+}
+
 fn same_origin_root(url: &reqwest::Url) -> Option<reqwest::Url> {
     let mut u = url.clone();
     u.set_path("/");
@@ -440,6 +504,24 @@ pub async fn enforce(
             f.review_reason = "gate: endpoint is outside the authorized scope".into();
             continue;
         }
+        // A probe of the wrong service is not a measurement of this claim.
+        // Demote rather than reject: the finding may well be true, we simply
+        // have no endpoint that would show it.
+        if let Some(claimed) = claim_port(&f.title) {
+            let probed = url.port_or_known_default().unwrap_or(0);
+            if claimed != probed {
+                f.validated = false;
+                f.review_status = "needs-review".into();
+                f.review_reason = format!(
+                    "gate: the claim names port {claimed}, but the endpoint on record probes {probed} — not measured"
+                );
+                let _ = tx.send(format!(
+                    "gate {} → needs-review (claims :{claimed}, endpoint is :{probed})",
+                    f.title
+                )).await;
+                continue;
+            }
+        }
         if probes >= MAX_PROBES {
             break;
         }
@@ -549,5 +631,66 @@ mod no_gates_tests {
     #[test]
     fn gates_are_on_unless_asked_otherwise() {
         assert!(!RunConfig::new("https://app.example.com/").skip_gates);
+    }
+}
+
+/// A gate may only confirm what it actually measured. These pin the port half
+/// of that: the run that prompted it reported "Missing HSTS on port 8443" and
+/// the gate was about to confirm it from a probe of 443.
+#[cfg(test)]
+mod claim_port_tests {
+    use super::claim_port;
+
+    #[test]
+    fn reads_the_port_a_claim_names() {
+        assert_eq!(claim_port("Missing HSTS on port 8443"), Some(8443));
+        assert_eq!(claim_port("tls:no-hsts:www.example.com:8443"), Some(8443));
+        assert_eq!(claim_port("Exposed Redis on 127.0.0.1:6379"), Some(6379));
+        assert_eq!(claim_port("admin panel at https://x.test:8080/admin"), Some(8080));
+    }
+
+    /// Nothing to compare against: the gate probes the endpoint and judges
+    /// normally. A claim with no port must not be demoted.
+    #[test]
+    fn a_claim_naming_no_port_yields_none() {
+        assert_eq!(claim_port("Missing SPF record — `dns:no-spf:www.example.com`"), None);
+        assert_eq!(claim_port("Reflected XSS in the search parameter"), None);
+        assert_eq!(claim_port("Weak TLS key — RSA 256 bits"), None);
+        assert_eq!(claim_port("CVE-2021-44228 in log4j"), None);
+    }
+
+    /// `:443` and `:80` are real claims too — they just happen to agree with
+    /// the default, so the caller finds no mismatch and probes as usual.
+    #[test]
+    fn default_ports_are_still_read() {
+        assert_eq!(claim_port("tls:no-hsts:host:443"), Some(443));
+    }
+
+    /// Every title the engine actually writes is full of em dashes and
+    /// backticks. A byte-indexed parser that slices there panics inside the
+    /// per-finding loop and takes the gate down with it — that defect has
+    /// already shipped once. Run the real wordings through.
+    #[test]
+    fn real_finding_titles_do_not_panic() {
+        let real = [
+            "Weak TLS key — the certificate/public key served on www.example.com:443 and :8443 is RSA 256 bits (< 2048)",
+            "Email spoofing — www.example.com publishes neither an SPF nor a DMARC record, so an attacker can send mail",
+            "Missing SPF record — `dns:no-spf:www.example.com`; an attacker can send mail claiming to originate",
+            "Missing DNSSEC — `dns:no-dnssec:www.example.com`; responses for the zone are unauthenticated",
+            "Missing HSTS on port 8443 — `tls:no-hsts:www.example.com:8443`; without a Strict-Transport-Security header",
+            "Internal address disclosed – 307 to http://127.0.0.1:8000/api/ — não é pivotável",
+        ];
+        for t in real {
+            let _ = claim_port(t);
+        }
+        assert_eq!(claim_port(real[4]), Some(8443));
+        assert_eq!(claim_port(real[5]), Some(8000));
+    }
+
+    /// A digit run too long to be a port is an id or a size, not a service.
+    #[test]
+    fn long_digit_runs_are_not_ports() {
+        assert_eq!(claim_port("build:1796842667"), None);
+        assert_eq!(claim_port("sha:9a6662cfd1b"), None);
     }
 }

@@ -1148,6 +1148,15 @@ pub async fn run_reactive(
     // and each wrote it up. The graph keeps all five; the report shows one.
     let findings = crate::finding_dedup::collapse_by_evidence(findings);
 
+    // The reactive engine reported everything on the agent's word: the
+    // deterministic gates ran in the phased pipeline only, so a reactive run
+    // printed `validated` counts nothing had validated. Gate here, after the
+    // collapse so a duplicate is not probed twice. `enforce` honours
+    // `--offline` and `--no-gates` itself, and a finding whose endpoint the
+    // graph never anchored is left untouched rather than judged against the
+    // target root — an unanchored claim is unmeasured, not false.
+    let findings = crate::gates::enforce(&cfg, findings, &tx).await;
+
     RunOutput {
         target: cfg.target.clone(),
         findings,
