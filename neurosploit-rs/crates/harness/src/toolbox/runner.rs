@@ -574,10 +574,35 @@ pub fn preview_command(tool_id: &str, args: Option<&str>, target: &str) -> Resul
     build_command(spec, args, target)
 }
 
+/// Drop the binary name when the model already wrote it.
+///
+/// The protocol asks for flags, and the model sends the whole command —
+/// `{"tool":"crt_sh","args":"curl -s -i https://…"}`. Prepending the binary
+/// then produced `curl curl -s -i https://…`, where the first `curl` is a
+/// hostname: run ns-1796789239 logged seven "Could not resolve host: curl".
+/// curl carried on with the real URL and exited 0, so nothing failed loudly —
+/// the command in the audit log was simply not the command that was meant.
+fn strip_leading_binary<'a>(args: &'a str, spec: &ToolSpec) -> &'a str {
+    let rest = args.trim_start();
+    let first = rest.split_whitespace().next().unwrap_or("");
+    // Either the binary (`curl`) or the catalog id the model was calling
+    // (`crt_sh`), which is what it writes when the two differ.
+    let dup = !first.is_empty()
+        && (first == spec.binary
+            || first == spec.id
+            || std::path::Path::new(first).file_name().and_then(|f| f.to_str()) == Some(spec.binary.as_str()));
+    if dup {
+        rest[first.len()..].trim_start()
+    } else {
+        rest
+    }
+}
+
 fn build_command(spec: &ToolSpec, args: Option<&str>, target: &str) -> Result<String, String> {
     match args.map(|a| a.trim()).filter(|a| !a.is_empty()) {
         Some(a) => {
             let a = substitute(a, target)?;
+            let a = strip_leading_binary(&a, spec);
             let mut cmd = format!("{} {}", spec.binary, a);
             // Convenience: a bare flag list (e.g. "-Pn -p 443") plus --target
             // appends the target. A full command (contains "://" or the target)
@@ -999,5 +1024,45 @@ mod provisioning_tests {
         let spec = find("httpx").unwrap();
         assert_eq!(spec.install.get("go").map(String::as_str),
             Some("github.com/projectdiscovery/httpx/cmd/httpx"));
+    }
+}
+
+/// Pinned to the commands a worker really issued in run `ns-1796789239`.
+#[cfg(test)]
+mod duplicated_binary_tests {
+    use super::{find, preview_command};
+
+    #[test]
+    fn the_model_writing_the_binary_does_not_double_it() {
+        // Verbatim args from that run's activity store, under tool id crt_sh.
+        let cmd = preview_command(
+            "crt_sh",
+            Some("curl -s -i -m 20 https://www.evidelo.com.br/api/"),
+            "www.evidelo.com.br",
+        )
+        .unwrap();
+        assert!(!cmd.contains("curl curl"), "doubled binary: {cmd}");
+        assert_eq!(cmd, "curl -s -i -m 20 https://www.evidelo.com.br/api/");
+    }
+
+    #[test]
+    fn the_catalog_id_is_stripped_too_when_it_differs_from_the_binary() {
+        let spec = find("crt_sh").expect("crt_sh in catalog");
+        assert_eq!(spec.binary, "curl", "test assumes crt_sh runs curl");
+        let cmd = preview_command("crt_sh", Some("crt_sh -s https://example.test/"), "example.test").unwrap();
+        assert_eq!(cmd, "curl -s https://example.test/");
+    }
+
+    #[test]
+    fn a_plain_flag_list_is_untouched() {
+        let cmd = preview_command("httpx", Some("-status-code -title"), "example.test").unwrap();
+        assert_eq!(cmd, "httpx -status-code -title example.test");
+    }
+
+    #[test]
+    fn an_argument_that_merely_mentions_the_binary_is_kept() {
+        // Only a LEADING duplicate is dropped; "curl" as a value stays.
+        let cmd = preview_command("httpx", Some("-u https://example.test/curl"), "example.test").unwrap();
+        assert_eq!(cmd, "httpx -u https://example.test/curl");
     }
 }
