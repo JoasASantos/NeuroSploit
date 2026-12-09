@@ -121,6 +121,8 @@ pub struct AgenticResult {
 
 const TOOLCALL_SYS_SUFFIX: &str = "\n\nTOOL-CALLING PROTOCOL: on EVERY turn, reply with exactly ONE JSON object, nothing else:\n\
   - to run a real tool: {\"tool\":\"<catalog id>\",\"args\":\"<flags/arguments, or omit for the catalog default>\",\"why\":\"<one line>\"}\n\
+    `args` holds ONLY what follows the binary — the harness supplies the binary itself. Write \"-s -i https://host/path\", never \"curl -s -i https://host/path\".\n\
+    Pick the catalog id that matches what you are doing: an id whose binary happens to be `curl` is not a general HTTP client, `curl` is.\n\
   - when you are done (found what you can, or no further tool helps): {\"action\":\"done\",\"reply\":\"<your final answer — findings JSON, a recon summary, whatever this task asked for>\"}\n\
   You will be shown the REAL output of each tool you run before your next turn — decide your next call from what it actually returned, not from what you expect it to return. Never repeat the exact same tool+args that already ran; if it is not helping, stop.";
 
