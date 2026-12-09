@@ -1144,6 +1144,9 @@ pub async fn run_reactive(
             }
         })
         .collect();
+    // Five workers each requested `/api`, each saw the same loopback redirect,
+    // and each wrote it up. The graph keeps all five; the report shows one.
+    let findings = crate::finding_dedup::collapse_by_evidence(findings);
 
     RunOutput {
         target: cfg.target.clone(),
