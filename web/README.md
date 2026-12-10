@@ -42,7 +42,7 @@ CLI binary, never a reimplementation of harness logic.
 
 ```bash
 cd neurosploit-rs && cargo build --release   # build the CLI once
-node web/server.js                            # → http://localhost:4173
+node web/server.js                            # → http://127.0.0.1:4173
 ```
 
 Zero npm dependencies (Node ≥18, built-ins only: `http`, `child_process`, `events`, `fs`).
