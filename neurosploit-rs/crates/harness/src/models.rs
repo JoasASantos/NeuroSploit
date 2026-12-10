@@ -102,6 +102,8 @@ pub fn providers() -> Vec<Provider> {
             models: vec!["deepseek-v4-1-flash-1017-uncensored", "venice-uncensored", "llama-3.3-70b", "qwen3-235b", "dolphin-mistral-24b-venice-edition"] },
         Provider { key: "morse", label: "Morse", base_url: "https://inference.trymorse.ai/v1", env_key: "MORSE_API_KEY", kind: "api",
             models: vec!["z-ai/glm-5.3-uncensored", "deepseek-ai/deepseek-v4.1-flash-uncensored", "moonshotai/kimi-k3.1-pro-uncensored", "qwen/qwen3.8-27b-uncensored", "z-ai/glm-5.3-flash-uncensored", "deepseek/deepseek-v4-pro"] },
+        Provider { key: "nodecode", label: "Nodecode", base_url: "https://api.nodecode.ai/v1", env_key: "NODECODE_API_KEY", kind: "api",
+            models: vec!["nodecode-cyber-v1"] },
         Provider { key: "ollama", label: "Ollama (local)", base_url: "http://localhost:11434/v1", env_key: "OLLAMA_API_KEY", kind: "api",
             models: vec!["qwen2.5-coder:32b", "qwq:32b", "deepseek-r1:32b", "llama3.3:70b"] },
         // llama.cpp server (`llama-server`, OpenAI-compatible). Runs CPU-only or
@@ -1180,6 +1182,7 @@ pub(crate) fn max_tokens_for(model: &str) -> u32 {
     let fam = m.rsplit('/').next().unwrap_or(&m);
     let reasoning = fam.contains("glm")
         || fam.contains("deepseek")
+        || fam.contains("nodecode-cyber")
         || fam.contains("qwen")
         || fam.contains("kimi")
         || fam.contains("reason")
@@ -1552,8 +1555,16 @@ mod response_tests {
     }
 
     #[test]
+    fn nodecode_provider_registered() {
+        let p = provider_for("nodecode").expect("nodecode provider");
+        assert_eq!(p.base_url, "https://api.nodecode.ai/v1");
+        assert_eq!(p.env_key, "NODECODE_API_KEY");
+        assert!(p.models.contains(&"nodecode-cyber-v1"), "catalog: {:?}", p.models);
+    }
+
+    #[test]
     fn reasoning_models_get_more_headroom() {
-        for m in ["glm-5.3", "glm-4.6", "deepseek-v4.1", "z-ai/glm-5.3", "qwen3.8-max", "kimi-k3", "o3", "gpt-6-sol"] {
+        for m in ["glm-5.3", "glm-4.6", "deepseek-v4.1", "nodecode-cyber-v1", "z-ai/glm-5.3", "qwen3.8-max", "kimi-k3", "o3", "gpt-6-sol"] {
             assert_eq!(max_tokens_for(m), 131072, "{m} should be treated as reasoning-heavy");
         }
     }

@@ -82,6 +82,7 @@ fn known_model(provider: &str) -> Option<&'static str> {
         "deepseek" => Some("deepseek-chat"),
         "openai" => Some("gpt-4o"),
         "orcarouter" => Some("orcarouter/auto"),
+        "nodecode" => Some("nodecode-cyber-v1"),
         _ => None,
     }
 }
@@ -111,6 +112,7 @@ pub fn pick_models() -> Vec<String> {
         "azure",
         "bedrock",
         "venice",
+        "nodecode",
         "zai",
     ];
     let mut out = Vec::new();

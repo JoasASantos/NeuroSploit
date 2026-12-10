@@ -684,6 +684,8 @@ const PROVIDERS = [
     models: ['orcarouter/auto', 'orcarouter/free', 'orcarouter/fusion', 'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro', 'deepseek/deepseek-chat'] },
   { key: 'morse', label: 'Morse', kind: 'api', envKey: 'MORSE_API_KEY',
     models: ['z-ai/glm-5.3-uncensored', 'deepseek-ai/deepseek-v4.1-flash-uncensored', 'moonshotai/kimi-k3.1-pro-uncensored', 'qwen/qwen3.8-27b-uncensored', 'z-ai/glm-5.3-flash-uncensored', 'deepseek/deepseek-v4-pro'] },
+  { key: 'nodecode', label: 'Nodecode', kind: 'api', envKey: 'NODECODE_API_KEY',
+    models: ['nodecode-cyber-v1'] },
   { key: 'azure', label: 'Azure OpenAI', kind: 'api', envKey: 'AZURE_OPENAI_API_KEY',
     models: ['gpt-4o', 'gpt-4o-mini', 'gpt-5.1', 'o4-mini'] },
   { key: 'bedrock', label: 'AWS Bedrock', kind: 'api', envKey: 'AWS_ACCESS_KEY_ID',
@@ -746,6 +748,7 @@ function keyProbe(provider, key) {
     case 'together': return { url: 'https://api.together.xyz/v1/models', headers: bearer };
     case 'openrouter': return { url: 'https://openrouter.ai/api/v1/key', headers: bearer };
     case 'orcarouter': return { url: 'https://api.orcarouter.ai/v1/models', headers: bearer };
+    case 'nodecode': return { url: 'https://api.nodecode.ai/v1/models', headers: bearer };
     case 'moonshot': return { url: 'https://api.moonshot.ai/v1/models', headers: bearer };
     case 'qwen': return { url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models', headers: bearer };
     case 'nvidia_nim': return { url: 'https://integrate.api.nvidia.com/v1/models', headers: bearer };
@@ -773,6 +776,7 @@ const MODELS_BASE = {
   together: 'https://api.together.xyz/v1',
   moonshot: 'https://api.moonshot.ai/v1',
   orcarouter: 'https://api.orcarouter.ai/v1',
+  nodecode: 'https://api.nodecode.ai/v1',
   litellm: 'http://localhost:4000/v1',
   ollama: 'http://localhost:11434/v1',
   llamacpp: 'http://localhost:8080/v1',
