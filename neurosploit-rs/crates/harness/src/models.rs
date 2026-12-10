@@ -62,6 +62,10 @@ pub fn providers() -> Vec<Provider> {
             models: vec!["anthropic/claude-fable-5-2", "anthropic/claude-mythos-5-2", "anthropic/claude-opus-5-5", "anthropic/claude-fable-5-1", "anthropic/claude-mythos-5-1", "anthropic/claude-opus-4-8", "z-ai/glm-5.3", "qwen/qwen3.8-max", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro", "meta-llama/llama-3.3-70b-instruct"] },
         Provider { key: "orcarouter", label: "OrcaRouter", base_url: "https://api.orcarouter.ai/v1", env_key: "ORCAROUTER_API_KEY", kind: "api",
             models: vec!["orcarouter/auto", "orcarouter/free", "orcarouter/fusion", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro", "deepseek/deepseek-chat"] },
+        // bf16.ai — 1M-context uncensored open-weight models with Zero Data Retention
+        // and native tool calling (https://bf16.ai). Keys start with `sk-bf16-`.
+        Provider { key: "bf16", label: "bf16.ai", base_url: "https://api.bf16.ai/v1", env_key: "BF16_API_KEY", kind: "api",
+            models: vec!["bf16/auto", "bf16/auto:coding", "deepseek/deepseek-v4.1-flash-uncensored", "deepseek/deepseek-v4.1-flash-uncensored-fast", "zai-org/glm-5.3-uncensored", "zai-org/glm-5.3-flash-uncensored", "moonshotai/kimi-k3.1-pro-uncensored", "qwen/qwen4-35b-a3b-uncensored"] },
         // OpenCode Zen — the curated OpenAI-compatible gateway behind the
         // `opencode` CLI (https://opencode.ai/zen). Works two ways, like
         // anthropic/openai/xai/gemini above: as a plain API-key provider here,
