@@ -3170,17 +3170,30 @@ function readBody(req) {
   });
 }
 
-function sseInit(res) {
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
+function sseInit(req, res) {
+  const open = () => {
+    if (res.destroyed) return false;
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write(':ok\n\n');
+    return true;
+  };
+  const auth = req.authUser;
+  if (!auth) return open(); // Only the local dev opt-out reaches here without a session.
+  return withAuthUsers((users) => {
+    // Open and track the stream under the same lock as rotation/revocation.
+    if (res.destroyed) return false;
+    if (!findSessionUser(users, auth)) { denyAuth(res); return false; }
+    trackAuthStream(auth, res);
+    return open();
   });
-  res.write(':ok\n\n');
 }
 function sseSend(res, event, data) {
-  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  if (!res.writableEnded && !res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
 const MIME = {
@@ -3196,125 +3209,286 @@ const MIME = {
 
 // ---------------------------------------------------------------------------
 // Authentication layer — JWT + scrypt, zero external deps.
-// When NS_JWT_SECRET is set, /api/* requires authentication except /api/auth/*
-// and public version metadata. When unset, auth is disabled (local dev mode).
+// A missing signing key disables login, not the API gate.
 // ---------------------------------------------------------------------------
-const AUTH_ENABLED = !!process.env.NS_JWT_SECRET;
-const JWT_SECRET = process.env.NS_JWT_SECRET || 'dev-insecure-do-not-use';
-const JWT_EXPIRY_HOURS = 24;
+const JWT_SECRET = process.env.NS_JWT_SECRET?.trim() ? process.env.NS_JWT_SECRET : null;
+const JWT_MAX_AGE = 24 * 3600;
+const JWT_HEADER = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
 const AUTH_FILE = path.join(CONFIG_DIR, 'auth-users.json');
-const AUTH_RATE = new Map(); // ip -> { count, resetAt }
+const PASSWORD_HASH = /^[a-f0-9]{32}:[a-f0-9]{128}$/;
+const AUTH_USERNAME = /^[a-zA-Z0-9_.-]{3,64}$/;
+const DUMMY_PASSWORD_HASH = `${crypto.randomBytes(16).toString('hex')}:${crypto.randomBytes(64).toString('hex')}`;
+const AUTH_RATE = new Map();
 const AUTH_RATE_MAX = 10;
 const AUTH_RATE_WINDOW = 60_000;
+let authRateReset = 0;
+let authWrites = Promise.resolve();
+const authStreams = new Map();
 
+const scrypt = require('node:util').promisify(crypto.scrypt);
 async function hashPassword(plain) {
-  return new Promise((resolve, reject) => {
-    const salt = crypto.randomBytes(16);
-    crypto.scrypt(plain, salt, 64, (err, dk) => {
-      if (err) return reject(err);
-      resolve(salt.toString('hex') + ':' + dk.toString('hex'));
-    });
-  });
+  const salt = crypto.randomBytes(16);
+  const dk = await scrypt(plain, salt, 64);
+  return `${salt.toString('hex')}:${dk.toString('hex')}`;
 }
 async function verifyPassword(plain, stored) {
   const [saltHex, dkHex] = stored.split(':');
-  const salt = Buffer.from(saltHex, 'hex');
-  return new Promise((resolve, reject) => {
-    crypto.scrypt(plain, salt, 64, (err, dk) => {
-      if (err) return reject(err);
-      resolve(crypto.timingSafeEqual(dk, Buffer.from(dkHex, 'hex')));
-    });
-  });
+  const dk = await scrypt(plain, Buffer.from(saltHex, 'hex'), 64);
+  return crypto.timingSafeEqual(dk, Buffer.from(dkHex, 'hex'));
 }
-function jwtSign(payload) {
-  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-  const body = Buffer.from(JSON.stringify({ ...payload, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + JWT_EXPIRY_HOURS * 3600 })).toString('base64url');
-  const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url');
-  return `${header}.${body}.${sig}`;
+function jwtSign(user) {
+  const iat = Math.floor(Date.now() / 1000);
+  const { username, role, sessionVersion } = user;
+  const claims = { username, role, sessionVersion, jti: crypto.randomUUID(), iat, exp: iat + JWT_MAX_AGE };
+  const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${JWT_HEADER}.${body}`).digest('base64url');
+  return `${JWT_HEADER}.${body}.${sig}`;
 }
 function jwtVerify(token) {
+  if (!token || !JWT_SECRET) return null;
   const parts = token.split('.');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3 || parts[0] !== JWT_HEADER) return null;
   const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${parts[0]}.${parts[1]}`).digest('base64url');
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(parts[2]))) return null;
+  const supplied = Buffer.from(parts[2]);
+  if (supplied.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(sig), supplied)) return null;
   try {
     const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
-    if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) return null;
+    if (!Number.isSafeInteger(payload.exp) || payload.exp <= Math.floor(Date.now() / 1000) ||
+        typeof payload.username !== 'string' || typeof payload.sessionVersion !== 'string' || !payload.sessionVersion) return null;
     return payload;
   } catch { return null; }
 }
+function authStoreError() {
+  return Object.assign(new Error('console account store is unavailable'), { status: 503 });
+}
 async function loadAuthUsers() {
-  try { return JSON.parse(await fsp.readFile(AUTH_FILE, 'utf8')); }
-  catch { return []; }
+  try {
+    const users = JSON.parse(await fsp.readFile(AUTH_FILE, 'utf8'));
+    if (!Array.isArray(users) || users.some(u => !u || typeof u.username !== 'string' ||
+        typeof u.password !== 'string' || !PASSWORD_HASH.test(u.password) || !['admin', 'operator', 'viewer'].includes(u.role) ||
+        (u.sessionVersion !== undefined && (typeof u.sessionVersion !== 'string' || !u.sessionVersion)))) throw authStoreError();
+    return users;
+  } catch (err) {
+    if (err.code === 'ENOENT') return [];
+    throw authStoreError();
+  }
 }
 async function saveAuthUsers(users) {
-  await ensureConfigDir();
-  await fsp.writeFile(AUTH_FILE, JSON.stringify(users, null, 2));
+  const tmp = `${AUTH_FILE}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fsp.mkdir(CONFIG_DIR, { recursive: true, mode: 0o700 });
+    await fsp.writeFile(tmp, JSON.stringify(users, null, 2), { mode: 0o600, flag: 'wx' });
+    await fsp.rename(tmp, AUTH_FILE);
+  } catch {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw authStoreError();
+  }
 }
-async function ensureDefaultUser() {
-  // Try PostgreSQL first
-  if (pgPool) {
-    const res = await pgQuery('SELECT count(*) as c FROM users');
-    if (res && parseInt(res.rows[0].c) > 0) return;
+function withAuthUsers(fn) {
+  // Serialize account writes so a concurrent login cannot undo revocation.
+  const result = authWrites.then(async () => fn(await loadAuthUsers()));
+  authWrites = result.catch(() => {});
+  return result;
+}
+function validPassword(password, minimum = 1) {
+  return typeof password === 'string' && password.length >= minimum && password.length <= 1024;
+}
+function ensureDefaultUser() {
+  // Bootstrap the same account store that login uses, even when PG is enabled.
+  return withAuthUsers(async (users) => {
+    if (users.length) return;
     const username = process.env.NS_DEFAULT_USER || 'neurosploit';
-    const plainPass = process.env.NS_DEFAULT_PASSWORD || crypto.randomBytes(12).toString('base64url');
-    const hashed = await hashPassword(plainPass);
-    await pgQuery(
-      'INSERT INTO users (username, password, role) VALUES ($1, $2, $3) ON CONFLICT (username) DO NOTHING',
-      [username, hashed, 'admin']
-    );
-    if (!process.env.NS_DEFAULT_PASSWORD) {
-      console.log(`\n  Default credentials → ${username} / ${plainPass}\n  Change after first login.\n`);
+    const password = process.env.NS_DEFAULT_PASSWORD;
+    if (!AUTH_USERNAME.test(username) || !validPassword(password, 8)) {
+      console.log('  WARNING: no console administrator; configure NS_DEFAULT_PASSWORD and optionally NS_DEFAULT_USER before starting');
+      return;
     }
-    return;
-  }
-  // File fallback
-  const users = await loadAuthUsers();
-  if (users.length > 0) return;
-  const username = process.env.NS_DEFAULT_USER || 'neurosploit';
-  const plainPass = process.env.NS_DEFAULT_PASSWORD || crypto.randomBytes(12).toString('base64url');
-  const hashed = await hashPassword(plainPass);
-  users.push({ username, password: hashed, role: 'admin', firstLogin: true, createdAt: new Date().toISOString() });
-  await saveAuthUsers(users);
-  if (!process.env.NS_DEFAULT_PASSWORD) {
-    console.log(`\n  Default credentials → ${username} / ${plainPass}\n  Change after first login.\n`);
-  }
+    users.push({ username, password: await hashPassword(password), role: 'admin', firstLogin: true,
+      sessionVersion: crypto.randomUUID(), createdAt: new Date().toISOString() });
+    await saveAuthUsers(users);
+  });
 }
-function authRateCheck(ip) {
+function reserveLoginAttempt(ip) {
   const now = Date.now();
+  if (now >= authRateReset) {
+    AUTH_RATE.clear();
+    authRateReset = now + AUTH_RATE_WINDOW;
+  }
   let entry = AUTH_RATE.get(ip);
-  if (!entry || now > entry.resetAt) { entry = { count: 0, resetAt: now + AUTH_RATE_WINDOW }; AUTH_RATE.set(ip, entry); }
-  entry.count++;
-  return entry.count <= AUTH_RATE_MAX;
+  if (!entry) {
+    if (AUTH_RATE.size >= 4096) return null;
+    entry = { attempts: 0, failures: 0 };
+    AUTH_RATE.set(ip, entry);
+  }
+  return ++entry.attempts <= AUTH_RATE_MAX ? entry : null;
 }
 function extractToken(req) {
   const auth = req.headers.authorization || '';
-  if (auth.startsWith('Bearer ')) return auth.slice(7);
+  if (/^Bearer /i.test(auth)) return auth.slice(7);
   const cookie = req.headers.cookie || '';
   const m = cookie.match(/(?:^|;\s*)ns_token=([^;]+)/);
   return m ? m[1] : null;
 }
-function requireAuth(req, res) {
-  if (!AUTH_ENABLED) return { username: 'operator', role: 'admin' };
-  const token = extractToken(req);
-  if (!token) { sendJson(res, 401, { error: 'authentication required' }); return null; }
-  const payload = jwtVerify(token);
-  if (!payload) { sendJson(res, 401, { error: 'invalid or expired token' }); return null; }
-  return payload;
+function findSessionUser(users, auth) {
+  if (auth.exp <= Math.floor(Date.now() / 1000)) return null;
+  return users.find(u => u.username === auth.username && u.sessionVersion === auth.sessionVersion);
+}
+async function getSession(req) {
+  const payload = jwtVerify(extractToken(req));
+  if (!payload) return null;
+  const user = findSessionUser(await loadAuthUsers(), payload);
+  if (!user) return null;
+  return { username: user.username, role: user.role, sessionVersion: user.sessionVersion, exp: payload.exp };
+}
+function denyAuth(res) {
+  return sendJson(res, 401, { error: 'valid console session required' });
+}
+function devAuthBypass(req, webAuth) {
+  return webAuth.dev && isLoopback(req.socket.remoteAddress) &&
+    !['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'].some(h => h in req.headers);
+}
+function setAuthCookie(req, res, token, maxAge) {
+  const secure = req.socket.encrypted || (process.env.NEUROSPLOIT_WEB_TRUST_LOOPBACK_PROXY === '1' &&
+    isLoopback(req.socket.remoteAddress) && req.headers['x-forwarded-proto'] === 'https');
+  res.setHeader('Set-Cookie', `ns_token=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
+}
+function trackAuthStream(auth, res) {
+  let streams = authStreams.get(auth.username);
+  if (!streams) authStreams.set(auth.username, streams = new Set());
+  streams.add(res);
+  const expiry = setTimeout(() => res.end(), Math.max(0, auth.exp * 1000 - Date.now()));
+  expiry.unref();
+  res.once('close', () => {
+    clearTimeout(expiry);
+    streams.delete(res);
+    if (!streams.size) authStreams.delete(auth.username);
+  });
+}
+async function invalidateSessions(user, users) {
+  user.sessionVersion = crypto.randomUUID();
+  await saveAuthUsers(users);
+  for (const res of authStreams.get(user.username) || []) res.end();
+}
+async function readAuthBody(req) {
+  if (!/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] || '')) {
+    throw Object.assign(new Error('application/json is required'), { status: 415 });
+  }
+  const body = await readBody(req).catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw Object.assign(new Error('invalid JSON object'), { status: 400 });
+  }
+  return body;
 }
 
-async function serveStatic(req, res, urlPath) {
-  let rel = urlPath === '/' ? '/index.html' : urlPath;
-  // Auth gate for the SPA. Every view has its own address now, so this has to
-  // cover any path that resolves to the app shell — gating only '/' would hand
-  // the console to an unauthenticated request for /chat.
-  const isAppShell = rel === '/index.html' || rel === '/' || !path.extname(rel);
-  if (AUTH_ENABLED && isAppShell && rel !== '/login.html') {
-    const token = extractToken(req);
-    if (!token || !jwtVerify(token)) {
-      rel = '/login.html';
-    }
+async function handleAuthRoute(req, res, p, webAuth) {
+  if (req.method === 'GET' && p === '/api/auth/status') {
+    await webAuth.ready;
+    const users = await loadAuthUsers();
+    return sendJson(res, 200, { version: VERSION, enabled: !devAuthBypass(req, webAuth), configured: !!JWT_SECRET,
+      first_login: users[0]?.firstLogin === true, no_users: users.length === 0, hasUsers: users.length > 0 });
   }
+  const ip = req.socket.remoteAddress || '';
+  if (req.method === 'POST' && p === '/api/auth/login') {
+    if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+    if (!JWT_SECRET) return sendJson(res, 503, { error: 'console sign-in is not configured' });
+    await webAuth.ready;
+    const { username, password } = await readAuthBody(req);
+    if (typeof username !== 'string' || !username || username.length > 256 || !validPassword(password)) {
+      return sendJson(res, 400, { error: 'valid username and password required' });
+    }
+    const attempt = reserveLoginAttempt(ip);
+    if (!attempt) {
+      res.setHeader('Retry-After', Math.max(1, Math.ceil((authRateReset - Date.now()) / 1000)));
+      return sendJson(res, 429, { error: 'too many attempts, try again later' });
+    }
+    const user = (await loadAuthUsers()).find(u => u.username === username);
+    const ok = await verifyPassword(password, user?.password || DUMMY_PASSWORD_HASH);
+    if (user && ok) {
+      const current = await withAuthUsers(async (users) => {
+        const match = users.find(u => u.username === username && u.password === user.password && u.sessionVersion === user.sessionVersion);
+        if (!match) return null; // Password or session version changed while scrypt ran.
+        match.sessionVersion ||= crypto.randomUUID(); // Upgrade existing password accounts on login.
+        match.lastLogin = new Date().toISOString();
+        await saveAuthUsers(users);
+        return match;
+      });
+      if (current) {
+        const token = jwtSign(current);
+        setAuthCookie(req, res, token, JWT_MAX_AGE);
+        return sendJson(res, 200, { token, username: current.username, role: current.role, firstLogin: !!current.firstLogin });
+      }
+    }
+    if (++attempt.failures > 5) await new Promise(resolve => setTimeout(resolve, 250 + crypto.randomInt(50)));
+    return sendJson(res, 401, { error: 'invalid credentials' });
+  }
+  // The dev opt-out never grants an identity or access to account management.
+  const auth = await getSession(req);
+  if (!auth) return denyAuth(res);
+  if (req.method !== 'POST') return sendJson(res, 404, { error: 'not found' });
+  if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+
+  if (p === '/api/auth/register') {
+    if (auth.role !== 'admin') return sendJson(res, 403, { error: 'console administrator required' });
+    const { username, password } = await readAuthBody(req);
+    if (typeof username !== 'string' || !AUTH_USERNAME.test(username) || !validPassword(password, 8)) {
+      return sendJson(res, 400, { error: 'use a 3–64 character username (letters, digits, _, . or -) and an 8–1024 character password' });
+    }
+    const role = 'operator';
+    const hashed = await hashPassword(password);
+    const status = await withAuthUsers(async (users) => {
+      const admin = findSessionUser(users, auth);
+      if (!admin) return 401;
+      if (admin.role !== 'admin') return 403;
+      if (users.some(u => u.username === username)) return 409;
+      users.push({ username, password: hashed, role, firstLogin: false, sessionVersion: crypto.randomUUID(),
+        createdAt: new Date().toISOString() });
+      await saveAuthUsers(users);
+      return 201;
+    });
+    if (status === 401) return denyAuth(res);
+    if (status === 403) return sendJson(res, 403, { error: 'console administrator required' });
+    if (status === 409) return sendJson(res, 409, { error: 'username already taken' });
+    await pgLogActivity(null, 'user_registered', 'user', null, { username, role }, ip);
+    return sendJson(res, 201, { ok: true, username, role });
+  }
+  if (p === '/api/auth/change-password') {
+    const { currentPassword, newPassword } = await readAuthBody(req);
+    if (!validPassword(currentPassword) || !validPassword(newPassword, 8)) {
+      return sendJson(res, 400, { error: 'current password and a new password of 8–1024 characters are required' });
+    }
+    return withAuthUsers(async (users) => {
+      const user = findSessionUser(users, auth);
+      if (!user) return denyAuth(res);
+      if (!await verifyPassword(currentPassword, user.password)) return sendJson(res, 401, { error: 'invalid credentials' });
+      user.password = await hashPassword(newPassword);
+      user.firstLogin = false;
+      await invalidateSessions(user, users);
+      const token = jwtSign(user);
+      setAuthCookie(req, res, token, JWT_MAX_AGE);
+      return sendJson(res, 200, { ok: true, token });
+    });
+  }
+  if (p === '/api/auth/verify') {
+    return sendJson(res, 200, { valid: true, username: auth.username, role: auth.role });
+  }
+  if (p === '/api/auth/logout') {
+    return withAuthUsers(async (users) => {
+      const user = findSessionUser(users, auth);
+      if (!user) return denyAuth(res);
+      await invalidateSessions(user, users);
+      setAuthCookie(req, res, '', 0);
+      return sendJson(res, 200, { ok: true });
+    });
+  }
+  return sendJson(res, 404, { error: 'not found' });
+}
+
+async function serveStatic(req, res, urlPath, devBypass) {
+  let rel = urlPath === '/' ? '/index.html' : urlPath;
+  // Every SPA view can resolve to the app shell, including deep links.
+  const isAppShell = rel === '/index.html' || !path.extname(rel);
+  if (isAppShell && !devBypass && !await getSession(req)) rel = '/login.html';
+  if (isAppShell || rel === '/login.html') res.setHeader('Cache-Control', 'no-store');
   const full = path.join(PUBLIC_DIR, rel);
   if (!full.startsWith(PUBLIC_DIR)) { res.writeHead(403); res.end(); return; }
   try {
@@ -3363,102 +3537,25 @@ function isLoopback(address) {
 
 function getMeta(req) {
   const meta = { version: VERSION };
-  if (!isLoopback(req.socket.remoteAddress)) return meta;
-  if (AUTH_ENABLED) {
-    const token = extractToken(req);
-    try { if (!token || !jwtVerify(token)) return meta; }
-    catch { return meta; }
-  }
-  return { ...meta, binary: BIN, root: ROOT };
+  return isLoopback(req.socket.remoteAddress) ? { ...meta, binary: BIN, root: ROOT } : meta;
 }
 
-async function handleRequest(req, res) {
-  const u = new URL(req.url, 'http://localhost');
-  const p = u.pathname;
-
+async function handleRequest(req, res, webAuth) {
   try {
-    // ---- static ----
-    if (req.method === 'GET' && !p.startsWith('/api/')) {
-      return serveStatic(req, res, p);
-    }
+    const u = new URL(req.url, 'http://localhost');
+    const p = u.pathname;
+    const devBypass = devAuthBypass(req, webAuth);
+    const isApi = p === '/api' || p.startsWith('/api/');
 
-    // ---- auth endpoints (unauthenticated) ----
-    if (p.startsWith('/api/auth/')) {
-      const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || '';
-      if (req.method === 'GET' && p === '/api/auth/status') {
-        const users = await loadAuthUsers();
-        return sendJson(res, 200, { enabled: AUTH_ENABLED, first_login: users.length > 0 && users[0].firstLogin === true, no_users: users.length === 0, hasUsers: users.length > 0 });
-      }
-      if (req.method === 'POST' && p === '/api/auth/login') {
-        if (!authRateCheck(ip)) return sendJson(res, 429, { error: 'too many attempts, try again later' });
-        const body = await readBody(req);
-        const { username, password } = body;
-        if (!username || !password) return sendJson(res, 400, { error: 'username and password required' });
-        const users = await loadAuthUsers();
-        const user = users.find(u => u.username === username);
-        if (!user) return sendJson(res, 401, { error: 'invalid credentials' });
-        const ok = await verifyPassword(password, user.password);
-        if (!ok) return sendJson(res, 401, { error: 'invalid credentials' });
-        user.lastLogin = new Date().toISOString();
-        await saveAuthUsers(users);
-        const token = jwtSign({ username: user.username, role: user.role });
-        res.setHeader('Set-Cookie', `ns_token=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${JWT_EXPIRY_HOURS * 3600}`);
-        return sendJson(res, 200, { token, username: user.username, role: user.role, firstLogin: !!user.firstLogin });
-      }
-      if (req.method === 'POST' && p === '/api/auth/register') {
-        if (!authRateCheck(ip)) return sendJson(res, 429, { error: 'too many attempts, try again later' });
-        const body = await readBody(req);
-        const { username, password } = body;
-        if (!username || username.length < 3) return sendJson(res, 400, { error: 'username must be at least 3 characters' });
-        if (!password || password.length < 8) return sendJson(res, 400, { error: 'password must be at least 8 characters' });
-        if (!/^[a-zA-Z0-9_.-]+$/.test(username)) return sendJson(res, 400, { error: 'username may only contain letters, digits, _, . and -' });
-        const users = await loadAuthUsers();
-        if (users.find(u => u.username === username)) return sendJson(res, 409, { error: 'username already taken' });
-        const role = users.length === 0 ? 'admin' : 'operator';
-        users.push({ username, password: await hashPassword(password), role, firstLogin: false, createdAt: new Date().toISOString() });
-        await saveAuthUsers(users);
-        await pgLogActivity(null, 'user_registered', 'user', null, { username, role }, ip);
-        return sendJson(res, 201, { ok: true, username, role });
-      }
-      if (req.method === 'POST' && p === '/api/auth/change-password') {
-        const auth = requireAuth(req, res); if (!auth) return;
-        const body = await readBody(req);
-        const { currentPassword, newPassword } = body;
-        if (!newPassword || newPassword.length < 8) return sendJson(res, 400, { error: 'new password must be at least 8 characters' });
-        const users = await loadAuthUsers();
-        const user = users.find(u => u.username === auth.username);
-        if (!user) return sendJson(res, 404, { error: 'user not found' });
-        if (currentPassword) {
-          const ok = await verifyPassword(currentPassword, user.password);
-          if (!ok) return sendJson(res, 401, { error: 'current password is wrong' });
-        }
-        user.password = await hashPassword(newPassword);
-        user.firstLogin = false;
-        await saveAuthUsers(users);
-        const token = jwtSign({ username: user.username, role: user.role });
-        res.setHeader('Set-Cookie', `ns_token=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${JWT_EXPIRY_HOURS * 3600}`);
-        return sendJson(res, 200, { ok: true, token });
-      }
-      if (req.method === 'POST' && p === '/api/auth/verify') {
-        const auth = requireAuth(req, res); if (!auth) return;
-        return sendJson(res, 200, { valid: true, username: auth.username, role: auth.role });
-      }
-      if (req.method === 'POST' && p === '/api/auth/logout') {
-        res.setHeader('Set-Cookie', 'ns_token=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0');
-        return sendJson(res, 200, { ok: true });
-      }
-      return sendJson(res, 404, { error: 'not found' });
-    }
+    if (req.method === 'GET' && !isApi) return await serveStatic(req, res, p, devBypass);
+    if (p.startsWith('/api/auth/')) return await handleAuthRoute(req, res, p, webAuth);
 
-    if (req.method === 'GET' && p === '/api/meta') {
-      return sendJson(res, 200, getMeta(req));
+    // Gate every other API route, including metadata and event streams.
+    if (isApi && !devBypass) {
+      req.authUser = await getSession(req);
+      if (!req.authUser) return denyAuth(res);
     }
-
-    // ---- auth gate: everything below /api/ requires a valid token ----
-    if (AUTH_ENABLED && p.startsWith('/api/')) {
-      const auth = requireAuth(req, res); if (!auth) return;
-      req.authUser = auth;
-    }
+    if (req.method === 'GET' && p === '/api/meta') return sendJson(res, 200, getMeta(req));
 
     // ---- agents / lead board ----
     if (req.method === 'GET' && p === '/api/agents') {
@@ -3675,7 +3772,7 @@ async function handleRequest(req, res) {
     if (req.method === 'GET' && m) {
       const job = jobs.get(m[1]);
       if (!job) { res.writeHead(404); return res.end(); }
-      sseInit(res);
+      if (!await sseInit(req, res)) return;
       // replay what already happened
       for (const evt of job.feed) sseSend(res, evt.type, evt);
       sseSend(res, 'snapshot', job.snapshot());
@@ -3683,7 +3780,7 @@ async function handleRequest(req, res) {
       const onEvt = (evt) => sseSend(res, evt.type, evt);
       job.on('event', onEvt);
       const ping = setInterval(() => res.write(':ping\n\n'), 20000);
-      req.on('close', () => { job.off('event', onEvt); clearInterval(ping); });
+      res.once('close', () => { job.off('event', onEvt); clearInterval(ping); });
       return;
     }
 
@@ -3727,7 +3824,7 @@ async function handleRequest(req, res) {
         if (body.model) c.model = String(body.model);
         await chatWrite(c);
 
-        sseInit(res);
+        if (!await sseInit(req, res)) return;
         let answer = '';
         // Tool runs and the grounding verdict are part of the answer, not
         // decoration around it: an operator reopening the thread needs to see
@@ -3795,7 +3892,7 @@ async function handleRequest(req, res) {
     if (req.method === 'GET' && m) {
       const session = replSessions.get(m[1]);
       if (!session) { res.writeHead(404); return res.end(); }
-      sseInit(res);
+      if (!await sseInit(req, res)) return;
       for (const chunk of session.buffer) sseSend(res, 'data', { chunk });
       if (session.done) { sseSend(res, 'close', {}); res.end(); return; }
       const onData = (chunk) => sseSend(res, 'data', { chunk });
@@ -3803,7 +3900,7 @@ async function handleRequest(req, res) {
       session.on('data', onData);
       session.on('close', onClose);
       const ping = setInterval(() => res.write(':ping\n\n'), 20000);
-      req.on('close', () => { session.off('data', onData); session.off('close', onClose); clearInterval(ping); });
+      res.once('close', () => { session.off('data', onData); session.off('close', onClose); clearInterval(ping); });
       return;
     }
 
@@ -4919,7 +5016,6 @@ async function handleRequest(req, res) {
 
     // ----- Persistent storage API (PostgreSQL or file fallback) -----
     if (req.method === 'GET' && p === '/api/db/runs') {
-      const user = requireAuth(req, res); if (!user) return;
       const url = new URL(req.url, `http://${req.headers.host}`);
       const limit = Math.min(200, Number(url.searchParams.get('limit')) || 50);
       const offset = Number(url.searchParams.get('offset')) || 0;
@@ -4929,14 +5025,12 @@ async function handleRequest(req, res) {
       return sendJson(res, 200, { runs: Array.isArray(fileRuns) ? fileRuns.slice(offset, offset + limit) : [], source: 'file' });
     }
     if (req.method === 'GET' && p.match(/^\/api\/db\/runs\/([^/]+)\/findings$/)) {
-      const user = requireAuth(req, res); if (!user) return;
       const runId = p.split('/')[4];
       const pgFindings = await pgGetFindings(runId);
       if (pgFindings) return sendJson(res, 200, { findings: pgFindings, source: 'postgresql' });
       return sendJson(res, 200, { findings: [], source: 'file' });
     }
     if (req.method === 'GET' && p === '/api/db/stats') {
-      const user = requireAuth(req, res); if (!user) return;
       const pgStats = await pgGetStats();
       if (pgStats) return sendJson(res, 200, pgStats);
       return sendJson(res, 200, { total_runs: 0, active_runs: 0, total_findings: 0, critical_findings: 0, high_findings: 0, validated_findings: 0 });
@@ -4945,7 +5039,6 @@ async function handleRequest(req, res) {
       return sendJson(res, 200, { connected: !!pgPool, engine: pgPool ? 'postgresql' : 'file' });
     }
     if (req.method === 'GET' && p === '/api/cost') {
-      const user = requireAuth(req, res); if (!user) return;
       try {
         const costPath = path.join(ROOT, 'cost.json');
         const data = JSON.parse(await fsp.readFile(costPath, 'utf8'));
@@ -4953,7 +5046,6 @@ async function handleRequest(req, res) {
       } catch { return sendJson(res, 200, { total_usd: 0, by_agent: {}, budget_usd: null }); }
     }
     if (req.method === 'GET' && p === '/api/coverage') {
-      const user = requireAuth(req, res); if (!user) return;
       try {
         const covPath = path.join(ROOT, 'coverage.json');
         const data = JSON.parse(await fsp.readFile(covPath, 'utf8'));
@@ -4961,7 +5053,6 @@ async function handleRequest(req, res) {
       } catch { return sendJson(res, 200, { classes: {}, gaps: [], total_classes: 0, covered: 0 }); }
     }
     if (req.method === 'GET' && p === '/api/traffic') {
-      const user = requireAuth(req, res); if (!user) return;
       try {
         const harPath = path.join(ROOT, 'runs', 'traffic.har');
         const data = await fsp.readFile(harPath, 'utf8');
@@ -5053,6 +5144,8 @@ async function handleRequest(req, res) {
 
     sendJson(res, 404, { error: 'not found' });
   } catch (err) {
+    if (res.writableEnded || res.destroyed) return;
+    if (res.headersSent) return res.end();
     sendJson(res, err.status || 500, { error: err.message });
   }
 }
@@ -5060,16 +5153,26 @@ async function handleRequest(req, res) {
 function startServer({ port = PORT, host = process.env.NEUROSPLOIT_WEB_HOST } = {}) {
   loadPersistedJobs();
   loadKeys();
-  ensureDefaultUser().catch(e => console.error('auth init error:', e.message));
+  const devRequested = process.env.NEUROSPLOIT_WEB_AUTH === 'none';
+  const webAuth = { dev: false, ready: JWT_SECRET ? ensureDefaultUser() : Promise.resolve() };
+  webAuth.ready.catch(() => console.error('  WARNING: console account initialization failed'));
 
-  const server = http.createServer(handleRequest);
+  const server = http.createServer((req, res) => handleRequest(req, res, webAuth));
   return server.listen(port, host || '127.0.0.1', async () => {
     const { address, port: boundPort } = server.address();
     const urlHost = address.includes(':') ? `[${address}]` : address;
+    const loopback = isLoopback(address);
+    webAuth.dev = devRequested && loopback;
     console.log(`NeuroSploit v${VERSION} web console → http://${urlHost}:${boundPort}`);
-    if (!isLoopback(address)) {
-      console.log(`  WARNING: non-loopback web console bind at ${urlHost}:${boundPort} (auth: ${AUTH_ENABLED ? 'JWT' : 'none'})`);
+    if (webAuth.dev) {
+      console.log('  WARNING: console authentication is disabled (local development only; do not forward this port)');
+    } else if (devRequested) {
+      console.log('  WARNING: NEUROSPLOIT_WEB_AUTH=none ignored on a non-loopback bind');
     }
+    if (!loopback) {
+      console.log(`  WARNING: non-loopback web console bind at ${urlHost}:${boundPort} (auth: JWT)`);
+    }
+    if (!JWT_SECRET && !webAuth.dev) console.log('  WARNING: console sign-in unavailable until NS_JWT_SECRET is configured');
     console.log(`  binary : ${BIN || '(not found — build neurosploit-rs first)'}`);
     console.log(`  agents : ${AGENTS_DIR}`);
     console.log(`  runs   : ${RUNS_DIR}`);

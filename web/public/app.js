@@ -68,25 +68,19 @@ function jsq(s) {
   const lit = "'" + String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
   return lit.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
-function getAuthToken() {
-  return localStorage.getItem('ns_token') || '';
-}
-function setAuthToken(token) {
-  if (token) localStorage.setItem('ns_token', token);
-  else localStorage.removeItem('ns_token');
-}
-async function api(path, opts) {
-  const token = getAuthToken();
-  if (token) {
-    opts = opts || {};
-    opts.headers = { ...(opts.headers || {}), Authorization: `Bearer ${token}` };
-  }
-  const res = await fetch(path, opts);
+// Remove the JWT stored by older consoles. The browser uses the HttpOnly cookie.
+try { localStorage.removeItem('ns_token'); } catch { /* storage may be disabled */ }
+
+async function apiFetch(path, opts) {
+  const res = await fetch(path, { ...opts, credentials: 'same-origin' });
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
-    setAuthToken('');
     window.location.href = '/login.html';
     throw new Error('session expired');
   }
+  return res;
+}
+async function api(path, opts) {
+  const res = await apiFetch(path, opts);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `${path} → ${res.status}`);
@@ -371,7 +365,7 @@ $('#fieldUploadFile')?.addEventListener('change', async (e) => {
   state.artifactMeta = null;
   status.textContent = `Uploading ${file.name}…`;
   try {
-    const res = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+    const res = await apiFetch(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'upload failed');
     state.artifactPath = data.path;
@@ -1976,13 +1970,13 @@ function loadScriptContent(card, runId, name) {
   if (!pre || pre.dataset.loaded) return;
   pre.textContent = 'loading…';
   pre.dataset.loaded = '1';
-  fetch(`/api/runs/${runId}/asset/pocs/${name}`).then((r) => r.text()).then((txt) => {
+  apiFetch(`/api/runs/${runId}/asset/pocs/${name}`).then((r) => r.text()).then((txt) => {
     pre.textContent = txt.slice(0, 8000);
   }).catch(() => { pre.textContent = 'failed to load'; });
 }
 
 function copyScript(btn, runId, name) {
-  fetch(`/api/runs/${runId}/asset/pocs/${name}`).then((r) => r.text()).then((txt) => {
+  apiFetch(`/api/runs/${runId}/asset/pocs/${name}`).then((r) => r.text()).then((txt) => {
     navigator.clipboard.writeText(txt).then(() => {
       btn.textContent = 'Copied!';
       setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
@@ -9565,7 +9559,7 @@ async function renderAuthzCard() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const res = await fetch(`/api/authorization/letter?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+      const res = await apiFetch(`/api/authorization/letter?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || 'upload failed');
       state.grAuth.authLetter = d;
@@ -11331,12 +11325,9 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
   const sendBtn = $('#btnChatSend'); if (sendBtn) sendBtn.disabled = true;
 
   try {
-    const r = await fetch(`/api/chat/${encodeURIComponent(chat.id)}/send`, {
+    const r = await apiFetch(`/api/chat/${encodeURIComponent(chat.id)}/send`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message,
         refs,
