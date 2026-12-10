@@ -471,6 +471,10 @@ pub fn pricing_for(model_id: &str) -> ModelPricing {
     if low.contains("o1") {
         return ModelPricing::new(15.0, 60.0, 7.5);
     }
+    // Nodecode Cyber v1
+    if low.contains("nodecode-cyber") {
+        return ModelPricing::new(0.33, 1.32, 0.009);
+    }
     // DeepSeek
     if low.contains("deepseek") {
         return ModelPricing::new(0.27, 1.10, 0.07);
@@ -738,6 +742,10 @@ mod tests {
         assert_eq!(gpt4o.input_per_m, 2.50);
         let ds = pricing_for("deepseek:deepseek-v4");
         assert_eq!(ds.input_per_m, 0.27);
+        let nc = pricing_for("nodecode:nodecode-cyber-v1");
+        assert_eq!(nc.input_per_m, 0.33);
+        assert_eq!(nc.output_per_m, 1.32);
+        assert_eq!(nc.cached_input_per_m, 0.009);
         let unknown = pricing_for("some-random-model");
         assert_eq!(unknown.input_per_m, 3.0); // fallback
     }

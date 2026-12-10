@@ -53,6 +53,7 @@ const PREFIXES: &[(&str, &str)] = &[
     ("sk-bf16-", "bf16"),
     ("sk-orca-", "orcarouter"),
     ("sk-or-", "openrouter"),
+    ("sk-nc-", "nodecode"),
     ("sk-proj-", "openai"),
     ("sk-svcacct-", "openai"),
     ("AIza", "gemini"),
@@ -264,6 +265,7 @@ mod tests {
         assert_eq!(provider_by_prefix("sk-or-v1-abc"), Some("openrouter"));
         assert_eq!(provider_by_prefix("sk-bf16-v1-abc"), Some("bf16"));
         assert_eq!(provider_by_prefix("sk-orca-abc"), Some("orcarouter"));
+        assert_eq!(provider_by_prefix("sk-nc-abc"), Some("nodecode"));
         assert_eq!(provider_by_prefix("sk-proj-abc"), Some("openai"));
     }
 
@@ -286,6 +288,10 @@ mod tests {
         assert_eq!(parse_models(&openai), vec!["gpt-5"]);
         let gemini = serde_json::json!({"models":[{"name":"models/gemini-2.5-pro"},{"name":"models/embedding-001"}]});
         assert_eq!(parse_models(&gemini), vec!["gemini-2.5-pro"]);
+        let nodecode = serde_json::json!({"data":[{"id":"nodecode-cyber-v1"},{"id":"nodecode-image-v1"}]});
+        let nc_models = parse_models(&nodecode);
+        assert_eq!(nc_models, vec!["nodecode-cyber-v1"]);
+        assert_eq!(recommend(&provider_for("nodecode").unwrap(), &nc_models), Some("nodecode-cyber-v1".into()));
     }
 
     #[test]
