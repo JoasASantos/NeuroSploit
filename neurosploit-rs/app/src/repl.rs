@@ -78,7 +78,7 @@ impl RunLive {
         else if low.starts_with("exploit") || low.starts_with("test ") || low.contains("launching agent") { self.phase = "exploiting".into(); }
         else if low.starts_with("vote") || low.contains("validating") { self.phase = "validating".into(); }
         else if low.starts_with("chain") { self.phase = "chaining".into(); }
-        else if low.contains("phase complete") || low.contains("validated finding(s)") { self.phase = "complete".into(); }
+        else if low.contains("phase complete") || low.contains("✓ complete") { self.phase = "complete".into(); }
         // count completed agents (each emits "... via <model> → N candidate(s)")
         if low.contains("candidate(s)") && (low.starts_with("exploit ") || low.starts_with("test ") || low.starts_with("analyze ") || low.starts_with("review ")) {
             self.agents_done += 1;
@@ -2491,7 +2491,7 @@ fn list_runs(history: &[RunRecord]) {
 fn results(history: &[RunRecord], arg: &str) {
     let Some(r) = pick(history, arg) else { return };
     println!("  ── run #{} ({}) — {} ──", r.id, r.mode, r.target);
-    if r.findings.is_empty() { println!("  (no validated findings)"); return; }
+    if r.findings.is_empty() { println!("  (no findings)"); return; }
     let mut f = r.findings.clone();
     f.sort_by_key(|x| match x.severity.as_str() { "Critical" => 0, "High" => 1, "Medium" => 2, "Low" => 3, _ => 4 });
     for x in &f {

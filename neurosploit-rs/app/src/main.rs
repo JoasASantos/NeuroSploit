@@ -194,13 +194,21 @@ struct Cli {
     /// reported flagged `needs-review`.
     /// `off` — no vote at all; every candidate is reported with the severity its
     /// agent assigned, flagged `unvalidated`.
-    /// Deterministic gates run at every setting: a claim measured to be false on
-    /// the wire is never reported.
+    /// Deterministic gates run at every setting, so a claim measured to be false
+    /// on the wire is never reported — unless `--no-gates` waives measurement too.
     #[arg(long = "validation", global = true, value_name = "MODE")]
     validation: Option<String>,
     /// Alias for `--validation off`.
     #[arg(long = "no-validate", global = true)]
     no_validate: bool,
+    /// Skip the deterministic wire-first gates (same as NEUROSPLOIT_NO_GATES=1).
+    /// `--validation off` waives the models' opinion; this waives the
+    /// measurement. Nothing is re-probed, so a claim the wire would disprove is
+    /// reported anyway — each such finding is stamped `ungated`. Use it when the
+    /// re-probe is itself the problem: a rate-limited or fragile target, or a
+    /// one-shot exploit that must not be replayed.
+    #[arg(long = "no-gates", global = true)]
+    no_gates: bool,
     /// Route the planner/strategist role to a specific model (provider:model),
     /// e.g. a second provider proposing alternative approaches, while the rest of
     /// the pool executes and validates.
@@ -1195,6 +1203,13 @@ fn validation_mode(cli: &Cli) -> anyhow::Result<harness::types::ValidationMode> 
     Ok(mode)
 }
 
+/// Whether the deterministic gates are waived. The flag and the env var are the
+/// same switch so a shell export and a command line cannot disagree; the config
+/// file can set it too, and any one of the three turning it on is enough.
+fn skip_gates(cli: &Cli) -> bool {
+    cli.no_gates || std::env::var_os("NEUROSPLOIT_NO_GATES").is_some()
+}
+
 async fn fetch_agents(url: &str, cache: &Path) -> anyhow::Result<()> {
     let bytes = harness::fetch_bytes(url, 120).await?;
     std::fs::create_dir_all(cache)?;
@@ -1226,6 +1241,9 @@ async fn main() -> anyhow::Result<()> {
     }
     if cli.no_revalidate {
         std::env::set_var("NEUROSPLOIT_NO_REVALIDATE", "1");
+    }
+    if cli.no_gates {
+        std::env::set_var("NEUROSPLOIT_NO_GATES", "1");
     }
     if cli.no_evasion {
         std::env::set_var("NEUROSPLOIT_NO_EVASION", "1");
@@ -1645,6 +1663,7 @@ async fn main() -> anyhow::Result<()> {
             cfg.autonomy = autonomy;
             cfg.stealth = cli.stealth;
             cfg.validation = validation_mode(&cli)?;
+            cfg.skip_gates = skip_gates(&cli);
             cfg.planner_model = cli.planner_model.clone();
             cfg.engagement = cli.engagement.clone();
                         if cfg.stealth && cfg.recon_intensity > 2 { cfg.recon_intensity = 2; }
@@ -1797,6 +1816,7 @@ async fn main() -> anyhow::Result<()> {
             cfg.stealth = cli.stealth;
             cfg.sandbox = cli.sandbox.clone();
             cfg.validation = validation_mode(&cli)?;
+            cfg.skip_gates = skip_gates(&cli);
             cfg.planner_model = cli.planner_model.clone();
             cfg.engagement = cli.engagement.clone();
             // A dedicated planner model also joins the pool so it actually runs
@@ -1963,6 +1983,7 @@ async fn build_infra_cfg(cli: &Cli, target: &str, a: InfraArgs, profile: &str) -
     cfg.stealth = cli.stealth;
     cfg.sandbox = cli.sandbox.clone();
     cfg.validation = validation_mode(cli)?;
+    cfg.skip_gates = skip_gates(cli);
     cfg.planner_model = cli.planner_model.clone();
     cfg.engagement = cli.engagement.clone();
     if let Some(pm) = cfg.planner_model.clone() {
@@ -2368,9 +2389,40 @@ async fn run_mode(base: &Path, cfg: RunConfig, mcp: bool, mode: Mode) -> anyhow:
     }
 
     let out = finalize_run(out, &workdir);
-    println!("  ✓ COMPLETE — {} validated finding(s)", out.findings.len());
+    println!("  ✓ COMPLETE — {}", findings_summary(&out.findings));
     println!("  \x1b[36mreport: {}\x1b[0m", report_url(&workdir));
     Ok(out)
+}
+
+/// How the run's findings actually stand, for the closing banner.
+///
+/// The banner used to call every reported finding "validated", counting
+/// `findings.len()`. In the reactive engine nothing validates anything, so a
+/// run whose six findings all carried `validated=false` still announced "6
+/// validated finding(s)". A count nobody earned is worse than no count: it
+/// tells the operator a probe confirmed the claim when none ran.
+pub(crate) fn findings_summary(findings: &[harness::types::Finding]) -> String {
+    let n = findings.len();
+    if n == 0 {
+        return "0 finding(s)".into();
+    }
+    let ok = findings.iter().filter(|f| f.validated).count();
+    let ungated = findings
+        .iter()
+        .filter(|f| f.validation_level == "ungated")
+        .count();
+    let mut s = format!("{n} finding(s)");
+    if ok == n {
+        s.push_str(", all validated");
+    } else if ok == 0 {
+        s.push_str(", none validated");
+    } else {
+        s.push_str(&format!(", {ok} validated"));
+    }
+    if ungated > 0 {
+        s.push_str(&format!(" · {ungated} ungated (not measured)"));
+    }
+    s
 }
 
 pub(crate) fn print_findings(out: &RunOutput) {
@@ -2379,7 +2431,7 @@ pub(crate) fn print_findings(out: &RunOutput) {
         eprintln!("  The target was not authorized. Nothing was tested. See audit.jsonl.");
         return;
     }
-    println!("\n=== {} validated finding(s) ===", out.findings.len());
+    println!("\n=== {} ===", findings_summary(&out.findings));
     if !out.findings.is_empty() {
         let mut by = std::collections::BTreeMap::new();
         for f in &out.findings { *by.entry(f.severity.as_str()).or_insert(0) += 1; }
@@ -3632,8 +3684,8 @@ fn pr_comment_body(out: &RunOutput) -> String {
     for f in &out.findings { *by.entry(f.severity.as_str()).or_insert(0) += 1; }
     let chips: Vec<String> = by.iter().map(|(k, v)| format!("{k}: {v}")).collect();
     let mut s = format!(
-        "### 🧠 NeuroSploit white-box review\n\n**{} validated finding(s)** — {}\n\n",
-        out.findings.len(),
+        "### 🧠 NeuroSploit white-box review\n\n**{}** — {}\n\n",
+        findings_summary(&out.findings),
         if chips.is_empty() { "none".into() } else { chips.join(" · ") }
     );
     if out.findings.is_empty() {
@@ -3789,7 +3841,7 @@ fn render_untagged(l: &str) {
     let low = l.to_lowercase();
     if l.starts_with("===") {
         println!("\n\x1b[1;35m▌ {}\x1b[0m", l.trim_matches('=').trim());
-    } else if low.contains("✓ complete") || low.contains("validated finding(s)") {
+    } else if low.contains("✓ complete") || low.contains("phase complete") {
         println!("  \x1b[1;32m✓\x1b[0m {l}");
     } else if low.starts_with("recon") {
         state("🔍", "reconning", l.trim_start_matches("recon").trim_start_matches(' '), "\x1b[36m");

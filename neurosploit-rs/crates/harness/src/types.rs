@@ -216,7 +216,9 @@ pub enum ValidationMode {
     Normal,
     /// No adversarial vote at all. Every candidate is reported with the
     /// severity its agent assigned, flagged `unvalidated`. The deterministic
-    /// gates still run: a claim measured to be false on the wire stays out.
+    /// gates still run, unless [`RunConfig::skip_gates`] (`--no-gates`) turns
+    /// them off too: short of that, a claim measured to be false on the wire
+    /// stays out.
     Off,
 }
 
@@ -458,6 +460,18 @@ pub struct RunConfig {
     /// [`ValidationMode`]; `Normal` by default.
     #[serde(default)]
     pub validation: ValidationMode,
+    /// Skip the deterministic wire-first gates entirely (`--no-gates`).
+    ///
+    /// [`ValidationMode`] governs the models' *opinion*; this governs the
+    /// *measurement*. With it set the harness never re-issues the request, so
+    /// nothing is ever disproved on the wire and every candidate reaches the
+    /// report carrying the agent's own word. Findings that skipped measurement
+    /// are stamped `validation_level = "ungated"` so a reader can tell them
+    /// from findings a probe actually confirmed. Off by default; opt in only
+    /// when the re-probe itself is the problem (rate limits, a fragile target,
+    /// a one-shot exploit that must not be replayed).
+    #[serde(default)]
+    pub skip_gates: bool,
     /// Route the planner / strategist role to a specific model (e.g. a second
     /// provider proposing alternative approaches), while executor and validator
     /// use the rest of the pool. Empty → the primary model plans.
@@ -542,6 +556,7 @@ impl RunConfig {
             mcp_profile: None,
             stealth: false,
             validation: ValidationMode::Normal,
+            skip_gates: false,
             planner_model: None,
             engagement: None,
         }

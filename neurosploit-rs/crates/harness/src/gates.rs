@@ -89,6 +89,70 @@ fn absolute(cfg: &crate::types::RunConfig, endpoint: &str) -> Option<reqwest::Ur
     base.join(path).ok()
 }
 
+/// The port a finding's own wording claims, when it names one.
+///
+/// `Missing HSTS on port 8443 — tls:no-hsts:host:8443` is a claim about a
+/// different service from the one on 443. The gate probes the finding's
+/// endpoint; if that endpoint is the bare host it lands on 443, measures *that*
+/// service, and confirms — a confirmation of something it never looked at.
+///
+/// Parsing fails toward noticing a port rather than missing one: the cost of a
+/// spurious match is a finding demoted to `needs-review`, which is still
+/// reported, while the cost of a miss is a false confirmation in a report.
+fn claim_port(title: &str) -> Option<u16> {
+    // Byte-only, deliberately. An earlier draft sliced `t[i..]` with offsets
+    // from a byte loop and panicked inside an em dash — the same defect that
+    // once cost a worker's whole reply. Digits and "port" are ASCII, so there
+    // is no reason to touch a char boundary at all.
+    let t = title.to_ascii_lowercase();
+    let b = t.as_bytes();
+    let alnum = |c: Option<&u8>| c.map(|c| c.is_ascii_alphanumeric()).unwrap_or(false);
+    let mut best: Option<u16> = None;
+    let mut i = 0usize;
+    while i < b.len() {
+        // `port 8443`, `port: 8443`
+        let mut start = None;
+        if b[i..].starts_with(b"port") {
+            let mut j = i + 4;
+            if b.get(j) == Some(&b':') {
+                j += 1;
+            }
+            while b.get(j) == Some(&b' ') {
+                j += 1;
+            }
+            if alnum(b.get(j)) && b[j].is_ascii_digit() {
+                start = Some(j);
+            }
+        }
+        // `:8443` — the colon must follow something host-like.
+        if start.is_none()
+            && b[i] == b':'
+            && i > 0
+            && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'.')
+            && b.get(i + 1).map(|c| c.is_ascii_digit()).unwrap_or(false)
+        {
+            start = Some(i + 1);
+        }
+        let Some(start) = start else {
+            i += 1;
+            continue;
+        };
+        let end = start + b[start..].iter().take_while(|c| c.is_ascii_digit()).count();
+        // The digits must be the whole token. `sha:9a6662c` is a commit, not
+        // port 9, and `build:1796842667` is a timestamp, not a port.
+        let whole_token = !alnum(b.get(end));
+        if whole_token && end - start <= 5 {
+            if let Ok(p) = t[start..end].parse::<u16>() {
+                if p > 0 {
+                    best = Some(p);
+                }
+            }
+        }
+        i = end.max(i + 1);
+    }
+    best
+}
+
 fn same_origin_root(url: &reqwest::Url) -> Option<reqwest::Url> {
     let mut u = url.clone();
     u.set_path("/");
@@ -378,6 +442,28 @@ pub async fn enforce(
     if cfg.offline {
         return findings;
     }
+    // `--no-gates`: the operator waived measurement, not just opinion. Nothing
+    // is re-probed, so nothing can be disproved on the wire — every candidate
+    // reaches the report on the agent's word alone. Stamp that on each finding
+    // rather than letting it pass as a measured one: a report that cannot be
+    // told apart from a gated report is the whole risk of this switch.
+    if cfg.skip_gates {
+        let n = findings.len();
+        for f in &mut findings {
+            f.validation_level = "ungated".into();
+            if f.review_reason.is_empty() {
+                f.review_reason =
+                    "deterministic gates skipped (--no-gates); claim not measured on the wire"
+                        .into();
+            }
+        }
+        let _ = tx
+            .send(format!(
+                "gates skipped (--no-gates): {n} finding(s) reported unmeasured"
+            ))
+            .await;
+        return findings;
+    }
     let scope = effective_scope(cfg);
     let client = client(cfg);
     let mut probes = 0usize;
@@ -417,6 +503,24 @@ pub async fn enforce(
             f.validation_level = "deterministic".into();
             f.review_reason = "gate: endpoint is outside the authorized scope".into();
             continue;
+        }
+        // A probe of the wrong service is not a measurement of this claim.
+        // Demote rather than reject: the finding may well be true, we simply
+        // have no endpoint that would show it.
+        if let Some(claimed) = claim_port(&f.title) {
+            let probed = url.port_or_known_default().unwrap_or(0);
+            if claimed != probed {
+                f.validated = false;
+                f.review_status = "needs-review".into();
+                f.review_reason = format!(
+                    "gate: the claim names port {claimed}, but the endpoint on record probes {probed} — not measured"
+                );
+                let _ = tx.send(format!(
+                    "gate {} → needs-review (claims :{claimed}, endpoint is :{probed})",
+                    f.title
+                )).await;
+                continue;
+            }
         }
         if probes >= MAX_PROBES {
             break;
@@ -462,5 +566,131 @@ mod tests {
         assert!(matches!(class_of(&sm), Class::Sourcemap));
         let rate = Finding { title: "Missing Rate Limiting on /api/login".into(), ..Default::default() };
         assert!(matches!(class_of(&rate), Class::RateLimit));
+    }
+}
+
+/// `--no-gates` waives measurement. These pin the two things that must stay
+/// true when it does: nothing is dropped, and nothing passes as measured.
+#[cfg(test)]
+mod no_gates_tests {
+    use super::*;
+    use crate::types::RunConfig;
+
+    fn cfg_skipping() -> RunConfig {
+        let mut c = RunConfig::new("https://app.example.com/");
+        c.skip_gates = true;
+        c
+    }
+
+    /// A rate-limit claim with no burst receipt is exactly what the gate
+    /// demotes to `needs-review`. With gates waived it must survive untouched
+    /// — the operator asked for the agent's word, not for a quieter report.
+    #[tokio::test]
+    async fn a_claim_the_gate_would_demote_survives_unmeasured() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(64);
+        let f = Finding {
+            endpoint: "https://app.example.com/login".into(),
+            title: "No rate limiting on login".into(),
+            ..Default::default()
+        };
+        let out = enforce(&cfg_skipping(), vec![f], &tx).await;
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].review_status, "", "nothing was demoted");
+        assert_eq!(out[0].validation_level, "ungated");
+        assert!(out[0].review_reason.contains("--no-gates"));
+    }
+
+    /// The stamp is the whole safety of the switch: a reader must be able to
+    /// tell an unmeasured finding from one a probe confirmed.
+    #[tokio::test]
+    async fn every_finding_is_stamped_ungated() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(64);
+        let fs = vec![
+            Finding { endpoint: "https://app.example.com/a".into(), ..Default::default() },
+            Finding { endpoint: "https://app.example.com/b".into(), ..Default::default() },
+        ];
+        let out = enforce(&cfg_skipping(), fs, &tx).await;
+        assert!(out.iter().all(|f| f.validation_level == "ungated"));
+    }
+
+    /// A reason the gate already wrote is the more specific one; waiving
+    /// measurement must not overwrite it.
+    #[tokio::test]
+    async fn an_existing_review_reason_is_kept() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(64);
+        let f = Finding {
+            endpoint: "https://app.example.com/a".into(),
+            review_reason: "agent: observed in the response body".into(),
+            ..Default::default()
+        };
+        let out = enforce(&cfg_skipping(), vec![f], &tx).await;
+        assert_eq!(out[0].review_reason, "agent: observed in the response body");
+    }
+
+    /// Default-off is the contract: nobody gets unmeasured findings by accident.
+    #[test]
+    fn gates_are_on_unless_asked_otherwise() {
+        assert!(!RunConfig::new("https://app.example.com/").skip_gates);
+    }
+}
+
+/// A gate may only confirm what it actually measured. These pin the port half
+/// of that: the run that prompted it reported "Missing HSTS on port 8443" and
+/// the gate was about to confirm it from a probe of 443.
+#[cfg(test)]
+mod claim_port_tests {
+    use super::claim_port;
+
+    #[test]
+    fn reads_the_port_a_claim_names() {
+        assert_eq!(claim_port("Missing HSTS on port 8443"), Some(8443));
+        assert_eq!(claim_port("tls:no-hsts:www.example.com:8443"), Some(8443));
+        assert_eq!(claim_port("Exposed Redis on 127.0.0.1:6379"), Some(6379));
+        assert_eq!(claim_port("admin panel at https://x.test:8080/admin"), Some(8080));
+    }
+
+    /// Nothing to compare against: the gate probes the endpoint and judges
+    /// normally. A claim with no port must not be demoted.
+    #[test]
+    fn a_claim_naming_no_port_yields_none() {
+        assert_eq!(claim_port("Missing SPF record — `dns:no-spf:www.example.com`"), None);
+        assert_eq!(claim_port("Reflected XSS in the search parameter"), None);
+        assert_eq!(claim_port("Weak TLS key — RSA 256 bits"), None);
+        assert_eq!(claim_port("CVE-2021-44228 in log4j"), None);
+    }
+
+    /// `:443` and `:80` are real claims too — they just happen to agree with
+    /// the default, so the caller finds no mismatch and probes as usual.
+    #[test]
+    fn default_ports_are_still_read() {
+        assert_eq!(claim_port("tls:no-hsts:host:443"), Some(443));
+    }
+
+    /// Every title the engine actually writes is full of em dashes and
+    /// backticks. A byte-indexed parser that slices there panics inside the
+    /// per-finding loop and takes the gate down with it — that defect has
+    /// already shipped once. Run the real wordings through.
+    #[test]
+    fn real_finding_titles_do_not_panic() {
+        let real = [
+            "Weak TLS key — the certificate/public key served on www.example.com:443 and :8443 is RSA 256 bits (< 2048)",
+            "Email spoofing — www.example.com publishes neither an SPF nor a DMARC record, so an attacker can send mail",
+            "Missing SPF record — `dns:no-spf:www.example.com`; an attacker can send mail claiming to originate",
+            "Missing DNSSEC — `dns:no-dnssec:www.example.com`; responses for the zone are unauthenticated",
+            "Missing HSTS on port 8443 — `tls:no-hsts:www.example.com:8443`; without a Strict-Transport-Security header",
+            "Internal address disclosed – 307 to http://127.0.0.1:8000/api/ — não é pivotável",
+        ];
+        for t in real {
+            let _ = claim_port(t);
+        }
+        assert_eq!(claim_port(real[4]), Some(8443));
+        assert_eq!(claim_port(real[5]), Some(8000));
+    }
+
+    /// A digit run too long to be a port is an id or a size, not a service.
+    #[test]
+    fn long_digit_runs_are_not_ports() {
+        assert_eq!(claim_port("build:1796842667"), None);
+        assert_eq!(claim_port("sha:9a6662cfd1b"), None);
     }
 }

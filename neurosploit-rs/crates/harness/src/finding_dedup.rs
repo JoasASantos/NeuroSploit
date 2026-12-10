@@ -275,6 +275,49 @@ const MECHANISMS: &[&str] = &[
     "disclos", "redirect", "upload", "credential", "session", "cookie",
 ];
 
+/// The mechanisms a finding *claims*, with the speculative impact trailer cut.
+///
+/// Every finding the reporting contract produces ends in what an attacker
+/// would gain, and that sentence names other security nouns: "forge
+/// **session**s", "**redirect** visitors", "enabling **phishing**". Reading
+/// the whole title made two write-ups of one weakness differ by whichever
+/// consequences each author happened to list — run ns-1796842667 reported the
+/// same loopback disclosure twice because one wording added "redirect".
+///
+/// Artifacts stay read from the full text: an IP or a port is concrete
+/// wherever it appears.
+fn evidence_text(lower: &str) -> &str {
+    // Shape, not a phrase list. A first draft matched literal openers and
+    // ns-1796842667 walked straight past one: "so an **on-path** attacker".
+    // The reporting contract requires every finding to say what an attacker
+    // gains, so "attacker" marks where the impact begins; the clause it sits
+    // in starts at the previous separator.
+    let Some(at) = lower.find("attacker") else { return lower };
+    let cut = lower[..at]
+        .rfind([';', ',', '—', '–', '.', '('])
+        .unwrap_or(0);
+    let head = lower[..cut].trim_end();
+    // A title that opens on the attacker ("attacker-controlled redirect in /go")
+    // would cut to nothing and make every such finding signature-identical.
+    // Too little left to be evidence: keep the whole thing.
+    if head.len() < 24 {
+        return lower;
+    }
+    head
+}
+
+/// Mechanisms that name an absent *control*, as opposed to an attack class.
+///
+/// Absorption below folds a finding into a broader one that already covers it.
+/// That is right for missing controls — "no SPF and no DMARC" plainly contains
+/// "no SPF" — and wrong for attack classes: a CSP that permits inline script
+/// mentions xss, but a reflected XSS is a separate finding, not a detail of the
+/// header. Only control-shaped claims may be absorbed.
+const CONTROL_MECHANISMS: &[&str] = &[
+    "spf", "dmarc", "dkim", "dnssec", "hsts", "csp", "unsafe-inline", "cors",
+    "rsa", "cipher", "certificate",
+];
+
 /// What a finding points at, and what it says about it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Signature {
@@ -354,7 +397,8 @@ pub fn signature(text: &str) -> Signature {
     }
     artifacts.extend(paths(&lower));
     artifacts.extend(ports(&lower));
-    let mechanisms = MECHANISMS.iter().filter(|m| lower.contains(**m)).map(|m| m.to_string()).collect();
+    let claim = evidence_text(&lower);
+    let mechanisms = MECHANISMS.iter().filter(|m| claim.contains(**m)).map(|m| m.to_string()).collect();
     Signature { artifacts, mechanisms }
 }
 
@@ -375,10 +419,52 @@ pub fn collapse_by_evidence(findings: Vec<Finding>) -> Vec<Finding> {
         }
         groups.entry(sig).or_default().push(f);
     }
-    order
-        .into_iter()
-        .filter_map(|sig| {
-            let group = groups.remove(&sig)?;
+
+    // One weakness can also be written as part of a broader one: a run reports
+    // "no SPF and no DMARC", then "no SPF", then "no DMARC" — two weaknesses,
+    // three entries. Equality of signatures cannot see that, because
+    // {spf, dmarc} is simply a different key from {spf}.
+    //
+    // Fold a group into one that strictly contains it, but only when the two
+    // point at the same artifacts and the narrower claim is about a missing
+    // control. "CSP allows inline script" mentions xss and would otherwise
+    // swallow a real reflected XSS; an attack class is never a detail of
+    // another finding.
+    let absorbs = |wide: &Signature, narrow: &Signature| -> bool {
+        wide.artifacts == narrow.artifacts
+            && !narrow.mechanisms.is_empty()
+            && narrow.mechanisms.len() < wide.mechanisms.len()
+            && narrow.mechanisms.is_subset(&wide.mechanisms)
+            && narrow
+                .mechanisms
+                .iter()
+                .all(|m| CONTROL_MECHANISMS.contains(&m.as_str()))
+    };
+
+    // Widest first, so a chain settles on the broadest claim in one pass.
+    let mut by_width: Vec<usize> = (0..order.len()).collect();
+    by_width.sort_by_key(|&i| std::cmp::Reverse(order[i].mechanisms.len()));
+    let mut target: Vec<usize> = (0..order.len()).collect();
+    for &n in &by_width {
+        for &w in &by_width {
+            if w != n && target[w] == w && absorbs(&order[w], &order[n]) {
+                target[n] = w;
+                break;
+            }
+        }
+    }
+
+    let mut merged: BTreeMap<usize, Vec<Finding>> = BTreeMap::new();
+    for (i, sig) in order.iter().enumerate() {
+        if let Some(g) = groups.remove(sig) {
+            merged.entry(target[i]).or_default().extend(g);
+        }
+    }
+
+    (0..order.len())
+        .filter(|i| target[*i] == *i)
+        .filter_map(|i| {
+            let group = merged.remove(&i)?;
             let n = group.len();
             // The longest write-up carries the most evidence.
             let mut best = group.iter().max_by_key(|f| f.title.len())?.clone();
@@ -427,9 +513,51 @@ mod run8_collapse_tests {
     ];
 
     #[test]
-    fn the_sixteen_were_eight() {
+    fn the_sixteen_were_six() {
         let out = collapse_by_evidence(TITLES.iter().map(|t| f(t)).collect());
-        assert_eq!(out.len(), 8, "collapsed to: {:#?}", out.iter().map(|f| &f.title[..50.min(f.title.len())]).collect::<Vec<_>>());
+        // Pinned at eight when signatures only matched by equality. Two of
+        // those eight were splits, not weaknesses: the loopback disclosure
+        // broke in two over the word "redirect" in one author's impact clause,
+        // and "no SPF and no DMARC" sat beside "no SPF" and "no DMARC".
+        // Reading mechanisms from the claim rather than the impact fixed the
+        // first; absorbing a control-shaped subset fixed the second.
+        //
+        // The six are the six distinct weaknesses that run found: loopback
+        // disclosure, weak TLS key, mail spoofing, DNSSEC, HSTS, CSP.
+        assert_eq!(out.len(), 6, "collapsed to: {:#?}", out.iter().map(|f| &f.title[..50.min(f.title.len())]).collect::<Vec<_>>());
+        let titles: Vec<&str> = out.iter().map(|f| f.title.as_str()).collect();
+        for want in ["127.0.0.1:8000", "RSA 256", "DNSSEC", "HSTS", "inline script"] {
+            assert!(titles.iter().any(|t| t.contains(want)), "lost the {want} finding");
+        }
+        assert!(
+            titles.iter().any(|t| {
+                let l = t.to_ascii_lowercase();
+                l.contains("spf") && l.contains("dmarc")
+            }),
+            "mail spoofing must survive as the broader claim, not a narrower one"
+        );
+    }
+
+    /// The absorption must not reach across artifacts, and must not swallow an
+    /// attack class. A CSP that permits inline script names xss; a reflected
+    /// XSS is its own finding.
+    #[test]
+    fn a_real_xss_is_not_a_detail_of_the_csp_header() {
+        let out = collapse_by_evidence(vec![
+            f("CSP delivered on `/` allows inline script (script-src 'self' 'unsafe-inline')"),
+            f("Reflected XSS: the value of `q` is echoed into the page unescaped"),
+        ]);
+        assert_eq!(out.len(), 2, "the XSS was folded into the CSP header finding");
+    }
+
+    /// Same mechanisms, different host:port — two services, two findings.
+    #[test]
+    fn absorption_does_not_cross_artifacts() {
+        let out = collapse_by_evidence(vec![
+            f("Weak TLS key and certificate on `host:8443` — RSA 256 bits"),
+            f("Weak TLS key on `host:9443` — RSA 256 bits"),
+        ]);
+        assert_eq!(out.len(), 2, "two ports became one finding");
     }
 
     #[test]
@@ -496,4 +624,3 @@ mod run8_collapse_tests {
         assert!(out[0].validated, "validation lost in the merge");
     }
 }
-
