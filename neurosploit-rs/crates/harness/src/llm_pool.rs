@@ -239,6 +239,7 @@ impl FailoverChain {
             ("together", 30.0, 5),
             ("openrouter", 30.0, 5),
             ("morse", 20.0, 5),
+            ("bf16", 30.0, 5),
             ("ollama", 10.0, 10),
         ];
 

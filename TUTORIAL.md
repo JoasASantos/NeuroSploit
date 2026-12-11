@@ -156,6 +156,7 @@ export TOGETHER_API_KEY=...              # together:*
 export MOONSHOT_API_KEY=...              # moonshot:*  (Kimi K3/K2)
 export OPENROUTER_API_KEY=...            # openrouter:*
 export ORCAROUTER_API_KEY=...            # orcarouter:*  (OpenAI-compatible gateway)
+export BF16_API_KEY=sk-bf16-v1-...       # bf16:*        (1M-context uncensored gateway, ZDR)
 # ollama: no key (local)
 # LiteLLM proxy: point at your gateway and route any model through it:
 export LITELLM_BASE_URL=http://localhost:4000/v1   # your LiteLLM proxy

@@ -682,6 +682,8 @@ const PROVIDERS = [
     models: ['anthropic/claude-opus-5-5', 'anthropic/claude-opus-4-8', 'z-ai/glm-5.3', 'qwen/qwen3.8-max', 'deepseek/deepseek-v4.1-flash-1017', 'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro', 'meta-llama/llama-3.3-70b-instruct'] },
   { key: 'orcarouter', label: 'OrcaRouter', kind: 'api', envKey: 'ORCAROUTER_API_KEY',
     models: ['orcarouter/auto', 'orcarouter/free', 'orcarouter/fusion', 'deepseek/deepseek-v4.1-flash', 'deepseek/deepseek-v4-pro', 'deepseek/deepseek-chat'] },
+  { key: 'bf16', label: 'bf16.ai', kind: 'api', envKey: 'BF16_API_KEY',
+    models: ['bf16/auto', 'bf16/auto:coding', 'deepseek/deepseek-v4.1-flash-uncensored', 'deepseek/deepseek-v4.1-flash-uncensored-fast', 'zai-org/glm-5.3-uncensored', 'zai-org/glm-5.3-flash-uncensored', 'moonshotai/kimi-k3.1-pro-uncensored', 'qwen/qwen4-35b-a3b-uncensored'] },
   { key: 'morse', label: 'Morse', kind: 'api', envKey: 'MORSE_API_KEY',
     models: ['z-ai/glm-5.3-uncensored', 'deepseek-ai/deepseek-v4.1-flash-uncensored', 'moonshotai/kimi-k3.1-pro-uncensored', 'qwen/qwen3.8-27b-uncensored', 'z-ai/glm-5.3-flash-uncensored', 'deepseek/deepseek-v4-pro'] },
   { key: 'azure', label: 'Azure OpenAI', kind: 'api', envKey: 'AZURE_OPENAI_API_KEY',
@@ -746,6 +748,7 @@ function keyProbe(provider, key) {
     case 'together': return { url: 'https://api.together.xyz/v1/models', headers: bearer };
     case 'openrouter': return { url: 'https://openrouter.ai/api/v1/key', headers: bearer };
     case 'orcarouter': return { url: 'https://api.orcarouter.ai/v1/models', headers: bearer };
+    case 'bf16': return { url: 'https://api.bf16.ai/v1/me', headers: bearer };
     case 'moonshot': return { url: 'https://api.moonshot.ai/v1/models', headers: bearer };
     case 'qwen': return { url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models', headers: bearer };
     case 'nvidia_nim': return { url: 'https://integrate.api.nvidia.com/v1/models', headers: bearer };
@@ -773,6 +776,7 @@ const MODELS_BASE = {
   together: 'https://api.together.xyz/v1',
   moonshot: 'https://api.moonshot.ai/v1',
   orcarouter: 'https://api.orcarouter.ai/v1',
+  bf16: 'https://api.bf16.ai/v1',
   litellm: 'http://localhost:4000/v1',
   ollama: 'http://localhost:11434/v1',
   llamacpp: 'http://localhost:8080/v1',
