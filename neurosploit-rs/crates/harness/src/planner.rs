@@ -13,7 +13,7 @@
 //! a persistent todolist, and emits intents. Each intent is one unit of work
 //! an agent can complete independently.
 
-use crate::exploration_graph::{DualGraph, ExplorationKind, ExplorationStatus, AssetKind};
+use crate::exploration_graph::{AssetKind, AssetNode, DualGraph, ExplorationKind, ExplorationStatus};
 use crate::adaptive::AdaptiveEngine;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -315,13 +315,20 @@ impl Planner {
     /// and never attacked gets one `Exploit` intent, at a priority above
     /// coverage work and below a fact that already points at a specific bug.
     fn attack_intents(&self, graph: &DualGraph) -> Vec<PlannerIntent> {
-        graph
+        let mut candidates: Vec<&AssetNode> = graph
             .assets
             .nodes
             .iter()
             .filter(|a| matches!(a.kind, AssetKind::Endpoint | AssetKind::Parameter))
             .filter(|a| a.exploration_count > 0)
             .filter(|a| !self.attack_promoted(&a.id))
+            .collect();
+        // Neighbours of a confirmed finding carry `priority` from
+        // `enrich_after_finding`. Attack those first: a bug next door is the
+        // best reason there is to look here.
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.priority));
+        candidates
+            .into_iter()
             .take(self.config.max_intents_per_wake.max(2) / 2)
             .map(|asset| PlannerIntent {
                 id: attack_intent_id(&asset.id),
@@ -955,6 +962,30 @@ mod tests {
         assert!(
             !second.iter().any(|i| i.action == IntentAction::Exploit && i.target == "/api/users"),
             "the same asset must not be promoted twice"
+        );
+    }
+
+    #[test]
+    fn a_neighbour_of_a_finding_is_attacked_first() {
+        // `enrich_after_finding` raises `priority` on everything reachable
+        // from a confirmed bug. That is the best lead the graph has, so it
+        // must survive the per-wake truncation.
+        let mut graph = DualGraph::new();
+        for p in ["/a", "/b", "/hot"] {
+            graph.assets.upsert(AssetKind::Endpoint, p, BTreeMap::new(), "recon");
+            let id = graph.assets.find(AssetKind::Endpoint, p).unwrap().id.clone();
+            let n = graph.assets.nodes.iter_mut().find(|n| n.id == id).unwrap();
+            n.exploration_count = 1;
+            if p == "/hot" { n.priority = 9; }
+        }
+        graph.exploration.version = 1;
+
+        let mut planner = Planner::new(PlannerConfig { max_intents_per_wake: 2, ..PlannerConfig::default() });
+        let intents = planner.wake(&graph, &AdaptiveEngine::new());
+        assert!(
+            intents.iter().any(|i| i.action == IntentAction::Exploit && i.target == "/hot"),
+            "the prioritised neighbour must be attacked, got {:?}",
+            intents.iter().map(|i| &i.target).collect::<Vec<_>>()
         );
     }
 

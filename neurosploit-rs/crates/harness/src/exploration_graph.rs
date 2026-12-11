@@ -42,6 +42,16 @@ pub struct AssetNode {
     pub exploration_count: u32,
     /// How many findings are associated.
     pub finding_count: u32,
+    /// How interesting this asset is, independent of whether it was tested.
+    ///
+    /// Kept apart from `exploration_count` deliberately. That counter means
+    /// "already explored" — [`AssetGraph::untested`] and
+    /// [`AssetGraph::coverage`] both read it that way — so raising it to
+    /// signal interest retires the asset instead of promoting it, which is
+    /// exactly what `enrich_after_finding` used to do to every neighbour of
+    /// a finding.
+    #[serde(default)]
+    pub priority: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -107,6 +117,7 @@ impl AssetGraph {
             discovered_at: now(),
             exploration_count: 0,
             finding_count: 0,
+            priority: 0,
         };
         self.index.insert(dedup_key, self.nodes.len());
         self.nodes.push(node);
