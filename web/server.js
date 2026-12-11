@@ -3554,6 +3554,15 @@ async function handleRequest(req, res, webAuth) {
     if (isApi && !devBypass) {
       req.authUser = await getSession(req);
       if (!req.authUser) return denyAuth(res);
+      // `viewer` is accepted by the account store and carried in the token,
+      // and until now it was enforced nowhere: the only role check in the
+      // console guards account management. A role named `viewer` that can
+      // start a run, rewrite a provider key and delete every run on the box
+      // is worse than no role at all, because the name is what an operator
+      // reads before handing the account out. Read-only means GET.
+      if (req.authUser.role === 'viewer' && req.method !== 'GET') {
+        return sendJson(res, 403, { error: 'this console account is read-only' });
+      }
     }
     if (req.method === 'GET' && p === '/api/meta') return sendJson(res, 200, getMeta(req));
 

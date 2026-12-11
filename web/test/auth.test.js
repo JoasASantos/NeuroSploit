@@ -403,3 +403,40 @@ test('same-origin cookies authorize live SSE and xterm output; logout closes the
   assert.equal((await reader.read()).done, true);
   assert.equal((await app.request(term.es.url, { headers: cookie })).status, 401);
 });
+
+test('a viewer account is read-only everywhere, not just in account management', async (t) => {
+  // The store accepts `admin`, `operator` and `viewer`, and the token carries
+  // the role, but the only role check in the console guarded account
+  // management. A `viewer` could start a run, rewrite a provider key and
+  // delete every run on the box — and the name is what an operator reads
+  // before handing the account out.
+  const app = fixture(t, { NS_DEFAULT_PASSWORD: undefined });
+  const viewer = credentials();
+  const salt = randomBytes(16);
+  const hash = scryptSync(viewer.password, salt, 64);
+  fs.mkdirSync(app.configDir, { mode: 0o700 });
+  fs.writeFileSync(app.authFile, JSON.stringify([{
+    username: viewer.username, role: 'viewer', password: `${salt.toString('hex')}:${hash.toString('hex')}`,
+  }]), { mode: 0o600 });
+
+  await app.start();
+  const session = await login(app, viewer);
+  assert.equal(session.role, 'viewer');
+
+  // Reading is the whole point of the role.
+  assert.equal((await app.request('/api/meta', { headers: session.cookie })).status, 200);
+  assert.equal((await app.request('/api/agents', { headers: session.cookie })).status, 200);
+
+  // Writing is not, whichever verb or route it arrives on.
+  for (const [route, method] of [['/api/leads/generate', 'POST'], ['/api/runs', 'DELETE'], ['/api/keys', 'POST']]) {
+    const response = await app.request(route, { method, body: {}, headers: session.cookie });
+    assert.equal(response.status, 403, `${method} ${route}`);
+    assert.match((await response.json()).error, /read-only/);
+  }
+
+  // But it must still be able to manage its own session, or a viewer could
+  // neither rotate its password nor sign out.
+  assert.equal((await app.post('verify', undefined, session.cookie)).status, 200);
+  assert.equal((await app.post('change-password',
+    { currentPassword: viewer.password, newPassword: randomValue() }, session.cookie)).status, 200);
+});
