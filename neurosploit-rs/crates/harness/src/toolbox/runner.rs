@@ -737,6 +737,77 @@ pub async fn run(
     Ok(run)
 }
 
+/// Run a command the model wrote itself, inside the engagement sandbox.
+///
+/// The catalog answers "which of these 240 tools do you want"; this answers
+/// "what do you want to type". An operator driving a shell writes
+/// `ffuf -w list -u .../FUZZ | grep -v 302`, and when a binary is missing they
+/// install it and carry on. A worker that can only name a catalog ID cannot do
+/// either: one run spent 211 of its 292 rounds on `tool '...' is not installed`
+/// and fell back to `curl` every time, which is how a run ends with nine
+/// TLS/DNS findings and no exploitation.
+///
+/// What still applies, because it is what makes this a scoped engagement and
+/// not a free shell:
+///
+///   * the hard scope, over every URL in the command, exactly as it is applied
+///     to a catalog tool's arguments -- a host read off a page is not an
+///     authorization,
+///   * the operator's constraints, checked against the command text,
+///   * the sandbox: without a container there is nowhere disposable to run
+///     this, and the operator's own machine is not that place.
+///
+/// What deliberately does NOT apply is [`args_shell_allowed`]. Pipes, loops and
+/// redirection are the point here; restricting them is what the catalog path is
+/// for.
+pub async fn run_command(command: &str, cfg: &ToolRunConfig) -> Result<ToolRun, String> {
+    let command = command.trim();
+    if command.is_empty() {
+        return Err("empty command".into());
+    }
+    scope_allows_args(cfg.scope.as_ref(), command)?;
+    if let Some(c) = cfg.constraints.check_command(command) {
+        return Err(format!("operator constraint blocked this command: {}", c.text));
+    }
+    let sb = sandbox_for(cfg)?.ok_or_else(|| {
+        "a shell command needs the sandbox; this run has none, so use a TOOL CATALOG id instead"
+            .to_string()
+    })?;
+    sb.ensure().await?;
+
+    let started = Instant::now();
+    let timeout = cfg.timeout_secs.unwrap_or(DEFAULT_TIMEOUT).max(1);
+    let (code, stdout, stderr, timed_out) = run_shell(command, timeout, Some(&sb)).await?;
+    let run = ToolRun {
+        tool: "sh".into(),
+        name: "shell".into(),
+        category: "shell".into(),
+        command: command.to_string(),
+        target: String::new(),
+        installed: true,
+        provisioned: false,
+        code,
+        timed_out,
+        duration_ms: started.elapsed().as_millis(),
+        stdout: clip(stdout),
+        stderr: clip(stderr),
+    };
+    crate::activity::record_step(
+        &run.tool,
+        &run.command,
+        &format!("{}\n{}", run.stdout, run.stderr),
+        run.code,
+        !run.timed_out && run.code == 0,
+    );
+    audit(cfg, &run);
+    Ok(run)
+}
+
+/// Names the worker may use for the shell instead of a catalog ID.
+pub fn is_shell_tool(id: &str) -> bool {
+    matches!(id.trim().to_ascii_lowercase().as_str(), "sh" | "bash" | "shell" | "exec" | "cmd")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -891,6 +962,82 @@ mod concurrent_provisioning_tests {
             t.await.unwrap();
         }
         assert_eq!(peak.load(std::sync::atomic::Ordering::SeqCst), 1, "two installs ran at once");
+    }
+}
+
+#[cfg(test)]
+mod shell_tests {
+    use super::*;
+
+    fn scoped(host: &str) -> ToolRunConfig {
+        ToolRunConfig {
+            scope: Some(ScopePolicy::for_target(host)),
+            sandbox: Some(String::new()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_worker_may_say_shell_in_the_words_a_worker_uses() {
+        for id in ["sh", "bash", "Shell", "EXEC", "cmd"] {
+            assert!(is_shell_tool(id), "{id} should reach the shell");
+        }
+        for id in ["ffuf", "sqlmap", "shellshock", ""] {
+            assert!(!is_shell_tool(id), "{id} is a catalog id, not the shell");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_typed_command_is_still_held_to_the_engagement_scope() {
+        // The whole point of the shell is that the model writes the command,
+        // which means the model can also write someone else's host into it.
+        let err = run_command("curl -s https://cdn.elsewhere.test/x", &scoped("https://example.com"))
+            .await
+            .expect_err("an out-of-scope URL must not run just because it was typed");
+        assert!(err.contains("outside the engagement's hard scope"), "{err}");
+        assert!(err.contains("elsewhere.test"), "the error should name the host: {err}");
+    }
+
+    #[tokio::test]
+    async fn a_typed_command_is_still_held_to_the_operator_constraints() {
+        let mut cfg = scoped("https://example.com");
+        cfg.constraints = crate::constraints::parse_extraction(
+            r#"{"constraints":[{"type":"deny","class":"port-scan","text":"no port scanning"}]}"#,
+            "https://example.com",
+        );
+        let err = run_command("nmap -p- example.com", &cfg)
+            .await
+            .expect_err("a constraint the operator set applies to typed commands too");
+        assert!(err.contains("operator constraint"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn without_a_sandbox_there_is_nowhere_to_type() {
+        let cfg = ToolRunConfig {
+            scope: Some(ScopePolicy::for_target("https://example.com")),
+            sandbox: None,
+            ..Default::default()
+        };
+        let err = run_command("id", &cfg).await.expect_err("no container, no shell");
+        assert!(err.contains("sandbox"), "the error must say why: {err}");
+        assert!(err.contains("CATALOG"), "and what to do instead: {err}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_command_is_not_a_command() {
+        assert!(run_command("   ", &scoped("https://example.com")).await.is_err());
+    }
+
+    #[test]
+    fn a_pipeline_is_allowed_here_even_though_the_catalog_path_refuses_it() {
+        // `args_shell_allowed` guards catalog arguments; the shell is the way
+        // around it on purpose, so the two must disagree about this string.
+        let piped = "ffuf -w w.txt -u https://example.com/FUZZ | grep -v 302 > out.txt";
+        assert!(args_shell_allowed(piped).is_err(), "the catalog path still restricts this");
+        assert!(
+            scope_allows_args(Some(&ScopePolicy::for_target("https://example.com")), piped).is_ok(),
+            "and the shell path lets it through once it is in scope"
+        );
     }
 }
 
