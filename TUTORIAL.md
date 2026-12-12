@@ -157,6 +157,7 @@ export MOONSHOT_API_KEY=...              # moonshot:*  (Kimi K3/K2)
 export OPENROUTER_API_KEY=...            # openrouter:*
 export ORCAROUTER_API_KEY=...            # orcarouter:*  (OpenAI-compatible gateway)
 export BF16_API_KEY=sk-bf16-v1-...       # bf16:*        (1M-context uncensored gateway, ZDR)
+export NODECODE_API_KEY=...              # nodecode:*    (Cyber v1, https://nodecode.ai/docs/cyber)
 # ollama: no key (local)
 # LiteLLM proxy: point at your gateway and route any model through it:
 export LITELLM_BASE_URL=http://localhost:4000/v1   # your LiteLLM proxy
@@ -172,6 +173,15 @@ are recognised by the `sk-orca-` prefix, and the console verifies them with `GET
 export ORCAROUTER_API_KEY=...
 neurosploit run https://app --model orcarouter:orcarouter/auto
 neurosploit run https://app --model orcarouter:deepseek/deepseek-v4.1-flash
+```
+
+[Nodecode](https://nodecode.ai/docs/cyber) serves Cyber v1 (`nodecode-cyber-v1`, base
+`https://api.nodecode.ai/v1`), an abliterated OpenAI-compatible security model with memory-only ZDR.
+Keys are recognised by the `sk-nc-` prefix and verified via `GET /models`:
+
+```bash
+export NODECODE_API_KEY=sk-nc-...
+neurosploit run https://app --model nodecode:nodecode-cyber-v1
 ```
 
 Or put them in a `.env` and source it (`cp .env.example .env`; edit; `set -a; . ./.env; set +a`).
@@ -214,7 +224,7 @@ A built-in **router** sends fast/cheap models to recon & triage and the stronges
 to exploitation, to save tokens. See `neurosploit models` for the full list
 (Claude 5 / 4.x incl. Opus 5 & Sonnet 5, GPT-5.x incl. Codex, Gemini 3/2.5, Grok,
 NVIDIA NIM, DeepSeek, Mistral, Qwen, Groq, Together, Moonshot/Kimi K3, OpenRouter,
-OrcaRouter, Ollama).
+OrcaRouter, Nodecode, Ollama).
 
 ### Planner model override (`--planner-model`)
 
@@ -786,7 +796,7 @@ Zero npm dependencies (Node ≥18 built-ins only). Override the port with
    path.
 2. **Scope & Auth** — objective, focus, out-of-scope, and a link into the **Auth & Keys** menu
    (target auth header, named roles for IDOR/BOLA/BFLA, per-provider API keys — “Detect & save”
-   recognises prefixes such as `sk-ant-`, `sk-or-` and `sk-orca-`; saved to
+   recognises prefixes such as `sk-ant-`, `sk-or-`, `sk-orca-` and `sk-nc-`; saved to
    `.neurosploit/keys.json`, which is git-ignored).
 3. **Leads** — the 493-agent board, auto-categorized (Business Logic, Broken Access Control,
    Injection, LLM Application, Auth & Session, SSRF & Network, Cloud & Infra, …). Toggle a

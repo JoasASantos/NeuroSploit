@@ -206,15 +206,17 @@ CVE lookup and AD/host receipts are also part of the flow: fingerprints are enri
 
 ## Providers
 
-24 LLM providers supported — API key, local subscription, or AWS Bedrock:
+27 LLM providers supported — API key, local subscription, or AWS Bedrock:
 
-`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `orcarouter` · `bf16` · `opencode` · `nous` · `venice` · `bedrock` · `ollama` · `llamacpp` · `vllm` · `lmstudio` · `litellm`
+`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `orcarouter` · `bf16` · `opencode` · `nous` · `venice` · `morse` · `nodecode` · `bedrock` · `ollama` · `llamacpp` · `vllm` · `lmstudio` · `litellm`
 
 AWS Bedrock (native Converse/SigV4): `--model bedrock:<model-id>` with `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (+ `AWS_SESSION_TOKEN`); region via `BEDROCK_REGION` / `AWS_REGION`.
 
 OrcaRouter (OpenAI-compatible gateway): `ORCAROUTER_API_KEY` → `https://api.orcarouter.ai/v1`; e.g. `orcarouter:orcarouter/auto` or `orcarouter:deepseek/deepseek-v4.1-flash`. Keys are detected by the `sk-orca-` prefix.
 
 bf16.ai (1M-context uncensored OpenAI-compatible gateway with Zero Data Retention): `BF16_API_KEY` → `https://api.bf16.ai/v1`; e.g. `bf16:bf16/auto` or `bf16:zai-org/glm-5.3-uncensored`. Keys are detected by the `sk-bf16-` prefix.
+
+[Nodecode](https://nodecode.ai/docs/cyber) (Cyber v1, OpenAI-compatible): `NODECODE_API_KEY` → `https://api.nodecode.ai/v1`; e.g. `nodecode:nodecode-cyber-v1`. Keys are detected by the `sk-nc-` prefix.
 
 Multi-model voting: `--model anthropic:claude-opus-4-8 --model openai:gpt-5.1 --vote-n 3`
 
