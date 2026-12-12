@@ -418,7 +418,25 @@ async fn worker_loop(name: String, s: Arc<Shared>, cfg: Arc<ReactiveConfig>, exe
             let goal = goal_id(&mut g, &cfg.target);
             let id = g.exploration.add_intent(&format!("{:?} {}", intent.action, intent.target), &goal, &name);
             g.exploration.set_status(&id, ExplorationStatus::InProgress);
-            if let Some(a) = &intent.asset_id { g.exploration.anchor(&id, a, AnchorDirection::Targets); }
+            if let Some(a) = &intent.asset_id {
+                g.exploration.anchor(&id, a, AnchorDirection::Targets);
+                // Dispatching an intent against an asset IS an exploration of
+                // it, and until now nothing in this engine said so: every
+                // asset stayed at exploration_count == 0 for the whole run.
+                // Two things depended on that counter and both were broken by
+                // its silence. `AssetGraph::coverage` reported 0% explored
+                // forever, so coverage kept re-proposing endpoints it had
+                // already sent a worker to -- that is why one run put five
+                // workers on the same `/api`. And `attack_intents` promotes
+                // only what was looked at, so with the counter frozen at zero
+                // the attack ladder had no first rung and never fired.
+                // `DualGraph::target_asset` does exactly this pairing; it has
+                // no production caller, so do it here where intents are
+                // actually dispatched.
+                if let Some(node) = g.assets.nodes.iter_mut().find(|n| n.id == *a) {
+                    node.exploration_count += 1;
+                }
+            }
             id
         };
 
@@ -573,6 +591,35 @@ mod tests {
         assert!(rep.done >= 1 && rep.planner_rounds >= 1);
         assert!(g.exploration.nodes.iter().any(|n| n.kind == ExplorationKind::Negative));
         assert!(g.exploration.nodes.iter().any(|n| n.kind == ExplorationKind::Intent && n.status == ExplorationStatus::Completed));
+    }
+
+    #[tokio::test]
+    async fn an_intent_against_an_asset_counts_as_exploring_it() {
+        let cfg = fast("t.com");
+        let h = prepare(&cfg, graph_with_assets(4), None);
+        let (_rep, g) = tokio::time::timeout(Duration::from_secs(20), run(cfg, h, ok_exec()))
+            .await.expect("no hang");
+        let explored = g.assets.nodes.iter().filter(|a| a.exploration_count > 0).count();
+        assert!(explored >= 1, "a dispatched intent must mark its asset explored, got {explored}");
+        assert!(g.assets.coverage() > 0.0, "coverage cannot read 0% after work was done");
+        assert!(g.assets.untested().len() < 4, "explored assets must leave the untested list");
+    }
+
+    #[tokio::test]
+    async fn looking_at_an_asset_leads_to_attacking_it() {
+        // The ladder the planner is supposed to climb: coverage sends a probe
+        // at an untouched endpoint, that dispatch records the exploration, and
+        // the next wake promotes the same endpoint to an attack. With the
+        // exploration never recorded the first rung was missing and no attack
+        // was ever planned, however long the run went on.
+        let cfg = fast("t.com");
+        let h = prepare(&cfg, graph_with_assets(4), None);
+        let (_rep, g) = tokio::time::timeout(Duration::from_secs(20), run(cfg, h, ok_exec()))
+            .await.expect("no hang");
+        let attacks = g.exploration.nodes.iter()
+            .filter(|n| n.kind == ExplorationKind::Intent && n.content.starts_with("Exploit "))
+            .count();
+        assert!(attacks >= 1, "a probed endpoint must become an attack, planned 0");
     }
 
     #[tokio::test]

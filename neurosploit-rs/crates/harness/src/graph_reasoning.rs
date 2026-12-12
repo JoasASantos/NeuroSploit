@@ -278,9 +278,15 @@ pub fn enrich_after_finding(dg: &mut DualGraph, finding_asset_id: &str) {
                           else { continue };
             if visited.contains(neighbor) { continue; }
             visited.insert(neighbor.clone());
-            // Bump the neighbor's exploration count to signal priority
+            // Raise the neighbour's priority.
+            //
+            // This used to bump `exploration_count`, which is the field
+            // `untested()` reads as "already explored". So a function whose
+            // whole purpose is to say "look here next" was quietly retiring
+            // every asset reachable from a finding — one confirmed bug could
+            // take a whole neighbourhood out of the planner's reach.
             if let Some(node) = dg.assets.nodes.iter_mut().find(|n| n.id == *neighbor) {
-                node.exploration_count += 1;
+                node.priority = node.priority.saturating_add(1);
             }
             queue.push(neighbor.clone());
         }
@@ -363,9 +369,21 @@ mod tests {
     fn enrich_after_finding_bumps_neighbors() {
         let mut dg = sample_graph();
         let users_id = dg.assets.find(AssetKind::Endpoint, "/api/users").unwrap().id.clone();
-        let admin_before = dg.assets.find(AssetKind::Endpoint, "/api/admin").unwrap().exploration_count;
+        let admin_before = dg.assets.find(AssetKind::Endpoint, "/api/admin").unwrap().priority;
         enrich_after_finding(&mut dg, &users_id);
-        let admin_after = dg.assets.find(AssetKind::Endpoint, "/api/admin").unwrap().exploration_count;
-        assert!(admin_after > admin_before, "neighbor should get priority bump");
+        let admin = dg.assets.find(AssetKind::Endpoint, "/api/admin").unwrap();
+        assert!(admin.priority > admin_before, "neighbor should get priority bump");
+    }
+
+    #[test]
+    fn enriching_does_not_retire_the_neighbour_it_promotes() {
+        // The bug this replaced: raising interest marked the asset explored,
+        // so `untested()` dropped it and nothing ever tested it.
+        let mut dg = sample_graph();
+        let users_id = dg.assets.find(AssetKind::Endpoint, "/api/users").unwrap().id.clone();
+        let before = dg.assets.find(AssetKind::Endpoint, "/api/admin").unwrap().exploration_count;
+        enrich_after_finding(&mut dg, &users_id);
+        let after = dg.assets.find(AssetKind::Endpoint, "/api/admin").unwrap().exploration_count;
+        assert_eq!(after, before, "priority must not touch the explored counter");
     }
 }

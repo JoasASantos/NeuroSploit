@@ -13,7 +13,7 @@
 //! a persistent todolist, and emits intents. Each intent is one unit of work
 //! an agent can complete independently.
 
-use crate::exploration_graph::{DualGraph, ExplorationKind, ExplorationStatus, AssetKind};
+use crate::exploration_graph::{AssetKind, AssetNode, DualGraph, ExplorationKind, ExplorationStatus};
 use crate::adaptive::AdaptiveEngine;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -138,16 +138,19 @@ impl Planner {
         // 1. Coverage-driven: untested assets need exploration
         intents.extend(self.coverage_intents(graph));
 
-        // 2. Fact-driven: new facts trigger specialized testing
+        // 2. Attack-driven: assets that were looked at but never attacked
+        intents.extend(self.attack_intents(graph));
+
+        // 3. Fact-driven: new facts trigger specialized testing
         intents.extend(self.fact_driven_intents(graph, adaptive));
 
-        // 3. Finding-driven: chain from confirmed findings
+        // 4. Finding-driven: chain from confirmed findings
         intents.extend(self.chain_intents(graph));
 
-        // 4. Hint-driven: investigate unactioned hints
+        // 5. Hint-driven: investigate unactioned hints
         intents.extend(self.hint_intents(graph));
 
-        // 5. Retry-driven: failed intents with retry budget
+        // 6. Retry-driven: failed intents with retry budget
         intents.extend(self.retry_intents(graph));
 
         // Deduplicate and prioritize
@@ -274,6 +277,74 @@ impl Planner {
                     depends_on: vec![],
                     asset_id: Some(asset.id.clone()),
                 }
+            })
+            .collect()
+    }
+
+    /// Has an attack already been promoted for this asset in this run?
+    ///
+    /// The todolist is the record, because it is the one thing the planner
+    /// keeps across wakes. `id` is derived from the asset, so the same asset
+    /// yields the same id every wake and is promoted exactly once.
+    fn attack_promoted(&self, asset_id: &str) -> bool {
+        let id = attack_intent_id(asset_id);
+        self.todo.completed.contains(&id) || self.todo.items.iter().any(|t| t.id == id)
+    }
+
+    /// Promote probed surface to attack — the step that was missing.
+    ///
+    /// `coverage_intents` retires an asset as soon as one intent targets it:
+    /// [`AssetGraph::untested`] reads `exploration_count`, and that counter is
+    /// bumped when an intent is *created*, not when a tool ran. With
+    /// `enable_probing` on (the default) the intent it creates is a `Probe`,
+    /// so a single `httpx` look at an endpoint marks it explored for the rest
+    /// of the run — and nothing ever attacks it.
+    ///
+    /// The offensive half of the planner was reachable only through
+    /// `fact_driven_intents`, which keys off fact text containing `reflect`,
+    /// `sql`+`error` or `stack trace`. Passive recon (`httpx`, `crt_sh`)
+    /// produces status codes and headers, never those strings. So against a
+    /// target that returns no error text the run starved: `Probe`, `Recon`
+    /// and `Retry` until coverage hit its target, then quiescence — and the
+    /// report carried only what the deterministic DNS/TLS/header probes had
+    /// found. Run `ns-1796789239` is the record of it: 14 intents, every one
+    /// of them `Probe`/`Recon`/`Retry`, 1 `ffuf` call across ten runs, and an
+    /// empty `pocs/` directory.
+    ///
+    /// This closes the loop. An endpoint or parameter that has been looked at
+    /// and never attacked gets one `Exploit` intent, at a priority above
+    /// coverage work and below a fact that already points at a specific bug.
+    fn attack_intents(&self, graph: &DualGraph) -> Vec<PlannerIntent> {
+        let mut candidates: Vec<&AssetNode> = graph
+            .assets
+            .nodes
+            .iter()
+            .filter(|a| matches!(a.kind, AssetKind::Endpoint | AssetKind::Parameter))
+            .filter(|a| a.exploration_count > 0)
+            .filter(|a| !self.attack_promoted(&a.id))
+            .collect();
+        // Neighbours of a confirmed finding carry `priority` from
+        // `enrich_after_finding`. Attack those first: a bug next door is the
+        // best reason there is to look here.
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.priority));
+        candidates
+            .into_iter()
+            .take(self.config.max_intents_per_wake.max(2) / 2)
+            .map(|asset| PlannerIntent {
+                id: attack_intent_id(&asset.id),
+                action: IntentAction::Exploit,
+                target: asset.value.clone(),
+                agent_hint: match asset.kind {
+                    AssetKind::Parameter => "param_probe".to_string(),
+                    _ => suggest_agent_for_endpoint(&asset.value),
+                },
+                priority: 75,
+                rationale: format!(
+                    "Looked at but never attacked: {:?} '{}' has {} exploration(s) and no attack",
+                    asset.kind, asset.value, asset.exploration_count
+                ),
+                depends_on: vec![],
+                asset_id: Some(asset.id.clone()),
             })
             .collect()
     }
@@ -806,11 +877,24 @@ fn match_tech_agent(stack: &crate::adaptive::TargetStack) -> String {
     else { "command_injection".into() }
 }
 
+/// The intent id for the one attack promotion an asset gets.
+fn attack_intent_id(asset_id: &str) -> String {
+    format!("attack-{asset_id}")
+}
+
 fn extract_target_from_fact(content: &str) -> String {
-    // Try to extract a URL or endpoint from the fact content
+    // Try to extract a URL or endpoint from the fact content.
+    //
+    // Facts are written by models in markdown, so a path almost always
+    // arrives fenced: `/admin`. Trim the fence from BOTH ends before
+    // deciding — a leading backtick hides the path from the `starts_with`
+    // test, and a trailing one rides into the intent target. Run
+    // `ns-1796789239` dispatched `Recon /\`` and three `Retry /admin\``
+    // for exactly that reason, and the malformed targets failed.
     for word in content.split_whitespace() {
-        if word.starts_with("http://") || word.starts_with("https://") || word.starts_with('/') {
-            return word.trim_end_matches([',', '.', ')', ']']).to_string();
+        let w = word.trim_matches(|c: char| "`\"'()[]{},.".contains(c));
+        if w.starts_with("http://") || w.starts_with("https://") || w.starts_with('/') {
+            return w.to_string();
         }
     }
     content.chars().take(100).collect()
@@ -839,6 +923,90 @@ mod tests {
         let intents = planner.wake(&graph, &AdaptiveEngine::new());
         assert!(!intents.is_empty());
         assert!(intents.iter().all(|i| i.action == IntentAction::Probe));
+    }
+
+    /// Build a graph whose endpoint has already been looked at once, the
+    /// state every probed asset reaches after its first `httpx` call.
+    fn graph_with_probed_endpoint(path: &str) -> DualGraph {
+        let mut graph = DualGraph::new();
+        graph.assets.upsert(AssetKind::Endpoint, path, BTreeMap::new(), "recon");
+        let id = graph.assets.find(AssetKind::Endpoint, path).unwrap().id.clone();
+        graph.assets.nodes.iter_mut().find(|n| n.id == id).unwrap().exploration_count = 1;
+        graph.exploration.version = 1;
+        graph
+    }
+
+    #[test]
+    fn a_probed_endpoint_is_promoted_to_attack() {
+        // The starvation loop: one probe used to retire an endpoint for the
+        // whole run, so nothing ever attacked it.
+        let graph = graph_with_probed_endpoint("/api/users");
+        let mut planner = Planner::new(PlannerConfig::default());
+        let intents = planner.wake(&graph, &AdaptiveEngine::new());
+        assert!(
+            intents.iter().any(|i| i.action == IntentAction::Exploit && i.target == "/api/users"),
+            "a probed endpoint must get an attack intent, got {:?}",
+            intents.iter().map(|i| (&i.action, &i.target)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn an_asset_is_promoted_at_most_once() {
+        let mut graph = graph_with_probed_endpoint("/api/users");
+        let mut planner = Planner::new(PlannerConfig::default());
+        let first = planner.wake(&graph, &AdaptiveEngine::new());
+        assert_eq!(first.iter().filter(|i| i.action == IntentAction::Exploit).count(), 1);
+
+        graph.exploration.version += 1; // the graph moved; the planner wakes again
+        let second = planner.wake(&graph, &AdaptiveEngine::new());
+        assert!(
+            !second.iter().any(|i| i.action == IntentAction::Exploit && i.target == "/api/users"),
+            "the same asset must not be promoted twice"
+        );
+    }
+
+    #[test]
+    fn a_neighbour_of_a_finding_is_attacked_first() {
+        // `enrich_after_finding` raises `priority` on everything reachable
+        // from a confirmed bug. That is the best lead the graph has, so it
+        // must survive the per-wake truncation.
+        let mut graph = DualGraph::new();
+        for p in ["/a", "/b", "/hot"] {
+            graph.assets.upsert(AssetKind::Endpoint, p, BTreeMap::new(), "recon");
+            let id = graph.assets.find(AssetKind::Endpoint, p).unwrap().id.clone();
+            let n = graph.assets.nodes.iter_mut().find(|n| n.id == id).unwrap();
+            n.exploration_count = 1;
+            if p == "/hot" { n.priority = 9; }
+        }
+        graph.exploration.version = 1;
+
+        let mut planner = Planner::new(PlannerConfig { max_intents_per_wake: 2, ..PlannerConfig::default() });
+        let intents = planner.wake(&graph, &AdaptiveEngine::new());
+        assert!(
+            intents.iter().any(|i| i.action == IntentAction::Exploit && i.target == "/hot"),
+            "the prioritised neighbour must be attacked, got {:?}",
+            intents.iter().map(|i| &i.target).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn an_unprobed_asset_is_left_to_coverage() {
+        // exploration_count == 0 is coverage's job, not attack's — promoting
+        // it here would attack surface nobody has even looked at.
+        let mut graph = DualGraph::new();
+        graph.assets.upsert(AssetKind::Endpoint, "/fresh", BTreeMap::new(), "recon");
+        graph.exploration.version = 1;
+        let mut planner = Planner::new(PlannerConfig::default());
+        let intents = planner.wake(&graph, &AdaptiveEngine::new());
+        assert!(!intents.iter().any(|i| i.action == IntentAction::Exploit));
+    }
+
+    #[test]
+    fn a_fenced_path_loses_its_markdown() {
+        // Run ns-1796789239 dispatched `Recon /\`` and `Retry /admin\``.
+        assert_eq!(extract_target_from_fact("the `/admin` endpoint reflects"), "/admin");
+        assert_eq!(extract_target_from_fact("see `https://x.test/a`."), "https://x.test/a");
+        assert_eq!(extract_target_from_fact("GET /api/users, 200"), "/api/users");
     }
 
     #[test]
