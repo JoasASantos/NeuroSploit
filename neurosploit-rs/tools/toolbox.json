@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-26",
+  "updated": "2026-12-11",
   "tools": [
     {
       "id": "adidnsdump",
@@ -4075,6 +4075,76 @@
       "intrusive": true,
       "requires_root": false,
       "install": {},
+      "mcp": null
+    },
+    {
+      "id": "nemesiis_verify",
+      "name": "NemesIIS verify (CVE-2026-142748)",
+      "binary": "nemesiis-verify",
+      "category": "exploit",
+      "description": "Non-destructive check for CVE-2026-142748, pre-auth RCE in IIS + ASP.NET Framework. Injects a VB.NET gadget that sets one response header and executes no command, so a 200 carrying the marker proves the code path without running anything on the host.",
+      "usage": "nemesiis-verify --host {host} --header X-NS-Marker --value neurosploit",
+      "tags": [
+        "cve",
+        "cve-2026-142748",
+        "iis",
+        "aspnet",
+        "rce",
+        "poc",
+        "windows"
+      ],
+      "intrusive": true,
+      "requires_root": false,
+      "install": {
+        "git": "https://github.com/stevenyu113228/nemesiis-cve-2026-142748 verify_only.py nemesiis-verify"
+      },
+      "mcp": null
+    },
+    {
+      "id": "nemesiis_rce",
+      "name": "NemesIIS RCE (CVE-2026-142748)",
+      "binary": "nemesiis-rce",
+      "category": "exploit",
+      "description": "Command execution via CVE-2026-142748 on IIS + ASP.NET Framework, output reflected in the response. Runs as the app-pool identity. Use only after nemesiis_verify confirms the path and the engagement authorises execution; keep the command read-only (whoami, whoami /priv).",
+      "usage": "nemesiis-rce --host {host} --cmd \"whoami\"",
+      "tags": [
+        "cve",
+        "cve-2026-142748",
+        "iis",
+        "aspnet",
+        "rce",
+        "exploit",
+        "windows"
+      ],
+      "intrusive": true,
+      "requires_root": false,
+      "install": {
+        "git": "https://github.com/stevenyu113228/nemesiis-cve-2026-142748 nemesiis_rce.py nemesiis-rce"
+      },
+      "mcp": null
+    },
+    {
+      "id": "iis2bleed",
+      "name": "IIS2BLEED (CVE-2026-145705)",
+      "binary": "iis2bleed",
+      "category": "exploit",
+      "description": "Pre-auth memory disclosure in the Windows HTTP.sys kernel driver over HTTP/2. A malformed multi-range request returns bytes past the end of a cached file, which can carry web.config and a hardcoded machineKey. Sends GET requests only and stops before RCE; --probe just checks whether the target speaks HTTP/2.",
+      "usage": "iis2bleed {url} --json -",
+      "tags": [
+        "cve",
+        "cve-2026-145705",
+        "iis",
+        "httpsys",
+        "memory-disclosure",
+        "http2",
+        "poc",
+        "windows"
+      ],
+      "intrusive": true,
+      "requires_root": false,
+      "install": {
+        "git": "https://github.com/caveeroo/IIS2BLEED iis2bleed.py iis2bleed"
+      },
       "mcp": null
     }
   ]

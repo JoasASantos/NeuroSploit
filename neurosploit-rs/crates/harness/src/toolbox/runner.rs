@@ -107,9 +107,34 @@ fn installer_command(kind: &str, pkg: &str) -> Option<String> {
         "npm" => Some(format!("npm install -g {pkg}")),
         "gem" => Some(format!("gem install --no-document {pkg}")),
         "docker" => Some(format!("docker pull {pkg}")),
+        // A single-file PoC published on GitHub has no package index to
+        // install from: `pipx` wants a `pyproject.toml` these repositories do
+        // not carry, and `apt` has never heard of a CVE that is three days
+        // old. Clone it and drop an executable shim on PATH, so the rest of
+        // the toolbox — which only ever asks `which <binary>` — treats it
+        // like any other tool.
+        //
+        // `pkg` is `<clone-url> <entrypoint> <shim-name>`. A malformed recipe
+        // yields `None` and the caller moves to the next installer, which is
+        // the same thing an unknown kind does.
+        "git" => {
+            let mut parts = pkg.split_whitespace();
+            let (url, entry, bin) = (parts.next()?, parts.next()?, parts.next()?);
+            Some(format!(
+                "mkdir -p {GIT_TOOLS_DIR} && rm -rf {GIT_TOOLS_DIR}/{bin} && \
+                 git clone --depth 1 {url} {GIT_TOOLS_DIR}/{bin} && \
+                 printf '#!/bin/sh\\nexec python3 {GIT_TOOLS_DIR}/{bin}/{entry} \"$@\"\\n' \
+                   > /usr/local/bin/{bin} && \
+                 chmod +x /usr/local/bin/{bin}"
+            ))
+        }
         _ => None,
     }
 }
+
+/// Where `git`-installed tools are cloned. One directory per shim name, so a
+/// reinstall replaces exactly that tool and nothing else.
+const GIT_TOOLS_DIR: &str = "/opt/ns-tools";
 
 /// The toolchain a package installer needs in order to run at all, and the
 /// Debian packages that provide it.
@@ -129,6 +154,8 @@ fn toolchain_for(kind: &str) -> Option<(&'static str, &'static str)> {
         "cargo" => Some(("cargo", "cargo")),
         "npm" => Some(("npm", "npm")),
         "gem" => Some(("gem", "ruby")),
+        // The clone needs `git`; the shim it writes runs `python3`.
+        "git" => Some(("git", "git python3")),
         _ => None,
     }
 }
@@ -728,6 +755,42 @@ mod tests {
         assert!(install_hint(nmap).contains("nmap"));
         assert!(installer_command("apt", "nmap").unwrap().contains("apt-get"));
         assert!(installer_command("go", "github.com/x/y").unwrap().contains("go install"));
+    }
+
+    #[test]
+    fn a_single_file_poc_installs_from_its_repository() {
+        // A CVE PoC published three days ago is on GitHub and nowhere else:
+        // no apt package, and no `pyproject.toml` for pipx to build.
+        let c = installer_command("git", "https://github.com/u/r poc.py ns-poc").unwrap();
+        assert!(c.contains("git clone --depth 1 https://github.com/u/r"), "{c}");
+        assert!(c.contains("/usr/local/bin/ns-poc"), "shim must land on PATH: {c}");
+        assert!(c.contains("poc.py"), "shim must run the entrypoint: {c}");
+        assert!(c.contains("chmod +x"), "{c}");
+    }
+
+    #[test]
+    fn a_malformed_git_recipe_installs_nothing() {
+        // Rather than clone into a path built from half a recipe.
+        assert!(installer_command("git", "https://github.com/u/r").is_none());
+        assert!(installer_command("git", "").is_none());
+    }
+
+    #[test]
+    fn the_new_iis_pocs_are_reachable_and_name_their_entrypoint() {
+        for (id, entry) in [
+            ("nemesiis_verify", "verify_only.py"),
+            ("nemesiis_rce", "nemesiis_rce.py"),
+            ("iis2bleed", "iis2bleed.py"),
+        ] {
+            let spec = find(id).unwrap_or_else(|| panic!("{id} is not in the catalog"));
+            let recipe = spec.install.get("git").unwrap_or_else(|| panic!("{id} has no git recipe"));
+            assert!(recipe.contains(entry), "{id}: recipe does not name {entry}");
+            assert!(
+                installer_command("git", recipe).is_some(),
+                "{id}: recipe is malformed — `<url> <entrypoint> <shim>`"
+            );
+            assert!(spec.intrusive, "{id}: a CVE PoC is intrusive");
+        }
     }
 
     #[tokio::test]
