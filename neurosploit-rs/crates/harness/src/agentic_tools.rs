@@ -39,6 +39,11 @@ pub struct AgenticConfig {
     pub budget: Option<Arc<ToolBudget>>,
 }
 
+/// How many times a worker may ask for a call it already made before the loop
+/// is treated as stuck. One repeat is a model reaching for a result it has;
+/// three in a row, after being told each time, is a model with nothing left.
+const MAX_REPEATS: usize = 3;
+
 impl AgenticConfig {
     pub fn new(stealth: bool) -> Self {
         Self {
@@ -193,6 +198,7 @@ pub async fn run(
     let mut turn_user = user.to_string();
     let mut runs: Vec<ToolRun> = Vec::new();
     let mut seen_actions: BTreeSet<String> = BTreeSet::new();
+    let mut repeats = 0usize;
     let host = crate::scope::host_of(target);
 
     for round in 1..=cfg.max_rounds {
@@ -242,12 +248,34 @@ pub async fn run(
         };
         let args = obj.get("args").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
 
+        // A repeat is not a reason to end the engagement. It used to be: the
+        // first time the model asked for a command it had already run, the whole
+        // worker was concluded and whatever it was in the middle of was dropped.
+        // In one run that ended 56 of the workers -- more than the round limit
+        // and "done" put together. An operator who types the same command twice
+        // gets the output twice, not their shell closed. Tell the model it has
+        // this already and let it choose again; only a model that keeps
+        // repeating after being told is actually stuck.
         let key = action_key(tool, &args);
         if !seen_actions.insert(key) {
-            let _ = tx.send(format!("agentic[{label}] round {round}: repeated {tool} {args} — stopping the loop")).await;
-            let why = "it was about to repeat a call it already made";
-            let final_text = conclude(pool, label, system, user, &transcript, why).await.unwrap_or(transcript);
-            return AgenticResult { final_text, runs, rounds_used: round, stopped_reason: "repeated action — loop detected".into() };
+            repeats += 1;
+            if repeats >= MAX_REPEATS {
+                let _ = tx.send(format!("agentic[{label}] round {round}: repeated {tool} {args} after being told — stopping the loop")).await;
+                let why = "it kept asking for a call it had already made";
+                let final_text = conclude(pool, label, system, user, &transcript, why).await.unwrap_or(transcript);
+                return AgenticResult { final_text, runs, rounds_used: round, stopped_reason: "repeated action — loop detected".into() };
+            }
+            let _ = tx.send(format!("agentic[{label}] round {round}: already ran {tool} {args} — asked for something new")).await;
+            turn_user = format!(
+                "You already ran `{tool} {args}` in this task and its result is in the \
+                 transcript above. Running it again tells you nothing new.\n\n\
+                 Do something DIFFERENT with what you already know: a different tool, \
+                 different arguments, a different endpoint or parameter, or dig into a \
+                 lead the last result gave you. If the surface is genuinely exhausted, \
+                 reply {{\"action\":\"done\",...}} with what you found.\n\n\
+                 What's your next action? Reply with the SAME JSON protocol."
+            );
+            continue;
         }
 
         // Cross-worker memoization: if another worker already ran the exact same
@@ -255,7 +283,13 @@ pub async fn run(
         // again (both tool cost and a network hit). This is the process-level
         // sharing ARTEX lacks — there, workers duplicate each other's probing.
         if cfg.dedupe {
-            let preview = toolbox::preview_command(tool, Some(&args), target).ok();
+            // For a shell call the command IS the args; there is no catalog
+            // template to render, and preview_command would fail on the ID.
+            let preview = if toolbox::is_shell_tool(tool) {
+                Some(args.clone())
+            } else {
+                toolbox::preview_command(tool, Some(&args), target).ok()
+            };
             if let (Some(wd), Some(cmd)) = (cfg.workdir.as_deref(), preview.as_deref()) {
                 if let Some((out, code)) = crate::activity::lookup_cached_output(Some(wd), tool, cmd) {
                     if let Some(b) = &cfg.budget {
@@ -345,7 +379,16 @@ pub async fn run(
         };
         let mut rc = run_cfg.clone();
         rc.timeout_secs = rc.timeout_secs.or(Some(cfg.timeout_secs));
-        let outcome = toolbox::run(tool, Some(&args), target, &rc).await;
+        // The model may type a command instead of naming a catalog ID. An
+        // operator at a shell does not pick from a list of 240 and give up when
+        // the binary is missing; they write the pipeline they want and install
+        // what it needs. Scope, operator constraints and the sandbox still
+        // apply -- see `toolbox::run_command`.
+        let outcome = if toolbox::is_shell_tool(tool) {
+            toolbox::run_command(&args, &rc).await
+        } else {
+            toolbox::run(tool, Some(&args), target, &rc).await
+        };
         drop(_permit);
         if cfg.stealth && !host.is_empty() {
             crate::noise_governor::release(true);

@@ -474,8 +474,21 @@ fn reactive_deadline() -> Option<std::time::Duration> {
 ///
 /// 8 rounds costs more than 4. The shared budget, not this, is where an
 /// operator caps total spend.
+/// Rounds a worker gets, by how much the planner wanted this intent.
+///
+/// A round is one full think-act-observe step: the model reads what it has,
+/// runs something, and sees the result. Exploiting anything takes a sequence of
+/// them -- find the parameter, see how it answers, shape the payload, confirm
+/// it, then prove it -- and the first one or two are always spent just looking.
+/// The old ceiling gave an attack intent six, of which a missing binary could
+/// eat two, and that is why workers reported `/api -> 307` and stopped: they
+/// ran out of turns before they ran out of ideas.
+///
+/// The run-wide `ToolBudget` is what actually bounds cost, and it is shared, so
+/// a worker that finishes early leaves its rounds to the others. This number
+/// only decides how long one worker may keep pulling on a thread.
 fn rounds_for(priority: u32) -> usize {
-    let base = env_usize("NEUROSPLOIT_WORKER_TOOL_ROUNDS", 8).clamp(1, 20);
+    let base = env_usize("NEUROSPLOIT_WORKER_TOOL_ROUNDS", 24).clamp(1, 60);
     let n = if priority >= 80 {
         base
     } else if priority >= 40 {
@@ -809,8 +822,14 @@ pub async fn run_reactive(
         if std::env::var("NEUROSPLOIT_WORKER_TOOLS").ok().as_deref() == Some("1") {
             let workers = cfg.concurrency.min(8).max(1);
             Some(crate::agentic_tools::ToolBudget::new(
-                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_CALLS", 40 * workers),
-                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_ROUNDS", 50 * workers),
+                // One run claimed 292 of its 320 calls and 211 of those failed on
+                // a missing binary, so the ceiling was reached having executed 81
+                // things. With provisioning on, nearly every claimed call now
+                // runs something, and a worker allowed to pull on a thread needs
+                // room to pull. Raised less than twofold; the real multiplier is
+                // that the calls are no longer wasted.
+                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_CALLS", 80 * workers),
+                env_usize("NEUROSPLOIT_WORKER_TOOL_MAX_ROUNDS", 90 * workers),
                 env_usize("NEUROSPLOIT_WORKER_TOOL_CONCURRENCY", 3),
             ))
         } else {
@@ -887,7 +906,16 @@ pub async fn run_reactive(
             // With the worker tool loop on, the model must see the real catalog so
             // it calls existing tool IDs instead of hallucinating (and burning rounds).
             let catalog_block = if tool_budget.is_some() {
-                format!("\n\nTOOL CATALOG (call only these IDs):\n{}", crate::toolbox::agent_catalog("run"))
+                let shell = if cfg.sandbox.is_some() {
+                    "\n\nSHELL: tool \"sh\" runs `args` as a command in the Kali sandbox --                      pipes, redirection and loops included, and you may install what you need                      (`apt-get install -y ...`). Use it whenever the catalog does not have the                      exact command you want; prefer a catalog ID when one fits, because those                      are parsed into findings for you. The engagement scope and the operator's                      constraints apply to what you type, so stay on the target."
+                } else {
+                    ""
+                };
+                format!(
+                    "\n\nTOOL CATALOG (ids you can call):\n{}{}",
+                    crate::toolbox::agent_catalog("run"),
+                    shell
+                )
             } else {
                 String::new()
             };
@@ -923,7 +951,14 @@ pub async fn run_reactive(
                 // by the activity store, and identical commands are reused.
                 let run_cfg = crate::toolbox::ToolRunConfig {
                     sandbox: cfg.sandbox.clone(),
-                    provision: std::env::var("NEUROSPLOIT_PROVISION").ok().as_deref() == Some("1"),
+                    // A sandbox is a throwaway Kali container, and installing a
+                    // tool in one is as allowed as running it there -- the same
+                    // rule the phased pipeline has always applied
+                    // (`pipeline::provision_allowed`). Requiring a flag on top of
+                    // `--sandbox` is how a run announces "sandbox enabled" and
+                    // then spends 211 of 292 rounds on "not installed".
+                    provision: std::env::var("NEUROSPLOIT_PROVISION").ok().as_deref() == Some("1")
+                        || cfg.sandbox.is_some(),
                     timeout_secs: Some(120),
                     audit_dir: cfg.workdir.as_ref().map(|w| std::path::PathBuf::from(w).join("toolbox")),
                     scope: Some(crate::pipeline::effective_scope(&cfg)),
@@ -1416,9 +1451,20 @@ mod round_budget_tests {
     fn the_documented_knob_moves_every_priority_tier() {
         std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
         let (hi, mid, lo) = (rounds_for(90), rounds_for(50), rounds_for(10));
-        assert_eq!((hi, mid, lo), (8, 6, 4), "default tiers changed");
+        assert_eq!((hi, mid, lo), (24, 18, 12), "default tiers changed");
 
-        std::env::set_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS", "20");
+        // A round is one think-act-observe step, and exploiting takes a
+        // sequence of them: find the parameter, see how it answers, shape the
+        // payload, confirm it, prove it. At the old defaults an attack intent
+        // had eight and a probe four, so workers reported what they saw on the
+        // way in -- `/api -> 307` -- and stopped. These floors are the point of
+        // the numbers above; the run-wide ToolBudget is what bounds cost.
+        assert!(hi >= 12, "an attack intent cannot finish a chain in {hi} rounds");
+        assert!(lo >= 6, "even a probe needs to follow one lead, not just look: {lo}");
+
+        // Above the default, so "the knob raises every tier" is still what is
+        // being asserted. 20 used to be above it and is now below.
+        std::env::set_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS", "40");
         let (hi2, mid2, lo2) = (rounds_for(90), rounds_for(50), rounds_for(10));
         std::env::remove_var("NEUROSPLOIT_WORKER_TOOL_ROUNDS");
 

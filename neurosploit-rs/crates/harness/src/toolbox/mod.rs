@@ -18,7 +18,7 @@ pub mod runner;
 
 pub use catalog::{all, categories, find, mode_plan, prompt_summary, search, ToolSpec};
 pub use mcp_catalog::{McpServerSpec, add_to_file, remove_from_file, servers_path};
-pub use runner::{check, install, preview_command, resolve_text_call, run, ToolCheck, ToolRun, ToolRunConfig};
+pub use runner::{check, install, is_shell_tool, preview_command, resolve_text_call, run, run_command, ToolCheck, ToolRun, ToolRunConfig};
 
 /// Prompt doctrine injected when `--tools` / agent tools are enabled.
 pub fn doctrine() -> String {
