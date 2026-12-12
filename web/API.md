@@ -10,8 +10,27 @@ Backend: `web/server.js` (Node, zero external dependencies). It does three thing
 
 Base URL: `http://127.0.0.1:4173` (override the port with `PORT` or `NEUROSPLOIT_WEB_PORT`).
 
-All responses are JSON unless noted. When JWT auth is enabled via `NS_JWT_SECRET`, API requests
-require authentication except for auth endpoints and public version metadata.
+All responses are JSON unless noted. JWT authentication is required by default, including for
+streams and metadata. Only `GET /api/auth/status` and `POST /api/auth/login` are public unless the
+[local development opt-out](./README.md#console-authentication) is active. Account management
+always requires a session. After password login, send the issued JWT as `Authorization: Bearer …`
+or the `ns_token` cookie. The same-origin browser uses the cookie for both fetch and `EventSource`.
+
+## Authentication
+
+| Method and path | Behavior |
+|---|---|
+| `GET /api/auth/status` | Public version and sign-in setup status (`enabled`, `configured`, `hasUsers`, `no_users`, `first_login`); no server paths. |
+| `POST /api/auth/login` | JSON `{username, password}`. Returns a JWT in `token` and sets `ns_token`. Bad credentials return `401`; the sixth and later failures in the rate window are delayed. A socket peer gets at most 10 login attempts per minute before `429`. |
+| `POST /api/auth/verify` | Reports the current account for a valid session. |
+| `POST /api/auth/register` | Administrator session required. JSON `{username, password}` creates an operator, never another administrator. |
+| `POST /api/auth/change-password` | JSON `{currentPassword, newPassword}` for the signed-in account. Revokes its previous sessions and issues new credentials. |
+| `POST /api/auth/logout` | Revokes all sessions for the signed-in account and clears the cookie. |
+
+JWTs last 24 hours. `ns_token` is `HttpOnly`, `SameSite=Strict`, scoped to `/`, and `Secure`
+on HTTPS (see [TLS proxy setup](./README.md#console-authentication)). Password changes and logout
+also close open authenticated streams for that account. To keep sessions across a server restart,
+retain the same signing key and account store.
 
 ---
 
@@ -19,8 +38,9 @@ require authentication except for auth endpoints and public version metadata.
 
 ### `GET /api/meta`
 
-The version is public. `root` and `binary` are returned only to loopback socket peers, and only
-with a valid session when JWT auth is enabled. Forwarding headers do not affect this check.
+Requires a session by default. `root` and `binary` are returned only to loopback socket peers;
+other signed-in peers get only `version`. Forwarding headers do not affect this check. For an
+unauthenticated version check, use `GET /api/auth/status`.
 
 ```json
 { "version": "4.2.0", "binary": "/opt/neurosploit-rs/neurosploit-rs/target/release/neurosploit", "root": "/opt/neurosploit-rs" }

@@ -49,6 +49,37 @@ Zero npm dependencies (Node ≥18, built-ins only: `http`, `child_process`, `eve
 
 API reference: [`API.md`](./API.md).
 
+## Console authentication
+
+Before the first start, configure a high-entropy `NS_JWT_SECRET` (32 random bytes or more,
+encoded as text) and set `NS_DEFAULT_PASSWORD` to a strong initial administrator password in
+the server's environment. `NS_DEFAULT_USER` optionally sets the administrator name. The Compose
+installer populates these values in its own environment configuration. Without a signing key,
+the console stays locked; it does not fall back to unauthenticated mode. If there are no existing
+accounts, the initial password is required to provision the administrator. The console server
+does not print that password.
+
+Sign in on the existing login page. Only a signed-in administrator can enroll operators via
+[`POST /api/auth/register`](./API.md#authentication). If upgrading an existing install, review
+its registered accounts before exposing the console; older versions permitted open enrollment.
+Existing password hashes work, but users must sign in again after upgrading.
+
+Keep the signing key stable and `.neurosploit/auth-users.json` on private, persistent storage to
+preserve accounts and sessions across restarts. Use a single console server per account store.
+After initial enrollment, you can remove `NS_DEFAULT_PASSWORD` from the environment. Password
+changes and logout revoke that account's existing sessions. Restart with a new signing key to
+invalidate every account's sessions, including when restoring an older account-store backup.
+
+Use HTTPS when exposing the console. For a TLS terminator on the same host, set
+`NEUROSPLOIT_WEB_TRUST_LOOPBACK_PROXY=1` and have that proxy **overwrite** `X-Forwarded-Proto`
+with the client-facing scheme and preserve `Host`. Keep the backend privately reachable. The
+console uses that scheme only from a loopback socket peer, and only for the cookie's `Secure`
+flag; forwarding headers never establish a user identity or affect the login rate limit.
+
+For local development only, set `NEUROSPLOIT_WEB_AUTH=none` explicitly. It is honored only on a
+loopback listener and only for direct loopback requests. It emits a startup warning and does not
+bypass account management. Do not publish, proxy, or forward that listener.
+
 ## Layout
 
 ```
