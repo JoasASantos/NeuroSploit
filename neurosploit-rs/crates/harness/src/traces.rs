@@ -36,7 +36,7 @@ pub fn record(workdir: Option<&str>, agent: &str, text: &str) {
         return;
     }
     if let Some(d) = dir(workdir) {
-        let _ = std::fs::write(d.join(file_name(agent)), text);
+        let _ = crate::state::write_atomic(&d.join(file_name(agent)), text.as_bytes());
     }
 }
 

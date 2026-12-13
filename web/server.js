@@ -233,6 +233,53 @@ function chatAsk(request, onEvent) {
 }
 
 
+// Atomic state writes: land the bytes in a `.tmp-` sibling, fsync, rotate the
+// previous version to `<p>.bak`, then rename into place — a crash mid-save can
+// lose the in-flight write but never the file already on disk.
+let atomicWriteSeq = 0;
+
+function atomicWriteSync(p, data) {
+  const tmp = `${p}.tmp-${process.pid}-${Date.now()}-${++atomicWriteSeq}`;
+  try {
+    const fd = fs.openSync(tmp, 'w');
+    try {
+      fs.writeFileSync(fd, data);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (fs.existsSync(p)) fs.renameSync(p, `${p}.bak`);
+    fs.renameSync(tmp, p);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+    throw err;
+  }
+}
+
+// Read a JSON state file with two-deep recovery: a corrupt main falls back to
+// the `.bak` kept by the last atomic write; unrecoverable bytes are quarantined
+// to `<file>.corrupt-<ts>` — moved out of the save path, with a loud warning
+// naming the quarantined file — instead of being overwritten by the next save.
+// A missing file just gives `fallback`.
+function readJson(p, fallback) {
+  const corrupt = [];
+  for (const cand of [p, `${p}.bak`]) {
+    let text;
+    try { text = fs.readFileSync(cand, 'utf8'); } catch { continue; }
+    try { return JSON.parse(text); } catch { corrupt.push(cand); }
+  }
+  for (const cand of corrupt) {
+    const q = `${cand}.corrupt-${Date.now()}`;
+    try {
+      fs.copyFileSync(cand, q);
+      fs.unlinkSync(cand);
+      console.error(`WARNING: corrupt state file quarantined → ${q} (was ${cand})`);
+    } catch { /* quarantine is best-effort */ }
+  }
+  return fallback;
+}
+
+
 const NAMES_FILE = path.join(ROOT, '.neurosploit', 'web-engagement-names.json');
 
 // Engagement names are set by the operator in the wizard before launch (not
@@ -240,16 +287,18 @@ const NAMES_FILE = path.join(ROOT, '.neurosploit', 'web-engagement-names.json');
 // the sidebar/run history can label a run by its engagement name across
 // restarts, not just by target/run-id.
 const engagementNames = new Map();
-try {
-  const raw = JSON.parse(fs.readFileSync(NAMES_FILE, 'utf8'));
-  for (const [k, v] of Object.entries(raw)) engagementNames.set(k, v);
-} catch { /* no file yet — fine */ }
+{
+  const raw = readJson(NAMES_FILE, null);
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw)) engagementNames.set(k, v);
+  }
+}
 
 function saveEngagementName(runId, name) {
   if (!runId || !name) return;
   engagementNames.set(runId, name);
   fsp.mkdir(path.dirname(NAMES_FILE), { recursive: true })
-    .then(() => fsp.writeFile(NAMES_FILE, JSON.stringify(Object.fromEntries(engagementNames), null, 2)))
+    .then(() => atomicWriteSync(NAMES_FILE, JSON.stringify(Object.fromEntries(engagementNames), null, 2)))
     .catch(() => {});
 }
 // Per-job persistence: the web server's job state (phase, findings, feed, and
@@ -262,16 +311,14 @@ const CONFIG_DIR = path.join(ROOT, '.neurosploit');
 function configFile(name) { return path.join(CONFIG_DIR, `${name}.json`); }
 async function ensureConfigDir() { await fsp.mkdir(CONFIG_DIR, { recursive: true }); }
 async function readConfig(name) {
-  try { return JSON.parse(await fsp.readFile(configFile(name), 'utf8')); }
-  catch { return []; }
+  return readJson(configFile(name), []);
 }
 async function readConfigObj(name) {
-  try { return JSON.parse(await fsp.readFile(configFile(name), 'utf8')); }
-  catch { return {}; }
+  return readJson(configFile(name), {});
 }
 async function writeConfig(name, data) {
   await ensureConfigDir();
-  await fsp.writeFile(configFile(name), JSON.stringify(data, null, 2));
+  atomicWriteSync(configFile(name), JSON.stringify(data, null, 2));
 }
 
 // run-id -> project-id. The launch chooses the project, but the run id is only
@@ -316,10 +363,13 @@ function persistJob(job) {
       feedTail: job.feed.slice(-300),      // enough to repaint the live log
       savedAt: Date.now(),
     };
-    fs.writeFileSync(jobFile(job.id), JSON.stringify(rec));
+    atomicWriteSync(jobFile(job.id), JSON.stringify(rec));
   } catch { /* best-effort — persistence never breaks a run */ }
 }
-function deleteJobFile(id) { try { fs.unlinkSync(jobFile(id)); } catch { /* gone already */ } }
+function deleteJobFile(id) {
+  try { fs.unlinkSync(jobFile(id)); } catch { /* gone already */ }
+  try { fs.unlinkSync(`${jobFile(id)}.bak`); } catch { /* no backup */ }
+}
 
 // A project's targets may arrive as a comma/newline separated string or an
 // array. Normalize to a trimmed, de-duplicated array so matching a run against
@@ -1813,6 +1863,7 @@ async function runDetail(id) {
     try {
       const jfiles = await fsp.readdir(JOBS_DIR);
       for (const jf of jfiles) {
+        if (!jf.endsWith('.json')) continue;
         const rec = JSON.parse(await fsp.readFile(path.join(JOBS_DIR, jf), 'utf8'));
         if (rec.runId === id && rec.launch) { launch = rec.launch; break; }
       }
@@ -5205,4 +5256,4 @@ function startServer({ port = PORT, host = process.env.NEUROSPLOIT_WEB_HOST } = 
 
 if (require.main === module) startServer();
 
-module.exports = { startServer };
+module.exports = { startServer, atomicWriteSync, readJson };
