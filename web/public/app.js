@@ -1083,8 +1083,15 @@ async function startExploitation() {
   $('#btnLaunch').disabled = true;
   $('#btnLaunch').textContent = 'Starting…';
   try {
-    const { id } = await api('/api/exploit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, extraArgs: typeof collectExtraArgs === 'function' ? collectExtraArgs() : {} }) });
-    attachLiveJob(id, body.target || body.repo, name, body.agents);
+    const res = await apiFetch('/api/exploit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({ ...body, extraArgs: typeof collectExtraArgs === 'function' ? collectExtraArgs() : {} }),
+    });
+    const out = await res.json().catch(() => ({}));
+    // 409: this engagement is already running — attach to the existing job.
+    if (!res.ok && !(res.status === 409 && out.id)) throw new Error(out.error || `/api/exploit → ${res.status}`);
+    attachLiveJob(out.id, body.target || body.repo, name, body.agents);
   } catch (e) {
     toast(`Failed to start: ${e.message}`, 'error', 9000);
   } finally {
@@ -8083,7 +8090,7 @@ async function deleteAllRuns() {
   const n = (state.runs || []).length;
   if (!confirm(`Delete all ${n} run(s) permanently?\n\nFindings, evidence, PoCs and reports are removed. This cannot be undone.`)) return;
   try {
-    const r = await api('/api/runs', { method: 'DELETE' });
+    const r = await api('/api/runs', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: 'DELETE ALL' }) });
     toast(`${r.deleted ?? n} run(s) deleted`, 'ok');
     await refreshRuns();
   } catch (e) { toast(e.message, 'error'); }

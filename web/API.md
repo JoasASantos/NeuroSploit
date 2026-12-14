@@ -34,6 +34,56 @@ retain the same signing key and account store.
 
 ---
 
+## Request policy
+
+Every `/api` request passes the same checks before the router runs:
+
+- **Host allowlist** — the `Host` header must name a loopback host or an entry in
+  `NEUROSPLOIT_WEB_TRUSTED_HOSTS` (comma-separated hostnames, optionally `host:port`; `*` is
+  refused), otherwise `403`. A request without a `Host` header is allowed. This is what stops DNS
+  rebinding: a forged `Host: evil.example` is refused even when it resolves to the console.
+- **Origin allowlist** — `POST`/`PUT`/`DELETE` carrying an `Origin` must present one that is
+  same-origin or listed in `NEUROSPLOIT_WEB_TRUSTED_HOSTS`, otherwise `403`. Requests without an
+  `Origin` (curl, CLI, `Bearer` clients) are allowed.
+- **Rate limits** — token bucket per session (or peer when unauthenticated), per minute:
+  launches (`POST /api/exploit`, `POST /api/repl`) 6; stdin (`…/input`) 120 (body ≤ 64 KB, else
+  `413`); key verify/detect, leads and re-tests 10; everything else 300. Login is throttled
+  separately at 10/min per socket peer. Over the limit returns `429` with `Retry-After`.
+- **JSON body policy** — `POST`/`PUT`/`DELETE` requests that carry a body must send
+  `Content-Type: application/json`, otherwise `415`. Bodyless requests are fine. Uploads
+  (`POST /api/upload`, `POST /api/authorization/letter`) keep their raw body policy.
+- **Security headers** — all responses set `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a Content Security Policy; `/api`
+  responses are `Cache-Control: no-store`.
+
+Status codes: `401` without a valid session, `403` for cross-origin, disallowed `Host` or a role
+that may not perform the action, `415` for a non-JSON body, `429` over the rate limit.
+
+### Roles and tiers
+
+Every route is classified `R` (read), `W` (launch/drive) or `D` (destructive / secret-write):
+`viewer` may only `R`, `operator` may `R+W`, `admin` may `R+W+D`. Non-GET routes default to `W`;
+stdin input is `W`; bulk delete (`DELETE /api/runs`) is `D` and additionally requires the body
+`{"confirm":"DELETE ALL"}` or it returns `400`.
+
+### Secrets and redaction
+
+`GET /api/config/integrations` and `GET /api/config/vault` return masked sentinels
+(`{"__masked__":true,"preview":"…st4"}`) instead of stored secrets. Append `?reveal=1` to read
+the stored values — that requires tier `D` (admin), otherwise `403`. A `PUT` that sends the
+sentinel object back keeps the stored value (round-trip safe); a sentinel with no stored value is
+dropped.
+
+### Idempotent launches
+
+`POST /api/exploit` accepts an `Idempotency-Key` header (the SPA sends one). The first request
+spawns the job and its response is replayed for 24 hours for the same key — re-POSTs never spawn
+a second job. Reusing a key with a different body returns `422`. Without a key, a second launch
+of the same `(mode, target)` while the first is still running returns `409` with
+`{"error":"already running","id": …}` — attach to that job instead of starting another.
+
+---
+
 ## Meta
 
 ### `GET /api/meta`

@@ -335,18 +335,20 @@ function assignRunProject(runId, projectId) {
   if (!runId) return;
   if (projectId) runProjects.set(runId, projectId);
   else runProjects.delete(runId);
-  fsp.mkdir(path.dirname(RUN_PROJECTS_FILE), { recursive: true })
-    .then(() => fsp.writeFile(RUN_PROJECTS_FILE, JSON.stringify(Object.fromEntries(runProjects), null, 2)))
-    .catch(() => {});
+  withConfigLock('run-projects', async () => {
+    await fsp.mkdir(path.dirname(RUN_PROJECTS_FILE), { recursive: true });
+    atomicWriteSync(RUN_PROJECTS_FILE, JSON.stringify(Object.fromEntries(runProjects), null, 2));
+  }).catch(() => {});
   if (!projectId) return;
-  readConfig('projects').then((projects) => {
+  withConfigLock('projects', async () => {
+    const projects = await readConfig('projects');
     const i = projects.findIndex((p) => p.id === projectId);
     if (i < 0) return;
     if (!Array.isArray(projects[i].runIds)) projects[i].runIds = [];
     if (projects[i].runIds.includes(runId)) return;
     projects[i].runIds.push(runId);
     projects[i].updatedAt = new Date().toISOString();
-    return writeConfig('projects', projects);
+    await writeConfig('projects', projects);
   }).catch(() => {});
 }
 
@@ -1423,7 +1425,7 @@ let contState = { repos: {}, seen: {}, events: [] };
 let contRunning = 0;
 const contQueue = [];
 async function contLoad() { try { const c = await readConfigObj('continuous'); contState = { repos: c.repos || {}, seen: c.seen || {}, events: c.events || [] }; } catch { /* first run */ } }
-async function contSave() { contState.events = contState.events.slice(0, 200); await writeConfig('continuous', contState); }
+async function contSave() { contState.events = contState.events.slice(0, 200); await withConfigLock('continuous', () => writeConfig('continuous', contState)); }
 contLoad();
 
 async function contToken() {
@@ -2227,6 +2229,8 @@ class Job extends EventEmitter {
     this.agents = 0;
     this.agentsDone = 0;
     this.done = false;
+    this.doneAt = null;
+    this.dupKey = ''; // mode + target — duplicate-launch detection
     this.exitCode = null;
     this.reportUrl = null;
     this.startedAt = Date.now();
@@ -2236,6 +2240,7 @@ class Job extends EventEmitter {
     this.feed.push(evt);
     if (this.feed.length > 2000) this.feed.shift();
     this.emit('event', evt);
+    if (evt.type === 'done') this.doneAt = this.doneAt || Date.now();
     // Persist on state-moving events (a finding, a phase marker, completion),
     // throttled so a chatty log stream doesn't hammer the disk.
     if (evt.type === 'finding' || evt.type === 'done') this._persistSoon(0);
@@ -2689,6 +2694,7 @@ async function startJob(body) {
   const job = new Job(id, BIN, args, jobTarget, body.name || '');
   job.pinnedAgents = body.agents || [];
   job.projectId = body.projectId || null;
+  job.dupKey = `${body.mode || 'run'} ${body.target || body.repo || body.artifactPath || ''}`;
   jobs.set(id, job);
 
   const cloudEnv = cloudProv ? await cloudEnvOverrides(cloudProv) : {};
@@ -2869,6 +2875,7 @@ async function startJobViaRepl(body) {
   const job = new Job(id, BIN, auth, body.repo || body.target || '', body.name || '');
   job.pinnedAgents = body.agents || [];
   job.projectId = body.projectId || null;
+  job.dupKey = `${body.mode || 'run'} ${body.target || body.repo || ''}`;
   job.repl = true;
   // Non-secret params needed to relaunch this job after a restart. No API keys,
   // no creds-file contents — only what rebuilds the engagement shape so a
@@ -2995,10 +3002,12 @@ function loadPersistedJobs() {
     job.startedAt = rec.startedAt || Date.now();
     job.repl = !!rec.interactive;
     job.launch = rec.launch || null;
+    if (rec.launch) job.dupKey = `${rec.launch.mode || 'run'} ${rec.launch.target || rec.launch.repo || ''}`;
     job.feed = rec.feedTail || [];
     job.child = null;
     if (rec.done) {
       job.done = true;
+      job.doneAt = rec.savedAt || rec.startedAt || Date.now();
       job.phase = rec.phase || 'complete';
     } else {
       // The server died while this was live. It can't still be running.
@@ -3030,10 +3039,12 @@ class ReplSession extends EventEmitter {
     this.id = id;
     this.child = child;
     this.done = false;
+    this.lastActive = Date.now();
     this.buffer = [];
     this.bytes = 0;
   }
   push(chunk) {
+    this.lastActive = Date.now();
     this.buffer.push(chunk);
     this.bytes += chunk.length;
     // Bound the replay buffer by size, not chunk count: one chunk can be a
@@ -3217,10 +3228,16 @@ function detectKeyViaCli({ key, provider, baseUrl, probeAll }) {
   });
 }
 
-function readBody(req) {
+function readBody(req, max = 5_000_000) {
   return new Promise((resolve, reject) => {
     let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 5_000_000) req.destroy(); });
+    req.on('data', (c) => {
+      data += c;
+      if (data.length > max) {
+        reject(Object.assign(new Error('request body too large'), { status: 413 }));
+        req.destroy();
+      }
+    });
     req.on('end', () => {
       if (!data) return resolve({});
       try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
@@ -3234,7 +3251,7 @@ function sseInit(req, res) {
     if (res.destroyed) return false;
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
@@ -3599,6 +3616,207 @@ function getMeta(req) {
   return isLoopback(req.socket.remoteAddress) ? { ...meta, binary: BIN, root: ROOT } : meta;
 }
 
+// ---------------------------------------------------------------------------
+// Console hardening (SEC-007): security headers, Host/Origin allowlists, rate
+// limits, tier classification, secret redaction, idempotent launches,
+// serialized config writes and pruning of finished jobs / idle REPLs.
+// ---------------------------------------------------------------------------
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  // The static shell still ships inline scripts/styles and onclick handlers;
+  // replacing them with nonces/hashes is the SPA's own work, not this pass.
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+};
+function applySecurityHeaders(res, isApi) {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+  if (isApi) res.setHeader('Cache-Control', 'no-store');
+}
+
+// NEUROSPLOIT_WEB_TRUSTED_HOSTS is a comma-separated list of hostnames
+// (optionally host:port). A rebound DNS name (evil.com resolving to the
+// console) matches neither the loopback defaults nor the address the client
+// actually dialled, and is refused.
+function parseTrustedHosts() {
+  const entries = String(process.env.NEUROSPLOIT_WEB_TRUSTED_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (entries.includes('*')) {
+    console.error('WARNING: NEUROSPLOIT_WEB_TRUSTED_HOSTS ignores "*" — it would allow every host');
+  }
+  return entries.filter((e) => e !== '*');
+}
+const TRUSTED_HOSTS = parseTrustedHosts();
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+function hostPart(host) {
+  const m = String(host || '').trim().match(/^(\[[^\]]+\]|[^:]+)(?::\d+)?$/);
+  return (m ? m[1] : String(host || '')).replace(/^\[|\]$/g, '').toLowerCase();
+}
+function trustedHostMatch(entry, host, hostname) {
+  const e = entry.toLowerCase();
+  if (e.includes(':') && !e.startsWith('[')) return e === String(host || '').toLowerCase();
+  return hostPart(e) === hostname;
+}
+function hostAllowed(req) {
+  const host = req.headers.host;
+  if (!host) return true; // nothing to rebound — in-process / CLI callers
+  const hostname = hostPart(host);
+  if (TRUSTED_HOSTS.some((e) => trustedHostMatch(e, host, hostname))) return true;
+  // "127.anything" is not enough: 127.0.0.1.evil.example would pass a bare
+  // prefix check, so loopback means an actual 127/8 literal.
+  if (LOOPBACK_HOSTS.has(hostname) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
+  // Direct-IP access to a wildcard bind keeps working (Host is what the
+  // client dialled); a forged DNS name matches nothing above.
+  return hostname === hostPart(req.socket && req.socket.localAddress);
+}
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // curl / CLI send none; browsers always send one cross-site
+  let host;
+  try { host = new URL(origin).host; } catch { return false; }
+  if (String(host).toLowerCase() === String(req.headers.host || '').toLowerCase()) return true;
+  return TRUSTED_HOSTS.some((e) => trustedHostMatch(e, host, hostPart(host)));
+}
+
+// Rate limits: token bucket per session (or peer when unauthenticated), keyed
+// per route class. Login keeps its pre-existing 10/min per-peer limiter.
+const RATE_WINDOW_MS = 60_000;
+const RATE_LIMITS = [
+  { name: 'launch', max: 6, match: (m, p) => m === 'POST' && (p === '/api/exploit' || p === '/api/repl') },
+  { name: 'stdin', max: 120, match: (m, p) => m === 'POST' && (/^\/api\/exploit\/[^/]+\/input$/.test(p) || /^\/api\/repl\/[^/]+\/input$/.test(p)) },
+  { name: 'heavy', max: 10, match: (m, p) => m !== 'GET' && m !== 'HEAD' && (p === '/api/keys' || /^\/api\/keys\/(verify|detect)$/.test(p) || p.startsWith('/api/leads/') || /\/retests?(?:\/|$)/.test(p)) },
+];
+const rateBuckets = new Map();
+function rateLimit(req, p) {
+  if (p === '/api/auth/login') return null; // reserveLoginAttempt owns login
+  const rule = RATE_LIMITS.find((r) => r.match(req.method, p)) || { name: 'default', max: 300 };
+  const identity = (jwtVerify(extractToken(req)) || {}).username || req.socket.remoteAddress || '';
+  const key = `${identity} ${rule.name}`;
+  const now = Date.now();
+  let bucket = rateBuckets.get(key);
+  if (!bucket || now >= bucket.reset) {
+    if (rateBuckets.size > 4096) for (const [k, b] of rateBuckets) if (now >= b.reset) rateBuckets.delete(k);
+    bucket = { count: 0, reset: now + RATE_WINDOW_MS };
+    rateBuckets.set(key, bucket);
+  }
+  if (++bucket.count > rule.max) return Math.max(1, Math.ceil((bucket.reset - now) / 1000));
+  return null;
+}
+
+// Tier classification: R read, W launch/drive, D destructive/secret-write.
+// viewer = R, operator = R+W, admin = R+W+D.
+const TIER_TABLE = [
+  // stdin stays W — its content allowlist is a spec of its own.
+  { method: 'POST', pattern: /^\/api\/exploit\/[^/]+\/input$/, tier: 'W' },
+  { method: 'POST', pattern: /^\/api\/repl\/[^/]+\/input$/, tier: 'W' },
+  // D: bulk delete.
+  { method: 'DELETE', pattern: /^\/api\/runs$/, tier: 'D' },
+];
+const ROLE_TIERS = { viewer: ['R'], operator: ['R', 'W'], admin: ['R', 'W', 'D'] };
+function routeTier(method, p) {
+  for (const entry of TIER_TABLE) if (entry.method === method && entry.pattern.test(p)) return entry.tier;
+  return method === 'GET' || method === 'HEAD' ? 'R' : 'W';
+}
+function tierRefusal(role) {
+  return role === 'viewer' ? 'this console account is read-only' : 'this action requires an administrator account';
+}
+function hasTierD(req) {
+  return !req.authUser || (ROLE_TIERS[req.authUser.role] || []).includes('D');
+}
+
+// JSON body policy: unsafe methods carry JSON except on the upload routes,
+// which run their own raw-body policy.
+function wantsJsonBody(method, p) {
+  return ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method) && p !== '/api/upload' && p !== '/api/authorization/letter';
+}
+function bodyPresent(req) {
+  return Number(req.headers['content-length'] || 0) > 0 || !!req.headers['transfer-encoding'];
+}
+function jsonContentType(req) {
+  return /^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] || '');
+}
+
+// Serialize each config file's read-modify-writes so concurrent requests stop
+// dropping each other's entries (M10).
+const configLocks = new Map();
+function withConfigLock(name, fn) {
+  const prev = configLocks.get(name) || Promise.resolve();
+  const run = prev.catch(() => {}).then(fn);
+  const tail = run.then(() => {}, () => {});
+  configLocks.set(name, tail);
+  tail.then(() => { if (configLocks.get(name) === tail) configLocks.delete(name); });
+  return run;
+}
+
+// Redaction: integration GETs mask secret-named leaves; the vault IS a secret
+// store, so every string value in it is masked. `?reveal=1` needs tier D, and
+// a PUT carrying sentinels back keeps the stored value (round-trip).
+const SECRET_KEY_RE = /(token|secret|pat|password|passwd|credential|api[-_]?key|private[-_]?key|access[-_]?key)/i;
+function maskSentinel(value) {
+  return { __masked__: true, preview: `…${String(value).slice(-4)}` };
+}
+function isMaskedSentinel(v) {
+  return !!v && typeof v === 'object' && v.__masked__ === true;
+}
+function maskSecrets(value, maskAllStrings) {
+  if (typeof value === 'string') return maskAllStrings && value ? maskSentinel(value) : value;
+  if (Array.isArray(value)) return value.map((v) => maskSecrets(v, maskAllStrings));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = maskSecrets(v, maskAllStrings || SECRET_KEY_RE.test(k));
+    return out;
+  }
+  return value;
+}
+const DROP_SENTINEL = Symbol('sentinel-without-stored-value');
+function restoreSentinels(incoming, previous) {
+  if (isMaskedSentinel(incoming)) return isMaskedSentinel(previous) ? DROP_SENTINEL : previous;
+  if (Array.isArray(incoming)) {
+    return incoming
+      .map((v, i) => restoreSentinels(v, Array.isArray(previous) ? previous[i] : undefined))
+      .filter((v) => v !== DROP_SENTINEL);
+  }
+  if (incoming && typeof incoming === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(incoming)) {
+      const restored = restoreSentinels(v, previous && typeof previous === 'object' ? previous[k] : undefined);
+      if (restored !== DROP_SENTINEL) out[k] = restored;
+    }
+    return out;
+  }
+  return incoming;
+}
+
+// Idempotent launches (M9): an Idempotency-Key replays its stored response for
+// 24 h, 422s on a different body, and a key-less duplicate (mode, target)
+// attaches via 409 {error:'already running', id}.
+const IDEMPOTENCY_TTL_MS = 24 * 3600 * 1000;
+const idempotencyStore = new Map();
+function pruneIdempotency() {
+  const now = Date.now();
+  for (const [key, entry] of idempotencyStore) if (now - entry.at > IDEMPOTENCY_TTL_MS) idempotencyStore.delete(key);
+}
+
+// Pruning (M12): finished jobs are evicted after JOB_TTL and their web-jobs/
+// file deleted; idle REPL sessions get their child killed.
+const JOB_TTL_MS = (Number(process.env.NEUROSPLOIT_WEB_JOB_TTL_MIN) || 30) * 60_000;
+const REPL_IDLE_MS = (Number(process.env.NEUROSPLOIT_WEB_REPL_IDLE_MIN) || 30) * 60_000;
+function sweepPrunable() {
+  const now = Date.now();
+  for (const [id, job] of jobs) {
+    if (job.done && now - (job.doneAt || job.startedAt) >= JOB_TTL_MS) {
+      deleteJobFile(id);
+      jobs.delete(id);
+    }
+  }
+  for (const session of replSessions.values()) {
+    if (!session.done && now - session.lastActive >= REPL_IDLE_MS) {
+      try { session.child.kill('SIGTERM'); } catch { /* already gone */ }
+    }
+  }
+  pruneIdempotency();
+}
+
 async function handleRequest(req, res, webAuth) {
   try {
     const u = new URL(req.url, 'http://localhost');
@@ -3606,21 +3824,41 @@ async function handleRequest(req, res, webAuth) {
     const devBypass = devAuthBypass(req, webAuth);
     const isApi = p === '/api' || p.startsWith('/api/');
 
+    // 1. security headers, 2. Host allowlist, 3. static, 4. rate limit,
+    // 5. Origin allowlist, then the JSON body policy and the auth gate.
+    applySecurityHeaders(res, isApi);
+    if (!hostAllowed(req)) {
+      return sendJson(res, 403, { error: 'request Host is not in NEUROSPLOIT_WEB_TRUSTED_HOSTS' });
+    }
     if (req.method === 'GET' && !isApi) return await serveStatic(req, res, p, devBypass);
+
+    if (isApi) {
+      const retryAfter = rateLimit(req, p);
+      if (retryAfter) {
+        res.setHeader('Retry-After', String(retryAfter));
+        return sendJson(res, 429, { error: 'too many requests, try again later' });
+      }
+      if (['POST', 'PUT', 'DELETE'].includes(req.method) && !originAllowed(req)) {
+        return sendJson(res, 403, { error: 'cross-origin request refused' });
+      }
+      // Checked before the auth gate so a mis-typed body is refused as 415
+      // before anything runs; upload routes keep their raw-body policy and
+      // auth routes keep readAuthBody's own 415.
+      if (!p.startsWith('/api/auth/') && wantsJsonBody(req.method, p) && bodyPresent(req) && !jsonContentType(req)) {
+        return sendJson(res, 415, { error: 'application/json is required' });
+      }
+    }
     if (p.startsWith('/api/auth/')) return await handleAuthRoute(req, res, p, webAuth);
 
     // Gate every other API route, including metadata and event streams.
     if (isApi && !devBypass) {
       req.authUser = await getSession(req);
       if (!req.authUser) return denyAuth(res);
-      // `viewer` is accepted by the account store and carried in the token,
-      // and until now it was enforced nowhere: the only role check in the
-      // console guards account management. A role named `viewer` that can
-      // start a run, rewrite a provider key and delete every run on the box
-      // is worse than no role at all, because the name is what an operator
-      // reads before handing the account out. Read-only means GET.
-      if (req.authUser.role === 'viewer' && req.method !== 'GET') {
-        return sendJson(res, 403, { error: 'this console account is read-only' });
+      // R read, W launch/drive, D destructive. viewer = R only (SEC-005),
+      // operator = R+W, admin = R+W+D.
+      const tier = routeTier(req.method, p);
+      if (!(ROLE_TIERS[req.authUser.role] || []).includes(tier)) {
+        return sendJson(res, 403, { error: tierRefusal(req.authUser.role) });
       }
     }
     if (req.method === 'GET' && p === '/api/meta') return sendJson(res, 200, getMeta(req));
@@ -3709,6 +3947,10 @@ async function handleRequest(req, res, webAuth) {
     }
     // Delete ALL runs (must come before the single-run matcher below).
     if (req.method === 'DELETE' && p === '/api/runs') {
+      const body = await readBody(req);
+      if (body.confirm !== 'DELETE ALL') {
+        return sendJson(res, 400, { error: 'bulk delete requires the body {"confirm":"DELETE ALL"}' });
+      }
       const n = await deleteAllRuns();
       return sendJson(res, 200, { ok: true, deleted: n });
     }
@@ -3726,6 +3968,24 @@ async function handleRequest(req, res, webAuth) {
     }
     if (req.method === 'POST' && p === '/api/exploit') {
       const body = await readBody(req);
+      const idemKey = String(req.headers['idempotency-key'] || '').slice(0, 200);
+      const idemScope = `${(req.authUser && req.authUser.username) || 'dev'} ${idemKey}`;
+      let idemHash = null;
+      if (idemKey) {
+        pruneIdempotency();
+        idemHash = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
+        const prev = idempotencyStore.get(idemScope);
+        if (prev) {
+          if (prev.bodyHash !== idemHash) {
+            return sendJson(res, 422, { error: 'this Idempotency-Key was already used with a different request body' });
+          }
+          return sendJson(res, prev.status, prev.body); // replay — one key, one job
+        }
+      } else {
+        const dupTarget = body.target || body.repo || body.artifactPath || '';
+        const dup = dupTarget && [...jobs.values()].find((j) => !j.done && j.dupKey === `${body.mode || 'run'} ${dupTarget}`);
+        if (dup) return sendJson(res, 409, { error: 'already running', id: dup.id });
+      }
       // run/whitebox/greybox go through a real REPL session so the operator
       // can keep sending it input while it streams; host/aitest/skills need
       // the onboarding scope picker (an interactive menu that only works on
@@ -3734,7 +3994,11 @@ async function handleRequest(req, res, webAuth) {
       const replCapable = ['run', 'whitebox', 'greybox'].includes(replMode)
         && !replBlockers(body.extraArgs, replMode).length;
       const job = replCapable ? await startJobViaRepl(body) : await startJob(body);
-      return sendJson(res, 200, { id: job.id, interactive: !!job.repl });
+      const response = { id: job.id, interactive: !!job.repl };
+      if (idemKey) {
+        idempotencyStore.set(idemScope, { bodyHash: idemHash, at: Date.now(), status: 200, body: response });
+      }
+      return sendJson(res, 200, response);
     }
     m = p.match(/^\/api\/exploit\/([^/]+)$/);
     if (req.method === 'GET' && m) {
@@ -3832,7 +4096,7 @@ async function handleRequest(req, res, webAuth) {
       if (!job.repl || !job.child?.stdin?.writable) {
         return sendJson(res, 409, { error: 'this job is not an interactive session (host/aitest/skills engagements run non-interactively)' });
       }
-      const body = await readBody(req);
+      const body = await readBody(req, 65_536);
       job.child.stdin.write(String(body.line ?? '') + '\n');
       return sendJson(res, 200, { ok: true });
     }
@@ -3934,7 +4198,8 @@ async function handleRequest(req, res, webAuth) {
     if (req.method === 'POST' && m) {
       const session = replSessions.get(m[1]);
       if (!session) return sendJson(res, 404, { error: 'session not found' });
-      const body = await readBody(req);
+      session.lastActive = Date.now();
+      const body = await readBody(req, 65_536);
       // `data` is raw (whatever the terminal captured); `line` is the older
       // line-oriented form and still gets its newline appended here.
       const raw = body.data != null ? String(body.data) : String(body.line ?? '') + '\n';
@@ -4869,17 +5134,22 @@ async function handleRequest(req, res, webAuth) {
     if (req.method === 'GET' && p === '/api/config/repos') return sendJson(res, 200, await readConfig('repos'));
     if (req.method === 'POST' && p === '/api/config/repos') {
       const body = await readBody(req);
-      const repos = await readConfig('repos');
-      const item = { id: crypto.randomUUID(), ...body, createdAt: new Date().toISOString() };
-      repos.push(item);
-      await writeConfig('repos', repos);
+      const item = await withConfigLock('repos', async () => {
+        const repos = await readConfig('repos');
+        const entry = { id: crypto.randomUUID(), ...body, createdAt: new Date().toISOString() };
+        repos.push(entry);
+        await writeConfig('repos', repos);
+        return entry;
+      });
       return sendJson(res, 200, item);
     }
     m = p.match(/^\/api\/config\/repos\/([^/]+)$/);
     if (req.method === 'DELETE' && m) {
-      let repos = await readConfig('repos');
-      repos = repos.filter(r => r.id !== decodeURIComponent(m[1]));
-      await writeConfig('repos', repos);
+      await withConfigLock('repos', async () => {
+        let repos = await readConfig('repos');
+        repos = repos.filter(r => r.id !== decodeURIComponent(m[1]));
+        await writeConfig('repos', repos);
+      });
       return sendJson(res, 200, { ok: true });
     }
 
@@ -4887,17 +5157,22 @@ async function handleRequest(req, res, webAuth) {
     if (req.method === 'GET' && p === '/api/config/domains') return sendJson(res, 200, await readConfig('domains'));
     if (req.method === 'POST' && p === '/api/config/domains') {
       const body = await readBody(req);
-      const domains = await readConfig('domains');
-      const item = { id: crypto.randomUUID(), ...body, createdAt: new Date().toISOString() };
-      domains.push(item);
-      await writeConfig('domains', domains);
+      const item = await withConfigLock('domains', async () => {
+        const domains = await readConfig('domains');
+        const entry = { id: crypto.randomUUID(), ...body, createdAt: new Date().toISOString() };
+        domains.push(entry);
+        await writeConfig('domains', domains);
+        return entry;
+      });
       return sendJson(res, 200, item);
     }
     m = p.match(/^\/api\/config\/domains\/([^/]+)$/);
     if (req.method === 'DELETE' && m) {
-      let domains = await readConfig('domains');
-      domains = domains.filter(d => d.id !== decodeURIComponent(m[1]));
-      await writeConfig('domains', domains);
+      await withConfigLock('domains', async () => {
+        let domains = await readConfig('domains');
+        domains = domains.filter(d => d.id !== decodeURIComponent(m[1]));
+        await writeConfig('domains', domains);
+      });
       return sendJson(res, 200, { ok: true });
     }
 
@@ -4905,35 +5180,50 @@ async function handleRequest(req, res, webAuth) {
     if (req.method === 'GET' && p === '/api/config/networks') return sendJson(res, 200, await readConfig('networks'));
     if (req.method === 'POST' && p === '/api/config/networks') {
       const body = await readBody(req);
-      const networks = await readConfig('networks');
-      const item = { id: crypto.randomUUID(), ...body, createdAt: new Date().toISOString() };
-      networks.push(item);
-      await writeConfig('networks', networks);
+      const item = await withConfigLock('networks', async () => {
+        const networks = await readConfig('networks');
+        const entry = { id: crypto.randomUUID(), ...body, createdAt: new Date().toISOString() };
+        networks.push(entry);
+        await writeConfig('networks', networks);
+        return entry;
+      });
       return sendJson(res, 200, item);
     }
     m = p.match(/^\/api\/config\/networks\/([^/]+)$/);
     if (req.method === 'DELETE' && m) {
-      let networks = await readConfig('networks');
-      networks = networks.filter(n => n.id !== decodeURIComponent(m[1]));
-      await writeConfig('networks', networks);
+      await withConfigLock('networks', async () => {
+        let networks = await readConfig('networks');
+        networks = networks.filter(n => n.id !== decodeURIComponent(m[1]));
+        await writeConfig('networks', networks);
+      });
       return sendJson(res, 200, { ok: true });
     }
 
     // ---- Config CRUD: integrations ----
-    if (req.method === 'GET' && p === '/api/config/integrations') return sendJson(res, 200, await readConfig('integrations'));
+    if (req.method === 'GET' && p === '/api/config/integrations') {
+      const integs = await readConfig('integrations');
+      if (u.searchParams.get('reveal') === '1') {
+        if (!hasTierD(req)) return sendJson(res, 403, { error: 'revealing stored secrets requires an administrator account' });
+        return sendJson(res, 200, integs);
+      }
+      return sendJson(res, 200, integs.map((i) => maskSecrets(i, false)));
+    }
     m = p.match(/^\/api\/config\/integrations\/([^/]+)$/);
     if (req.method === 'PUT' && m) {
       const body = await readBody(req);
       const id = decodeURIComponent(m[1]);
-      const cfg = body.config || {};
-      const validation = await validateIntegration(id, cfg);
-      let integs = await readConfig('integrations');
-      const idx = integs.findIndex(i => i.id === id);
-      const entry = { id, ...body, validation };
-      if (idx >= 0) integs[idx] = { ...integs[idx], ...entry };
-      else integs.push(entry);
-      await writeConfig('integrations', integs);
-      return sendJson(res, 200, { ...integs.find(i => i.id === id), validation });
+      return await withConfigLock('integrations', async () => {
+        let integs = await readConfig('integrations');
+        const stored = integs.find(i => i.id === id) || {};
+        const restored = restoreSentinels(body, stored);
+        const validation = await validateIntegration(id, restored.config || {});
+        const entry = { id, ...restored, validation };
+        const idx = integs.findIndex(i => i.id === id);
+        if (idx >= 0) integs[idx] = { ...integs[idx], ...entry };
+        else integs.push(entry);
+        await writeConfig('integrations', integs);
+        return sendJson(res, 200, maskSecrets({ ...integs.find(i => i.id === id), validation }, false));
+      });
     }
 
     // ---- Config: settings ----
@@ -4945,11 +5235,22 @@ async function handleRequest(req, res, webAuth) {
     }
 
     // ---- Config: vault ----
-    if (req.method === 'GET' && p === '/api/config/vault') return sendJson(res, 200, await readConfigObj('vault'));
+    if (req.method === 'GET' && p === '/api/config/vault') {
+      const vault = await readConfigObj('vault');
+      if (u.searchParams.get('reveal') === '1') {
+        if (!hasTierD(req)) return sendJson(res, 403, { error: 'revealing stored secrets requires an administrator account' });
+        return sendJson(res, 200, vault);
+      }
+      return sendJson(res, 200, maskSecrets(vault, true));
+    }
     if (req.method === 'PUT' && p === '/api/config/vault') {
       const body = await readBody(req);
-      await writeConfig('vault', body);
-      return sendJson(res, 200, body);
+      return await withConfigLock('vault', async () => {
+        const stored = await readConfigObj('vault');
+        const restored = restoreSentinels(body, stored);
+        await writeConfig('vault', restored);
+        return sendJson(res, 200, maskSecrets(restored, true));
+      });
     }
 
     // ---- Config CRUD: projects / orgs ----
@@ -4961,47 +5262,53 @@ async function handleRequest(req, res, webAuth) {
       const body = await readBody(req);
       const name = String(body.name || '').trim();
       if (!name) return sendJson(res, 400, { error: 'project name is required' });
-      const projects = await readConfig('projects');
-      const item = {
-        id: crypto.randomUUID(),
-        org: String(body.org || 'Default').trim() || 'Default',
-        name,
-        targets: normalizeTargets(body.targets ?? body.target),
-        description: String(body.description || '').trim(),
-        runIds: Array.isArray(body.runIds) ? body.runIds.map(String) : [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      projects.push(item);
-      await writeConfig('projects', projects);
-      return sendJson(res, 200, item);
+      return await withConfigLock('projects', async () => {
+        const projects = await readConfig('projects');
+        const item = {
+          id: crypto.randomUUID(),
+          org: String(body.org || 'Default').trim() || 'Default',
+          name,
+          targets: normalizeTargets(body.targets ?? body.target),
+          description: String(body.description || '').trim(),
+          runIds: Array.isArray(body.runIds) ? body.runIds.map(String) : [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        projects.push(item);
+        await writeConfig('projects', projects);
+        return sendJson(res, 200, item);
+      });
     }
     m = p.match(/^\/api\/projects\/([^/]+)$/);
     if (req.method === 'PUT' && m) {
       const body = await readBody(req);
       const id = decodeURIComponent(m[1]);
-      let projects = await readConfig('projects');
-      const idx = projects.findIndex(x => x.id === id);
-      if (idx < 0) return sendJson(res, 404, { error: 'project not found' });
-      const prev = projects[idx];
-      projects[idx] = {
-        ...prev,
-        org: body.org != null ? (String(body.org).trim() || 'Default') : prev.org,
-        name: body.name != null ? (String(body.name).trim() || prev.name) : prev.name,
-        targets: body.targets != null || body.target != null ? normalizeTargets(body.targets ?? body.target) : prev.targets,
-        description: body.description != null ? String(body.description).trim() : prev.description,
-        runIds: Array.isArray(body.runIds) ? body.runIds.map(String) : prev.runIds,
-        updatedAt: new Date().toISOString(),
-      };
-      await writeConfig('projects', projects);
-      return sendJson(res, 200, projects[idx]);
+      return await withConfigLock('projects', async () => {
+        let projects = await readConfig('projects');
+        const idx = projects.findIndex(x => x.id === id);
+        if (idx < 0) return sendJson(res, 404, { error: 'project not found' });
+        const prev = projects[idx];
+        projects[idx] = {
+          ...prev,
+          org: body.org != null ? (String(body.org).trim() || 'Default') : prev.org,
+          name: body.name != null ? (String(body.name).trim() || prev.name) : prev.name,
+          targets: body.targets != null || body.target != null ? normalizeTargets(body.targets ?? body.target) : prev.targets,
+          description: body.description != null ? String(body.description).trim() : prev.description,
+          runIds: Array.isArray(body.runIds) ? body.runIds.map(String) : prev.runIds,
+          updatedAt: new Date().toISOString(),
+        };
+        await writeConfig('projects', projects);
+        return sendJson(res, 200, projects[idx]);
+      });
     }
     if (req.method === 'DELETE' && m) {
-      let projects = await readConfig('projects');
-      const before = projects.length;
-      projects = projects.filter(x => x.id !== decodeURIComponent(m[1]));
-      await writeConfig('projects', projects);
-      return sendJson(res, 200, { ok: true, removed: before - projects.length });
+      return await withConfigLock('projects', async () => {
+        let projects = await readConfig('projects');
+        const before = projects.length;
+        projects = projects.filter(x => x.id !== decodeURIComponent(m[1]));
+        await writeConfig('projects', projects);
+        return sendJson(res, 200, { ok: true, removed: before - projects.length });
+      });
     }
 
     // ---- Config: guardrails ----
@@ -5249,7 +5556,9 @@ function startServer({ port = PORT, host = process.env.NEUROSPLOIT_WEB_HOST } = 
     if (resumable) console.log(`  jobs   : ${resumable} interrupted run(s) can be resumed`);
     const scheduler = setInterval(contPoll, 60000);
     scheduler.unref();
-    server.once('close', () => clearInterval(scheduler));
+    const pruner = setInterval(sweepPrunable, Math.min(60_000, Math.max(250, Math.min(JOB_TTL_MS, REPL_IDLE_MS) / 3)));
+    pruner.unref();
+    server.once('close', () => { clearInterval(scheduler); clearInterval(pruner); });
     await pgInitSchema();
   });
 }
