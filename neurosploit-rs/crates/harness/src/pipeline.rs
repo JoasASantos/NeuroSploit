@@ -864,7 +864,7 @@ const { chromium } = require('playwright');
             if stderr.contains("Cannot find module") || stderr.contains("playwright") {
                 let _ = tx.send("⚠ browser prefetch: Playwright not installed — run `npx -y playwright@latest install chromium`".into()).await;
             } else {
-                let _ = tx.send(format!("⚠ browser prefetch: failed to parse output (stderr: {})", &stderr[..stderr.len().min(200)])).await;
+                let _ = tx.send(format!("⚠ browser prefetch: failed to parse output (stderr: {})", crate::limits::head(&stderr, 200))).await;
             }
             return String::new();
         }

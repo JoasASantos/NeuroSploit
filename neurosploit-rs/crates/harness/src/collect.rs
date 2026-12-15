@@ -116,7 +116,7 @@ fn guess_sensitivity(path: &Path, bytes: &[u8]) -> &'static str {
         return "high";
     }
     match std::str::from_utf8(bytes) {
-        Ok(t) => classify_sensitivity(&t[..t.len().min(256 * 1024)]),
+        Ok(t) => classify_sensitivity(crate::limits::head(t, 256 * 1024)),
         Err(_) => "high", // opaque/binary: treat as sensitive by default
     }
 }

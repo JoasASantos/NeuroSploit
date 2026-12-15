@@ -184,7 +184,7 @@ impl KnowledgeBase {
             budget = budget.saturating_sub(header.len());
 
             let body = if entry.methodology.len() > budget {
-                format!("{}...\n", &entry.methodology[..budget.saturating_sub(4)])
+                format!("{}...\n", crate::limits::head(&entry.methodology, budget.saturating_sub(4)))
             } else {
                 format!("{}\n", entry.methodology)
             };

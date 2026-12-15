@@ -212,7 +212,7 @@ pub async fn maybe_compact_prompt(
 
     // Split: older portion to summarise, recent portion to keep verbatim.
     let keep_chars = KEEP_RECENT_TOKENS * 4;
-    let split_point = full_prompt.len().saturating_sub(keep_chars);
+    let split_point = crate::limits::boundary(full_prompt, full_prompt.len().saturating_sub(keep_chars));
 
     // Find a clean split point (newline boundary).
     let split = full_prompt[..split_point]
@@ -367,7 +367,7 @@ pub async fn llm_dedup_check(
     let user_msg = format!(
         "CANDIDATE:\ntitle: {}\nseverity: {}\nendpoint: {}\ncwe: {}\nevidence: {}\n\nEXISTING:\n{}\n\nRespond with ONLY the JSON object.",
         candidate.title, candidate.severity, candidate.endpoint, candidate.cwe,
-        &candidate.evidence[..candidate.evidence.len().min(500)],
+        crate::limits::head(&candidate.evidence, 500),
         existing_summary.join("\n")
     );
 

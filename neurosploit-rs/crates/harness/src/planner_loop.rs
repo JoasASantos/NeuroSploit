@@ -277,7 +277,7 @@ async fn plan_round(
          Emit 1-{max} investigation intents as a JSON array, or [] if done.",
         target = target,
         round = round,
-        recon = &recon[..recon.len().min(6000)],
+        recon = crate::limits::head(recon, 6000),
         graph_summary = graph_summary,
         max = max_intents_per_round(),
     );
@@ -407,7 +407,7 @@ async fn execute_intent(
         skill_hint = intent.skill_hint.as_ref()
             .map(|s| format!("Suggested skill: {s}"))
             .unwrap_or_default(),
-        recon = &recon[..recon.len().min(4000)],
+        recon = crate::limits::head(recon, 4000),
     );
 
     let label = format!("worker:{}", intent.id);

@@ -1049,7 +1049,7 @@ impl CweValidator for SessionFixationValidator {
             return Verdict::NeedsReview("no session cookie was captured on one of the two responses".into());
         };
         if pre == post {
-            Verdict::Confirmed(format!("the session id survived authentication unchanged ({}…)", &pre[..pre.len().min(8)]))
+            Verdict::Confirmed(format!("the session id survived authentication unchanged ({}…)", crate::limits::head(&pre, 8)))
         } else {
             Verdict::Rejected("the session id was regenerated at login — fixation is prevented".into())
         }
