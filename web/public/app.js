@@ -1127,6 +1127,8 @@ function attachLiveJob(id, target, name, pinnedAgents) {
     agentStatus: {},
   };
   localStorage.setItem(ACTIVE_JOB_KEY, id);
+  state.activeView = 'live';
+  markRunUrl('live', '');
   if ($('#agentGrid')) $('#agentGrid').innerHTML = '';
   if ($('#agentPanel')) $('#agentPanel').hidden = true;
 
@@ -1152,6 +1154,7 @@ function attachLiveJob(id, target, name, pinnedAgents) {
   show($('#sendPromptRow'), false);
   show($('#sendPromptHelp'), false);
   termSyncTargets();
+  refreshRuns().catch(() => {});
 
   const es = new EventSource(`/api/exploit/${id}/events`);
   state.currentJob.es = es;
@@ -1645,38 +1648,56 @@ function applySnapshot(snap) {
     if (state.currentJob) state.currentJob.agentStatus = snap.agentStatus;
     renderAgentPanel(snap.agentStatus);
   }
-  const phaseEl = $('#livePhase');
-  if (phaseEl) phaseEl.textContent = snap.phase;
   // The live view may have been torn down (errored stream, navigated away)
   // between the event being queued and this handler running.
-  if (!state.currentJob) return;
-  state.currentJob.runId = snap.runId;
-  state.currentJob.phase = snap.phase || state.currentJob.phase;
-  state.currentJob.done = !!snap.done;
-  state.currentJob.interactive = !!snap.interactive;
-  show($('#sendPromptRow'), snap.interactive && !snap.done);
-  show($('#sendPromptHelp'), snap.interactive && !snap.done);
-  if (snap.pinnedAgents?.length && !state.currentJob.pinnedAgents.length) {
-    state.currentJob.pinnedAgents = snap.pinnedAgents;
+  const job = state.currentJob;
+  if (!job) return;
+  if (snap.id) job.id = snap.id;
+  if (snap.phase) job.phase = snap.phase;
+  const prevRunId = job.runId;
+  if (snap.runId) job.runId = snap.runId;
+  if (snap.agents != null) job.agents = snap.agents;
+  if (snap.agentsDone != null) job.agentsDone = snap.agentsDone;
+  if (snap.reportUrl) job.reportUrl = snap.reportUrl;
+  if (snap.done !== undefined) job.done = !!snap.done;
+  if (snap.interactive !== undefined) job.interactive = !!snap.interactive;
+  if (Array.isArray(snap.findings)) {
+    // A reconnect replays a bounded feedTail; the snapshot is authoritative and
+    // must replace the local list or older findings silently vanish on F5.
+    job.findings = snap.findings;
+    renderFindings('live');
+    renderCoverageTab();
+    renderSevProgressBar($('#liveSevBar'), job.findings);
+  }
+  if (snap.pinnedAgents?.length && !job.pinnedAgents.length) {
+    job.pinnedAgents = snap.pinnedAgents;
     updatePinnedLine();
   }
-  if (state.currentJob) state.currentJob.phase = snap.phase;
-  const done = snap.agentsDone ?? 0;
-  const total = snap.agents;
+  const phaseEl = $('#livePhase');
+  if (phaseEl && job.phase) phaseEl.textContent = job.phase;
+  show($('#sendPromptRow'), job.interactive && !job.done);
+  show($('#sendPromptHelp'), job.interactive && !job.done);
+  const done = job.agentsDone ?? 0;
+  const total = job.agents;
   $('#progressLabel').textContent = total != null && total > 0 ? `${done} / ${total} agents` : `${done} agents done`;
   $('#progressBar').classList.toggle('indeterminate', !total);
   if (total > 0) $('#progressFill').style.width = `${Math.min(100, (done / total) * 100)}%`;
-  if (snap.reportUrl && snap.runId) {
-    $('#btnOpenReport').href = `/api/runs/${snap.runId}/asset/report.html`;
+  if (job.reportUrl && job.runId) {
+    $('#btnOpenReport').href = `/api/runs/${job.runId}/asset/report.html`;
     show($('#btnOpenReport'), true);
   }
-  const paused = (snap.phase || '').startsWith('paused');
+  const paused = (job.phase || '').startsWith('paused');
   $('#btnPauseRun').textContent = paused ? '▶ Continue' : '⏸ Pause';
   $('#btnPauseRun').classList.toggle('btn-warn', paused);
-  $('#btnPauseRun').disabled = !!snap.done || !snap.interactive;
-  $('#btnReportNow').disabled = !snap.interactive;
-  $('#btnDownloadLog').href = `/api/exploit/${snap.id}/log`;
-  if (snap.done) $('#phaseDot').classList.add('static');
+  $('#btnPauseRun').disabled = !!job.done || !job.interactive;
+  $('#btnReportNow').disabled = !job.interactive;
+  $('#btnDownloadLog').href = `/api/exploit/${job.id}/log`;
+  if (job.done) $('#phaseDot').classList.add('static');
+  if (job.runId && job.runId !== prevRunId) {
+    markRunUrl('live', job.runId);
+    refreshRuns().catch(() => {});
+  }
+  if (job.runId) renderSidebar();
 }
 
 $('#btnStopRun').addEventListener('click', async (e) => {
@@ -2299,9 +2320,23 @@ function trimMid(s, n) {
 // ---------------------------------------------------------------------------
 
 async function refreshRuns() {
-  try { state.runs = await api('/api/runs'); } catch { state.runs = []; }
+  let runs;
+  try { runs = await api('/api/runs'); } catch { renderSidebar(); return; }
+  const sig = (runs || []).map((r) => `${r.id}:${r.state}:${r.findings || 0}`).join('|');
+  const prevSig = state.runsSig;
+  state.runs = runs || [];
+  state.runsSig = sig;
   renderSidebar();
   loadDashboardStats();
+  // A run finishing/changing while the operator watches a non-live view must
+  // refresh that view too, otherwise the dashboard/pentests list stays stale
+  // until a manual reload.
+  if (prevSig !== undefined && prevSig !== sig) {
+    if (state.activeView === 'dash') renderDashboard();
+    else if (state.activeView === 'pentests') loadPentests();
+    else if (state.activeView === 'issues') loadIssues();
+    else if (state.activeView === 'home') renderHome();
+  }
 }
 
 const PHASE_ORDER = { starting: 0, recon: 0, planning: 1, exploiting: 2, validating: 2, chaining: 2, complete: 3 };
@@ -2502,10 +2537,8 @@ async function resolveJobId(run) {
   if (run.jobId) return run.jobId;
   try {
     const jobs = await api('/api/exploit');
-    const live = jobs.find((j) => !j.done && (j.runId === run.id || j.id === run.id));
-    if (live) return live.id;
-    const any = jobs.find((j) => j.runId === run.id || j.id === run.id);
-    return any ? any.id : null;
+    const live = jobs.find((j) => !j.done && !j.interrupted && (j.runId === run.id || j.id === run.id));
+    return live ? live.id : null;
   } catch { return null; }
 }
 
@@ -2517,16 +2550,33 @@ function markRunUrl(view, runId) {
   try {
     const u = new URL(location.href);
     u.pathname = ROUTES[view] || '/run';
-    u.searchParams.set('run', runId);
+    if (runId) u.searchParams.set('run', runId); else u.searchParams.delete('run');
     history.replaceState({ view }, '', u);
   } catch { /* non-browser context */ }
 }
 
 function openRun(run) {
+  if (!run || !run.id) return;
+  // Some callers (continuous testing) only know the run id. Resolve the
+  // backend's effective state first so a live run still attaches to its SSE
+  // job instead of landing on a static detail page.
+  if (!run.state) {
+    api(`/api/runs/${encodeURIComponent(run.id)}`).then((d) => {
+      openRun({
+        ...run,
+        state: d.status?.state || 'unknown',
+        target: run.target || d.status?.target || d.meta?.target || run.id,
+        name: run.name || d.name || '',
+      });
+    }).catch(() => openRun({ ...run, state: 'unknown' }));
+    return;
+  }
   state.currentDetailId = run.id;
   // Deep link: a run can be opened directly (and in a new tab) via ?run=<id>.
   markRunUrl('detail', run.id);
-  if (run.state === 'running' && state.currentJob && run.id === state.currentJob.runId) {
+  const cur = state.currentJob;
+  const attached = !!cur && (run.id === cur.runId || run.jobId === cur.id || run.id === cur.id);
+  if (run.state === 'running' && attached) {
     markRunUrl('live', run.id);
     show($('#wizardView'), false); show($('#detailView'), false); show($('#dashView'), false); show($('#liveView'), true);
     renderSidebar();
@@ -2546,8 +2596,8 @@ function openRun(run) {
         loadDetail(run.id); renderSidebar(); return;
       }
       localStorage.setItem(ACTIVE_JOB_KEY, jid);
-      markRunUrl('live', run.id);
       attachLiveJob(jid, run.target, run.name, []);
+      markRunUrl('live', run.id);
       renderSidebar();
     });
     return;
@@ -6464,13 +6514,22 @@ $('#btnNewPrReview')?.addEventListener('click', () => {
     if (!repo || !num) { if (errEl) errEl.textContent = 'Repository and PR number are required.'; return; }
     if (errEl) errEl.textContent = '';
     try {
-      await api('/api/start', {
+      const res = await apiFetch('/api/exploit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: `${repo}#${num}`, mode: 'pr' }),
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({
+          target: `${repo}#${num}`,
+          name: `PR ${repo}#${num}`,
+          mode: 'pr',
+          rawArgs: ['pr', repo, num],
+        }),
       });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok && !(res.status === 409 && out.id)) throw new Error(out.error || `/api/exploit → ${res.status}`);
+      if (!out.id) throw new Error('no job id returned');
       $('#prReviewModal').hidden = true;
-      switchView('live');
+      localStorage.setItem(ACTIVE_JOB_KEY, out.id);
+      attachLiveJob(out.id, `${repo}#${num}`, `PR ${repo}#${num}`, []);
     } catch (e) {
       if (errEl) errEl.textContent = e.message || 'Failed to start review';
     }

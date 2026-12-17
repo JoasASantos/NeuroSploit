@@ -1704,6 +1704,50 @@ function looksLikeSourcePath(t) {
   return /^(opt|home|var|usr|srv|root|tmp|mnt|app|sites|workspace|projects|code|src|repos?)[_/]/i.test(s);
 }
 
+const RUN_HEARTBEAT_MS = 90_000;
+// A persisted job that was interrupted by a restart deliberately keeps done=false
+// so POST /api/exploit/:id/resume can reuse the same job object. It is NOT live.
+// Every state surface (sidebar, detail, stats, SSE snapshot) must use the same
+// liveness test or the UI says "running" in one place and "interrupted" in
+// another.
+function jobIsLive(job) {
+  return !!job && !job.done && !job.interrupted;
+}
+function runHasFreshHeartbeat(dir) {
+  try {
+    if ((Date.now() - fs.statSync(path.join(dir, 'audit.jsonl')).mtimeMs) < RUN_HEARTBEAT_MS) return true;
+  } catch { /* fall through to dir mtime */ }
+  try {
+    return (Date.now() - fs.statSync(dir).mtimeMs) < RUN_HEARTBEAT_MS;
+  } catch { return false; }
+}
+function jobLiveness() {
+  const live = new Set();
+  const interrupted = new Set();
+  const tracked = new Map();
+  for (const j of jobs.values()) {
+    if (!j.runId) continue;
+    tracked.set(j.runId, j);
+    if (jobIsLive(j)) live.add(j.runId);
+    else if (j.interrupted) interrupted.add(j.runId);
+  }
+  return { live, interrupted, tracked };
+}
+function effectiveRunState(id, dir, rawState, liveness) {
+  const state = rawState || 'unknown';
+  if (liveness.live.has(id)) return 'running';
+  if (liveness.interrupted.has(id)) return 'interrupted';
+  if (state === 'running') {
+    // A job this server already knows to be finished/interrupted is never
+    // resurrected by a fresh file mtime. A CLI-launched run (not owned by a
+    // console job) stays live while its run directory has a recent heartbeat.
+    const owner = liveness.tracked.get(id);
+    if (owner) return owner.done ? owner.lifecycleState() : 'interrupted';
+    return runHasFreshHeartbeat(dir) ? 'running' : 'interrupted';
+  }
+  return state;
+}
+
 async function listRuns() {
   const modes = runModes();
   let ids = [];
@@ -1712,13 +1756,11 @@ async function listRuns() {
   } catch {
     return [];
   }
-  // Which run ids are actually driven by a LIVE job right now. A run whose
-  // status.json still says "running" but has no live job is stale (the process
-  // died / the server restarted) — show it as interrupted, not running, so the
-  // sidebar's Running group reflects reality.
-  const liveRunIds = new Set(
-    [...jobs.values()].filter((j) => !j.done && j.runId).map((j) => j.runId)
-  );
+  const liveness = jobLiveness();
+  const liveJobs = new Map();
+  for (const j of jobs.values()) {
+    if (j.runId && jobIsLive(j)) liveJobs.set(j.runId, j);
+  }
   const runs = await Promise.all(ids.map(async (id) => {
     const dir = path.join(RUNS_DIR, id);
     const [meta, status, findings] = await Promise.all([
@@ -1730,34 +1772,23 @@ async function listRuns() {
     const ts = tsMatch ? Number(tsMatch[1]) : 0;
     const sevCount = {};
     for (const f of findings) sevCount[f.severity] = (sevCount[f.severity] || 0) + 1;
-    let state = status.state || 'unknown';
-    if (state === 'running' && !liveRunIds.has(id)) {
-      // A CLI-launched run (not owned by a console job) is still LIVE if the run
-      // directory shows a recent heartbeat — audit.jsonl is appended throughout
-      // the run. This keeps direct `neurosploit` CLI runs in sync with the UI
-      // instead of falsely showing them as interrupted.
-      let fresh = false;
-      try {
-        fresh = (Date.now() - fs.statSync(path.join(dir, 'audit.jsonl')).mtimeMs) < 90_000;
-      } catch {
-        try { fresh = (Date.now() - fs.statSync(dir).mtimeMs) < 90_000; } catch {}
-      }
-      if (!fresh) state = 'interrupted';
-    }
+    const state = effectiveRunState(id, dir, status.state, liveness);
+    const owner = liveJobs.get(id);
     // The target is often absent from status/meta for CLI runs; fall back to
     // the id slug, and use that same effective target for the mode heuristic.
     const target = status.target || meta.target || id.replace(/^ns-\d+-/, '');
     return {
       id,
+      ...(owner ? { jobId: owner.id } : {}),
       ts,
-      name: engagementNames.get(id) || '',
+      name: engagementNames.get(id) || owner?.name || '',
       target,
       projectId: runProjects.get(id) || null,
       state,
       // Persisted launch mode when known; otherwise a source-path target ("/opt/app")
       // is a whitebox run, anything else is treated as blackbox.
       mode: modes.get(id) || (looksLikeSourcePath(target) ? 'whitebox' : 'run'),
-      findings: findings.length,
+      findings: Math.max(findings.length, owner && jobIsLive(owner) ? (owner.findings || []).length : 0),
       severities: sevCount,
       hasReport: fs.existsSync(path.join(dir, 'report.html')) || fs.existsSync(path.join(dir, 'report.pdf')),
       engagement: status.engagement || null,
@@ -1768,7 +1799,7 @@ async function listRuns() {
   // engagement shows in the sidebar the moment it starts, not minutes later.
   const onDisk = new Set(ids);
   for (const j of jobs.values()) {
-    if (j.done) continue;
+    if (!jobIsLive(j)) continue;
     if (j.runId && onDisk.has(j.runId)) continue; // already covered above
     const sevCount = {};
     for (const f of j.findings || []) sevCount[f.severity] = (sevCount[f.severity] || 0) + 1;
@@ -1805,6 +1836,7 @@ async function stats() {
   }
   const runs = [];
   const findings = [];
+  const liveness = jobLiveness();
   await Promise.all(ids.map(async (id) => {
     const dir = path.join(RUNS_DIR, id);
     const [status, fs_] = await Promise.all([
@@ -1820,7 +1852,7 @@ async function stats() {
       ts,
       name: engagementNames.get(id) || '',
       target,
-      state: status.state || 'unknown',
+      state: effectiveRunState(id, dir, status.state, liveness),
       agentsRan: status.agents_ran || 0,
       findings: fs_.length,
     });
@@ -1868,10 +1900,7 @@ async function runDetail(id) {
     flows: exists('flows.jsonl'),
     deliverables: await listTree(path.join(dir, 'deliverables'), 'deliverables'),
   };
-  if (status.state === 'running') {
-    const liveRunIds = new Set([...jobs.values()].filter((j) => !j.done && j.runId).map((j) => j.runId));
-    if (!liveRunIds.has(id)) status.state = 'interrupted';
-  }
+  status.state = effectiveRunState(id, dir, status.state, jobLiveness());
   let launch = null;
   const liveJob = [...jobs.values()].find((j) => j.runId === id);
   if (liveJob?.launch) launch = liveJob.launch;
@@ -2249,6 +2278,17 @@ class Job extends EventEmitter {
     this.reportUrl = null;
     this.startedAt = Date.now();
     this.child = null;
+    this.interrupted = false;
+    this.resumable = false;
+    this._syncKey = null;
+  }
+  lifecycleState() {
+    if (this.interrupted) return 'interrupted';
+    if (!this.done) return 'running';
+    if (this.phase === 'stopped' || this.phase === 'stopping') return 'stopped';
+    if (this.phase === 'paused (quota)' || this.phase === 'paused (auth)') return this.phase;
+    if (this.exitCode != null && this.exitCode !== 0) return 'failed';
+    return 'complete';
   }
   push(evt) {
     this.feed.push(evt);
@@ -2280,6 +2320,7 @@ class Job extends EventEmitter {
       agentsDone: this.agentsDone,
       done: this.done,
       exitCode: this.exitCode,
+      state: this.lifecycleState(),
       reportUrl: this.reportUrl,
       startedAt: this.startedAt,
       interrupted: !!this.interrupted,
@@ -2334,7 +2375,11 @@ function ingestLine(job, rawLine) {
     // A REPL-backed job's child process doesn't exit when the engagement
     // finishes (the session stays open for /report, /continue, another
     // /run, ...) — so 'done' has to come from content, not process exit.
-    if (job.repl && !job.done) { job.done = true; job.push({ type: 'done', exitCode: 0 }); }
+    if (job.repl && !job.done) {
+      job.done = true;
+      job.exitCode = job.exitCode ?? 0;
+      job.push({ type: 'done', ...job.snapshot() });
+    }
   }
 
   if (/candidate\(s\)/.test(lown) && /^(exploit|test|analyze|review)\b/.test(lown)) job.agentsDone += 1;
@@ -2454,6 +2499,18 @@ function ingestLine(job, rawLine) {
     const nm = failed[1];
     job.agentStatus[nm] = { ...(job.agentStatus[nm] || {}), status: 'failed' };
     job.push({ type: 'agent', name: nm, status: 'failed' });
+  }
+
+  // Keep SSE clients in step with the lifecycle, not only the log stream. The
+  // phase, agent counters and runId are rendered from snapshot/done events; if
+  // we wait for the child to exit, a live view stays frozen at "starting" and
+  // the sidebar/live-extras never learn the runId.
+  if (!job.done) {
+    const syncKey = [job.phase, job.agents, job.agentsDone, job.runId || '', job.reportUrl || ''].join('|');
+    if (job._syncKey !== syncKey) {
+      job._syncKey = syncKey;
+      job.push({ type: 'snapshot', ...job.snapshot() });
+    }
   }
 }
 
@@ -2736,7 +2793,7 @@ async function startJob(body) {
     job.exitCode = code;
     job.phase = job.phase === 'paused (quota)' || job.phase === 'paused (auth)' ? job.phase : 'complete';
     job.push({ type: 'snapshot', ...job.snapshot() });
-    job.push({ type: 'done', exitCode: code });
+    job.push({ type: 'done', ...job.snapshot(), exitCode: code });
     if (job.runId) {
       const status = code === 0 ? 'completed' : 'failed';
       const agents = job.agentStatus ? Object.keys(job.agentStatus) : [];
@@ -2745,9 +2802,13 @@ async function startJob(body) {
     }
   });
   child.on('error', (err) => {
+    if (job.done) return;
     job.done = true;
+    job.exitCode = -1;
+    job.phase = 'failed';
     job.push({ type: 'log', line: `[web] failed to start neurosploit: ${err.message}` });
-    job.push({ type: 'done', exitCode: -1 });
+    job.push({ type: 'snapshot', ...job.snapshot() });
+    job.push({ type: 'done', ...job.snapshot(), exitCode: -1 });
   });
   return job;
 }
@@ -2928,14 +2989,23 @@ async function startJobViaRepl(body) {
   child.on('close', async (code) => {
     if (buf.trim()) ingestLine(job, buf);
     await reloadFinalFindings(job);
-    job.push({ type: 'snapshot', ...job.snapshot() });
-    if (!job.done) { job.done = true; job.push({ type: 'done', exitCode: code }); }
+    const alreadyDone = job.done;
     job.exitCode = code;
+    if (!alreadyDone) {
+      job.done = true;
+      if (!job.phase || job.phase === 'starting') job.phase = code === 0 ? 'complete' : 'failed';
+    }
+    job.push({ type: 'snapshot', ...job.snapshot() });
+    if (!alreadyDone) job.push({ type: 'done', ...job.snapshot(), exitCode: code });
   });
   child.on('error', (err) => {
+    if (job.done) return;
     job.done = true;
+    job.exitCode = -1;
+    job.phase = 'failed';
     job.push({ type: 'log', line: `[web] failed to start neurosploit: ${err.message}` });
-    job.push({ type: 'done', exitCode: -1 });
+    job.push({ type: 'snapshot', ...job.snapshot() });
+    job.push({ type: 'done', ...job.snapshot(), exitCode: -1 });
   });
   for (const line of script) child.stdin.write(line + '\n');
   return job;
@@ -2976,14 +3046,23 @@ function relaunchJobViaRepl(job) {
   child.on('close', async (code) => {
     if (buf.trim()) ingestLine(job, buf);
     await reloadFinalFindings(job);
-    job.push({ type: 'snapshot', ...job.snapshot() });
-    if (!job.done) { job.done = true; job.push({ type: 'done', exitCode: code }); }
+    const alreadyDone = job.done;
     job.exitCode = code;
+    if (!alreadyDone) {
+      job.done = true;
+      if (!job.phase || job.phase === 'starting' || job.phase === 'resuming') job.phase = code === 0 ? 'complete' : 'failed';
+    }
+    job.push({ type: 'snapshot', ...job.snapshot() });
+    if (!alreadyDone) job.push({ type: 'done', ...job.snapshot(), exitCode: code });
   });
   child.on('error', (err) => {
+    if (job.done) return;
     job.done = true;
+    job.exitCode = -1;
+    job.phase = 'failed';
     job.push({ type: 'log', line: `[web] failed to resume neurosploit: ${err.message}` });
-    job.push({ type: 'done', exitCode: -1 });
+    job.push({ type: 'snapshot', ...job.snapshot() });
+    job.push({ type: 'done', ...job.snapshot(), exitCode: -1 });
   });
   // Re-apply the engagement shape, then continue. Over a pipe the REPL also
   // auto-continues on its own; a second /continue while working is a harmless
@@ -3016,6 +3095,7 @@ function loadPersistedJobs() {
     job.agents = rec.agents || 0;
     job.agentsDone = rec.agentsDone || 0;
     job.reportUrl = rec.reportUrl || null;
+    job.exitCode = rec.exitCode ?? null;
     job.startedAt = rec.startedAt || Date.now();
     job.repl = !!rec.interactive;
     job.launch = rec.launch || null;
@@ -4052,7 +4132,12 @@ async function handleRequest(req, res, webAuth) {
       if (!alive) {
         // Nothing left to stop (the run already exited — e.g. it failed to
         // launch). Mark it done so the UI stops showing it as running.
-        if (!job.done) { job.done = true; job.phase = 'stopped'; job.push({ type: 'done', exitCode: job.exitCode ?? 0 }); }
+        if (!job.done) {
+          job.done = true;
+          job.phase = 'stopped';
+          job.push({ type: 'snapshot', ...job.snapshot() });
+          job.push({ type: 'done', ...job.snapshot(), exitCode: job.exitCode ?? 0 });
+        }
         return sendJson(res, 200, { ok: true, note: 'already stopped' });
       }
       if (job.repl && child.stdin && child.stdin.writable) {

@@ -477,3 +477,152 @@ test('pruning: finished jobs are evicted with their file, idle REPL children are
   }
   assert.deepEqual(children[1].kills, ['SIGTERM'], 'the idle REPL child gets SIGTERM');
 });
+
+test('run state: a fresh CLI heartbeat is running in list, detail and stats; a stale one is interrupted', async (t) => {
+  const app = fixture(t);
+  const fresh = 'ns-1700000010000-fresh.example';
+  const stale = 'ns-1700000000000-stale.example';
+  const runsDir = path.join(app.root, 'runs');
+  for (const id of [fresh, stale]) {
+    const dir = path.join(runsDir, id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({ state: 'running', target: id.replace(/^ns-\d+-/, '') }));
+    fs.writeFileSync(path.join(dir, 'findings.json'), '[]');
+    fs.writeFileSync(path.join(dir, 'meta.json'), '{}');
+    fs.writeFileSync(path.join(dir, 'audit.jsonl'), '{}\n');
+  }
+  const old = new Date(Date.now() - 10 * 60 * 1000);
+  fs.utimesSync(path.join(runsDir, stale, 'audit.jsonl'), old, old);
+  fs.utimesSync(path.join(runsDir, stale), old, old);
+  await app.start();
+  const auth = await login(app, app.accounts.admin);
+
+  const runs = await (await app.request('/api/runs', { headers: auth.headers })).json();
+  assert.equal(runs.find((r) => r.id === fresh).state, 'running');
+  assert.equal(runs.find((r) => r.id === stale).state, 'interrupted');
+
+  const freshDetail = await (await app.request(`/api/runs/${fresh}`, { headers: auth.headers })).json();
+  const staleDetail = await (await app.request(`/api/runs/${stale}`, { headers: auth.headers })).json();
+  assert.equal(freshDetail.status.state, 'running', 'detail uses the same heartbeat rule as the sidebar');
+  assert.equal(staleDetail.status.state, 'interrupted');
+
+  const stats = await (await app.request('/api/stats', { headers: auth.headers })).json();
+  assert.equal(stats.runs.find((r) => r.id === fresh).state, 'running');
+  assert.equal(stats.runs.find((r) => r.id === stale).state, 'interrupted');
+});
+
+test('run state: a persisted interrupted job is not live, even over a fresh run heartbeat', async (t) => {
+  const app = fixture(t);
+  const rid = 'ns-1700000020000-persisted.example';
+  const dir = path.join(app.root, 'runs', rid);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({ state: 'running', target: 'persisted.example' }));
+  fs.writeFileSync(path.join(dir, 'findings.json'), '[]');
+  fs.writeFileSync(path.join(dir, 'meta.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'audit.jsonl'), '{}\n');
+  const jobsDir = path.join(app.configDir, 'web-jobs');
+  fs.mkdirSync(jobsDir, { recursive: true });
+  fs.writeFileSync(path.join(jobsDir, 'job-interrupted.json'), JSON.stringify({
+    id: 'job-interrupted', runId: rid, target: 'persisted.example', name: 'persisted',
+    interactive: true, done: false, findings: [], feedTail: [], savedAt: Date.now(),
+    launch: { mode: 'run' },
+  }));
+  await app.start();
+  const auth = await login(app, app.accounts.admin);
+
+  const jobs = await (await app.request('/api/exploit', { headers: auth.headers })).json();
+  const job = jobs.find((j) => j.id === 'job-interrupted');
+  assert.equal(job.interrupted, true);
+  assert.equal(job.state, 'interrupted');
+
+  const runs = await (await app.request('/api/runs', { headers: auth.headers })).json();
+  const listed = runs.find((r) => r.id === rid);
+  assert.equal(listed.state, 'interrupted', 'persisted interrupted job is not live');
+  assert.equal(listed.jobId, undefined, 'jobId is only advertised for a live owner');
+
+  const detail = await (await app.request(`/api/runs/${rid}`, { headers: auth.headers })).json();
+  assert.equal(detail.status.state, 'interrupted');
+  const stats = await (await app.request('/api/stats', { headers: auth.headers })).json();
+  assert.equal(stats.runs.find((r) => r.id === rid).state, 'interrupted');
+});
+
+test('SSE: live snapshots carry runId/phase changes and done carries a full snapshot', async (t) => {
+  const children = [];
+  t.mock.method(childProcess, 'execFileSync', () => 'fixture 1.0.0');
+  t.mock.method(childProcess, 'spawn', () => {
+    const child = fakeChild();
+    children.push(child);
+    return child;
+  });
+  const app = fixture(t);
+  await app.start();
+  const auth = await login(app, app.accounts.admin);
+  const launch = await app.request('/api/exploit', {
+    method: 'POST', body: { mode: 'run', target: 'sync.example' }, headers: auth.headers,
+  });
+  assert.equal(launch.status, 200);
+  const { id } = await launch.json();
+  assert.equal(children.length, 1);
+
+  const sseRes = await app.request(`/api/exploit/${id}/events`, { headers: auth.headers });
+  assert.equal(sseRes.status, 200);
+  const reader = sseRes.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  const queue = [];
+  async function readWithTimeout(ms = 3000) {
+    let timer;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('SSE timeout')), ms); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  }
+  async function nextEvent() {
+    for (;;) {
+      while (buf.includes('\n\n')) {
+        const frame = buf.slice(0, buf.indexOf('\n\n'));
+        buf = buf.slice(buf.indexOf('\n\n') + 2);
+        let type = 'message';
+        let data = '';
+        for (const line of frame.split('\n')) {
+          if (line.startsWith('event:')) type = line.slice(6).trim();
+          else if (line.startsWith('data:')) data += line.slice(5).trim();
+        }
+        if (data) return { type, data: JSON.parse(data) };
+      }
+      const chunk = await readWithTimeout();
+      if (chunk.done) throw new Error('SSE closed early');
+      buf += decoder.decode(chunk.value, { stream: true });
+    }
+  }
+
+  const initial = await nextEvent();
+  assert.equal(initial.type, 'snapshot');
+  assert.equal(initial.data.runId, null);
+
+  const rid = 'ns-1700000030000-sync.example';
+  children[0].stdout.write('  · run id: ' + rid + '\n');
+  children[0].stdout.write('selected 2 agent(s): a, b\n');
+  let synced;
+  for (let i = 0; i < 20 && !synced; i++) {
+    const evt = await nextEvent();
+    if (evt.type === 'snapshot' && evt.data.runId === rid && evt.data.agents === 2) synced = evt.data;
+  }
+  assert.ok(synced, 'a snapshot is pushed as soon as the runId/phase is known');
+  assert.equal(synced.phase, 'planning');
+  assert.equal(synced.agents, 2);
+
+  children[0].stdout.write('  · phase complete — 1 validated finding(s)\n');
+  let doneEvt;
+  for (let i = 0; i < 20 && !doneEvt; i++) {
+    const evt = await nextEvent();
+    if (evt.type === 'done') doneEvt = evt.data;
+  }
+  assert.ok(doneEvt, 'done event delivered');
+  assert.equal(doneEvt.done, true);
+  assert.equal(doneEvt.state, 'complete');
+  assert.ok(Array.isArray(doneEvt.findings), 'done carries the full job snapshot, not just exitCode');
+  await reader.cancel().catch(() => {});
+});
