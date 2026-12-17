@@ -13,8 +13,9 @@ use crate::reactive::{self, ExecFn, ReactiveConfig, WorkCtx, WorkOutcome};
 use crate::types::RunConfig;
 use crate::agents::Library;
 use futures::FutureExt;
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::Sender;
 
 /// Extract operator constraints from run config (same logic as pipeline's private helper).
@@ -524,6 +525,42 @@ pub async fn run_reactive(
         d
     };
 
+    // --- Engagement mode ---
+    //
+    // The reactive engine used to be web-only regardless of what the operator
+    // asked for: `host`/`network`/`ad` engagements either never reached it
+    // (Mode::Host had no reactive dispatch) or, once dispatched, were probed as
+    // if they were an HTTP target. A bare IP/hostname with no profile is still
+    // infrastructure, not a web URL.
+    let profile = cfg
+        .profile
+        .as_deref()
+        .and_then(crate::profile::Profile::parse);
+    let target_is_url = cfg.target.starts_with("http://") || cfg.target.starts_with("https://");
+    let is_ad = matches!(&profile, Some(crate::profile::Profile::Ad));
+    let is_network = matches!(&profile, Some(crate::profile::Profile::Network));
+    let host_mode = is_ad || is_network || (profile.is_none() && !target_is_url);
+    let catalog_mode = if is_ad {
+        "ad"
+    } else if host_mode {
+        "host"
+    } else {
+        "run"
+    };
+    let directives = Arc::new(crate::pipeline::operator_directives(&cfg));
+    let _ = tx
+        .send(format!(
+            "[reactive] mode: {}",
+            if is_ad {
+                "active directory"
+            } else if host_mode {
+                "host/network"
+            } else {
+                "web"
+            }
+        ))
+        .await;
+
     // --- Recon ---
     //
     // This used to be one `pool.complete` call whose entire content was:
@@ -546,7 +583,55 @@ pub async fn run_reactive(
     // The model's guesses are kept, because a plausible subdomain is worth
     // trying, but they are labelled as guesses — the planner can tell a
     // measurement from a hypothesis only if we tell it.
-    let recon_text = if !cfg.offline {
+    let recon_text = if !cfg.offline && host_mode {
+        let host = crate::scope::host_of(&cfg.target);
+        let _ = tx.send(format!("[reactive] host recon on {host}...")).await;
+        let mut measured = String::new();
+        if target_is_url {
+            let p = crate::probe::probe_in_scope(&cfg.target, &crate::pipeline::effective_scope(&cfg)).await;
+            let _ = tx.send(format!("[reactive] {}", crate::probe::probe_summary(&p))).await;
+            measured.push_str(&measured_block(&p));
+        } else {
+            measured.push_str(&crate::svc_probe::scan_enrich_and_lookup(&cfg, &host, &tx).await);
+        }
+        // Same deterministic kernel/binary pass run_host does, when the
+        // operator supplied authorized SSH/Windows credentials.
+        if is_network || is_ad {
+            if let Some(creds) = cfg.creds_path.as_deref().and_then(|p| crate::creds::Creds::load(Path::new(p))) {
+                if let Some(ssh) = &creds.ssh {
+                    measured.push_str(&crate::kernel_recon::linux_kernel_facts(&cfg, ssh, &tx).await);
+                }
+                if let Some(win) = &creds.win {
+                    if let Some(wd) = cfg.workdir.as_deref() {
+                        measured.push_str(&crate::winbin_harvest::harvest_and_analyze(&cfg, win, Path::new(wd), &tx).await);
+                    }
+                }
+            }
+        }
+        let _ = tx.send("[reactive] asking for host surface interpretation...".into()).await;
+        let user = format!(
+            "{}{}Target: {}\n\nDETERMINISTIC RECON (measured — treat as fact):\n{}\n\nName additional in-scope hosts, services or attack paths worth testing. Do not re-scan ports already listed.",
+            directives.as_str(),
+            profile.as_ref().map(|p| p.recon_hint()).unwrap_or(""),
+            cfg.target,
+            measured.chars().take(12000).collect::<String>(),
+        );
+        let guessed = match pool.complete(crate::pipeline::HOST_RECON_SYS, &user).await {
+            Ok((_, text)) => {
+                let _ = tx.send(format!("[reactive] host surface: {} chars (unverified)", text.len())).await;
+                text
+            }
+            Err(e) => {
+                let _ = tx.send(format!("[reactive] host surface interpretation failed: {e} — continuing on measured facts alone")).await;
+                String::new()
+            }
+        };
+        if guessed.trim().is_empty() {
+            measured
+        } else {
+            format!("{measured}\n\nCANDIDATE SURFACE (model guesses — CONFIRM each before reporting anything about it):\n{guessed}")
+        }
+    } else if !cfg.offline {
         let _ = tx.send("[reactive] probing the target...".into()).await;
         let measured = {
             let p = crate::probe::probe_in_scope(&cfg.target, &crate::pipeline::effective_scope(&cfg)).await;
@@ -631,7 +716,7 @@ pub async fn run_reactive(
     // --- Deterministic probes (run before LLM agents, same as pipeline) ---
     let mut probe_loot: Vec<String> = Vec::new();
     let mut probe_evidence: Vec<String> = Vec::new();
-    if !cfg.offline {
+    if !cfg.offline && !host_mode {
         let _ = tx.send("[reactive] running deterministic probes...".into()).await;
         let probe_timeout: u64 = 15;
 
@@ -736,6 +821,32 @@ pub async fn run_reactive(
         let _ = graph.save(&graph_dir);
     }
 
+    // Verify what deterministic recon already surfaced (a hardcoded token in a
+    // served file, credentials in a scan) before the first worker starts, so
+    // wave one can reuse them instead of re-discovering.
+    let live_sessions: Arc<Mutex<LiveSessions>> = Arc::new(Mutex::new(LiveSessions::default()));
+    {
+        let loot = ladder_loot(&graph, &probe_loot);
+        let new_facts = ladder_step(&cfg, &live_sessions, &loot, &tx).await;
+        if !new_facts.is_empty() {
+            let goal = graph
+                .exploration
+                .nodes
+                .iter()
+                .find(|n| n.kind == crate::exploration_graph::ExplorationKind::Goal)
+                .map(|n| n.id.clone())
+                .unwrap_or_else(|| {
+                    graph
+                        .exploration
+                        .add_goal(&format!("Assess {}", cfg.target), "credential-ladder")
+                });
+            for f in new_facts {
+                graph.exploration.add_fact(&f, &goal, "credential-ladder");
+            }
+            let _ = graph.save(&graph_dir);
+        }
+    }
+
     // --- Build reactive config ---
     let reactive_cfg = ReactiveConfig {
         target: cfg.target.clone(),
@@ -744,6 +855,7 @@ pub async fn run_reactive(
         state_dir: Some(graph_dir.clone()),
         workdir: Some(std::path::PathBuf::from(&workdir)),
         planner: PlannerConfig::default(),
+        profile: Some(catalog_mode.to_string()),
         ..ReactiveConfig::new(&cfg.target)
     };
 
@@ -836,6 +948,8 @@ pub async fn run_reactive(
             None
         };
     let tx2 = tx.clone();
+    let live_for_exec = live_sessions.clone();
+    let directives_for_exec = directives.clone();
     let budget_for_exec = tool_budget.clone();
     let probe_context: Arc<String> = Arc::new(if probe_loot.is_empty() {
         String::new()
@@ -855,20 +969,38 @@ pub async fn run_reactive(
         let probe_context = probe_context.clone();
         let constraints = constraints.clone();
         let tool_budget = budget_for_exec.clone();
+        let live = live_for_exec.clone();
+        let directives = directives_for_exec.clone();
 
         async move {
             let _ = tx.send(format!("[reactive] worker: {:?} on {}", intent.action, intent.target)).await;
 
-            // Build system + user prompts based on intent action
+            // Build system + user prompts based on intent action. In host/AD
+            // mode the same actions mean infrastructure work, not HTTP probing.
             let role = match intent.action {
+                IntentAction::Recon if catalog_mode == "ad" => {
+                    "You are an Active Directory reconnaissance specialist on an AUTHORIZED engagement. Enumerate the domain: users, groups, computers, trusts, shares, delegation and certificate services with netexec/impacket/bloodhound-python/ldapsearch. Stay in scope; never brute-force or run destructive actions."
+                }
+                IntentAction::Recon if catalog_mode == "host" => {
+                    "You are an infrastructure reconnaissance specialist on an AUTHORIZED engagement against a HOST/IP. Enumerate services, versions, shares and auth surfaces with nmap/netexec/smbclient/ssh. Stay in scope; never brute-force or run destructive actions."
+                }
                 IntentAction::Recon => {
                     "You are a web security reconnaissance specialist. Enumerate the target surface: endpoints, parameters, technologies."
+                }
+                IntentAction::Exploit | IntentAction::Fuzz if catalog_mode != "run" => {
+                    "You are an infrastructure exploitation specialist on an AUTHORIZED engagement. Test the specific vulnerability described against the named service with the relevant tool (netexec/impacket/nmap scripts/ssh), proving impact without destructive actions or denial of service."
                 }
                 IntentAction::Exploit | IntentAction::Fuzz => {
                     "You are a penetration testing specialist. Test the specific vulnerability described."
                 }
                 IntentAction::Validate => {
                     "You are a security validation specialist. Verify whether the described finding is real."
+                }
+                IntentAction::Chain if catalog_mode == "ad" => {
+                    "You are an Active Directory privilege escalation and lateral movement specialist. Follow the described attack path inside the authorized domain (ACLs, delegation, ADCS, coercion, credential reuse) and record each confirmed gain as a Fact."
+                }
+                IntentAction::Chain if catalog_mode == "host" => {
+                    "You are a Linux/Windows privilege escalation and lateral movement specialist. Reuse the described credentials/sessions to escalate and move within scope, and record each confirmed gain as a Fact."
                 }
                 IntentAction::Chain => {
                     "You are a privilege escalation and lateral movement specialist. Attempt to chain from the described foothold."
@@ -877,6 +1009,12 @@ pub async fn run_reactive(
                     "You are a security testing agent. Execute the task precisely."
                 }
             };
+            let directives_block = if host_mode {
+                format!("\n{}\n{}", directives.as_str(), crate::pipeline::HOST_TOOLING)
+            } else {
+                String::new()
+            };
+            let session_block = live.lock().unwrap().prompt_block();
             let system_prompt = format!("{role}\n\n{REPORTING_CONTRACT}");
             let system = system_prompt.as_str();
 
@@ -913,7 +1051,7 @@ pub async fn run_reactive(
                 };
                 format!(
                     "\n\nTOOL CATALOG (ids you can call):\n{}{}",
-                    crate::toolbox::agent_catalog("run"),
+                    crate::toolbox::agent_catalog(catalog_mode),
                     shell
                 )
             } else {
@@ -923,17 +1061,19 @@ pub async fn run_reactive(
             let ad_block = crate::ad_recipe::prompt_block(cfg.workdir.as_deref());
 
             let user = format!(
-                "Target: {}\nTask: {:?}\nSpecific target: {}\nRationale: {}\
-                 {}{}{}{}{}{}{}\n\
+                "Target: {}\nTask: {:?}\nSpecific target: {}\nRationale: {}{}\
+                 {}{}{}{}{}{}{}{}\n\
                  Execute this task. Report results using the prefixes: Finding:, Fact:, Negative:\n\
                  {}",
                 cfg.target,
                 intent.action,
                 intent.target,
                 intent.rationale,
+                directives_block,
                 if methodology.is_empty() { String::new() } else { format!("\n\n{}", methodology) },
                 mcp_block,
                 probe_block,
+                session_block,
                 activity_block,
                 catalog_block,
                 c2x_block,
@@ -992,7 +1132,9 @@ pub async fn run_reactive(
                     .await;
                 for run in &ar.runs {
                     let combined = format!("{}\n{}", run.stdout, run.stderr);
-                    for r in crate::ad_evidence::classify(&run.tool, &combined) {
+                    let receipts = crate::ad_evidence::classify(&run.tool, &combined);
+                    crate::ad_recipe::record(cfg.workdir.as_deref(), &receipts);
+                    for r in receipts {
                         let f = r.fact();
                         if !ad_facts.contains(&f) {
                             ad_facts.push(f);
@@ -1126,6 +1268,38 @@ pub async fn run_reactive(
                 }
             }
 
+            // Harvest credentials from this worker's output and verify them NOW,
+            // before the next intents are planned: verified sessions go into
+            // every later worker's prompt and return as facts so the chain
+            // continues from a real foothold in the same run.
+            let mut worker_loot: Vec<String> = response
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            for mut a in crate::economy::harvest_text(&format!("reactive:{}", intent.id), &response) {
+                if a.host.is_empty() {
+                    a.host = crate::scope::host_of(&cfg.target);
+                }
+                let cred_line = match a.kind.as_str() {
+                    "token" | "apikey" => format!("token:{}@{}", a.secret, a.host),
+                    "hash" => format!("cred:{}:{}@{}", a.username, a.secret, a.host),
+                    "credential" if !a.username.is_empty() => {
+                        format!("{}:{}@{}", a.username, a.secret, a.host)
+                    }
+                    _ => String::new(),
+                };
+                if !cred_line.is_empty() {
+                    worker_loot.push(cred_line);
+                }
+                let _ = crate::economy::record(a).await;
+            }
+            for f in ladder_step(&cfg, &live, &worker_loot, &tx).await {
+                if !facts.contains(&f) {
+                    facts.push(f);
+                }
+            }
+
             let ok = !findings.is_empty() || !facts.is_empty() || !negatives.is_empty();
             let summary = format!(
                 "{} finding(s), {} fact(s), {} negative(s)",
@@ -1192,11 +1366,17 @@ pub async fn run_reactive(
     // target root — an unanchored claim is unmeasured, not false.
     let mut findings = crate::gates::enforce(&cfg, findings, &tx).await;
 
-    // Credential reuse and privilege escalation. Appended after the gates:
-    // `credtest` and `privesc` verified these on the wire themselves, so a
-    // re-probe would be measuring the same thing twice, and the gate's HTTP
-    // model has nothing to say about an SSH session.
-    findings.extend(credential_ladder(&cfg, &final_graph, &probe_loot, &tx).await);
+    // Credential reuse and privilege escalation. Most of this ran mid-run
+    // (each worker's output was probed as it arrived); this last pass catches
+    // anything only the final graph carries and appends the book's findings.
+    // Appended after the gates: `credtest` and `privesc` verified these on the
+    // wire themselves, so a re-probe would be measuring the same thing twice,
+    // and the gate's HTTP model has nothing to say about an SSH session.
+    {
+        let final_loot = ladder_loot(&final_graph, &probe_loot);
+        let _ = ladder_step(&cfg, &live_sessions, &final_loot, &tx).await;
+    }
+    findings.extend(live_sessions.lock().unwrap().findings.clone());
 
     RunOutput {
         target: cfg.target.clone(),
@@ -1232,45 +1412,101 @@ fn ladder_loot(graph: &DualGraph, probe_loot: &[String]) -> Vec<String> {
     loot
 }
 
-/// Try the credentials this run produced, then escalate over what works.
+/// Live credential/session state shared by every worker in one reactive run.
 ///
-/// `credtest` and `privesc` were reachable from `pipeline.rs` only. Since
-/// `autoconfig` turns the reactive engine on by default, that meant the
-/// default run parsed no credentials, tried none and escalated nothing: a
-/// credential a worker harvested stayed a line of text in the graph, and the
-/// run ended there. Every escalation module the repository owns —
-/// `credtest`, `privesc`, `pivot`, `nday_restore` — sat behind the engine
-/// nobody runs.
+/// The ladder used to run once, after the engine had already stopped: a
+/// credential a worker pulled out of a sourcemap or JS bundle was only written
+/// to the graph and tried after there was no work left to use it. This book is
+/// populated mid-run — as each worker finishes — and every later worker gets
+/// the verified sessions in its prompt, so a foothold found in one round is
+/// reused by the next workers of the same run.
+#[derive(Default)]
+struct LiveSessions {
+    /// Credential+host+service combinations already probed (a probe is a connection).
+    attempted: HashSet<String>,
+    /// Sessions verified on the wire, in discovery order.
+    sessions: Vec<crate::credtest::ProbeResult>,
+    /// Read-only privesc enumeration lines from verified SSH/WinRM sessions.
+    privesc: Vec<String>,
+    /// Findings the ladder produced (credential reuse + privesc).
+    findings: Vec<crate::types::Finding>,
+    /// Footholds already escalated, so privesc runs once per session.
+    escalated: HashSet<String>,
+}
+
+impl LiveSessions {
+    fn finding_id(&self, kind: &str) -> String {
+        format!("reactive-{kind}-{}", self.findings.len())
+    }
+
+    fn has_session(&self, r: &crate::credtest::ProbeResult) -> bool {
+        self.sessions.iter().any(|s| {
+            s.host == r.host
+                && s.service == r.service
+                && s.credential.user == r.credential.user
+                && s.credential.secret == r.credential.secret
+        })
+    }
+
+    /// Session block injected into every subsequent worker's prompt.
+    fn prompt_block(&self) -> String {
+        if self.sessions.is_empty() && self.privesc.is_empty() {
+            return String::new();
+        }
+        let mut s = String::from(
+            "\n\nVERIFIED SESSIONS (confirmed by the harness earlier in THIS run — reuse these directly, do not re-harvest or re-probe them):\n",
+        );
+        for r in &self.sessions {
+            if r.credential.kind == "token" {
+                s.push_str(&format!(
+                    "- token/API key on {} via {} — `{}` is VALID (send it as Authorization: Bearer or X-Api-Key)\n",
+                    r.host, r.service, r.credential.secret
+                ));
+            } else {
+                s.push_str(&format!(
+                    "- {}@{} via {} — {} `{}` is VALID (use sshpass/netexec/impacket/curl as appropriate)\n",
+                    r.credential.user, r.host, r.service, r.credential.kind, r.credential.secret
+                ));
+            }
+        }
+        if !self.privesc.is_empty() {
+            s.push_str("Privilege-escalation findings from those sessions:\n");
+            for l in self.privesc.iter().take(20) {
+                s.push_str(&format!("- {l}\n"));
+            }
+        }
+        s.push_str(
+            "Continue from these authenticated footholds; stay in scope and use the exact host/credential above.\n",
+        );
+        s
+    }
+}
+
+/// Try credentials in `loot`, update the shared session book, and return the
+/// verified-access fact lines to write into the exploration graph.
 ///
-/// This is the pipeline's ladder, run once at the end of a reactive run over
-/// everything the run produced: the deterministic probe loot plus every fact
-/// the workers wrote into the graph. Nothing here sprays. `credtest::probe`
-/// makes one authenticated connection attempt per credential and service,
-/// against hosts this run already put in scope, and `privesc` enumerates
-/// read-only over a session that has already authenticated.
-///
-/// Verified access is reported as a finding because that is what it is: at
-/// the end of a reactive run there is no next round to hand loot to, so a
-/// confirmed foothold that only became a loot line would be a foothold
-/// nobody is told about.
-async fn credential_ladder(
+/// This is the pipeline's ladder (`credtest` → `privesc`) made callable at any
+/// point during a reactive run. It never sprays: `credtest::probe` makes one
+/// authenticated connection attempt per credential and service against hosts
+/// this run already put in scope. Already-attempted combinations are skipped so
+/// concurrent workers do not probe the same credential twice.
+async fn ladder_step(
     cfg: &RunConfig,
-    graph: &DualGraph,
-    probe_loot: &[String],
+    book: &Arc<Mutex<LiveSessions>>,
+    loot: &[String],
     tx: &Sender<String>,
-) -> Vec<crate::types::Finding> {
+) -> Vec<String> {
     // `--offline` means no packets. A credential probe is a connection.
     if cfg.offline {
         return Vec::new();
     }
 
-    let loot = ladder_loot(graph, probe_loot);
-    let creds = crate::credtest::parse_loot(&loot);
+    let creds = crate::credtest::parse_loot(loot);
     if creds.is_empty() {
         return Vec::new();
     }
 
-    let mut hosts_hint = crate::credtest::known_hosts("", &loot);
+    let mut hosts_hint = crate::credtest::known_hosts("", loot);
     // A credential whose loot line named no host still has one obvious
     // candidate: the engagement's own target. `known_hosts` only recovers
     // bare IPs, so a domain target is otherwise never tried.
@@ -1279,7 +1515,8 @@ async fn credential_ladder(
         hosts_hint.push(own_host);
     }
 
-    let mut results = Vec::new();
+    let mut verified_new: Vec<crate::credtest::ProbeResult> = Vec::new();
+    let mut attempted_now = 0usize;
     for c in &creds {
         let targets: Vec<String> = if c.host.is_empty() {
             hosts_hint.clone()
@@ -1288,60 +1525,96 @@ async fn credential_ladder(
         };
         for h in targets.iter().take(5) {
             for svc in crate::credtest::services_for(c) {
+                let key = format!("{}|{}|{}|{}|{}", c.user, c.secret, h, svc, c.kind);
+                {
+                    let mut b = book.lock().unwrap();
+                    if !b.attempted.insert(key) {
+                        continue;
+                    }
+                }
+                attempted_now += 1;
                 let secs = 15u64;
                 if let Some(r) = crate::credtest::probe(c, h, svc, secs, |cmd| async move {
                     crate::pipeline::recon_tool_timed(cfg, "sh", &cmd, secs + 5).await
                 })
                 .await
                 {
-                    results.push(r);
+                    if r.verified {
+                        let mut b = book.lock().unwrap();
+                        if !b.has_session(&r) {
+                            let id = b.finding_id("cred");
+                            b.findings.push(crate::types::Finding {
+                                id,
+                                agent: "credtest".into(),
+                                severity: "high".into(),
+                                title: format!(
+                                    "Credential reuse — `{}` authenticates on `{}` over {}; an attacker holding this credential gains an authenticated session on that host",
+                                    r.credential.user, r.host, r.service
+                                ),
+                                endpoint: r.host.clone(),
+                                validated: true,
+                                validation_level: "wire".into(),
+                                ..Default::default()
+                            });
+                            b.sessions.push(r.clone());
+                            verified_new.push(r);
+                        }
+                    }
                 }
             }
         }
     }
 
-    let verified = results.iter().filter(|r| r.verified).count();
-    if !results.is_empty() {
+    if attempted_now > 0 {
         let _ = tx
             .send(format!(
-                "[reactive] 🔑 credential test: {verified}/{} probe(s) authenticated ({} credential(s) from loot)",
-                results.len(),
+                "[reactive] 🔑 credential test: {} verified of {} new probe(s) ({} credential(s) from loot)",
+                verified_new.len(),
+                attempted_now,
                 creds.len()
             ))
             .await;
     }
 
-    let mut out: Vec<crate::types::Finding> = Vec::new();
-    for (i, r) in results.iter().filter(|r| r.verified).enumerate() {
+    for r in &verified_new {
         let _ = tx
             .send(format!(
-                "[reactive] 🔑 VERIFIED: {}@{} via {}",
+                "[reactive] 🔑 VERIFIED: {}@{} via {} — reusing in subsequent workers",
                 r.credential.user, r.host, r.service
             ))
             .await;
-        out.push(crate::types::Finding {
-            id: format!("reactive-cred-{i}"),
-            agent: "credtest".into(),
-            severity: "high".into(),
-            title: format!(
-                "Credential reuse — `{}` authenticates on `{}` over {}; an attacker holding this credential gains an authenticated session on that host",
-                r.credential.user, r.host, r.service
-            ),
-            endpoint: r.host.clone(),
-            validated: true,
-            validation_level: "wire".into(),
-            ..Default::default()
-        });
-    }
 
-    // A verified SSH/WinRM session is a foothold, not an endpoint: run the
-    // standard read-only enumeration over it now, rather than leaving "you
-    // have a shell" as a lead nothing acts on.
-    for (i, r) in results
-        .iter()
-        .filter(|r| r.verified && (r.service == "ssh" || r.service == "winrm"))
-        .enumerate()
-    {
+        // Persist verified material in the economy vault so a later run can
+        // reuse it even without this run's prompt context.
+        let kind = match r.credential.kind.as_str() {
+            "hash" => "hash",
+            "token" => "token",
+            _ => "credential",
+        };
+        let _ = crate::economy::record(crate::economy::ArtifactInput {
+            kind: kind.into(),
+            source: "reactive".into(),
+            host: r.host.clone(),
+            username: r.credential.user.clone(),
+            secret: r.credential.secret.clone(),
+            note: format!("verified over {}", r.service),
+            origin: "credential_ladder".into(),
+        })
+        .await;
+
+        // A verified SSH/WinRM session is a foothold, not an endpoint: run the
+        // standard read-only enumeration over it now, rather than leaving "you
+        // have a shell" as a lead nothing acts on.
+        if r.service != "ssh" && r.service != "winrm" {
+            continue;
+        }
+        let key = format!("{}|{}|{}|{}", r.host, r.service, r.credential.user, r.credential.secret);
+        {
+            let mut b = book.lock().unwrap();
+            if !b.escalated.insert(key) {
+                continue;
+            }
+        }
         let secs = 20u64;
         let facts = if r.service == "ssh" {
             crate::privesc::linux_privesc(&r.credential, &r.host, secs, |cmd| async move {
@@ -1361,18 +1634,22 @@ async fn credential_ladder(
         let _ = tx
             .send(format!("[reactive] 🔺 privesc on {}: {}", r.host, f.loot.join("; ")))
             .await;
-        for (j, line) in f.loot.iter().enumerate() {
+        let mut b = book.lock().unwrap();
+        b.privesc.extend(f.loot.iter().cloned());
+        let endpoint = r.host.clone();
+        for line in &f.loot {
             // `privesc` states its own confidence in the loot line: it writes
             // VERIFIED only for the two cases it proved with a second call,
             // and leaves everything else explicitly untested. Carry that
             // distinction into the report instead of flattening it.
             let proven = line.contains("VERIFIED");
-            out.push(crate::types::Finding {
-                id: format!("reactive-privesc-{i}-{j}"),
+            let id = b.finding_id("privesc");
+            b.findings.push(crate::types::Finding {
+                id,
                 agent: "privesc".into(),
                 severity: if proven { "critical".into() } else { "medium".into() },
                 title: line.clone(),
-                endpoint: r.host.clone(),
+                endpoint: endpoint.clone(),
                 validated: proven,
                 validation_level: if proven { "wire".into() } else { "hypothesis".into() },
                 review_status: if proven { String::new() } else { "needs-review".into() },
@@ -1387,7 +1664,33 @@ async fn credential_ladder(
         }
     }
 
-    out
+    crate::credtest::verified_loot(&verified_new)
+}
+
+/// Try the credentials this run produced, then escalate over what works.
+///
+/// `credtest` and `privesc` were reachable from `pipeline.rs` only. Since
+/// `autoconfig` turns the reactive engine on by default, that meant the
+/// default run parsed no credentials, tried none and escalated nothing: a
+/// credential a worker harvested stayed a line of text in the graph, and the
+/// run ended there. Every escalation module the repository owns —
+/// `credtest`, `privesc`, `pivot`, `nday_restore` — sat behind the engine
+/// nobody runs.
+///
+/// Kept as the one-shot entry point the tests and any late caller use; a live
+/// run shares one [`LiveSessions`] across workers through [`ladder_step`].
+#[allow(dead_code)]
+async fn credential_ladder(
+    cfg: &RunConfig,
+    graph: &DualGraph,
+    probe_loot: &[String],
+    tx: &Sender<String>,
+) -> Vec<crate::types::Finding> {
+    let book = Arc::new(Mutex::new(LiveSessions::default()));
+    let loot = ladder_loot(graph, probe_loot);
+    let _ = ladder_step(cfg, &book, &loot, tx).await;
+    let findings = book.lock().unwrap().findings.clone();
+    findings
 }
 
 #[cfg(test)]
@@ -1439,6 +1742,30 @@ mod credential_ladder_tests {
         let g = graph_with_fact("HSTS not set on example.test");
         let (tx, _rx) = tokio::sync::mpsc::channel(16);
         assert!(credential_ladder(&cfg, &g, &[], &tx).await.is_empty());
+    }
+
+    #[test]
+    fn a_verified_session_is_offered_to_later_workers() {
+        let mut book = LiveSessions::default();
+        assert!(book.prompt_block().is_empty());
+        book.sessions.push(crate::credtest::ProbeResult {
+            credential: crate::credtest::Credential {
+                user: "deploy".into(),
+                secret: "Sup3rS3cret".into(),
+                host: "10.0.0.5".into(),
+                kind: "password".into(),
+            },
+            service: "ssh".into(),
+            host: "10.0.0.5".into(),
+            verified: true,
+            command: "true".into(),
+            evidence: String::new(),
+        });
+        let block = book.prompt_block();
+        assert!(block.contains("deploy@10.0.0.5"));
+        assert!(block.contains("Sup3rS3cret"));
+        assert!(block.contains("via ssh"));
+        assert!(book.has_session(&book.sessions[0]));
     }
 }
 

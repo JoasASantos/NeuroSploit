@@ -321,7 +321,7 @@ fn score_analysis(result: &mut AnalysisResult) {
         if lower.contains("password") || lower.contains("passwd") || lower.contains("secret") {
             result.vuln_indicators.push(VulnIndicator {
                 function: String::new(),
-                indicator: format!("Hardcoded sensitive string: {}", &s.value[..s.value.len().min(60)]),
+                indicator: format!("Hardcoded sensitive string: {}", crate::limits::head(&s.value, 60)),
                 severity: "High".into(),
                 description: "Potential hardcoded credential or secret".into(),
             });
@@ -329,7 +329,7 @@ fn score_analysis(result: &mut AnalysisResult) {
         if lower.starts_with("http://") || lower.starts_with("https://") {
             result.vuln_indicators.push(VulnIndicator {
                 function: String::new(),
-                indicator: format!("Embedded URL: {}", &s.value[..s.value.len().min(80)]),
+                indicator: format!("Embedded URL: {}", crate::limits::head(&s.value, 80)),
                 severity: "Info".into(),
                 description: "Hardcoded URL — potential C2 or API endpoint".into(),
             });
@@ -418,7 +418,7 @@ pub fn format_for_llm(result: &AnalysisResult) -> String {
     if !interesting_strings.is_empty() {
         s.push_str("INTERESTING STRINGS:\n");
         for st in &interesting_strings {
-            s.push_str(&format!("  {} @ {}\n", &st.value[..st.value.len().min(100)], st.addr));
+            s.push_str(&format!("  {} @ {}\n", crate::limits::head(&st.value, 100), st.addr));
         }
     }
 

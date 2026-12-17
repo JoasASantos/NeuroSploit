@@ -954,12 +954,22 @@ fn safe_slice(s: &str, start: usize, end: usize) -> String {
 
 fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max { s.to_string() }
-    else { format!("{}…", &s[..max]) }
+    else { format!("{}…", crate::limits::head(s, max)) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncate_never_splits_a_character() {
+        let s = "senha — inválida €";
+        for max in 0..s.len() {
+            let t = truncate(s, max);
+            assert!(t.ends_with('…'), "max {max}: {t:?}");
+            assert!(s.starts_with(t.trim_end_matches('…')), "max {max}: {t:?}");
+        }
+    }
 
     #[test]
     fn test_content_type_detection() {

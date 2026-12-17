@@ -1083,8 +1083,15 @@ async function startExploitation() {
   $('#btnLaunch').disabled = true;
   $('#btnLaunch').textContent = 'Starting…';
   try {
-    const { id } = await api('/api/exploit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, extraArgs: typeof collectExtraArgs === 'function' ? collectExtraArgs() : {} }) });
-    attachLiveJob(id, body.target || body.repo, name, body.agents);
+    const res = await apiFetch('/api/exploit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({ ...body, extraArgs: typeof collectExtraArgs === 'function' ? collectExtraArgs() : {} }),
+    });
+    const out = await res.json().catch(() => ({}));
+    // 409: this engagement is already running — attach to the existing job.
+    if (!res.ok && !(res.status === 409 && out.id)) throw new Error(out.error || `/api/exploit → ${res.status}`);
+    attachLiveJob(out.id, body.target || body.repo, name, body.agents);
   } catch (e) {
     toast(`Failed to start: ${e.message}`, 'error', 9000);
   } finally {
@@ -8083,7 +8090,7 @@ async function deleteAllRuns() {
   const n = (state.runs || []).length;
   if (!confirm(`Delete all ${n} run(s) permanently?\n\nFindings, evidence, PoCs and reports are removed. This cannot be undone.`)) return;
   try {
-    const r = await api('/api/runs', { method: 'DELETE' });
+    const r = await api('/api/runs', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: 'DELETE ALL' }) });
     toast(`${r.deleted ?? n} run(s) deleted`, 'ok');
     await refreshRuns();
   } catch (e) { toast(e.message, 'error'); }
@@ -11012,7 +11019,7 @@ $('#btnC2TaskRun')?.addEventListener('click', async () => {
 // because a reference that silently vanishes reads as the model not knowing.
 // ---------------------------------------------------------------------------
 
-const chat = { id: null, list: [], refs: [], streaming: false, picker: null };
+const chat = { id: null, list: [], refs: [], streaming: false, picker: null, activePlan: null, planningMsg: '', selectedWorkerId: null, wfTab: 'workflow' };
 
 async function loadChat() {
   try {
@@ -11020,8 +11027,9 @@ async function loadChat() {
   } catch { chat.list = []; }
   renderChatList();
   await loadChatModels();
-  if (!chat.id && chat.list.length) openChat(chat.list[0].id);
-  else if (!chat.list.length) renderChatStream(null);
+  if (chat.id && !chat.streaming) openChat(chat.id);
+  else if (!chat.id && chat.list.length) openChat(chat.list[0].id);
+  else if (!chat.list.length) { chat.activePlan = null; renderChatStream(null); renderChatWorkflow(); }
 }
 
 async function loadChatModels() {
@@ -11073,28 +11081,206 @@ function renderChatList() {
   }));
 }
 
+let chatStreamCtrl = null;
+
+async function consumeChatSse(response, chatId) {
+  const stream = $('#chatStream');
+  const reader = response.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let answer = '';
+  let notes = '';
+  const tools = [];
+  let grounding = null;
+  let progress = '';
+  let plan = null;
+
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const frame = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const line = frame.split('\n').find((l) => l.startsWith('data: '));
+      if (!line) continue;
+      let ev;
+      try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+      if (chat.id !== chatId) continue;
+
+      if (ev.type === 'context') {
+        const bits = [];
+        if (ev.resolved?.length) bits.push(`${ev.resolved.length} reference(s) attached`);
+        if (ev.missing?.length) bits.push(`<b>could not resolve: ${esc(ev.missing.join(', '))}</b>`);
+        if (bits.length) notes = `<div class="chat-note">${bits.join(' · ')}</div>`;
+      } else if (ev.type === 'plan_status') {
+        progress = ev.message || 'Planning workers…';
+        chat.planningMsg = progress;
+        chat.activePlan = null;
+        renderChatWorkflow();
+      } else if (ev.type === 'plan') {
+        plan = {
+          reply: ev.reply || '',
+          target: ev.target || null,
+          workers: (ev.workers || []).map((w) => ({ ...w, status: 'queued', tools: [], output: '', progress: '', error: null })),
+        };
+        chat.planningMsg = '';
+        chat.activePlan = plan;
+        chat.selectedWorkerId = plan.workers[0]?.id || null;
+        renderChatWorkflow();
+        progress = '';
+      } else if (ev.type === 'worker_start' && plan) {
+        const w = plan.workers.find((x) => x.id === ev.id);
+        if (w) { w.status = 'running'; w.progress = 'starting…'; }
+        chat.selectedWorkerId = ev.id;
+        renderChatWorkflow();
+      } else if (ev.type === 'worker_progress' && plan) {
+        const w = plan.workers.find((x) => x.id === ev.id);
+        if (w) w.progress = ev.line || '';
+        renderChatWorkflow();
+      } else if (ev.type === 'worker_tool' && plan) {
+        const w = plan.workers.find((x) => x.id === ev.id);
+        if (w) { w.tools.push(ev); w.progress = ''; }
+        renderChatWorkflow();
+      } else if (ev.type === 'worker_done' && plan) {
+        const w = plan.workers.find((x) => x.id === ev.id);
+        if (w) {
+          w.status = ev.status || 'done';
+          w.output = ev.output || '';
+          w.error = ev.error || null;
+          w.progress = '';
+        }
+        renderChatWorkflow();
+      } else if (ev.type === 'text') {
+        answer += ev.text;
+      } else if (ev.type === 'error') {
+        answer += `\n\n**Error:** ${ev.message}`;
+      } else if (ev.type === 'usage' && ev.usd) {
+        notes += `<div class="chat-note">$${Number(ev.usd).toFixed(4)} spent this engagement</div>`;
+      } else if (ev.type === 'tools') {
+        notes += `<div class="chat-note">tools armed · scope ${esc((ev.scope || []).join(', ') || ev.target)}</div>`;
+      } else if (ev.type === 'progress') {
+        progress = ev.line;
+      } else if (ev.type === 'tool') {
+        tools.push(ev);
+        progress = '';
+      } else if (ev.type === 'grounding') {
+        grounding = ev;
+      }
+
+      const pend = $('#chatPending');
+      if (pend) {
+        const body = pend.querySelector('.chat-msg-body');
+        if (answer) body.innerHTML = mdLite(answer, grounding);
+        else if (progress) body.innerHTML = `<i class="spin"></i> ${esc(progress)}`;
+        else if (plan) body.innerHTML = `<i class="spin"></i> running ${plan.workers.length} worker(s)…`;
+        if (plan) {
+          let planEl = pend.querySelector('.chat-plan');
+          const html = chatWorkerPlan(plan);
+          if (!planEl) pend.insertAdjacentHTML('afterbegin', html);
+          else planEl.outerHTML = html;
+        }
+        let cards = pend.querySelector(':scope > .chat-tools');
+        if (tools.length) {
+          if (!cards) pend.insertAdjacentHTML('afterbegin', chatToolCards(tools));
+          else cards.outerHTML = chatToolCards(tools);
+        }
+      }
+      if (stream) stream.scrollTop = stream.scrollHeight;
+    }
+  }
+
+  const pend = $('#chatPending');
+  if (pend) {
+    pend.removeAttribute('id');
+    pend.classList.remove('pending');
+    pend.querySelector('.chat-msg-body').innerHTML = mdLite(answer || '(no answer)', grounding) + notes;
+    pend.insertAdjacentHTML('beforeend', chatGrounding(grounding));
+  }
+}
+
+async function attachChatStream(id) {
+  if (chatStreamCtrl) chatStreamCtrl.abort();
+  chatStreamCtrl = new AbortController();
+  chat.streaming = true;
+  const sendBtn = $('#btnChatSend'); if (sendBtn) sendBtn.disabled = true;
+  try {
+    const r = await apiFetch(`/api/chat/${encodeURIComponent(id)}/stream`, { signal: chatStreamCtrl.signal });
+    if (r.ok) {
+      await consumeChatSse(r, id);
+      chat.list = await api('/api/chat').catch(() => chat.list);
+      renderChatList();
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError') toast(err.message, 'error');
+  } finally {
+    chat.streaming = false;
+    if (sendBtn) sendBtn.disabled = false;
+  }
+}
+
 async function openChat(id) {
   try {
+    if (chatStreamCtrl) { chatStreamCtrl.abort(); chatStreamCtrl = null; }
     const c = await api(`/api/chat/${encodeURIComponent(id)}`);
     chat.id = c.id;
     chat.refs = [];
+    const lastWithPlan = [...(c.messages || [])].reverse().find((m) => m.plan && Array.isArray(m.plan.workers) && m.plan.workers.length);
+    chat.activePlan = c.activePlan || (lastWithPlan ? lastWithPlan.plan : null);
+    chat.planningMsg = c.planningMsg || '';
+    chat.selectedWorkerId = chat.activePlan?.workers?.[0]?.id || null;
     renderChatRefs();
     renderChatList();
     renderChatStream(c);
+    if (c.running) {
+      const stream = $('#chatStream');
+      if (stream) {
+        if (stream.querySelector('.chat-empty')) stream.innerHTML = '';
+        stream.insertAdjacentHTML('beforeend',
+          '<div class="chat-msg assistant pending" id="chatPending"><div class="chat-msg-body"><i class="spin"></i> reattaching…</div></div>');
+        stream.scrollTop = stream.scrollHeight;
+      }
+      renderChatWorkflow();
+      attachChatStream(c.id);
+    } else {
+      renderChatWorkflow();
+    }
     const t = $('#chatTitle'); if (t) t.textContent = c.title || 'Chat';
     if (c.model) { const sel = $('#chatModel'); if (sel) sel.value = c.model; }
   } catch (e) { toast(e.message, 'error'); }
 }
 
+const CHAT_SUGGESTIONS = [
+  { tag: 'Parallel Recon + Vulns', text: 'Run recon on https://example.com, then test SQLi, XSS and auth bypass in parallel and write a findings report' },
+  { tag: 'API Security', text: 'Map API endpoints and test IDOR, broken object-level auth and JWT weaknesses on the target' },
+  { tag: 'Infra / Host', text: 'Enumerate open ports, TLS configuration, HTTP headers and exposed admin panels on the target' },
+  { tag: 'Analyze Past Run', text: 'Summarize the highest-severity validated findings from @run and recommend the next exploitation steps' },
+];
+
 function renderChatStream(c) {
   const el = $('#chatStream');
   if (!el) return;
-  if (!c) {
+  if (!c || !(c.messages || []).length) {
     el.innerHTML = `<div class="chat-empty">
-      <b>Ask about this engagement</b>
-      <p>Answers come from your own runs and findings, not from what a model remembers about a vulnerability class.</p>
-      <p class="chat-empty-hint">Type <code>@</code> to attach a run, a finding or a target.</p>
+      <b>NeuroSploit Multi-Worker Chat</b>
+      <p>Describe an engagement or security task. The planner splits it into parallel specialist workers with real tools, or answers directly from your runs.</p>
+      <p class="chat-empty-hint">Set a Target URL above or type <code>@</code> to attach a run, finding or target.</p>
+      <div class="chat-suggestions">${CHAT_SUGGESTIONS.map((s) => `
+        <button type="button" class="chat-sugg" data-sugg="${esc(s.text)}">
+          <span class="chat-sugg-tag">${esc(s.tag)}</span>
+          <span class="chat-sugg-text">${esc(s.text)}</span>
+        </button>`).join('')}
+      </div>
     </div>`;
+    $$('[data-sugg]', el).forEach((b) => b.addEventListener('click', () => {
+      const box = $('#chatBox');
+      if (box) {
+        box.value = b.dataset.sugg;
+        box.focus();
+        box.dispatchEvent(new Event('input'));
+      }
+    }));
     return;
   }
   el.innerHTML = (c.messages || []).map(chatBubble).join('');
@@ -11104,11 +11290,152 @@ function renderChatStream(c) {
 function chatBubble(m) {
   const who = m.role === 'assistant' ? 'assistant' : 'user';
   return `<div class="chat-msg ${who}">
+    ${chatWorkerPlan(m.plan)}
     ${chatToolCards(m.tools)}
     <div class="chat-msg-body">${mdLite(m.content || '', m.grounding)}</div>
     ${chatGrounding(m.grounding)}
   </div>`;
 }
+
+function chatWorkerPlan(plan) {
+  if (!plan || !Array.isArray(plan.workers) || !plan.workers.length) return '';
+  const total = plan.workers.length;
+  const done = plan.workers.filter((w) => w.status === 'done' || w.status === 'error').length;
+  const running = plan.workers.filter((w) => w.status === 'running').length;
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const statusLabel = running ? `running (${running})` : done === total ? 'completed' : 'queued';
+  const targetChip = plan.target ? `<span class="chat-plan-target">${esc(plan.target)}</span>` : '';
+  return `<div class="chat-plan chat-plan-compact" data-select-plan="1">
+    <div class="chat-plan-head">
+      <span class="chat-plan-title">Workflow · ${done}/${total} workers · ${esc(statusLabel)}</span>
+      ${targetChip}
+    </div>
+    <div class="chat-plan-bar"><div class="chat-plan-bar-fill" style="width:${pct}%"></div></div>
+    ${plan.reply ? `<div class="chat-plan-reply">${esc(plan.reply)}</div>` : ''}
+  </div>`;
+}
+
+function computeWorkerWaves(workers) {
+  const waves = [];
+  const done = new Set();
+  let remaining = workers.slice();
+  while (remaining.length) {
+    const ready = remaining.filter((w) => (w.after || []).every((d) => done.has(d)));
+    const wave = ready.length ? ready : [remaining[0]];
+    waves.push(wave);
+    wave.forEach((w) => done.add(w.id));
+    const waveIds = new Set(wave.map((w) => w.id));
+    remaining = remaining.filter((w) => !waveIds.has(w.id));
+  }
+  return waves;
+}
+
+function renderChatWorkflow() {
+  const body = $('#chatWfBody');
+  const badge = $('#wfTargetBadge');
+  if (!body) return;
+  if (badge) {
+    if (chat.activePlan?.target) {
+      badge.textContent = chat.activePlan.target;
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+  if (chat.planningMsg && !chat.activePlan) {
+    body.innerHTML = `<div class="wf-empty">
+      <div class="wf-pulse"><i class="spin"></i></div>
+      <div class="wf-empty-title">Architecting workers…</div>
+      <div class="wf-empty-sub">${esc(chat.planningMsg)}</div>
+    </div>`;
+    return;
+  }
+  const plan = chat.activePlan;
+  if (!plan || !Array.isArray(plan.workers) || !plan.workers.length) {
+    body.innerHTML = `<div class="wf-empty">
+      <div class="wf-empty-ico">⬡</div>
+      <div class="wf-empty-title">Your workflow will appear here</div>
+      <div class="wf-empty-sub">Ask NeuroSploit to run a task in Orchestrate mode — watch specialist workers wire together, run agent tools in parallel, and stream their execution loop live.</div>
+    </div>`;
+    return;
+  }
+
+  const workers = plan.workers;
+  const sel = workers.find((w) => w.id === chat.selectedWorkerId) || workers[0];
+  if (sel) chat.selectedWorkerId = sel.id;
+
+  if (chat.wfTab === 'loop') {
+    body.innerHTML = `<div class="wf-loop-list">
+      ${workers.map((w) => {
+        const st = w.status || 'queued';
+        return `<div class="wf-loop-card status-${esc(st)}">
+          <div class="wf-loop-head">
+            <span class="chat-worker-name">${esc(w.name)}</span>
+            <span class="chat-worker-role">${esc(w.role || 'worker')}</span>
+            <span class="chat-worker-status status-${esc(st)}">${st === 'running' ? '<i class="spin"></i> ' : ''}${esc(st)}</span>
+          </div>
+          <div class="wf-loop-inst">${esc(w.instruction || '')}</div>
+          ${w.progress ? `<div class="chat-worker-prog"><i class="spin"></i> ${esc(w.progress)}</div>` : ''}
+          ${chatToolCards(w.tools)}
+          ${w.error ? `<div class="chat-worker-err">${esc(w.error)}</div>` : ''}
+          ${w.output ? `<div class="wf-loop-out">${mdLite(w.output)}</div>` : ''}
+        </div>`;
+      }).join('')}
+    </div>`;
+    return;
+  }
+
+  const waves = computeWorkerWaves(workers);
+  const dagHtml = `<div class="wf-dag-waves">
+    ${waves.map((wave, wi) => `
+      ${wi > 0 ? '<div class="wf-wave-arrow">→</div>' : ''}
+      <div class="wf-wave">
+        <div class="wf-wave-label">Wave ${wi + 1}</div>
+        ${wave.map((w) => {
+          const st = w.status || 'queued';
+          const active = sel && sel.id === w.id ? ' selected' : '';
+          return `<button type="button" class="wf-node status-${esc(st)}${active}" data-wf-worker="${esc(w.id)}">
+            <div class="wf-node-top">
+              <span class="wf-node-dot status-${esc(st)}"></span>
+              <span class="wf-node-name">${esc(w.name)}</span>
+            </div>
+            <div class="wf-node-meta">
+              <span>${esc(w.role || 'worker')}</span>
+              <span>${w.tools?.length || 0} tool(s)</span>
+            </div>
+          </button>`;
+        }).join('')}
+      </div>
+    `).join('')}
+  </div>`;
+
+  const inspHtml = sel ? `<div class="wf-inspector">
+    <div class="wf-insp-head">
+      <div>
+        <div class="wf-insp-title">${esc(sel.name)}</div>
+        <div class="wf-insp-sub">${esc(sel.role || 'worker')} · ${sel.after?.length ? `after ${sel.after.map(esc).join(', ')}` : 'root wave'}${sel.tools ? ` · ${sel.tools.length} tool call(s)` : ''}</div>
+      </div>
+      <span class="chat-worker-status status-${esc(sel.status || 'queued')}">${sel.status === 'running' ? '<i class="spin"></i> ' : ''}${esc(sel.status || 'queued')}</span>
+    </div>
+    <div class="wf-insp-inst">${esc(sel.instruction || '')}</div>
+    ${sel.progress ? `<div class="chat-worker-prog"><i class="spin"></i> ${esc(sel.progress)}</div>` : ''}
+    ${chatToolCards(sel.tools)}
+    ${sel.error ? `<div class="chat-worker-err">${esc(sel.error)}</div>` : ''}
+    ${sel.output ? `<div class="wf-insp-out"><div class="wf-insp-out-lbl">Worker Output</div><div class="wf-insp-out-body">${mdLite(sel.output)}</div></div>` : ''}
+  </div>` : '';
+
+  body.innerHTML = dagHtml + inspHtml;
+  $$('[data-wf-worker]', body).forEach((btn) => btn.addEventListener('click', () => {
+    chat.selectedWorkerId = btn.dataset.wfWorker;
+    renderChatWorkflow();
+  }));
+}
+
+$$('[data-wf-tab]').forEach((btn) => btn.addEventListener('click', () => {
+  chat.wfTab = btn.dataset.wfTab || 'workflow';
+  $$('[data-wf-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+  renderChatWorkflow();
+}));
 
 /// What the assistant actually ran. Collapsed, because the command matters more
 /// often than the output, and open on a non-zero exit, because that is when it
@@ -11292,6 +11619,22 @@ $('#chatBox')?.addEventListener('keydown', (e) => {
   }
 });
 
+$('#chatMode')?.addEventListener('change', (e) => {
+  const orch = e.target.value === 'orchestrate';
+  const targetEl = $('#chatTarget');
+  const toolsWrap = $('#chatToolsWrap');
+  const sub = $('#chatSub');
+  const box = $('#chatBox');
+  if (targetEl) targetEl.hidden = !orch;
+  if (toolsWrap) toolsWrap.hidden = orch;
+  if (sub) sub.textContent = orch
+    ? 'Orchestrate parallel security workers from natural language, or ask about past runs'
+    : 'Ask about this engagement — answered from its own runs and findings';
+  if (box) box.placeholder = orch
+    ? 'Describe a pentest task or question (e.g. "Recon https://target.com and test SQLi + XSS in parallel") — @ to attach runs.'
+    : 'Ask a question — @ to reference a run, finding or target. Enter to send.';
+});
+
 $('#chatForm')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (chat.streaming) return;
@@ -11325,6 +11668,8 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
   const sendBtn = $('#btnChatSend'); if (sendBtn) sendBtn.disabled = true;
 
   try {
+    const mode = $('#chatMode')?.value || 'orchestrate';
+    const target = ($('#chatTarget')?.value || '').trim();
     const r = await apiFetch(`/api/chat/${encodeURIComponent(chat.id)}/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -11333,81 +11678,12 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
         refs,
         model: $('#chatModel')?.value || '',
         tools: !!$('#chatTools')?.checked,
+        mode,
+        target,
       }),
     });
     if (!r.ok) throw new Error(`send failed (${r.status})`);
-
-    const reader = r.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    let answer = '';
-    let notes = '';
-    const tools = [];
-    let grounding = null;
-    let progress = '';
-
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n\n')) >= 0) {
-        const frame = buf.slice(0, i);
-        buf = buf.slice(i + 2);
-        const line = frame.split('\n').find((l) => l.startsWith('data: '));
-        if (!line) continue;
-        let ev;
-        try { ev = JSON.parse(line.slice(6)); } catch { continue; }
-
-        if (ev.type === 'context') {
-          const bits = [];
-          if (ev.resolved?.length) bits.push(`${ev.resolved.length} reference(s) attached`);
-          // A reference that did not resolve has to be visible: otherwise the
-          // answer reads as the model not knowing, rather than not being told.
-          if (ev.missing?.length) bits.push(`<b>could not resolve: ${esc(ev.missing.join(', '))}</b>`);
-          if (bits.length) notes = `<div class="chat-note">${bits.join(' · ')}</div>`;
-        } else if (ev.type === 'text') {
-          answer += ev.text;
-        } else if (ev.type === 'error') {
-          answer += `\n\n**Error:** ${ev.message}`;
-        } else if (ev.type === 'usage' && ev.usd) {
-          notes += `<div class="chat-note">$${Number(ev.usd).toFixed(4)} spent this engagement</div>`;
-        } else if (ev.type === 'tools') {
-          // The boundary, before the first packet: what the chat may touch is
-          // the operator's business, not an implementation detail.
-          notes += `<div class="chat-note">tools armed · scope ${esc((ev.scope || []).join(', ') || ev.target)}</div>`;
-        } else if (ev.type === 'progress') {
-          progress = ev.line;
-        } else if (ev.type === 'tool') {
-          tools.push(ev);
-          progress = '';
-        } else if (ev.type === 'grounding') {
-          grounding = ev;
-        }
-
-        const pend = $('#chatPending');
-        if (pend) {
-          const body = pend.querySelector('.chat-msg-body');
-          if (answer) body.innerHTML = mdLite(answer, grounding);
-          else if (progress) body.innerHTML = `<i class="spin"></i> ${esc(progress)}`;
-          // Tool cards appear as the loop runs, above the answer being written.
-          let cards = pend.querySelector('.chat-tools');
-          if (tools.length) {
-            if (!cards) pend.insertAdjacentHTML('afterbegin', chatToolCards(tools));
-            else cards.outerHTML = chatToolCards(tools);
-          }
-        }
-        if (stream) stream.scrollTop = stream.scrollHeight;
-      }
-    }
-
-    const pend = $('#chatPending');
-    if (pend) {
-      pend.removeAttribute('id');
-      pend.classList.remove('pending');
-      pend.querySelector('.chat-msg-body').innerHTML = mdLite(answer || '(no answer)', grounding) + notes;
-      pend.insertAdjacentHTML('beforeend', chatGrounding(grounding));
-    }
+    await consumeChatSse(r, chat.id);
     chat.list = await api('/api/chat').catch(() => chat.list);
     renderChatList();
   } catch (err) {

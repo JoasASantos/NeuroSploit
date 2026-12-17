@@ -60,6 +60,41 @@ pub struct ChatRequest {
     /// note on why the run is what authorizes a packet.
     #[serde(default)]
     pub tools: bool,
+    /// Chat mode: "ask" (default Q&A) or "orchestrate" (Synapse-style multi-worker DAG).
+    #[serde(default)]
+    pub mode: String,
+    /// Optional explicit target URL/host/IP for orchestrate mode.
+    #[serde(default)]
+    pub target: String,
+    /// Optional cap on planned workers (default 6).
+    #[serde(default)]
+    pub workers_max: usize,
+    /// Use local subscription CLI auth when available.
+    #[serde(default)]
+    pub subscription: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlannedWorker {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub role: String,
+    pub instruction: String,
+    #[serde(default)]
+    pub after: Vec<String>,
+    #[serde(default)]
+    pub tools: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlannerOutput {
+    #[serde(default)]
+    reply: String,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    workers: Vec<PlannedWorker>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +135,18 @@ enum Event<'a> {
     /// reciting, and the operator cannot see what it read) from one that does
     /// not exist at all (it is inventing).
     Grounding { cited: Vec<String>, unresolved: Vec<Unresolved> },
+    /// Multi-worker orchestrator status (e.g. "planning").
+    PlanStatus { phase: String, message: String },
+    /// Synapse-style worker DAG produced by the planner.
+    Plan { reply: String, target: Option<String>, workers: Vec<PlannedWorker> },
+    /// One worker started executing.
+    WorkerStart { id: String, name: String, role: String },
+    /// Live progress line from a running worker's tool loop.
+    WorkerProgress { id: String, line: String },
+    /// One tool executed by a worker.
+    WorkerTool { id: String, tool: String, command: String, code: i32, preview: String },
+    /// One worker finished (done or error).
+    WorkerDone { id: String, status: String, output: String, tools_count: usize, error: Option<String> },
     Usage { input: u64, output: u64, usd: f64 },
     Error { message: String },
     Done,
@@ -470,7 +517,8 @@ pub async fn handle(base: &Path) -> anyhow::Result<()> {
     } else {
         vec![ModelRef::parse(req.model.trim())]
     };
-    let pool = ModelPool::new(models, 1);
+    let concurrency = if req.mode.eq_ignore_ascii_case("orchestrate") { 4 } else { 1 };
+    let pool = ModelPool::with_auth(models, concurrency, req.subscription, None);
 
     let mut user = String::new();
     if !blocks.is_empty() {
@@ -490,6 +538,10 @@ pub async fn handle(base: &Path) -> anyhow::Result<()> {
     }
     user.push_str("# Operator's message\n\n");
     user.push_str(&bound(&req.message, 32000));
+
+    if req.mode.eq_ignore_ascii_case("orchestrate") {
+        return handle_orchestrate(base, &pool, &req, &user, &index).await;
+    }
 
     // Tool mode: only with a run attached, and only within that run's scope.
     let anchor = if req.tools { tool_anchor(base, &req.refs) } else { None };
@@ -673,6 +725,389 @@ async fn synthesise(
     }
 }
 
+const PLANNER_SYSTEM: &str = "\
+You are NeuroSploit's Multi-Worker Engagement Planner (Synapse-style orchestrator).
+Turn the operator's request into a DAG of specialized security workers that execute in parallel waves.
+
+Respond with ONLY a JSON object (no markdown fences, no prose outside JSON):
+{
+  \"reply\": \"1-3 sentence explanation of the worker plan for the operator\",
+  \"target\": \"https://target.example or IP/host if a target was given, otherwise null\",
+  \"workers\": [
+    {
+      \"id\": \"w1\",
+      \"name\": \"Recon & Surface Mapper\",
+      \"role\": \"recon\",
+      \"instruction\": \"Concrete task for this worker\",
+      \"after\": [],
+      \"tools\": true
+    }
+  ]
+}
+
+Rules:
+- If the operator only asks a question that needs no multi-worker execution, return {\"reply\": \"...\", \"target\": null, \"workers\": []}.
+- Split work into focused specialist workers (e.g. recon, sqli, xss, authz, ssrf, api_fuzz, cve_hunter, code_audit, reporter).
+- Run independent workers in parallel by giving them the same \"after\" dependencies (e.g. [\"w1\"]).
+- A worker only sees outputs of workers listed in its \"after\" array.
+- Set \"tools\": true on workers that should run real security tools against the target; set \"tools\": false on synthesis/reporting workers.
+- Usually 2-6 workers. End with a synthesis/reporter worker when multiple specialists run in parallel.";
+
+const WORKER_SYSTEM: &str = "\
+You are a specialized NeuroSploit security worker executing one focused step of an engagement plan.
+Use the attached engagement records and upstream worker outputs. Be concrete, cite [run:ID] or [finding:ID#N] when referencing records, and report exact observations.";
+
+fn parse_plan_json(raw: &str) -> Result<PlannerOutput, String> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .map(|s| s.trim_start())
+        .unwrap_or(trimmed);
+    let stripped = stripped.strip_suffix("```").map(|s| s.trim_end()).unwrap_or(stripped);
+    if let Ok(p) = serde_json::from_str::<PlannerOutput>(stripped) {
+        return Ok(p);
+    }
+    if let (Some(start), Some(end)) = (stripped.find('{'), stripped.rfind('}')) {
+        if end > start {
+            if let Ok(p) = serde_json::from_str::<PlannerOutput>(&stripped[start..=end]) {
+                return Ok(p);
+            }
+        }
+    }
+    Err("Planner did not return valid JSON".to_string())
+}
+
+fn normalize_workers(workers: Vec<PlannedWorker>, max_workers: usize) -> Vec<PlannedWorker> {
+    let cap = if max_workers == 0 { 6 } else { max_workers.min(12) };
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for (idx, mut w) in workers.into_iter().take(cap).enumerate() {
+        let mut id = w.id.trim().to_string();
+        if id.is_empty() || seen.contains(&id) {
+            id = format!("w{}", idx + 1);
+        }
+        seen.insert(id.clone());
+        w.id = id;
+        if w.name.trim().is_empty() {
+            w.name = format!("Worker {}", idx + 1);
+        }
+        if w.role.trim().is_empty() {
+            w.role = "specialist".to_string();
+        }
+        out.push(w);
+    }
+    let valid: BTreeSet<String> = out.iter().map(|w| w.id.clone()).collect();
+    for i in 0..out.len() {
+        let self_id = out[i].id.clone();
+        let earlier: BTreeSet<String> = out[..i].iter().map(|w| w.id.clone()).collect();
+        out[i].after.retain(|dep| dep != &self_id && valid.contains(dep) && earlier.contains(dep));
+    }
+    out
+}
+
+fn infer_target(req: &ChatRequest, base: &Path, plan_target: Option<&str>) -> Option<(Option<PathBuf>, String)> {
+    let explicit = req.target.trim();
+    if !explicit.is_empty() {
+        let dir = tool_anchor(base, &req.refs).map(|(_, d, _)| d);
+        return Some((dir, explicit.to_string()));
+    }
+    if let Some((_, dir, t)) = tool_anchor(base, &req.refs) {
+        return Some((Some(dir), t));
+    }
+    for r in &req.refs {
+        if r.kind == "target" && !r.id.trim().is_empty() {
+            return Some((None, r.id.trim().to_string()));
+        }
+    }
+    if let Some(pt) = plan_target.map(|s| s.trim()).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null")) {
+        return Some((None, pt.to_string()));
+    }
+    None
+}
+
+async fn execute_worker(
+    pool: &ModelPool,
+    w: &PlannedWorker,
+    base_context: &str,
+    upstream_outputs: &[(String, String, String)],
+    target_info: Option<&(Option<PathBuf>, String)>,
+    audit_root: &Path,
+) -> (String, String, usize, Option<String>) {
+    emit(&Event::WorkerStart {
+        id: w.id.clone(),
+        name: w.name.clone(),
+        role: w.role.clone(),
+    });
+
+    let mut prompt = String::new();
+    if !base_context.is_empty() {
+        prompt.push_str(base_context);
+        prompt.push_str("\n\n");
+    }
+    if !upstream_outputs.is_empty() {
+        prompt.push_str("# Upstream worker outputs\n\n");
+        for (uid, uname, uout) in upstream_outputs {
+            prompt.push_str(&format!("## {uname} ({uid})\n{}\n\n", bound(uout, 5000)));
+        }
+    }
+    prompt.push_str(&format!("# Your assignment ({} / {})\n\n{}", w.name, w.role, w.instruction));
+
+    if w.tools {
+        if let Some((maybe_dir, target)) = target_info {
+            let scope = ScopePolicy::for_target(target);
+            let workdir = maybe_dir
+                .clone()
+                .unwrap_or_else(|| audit_root.join(".neurosploit").join("chat-workers"));
+            let _ = std::fs::create_dir_all(&workdir);
+            let run_cfg = ToolRunConfig {
+                sandbox: None,
+                provision: false,
+                timeout_secs: Some(120),
+                audit_dir: Some(workdir.clone()),
+                scope: Some(scope),
+                constraints: ConstraintSet::new(),
+            };
+            let cfg = AgenticConfig {
+                max_rounds: 5,
+                stealth: false,
+                timeout_secs: 120,
+                dedupe: true,
+                workdir: Some(workdir.to_string_lossy().to_string()),
+                budget: Some(ToolBudget::new(8, 5, 2)),
+            };
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(64);
+            let wid = w.id.clone();
+            let pump = tokio::spawn(async move {
+                while let Some(line) = rx.recv().await {
+                    emit(&Event::WorkerProgress { id: wid.clone(), line });
+                }
+            });
+            let system = format!(
+                "{WORKER_SYSTEM}{TOOLS_SYSTEM}\n\nTarget: {target}\n\nTOOL CATALOG (call only these ids, exactly as written):\n{}",
+                harness::toolbox::agent_catalog("run"),
+            );
+            let label = format!("chat:worker:{}", w.id);
+            let result = harness::agentic_tools::run(pool, &label, &system, &prompt, target, run_cfg, cfg, &tx).await;
+            drop(tx);
+            let _ = pump.await;
+
+            let tools_count = result.runs.len();
+            for r in &result.runs {
+                let out = if r.stdout.trim().is_empty() { &r.stderr } else { &r.stdout };
+                emit(&Event::WorkerTool {
+                    id: w.id.clone(),
+                    tool: r.tool.clone(),
+                    command: r.command.clone(),
+                    code: r.code,
+                    preview: bound(out, 600),
+                });
+            }
+            let answered = result.stopped_reason.starts_with("model signalled done")
+                || result.stopped_reason.starts_with("reply had no tool-call JSON");
+            let text = if answered && !result.final_text.trim().is_empty() {
+                result.final_text
+            } else {
+                synthesise(pool, &prompt, &result, target).await
+            };
+            emit(&Event::WorkerDone {
+                id: w.id.clone(),
+                status: "done".to_string(),
+                output: text.clone(),
+                tools_count,
+                error: None,
+            });
+            return (w.id.clone(), text, tools_count, None);
+        }
+    }
+
+    let label = format!("chat:worker:{}", w.id);
+    match pool.complete_routed(Task::Default, &label, WORKER_SYSTEM, &prompt).await {
+        Ok((_, text)) => {
+            emit(&Event::WorkerDone {
+                id: w.id.clone(),
+                status: "done".to_string(),
+                output: text.clone(),
+                tools_count: 0,
+                error: None,
+            });
+            (w.id.clone(), text, 0, None)
+        }
+        Err(e) => {
+            let err = e.to_string();
+            emit(&Event::WorkerDone {
+                id: w.id.clone(),
+                status: "error".to_string(),
+                output: String::new(),
+                tools_count: 0,
+                error: Some(err.clone()),
+            });
+            (w.id.clone(), String::new(), 0, Some(err))
+        }
+    }
+}
+
+async fn handle_orchestrate(
+    base: &Path,
+    pool: &ModelPool,
+    req: &ChatRequest,
+    user: &str,
+    index: &RecordIndex,
+) -> anyhow::Result<()> {
+    emit(&Event::PlanStatus {
+        phase: "planning".to_string(),
+        message: "Designing multi-worker execution plan...".to_string(),
+    });
+
+    let planner_prompt = format!(
+        "{user}\n\n{}\n\nAvailable tool IDs (subset):\n{}",
+        if req.target.trim().is_empty() {
+            String::new()
+        } else {
+            format!("Explicit target from operator: {}", req.target.trim())
+        },
+        bound(&harness::toolbox::agent_catalog("run"), 3000),
+    );
+
+    let (planner_label, plan_raw) = match pool
+        .complete_routed(Task::Default, "chat:planner", PLANNER_SYSTEM, &planner_prompt)
+        .await
+    {
+        Ok((m, text)) => (m.label(), text),
+        Err(e) => {
+            emit(&Event::Error { message: format!("planner failed: {e}") });
+            emit(&Event::Done);
+            return Ok(());
+        }
+    };
+    emit(&Event::Model { label: planner_label });
+
+    let parsed = match parse_plan_json(&plan_raw) {
+        Ok(p) => p,
+        Err(_) => {
+            // If the model answered directly in prose instead of JSON, treat as direct reply.
+            emit(&Event::Text { text: &plan_raw });
+            let (cited, unresolved) = verify_citations(&plan_raw, index, Some(base));
+            emit(&Event::Grounding { cited, unresolved });
+            emit(&Event::Done);
+            return Ok(());
+        }
+    };
+
+    let workers = normalize_workers(parsed.workers, req.workers_max);
+    let target_info = infer_target(req, base, parsed.target.as_deref());
+    let effective_target = target_info.as_ref().map(|(_, t)| t.clone());
+
+    if workers.is_empty() {
+        let reply = if parsed.reply.trim().is_empty() {
+            "No workers needed for this request.".to_string()
+        } else {
+            parsed.reply
+        };
+        emit(&Event::Text { text: &reply });
+        let (cited, unresolved) = verify_citations(&reply, index, Some(base));
+        emit(&Event::Grounding { cited, unresolved });
+        let led = harness::budget::cost_ledger();
+        emit(&Event::Usage {
+            input: (user.len() / 4) as u64,
+            output: (reply.len() / 4) as u64,
+            usd: led.total_usd(),
+        });
+        emit(&Event::Done);
+        return Ok(());
+    }
+
+    emit(&Event::Plan {
+        reply: parsed.reply.clone(),
+        target: effective_target.clone(),
+        workers: workers.clone(),
+    });
+
+    let mut completed: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
+    let mut pending = workers.clone();
+
+    while !pending.is_empty() {
+        let mut ready = Vec::new();
+        let mut next_pending = Vec::new();
+        for w in pending {
+            if w.after.iter().all(|dep| completed.contains_key(dep)) {
+                ready.push(w);
+            } else {
+                next_pending.push(w);
+            }
+        }
+        if ready.is_empty() {
+            // Defensive fallback so an unexpected dependency never deadlocks.
+            ready.push(next_pending.remove(0));
+        }
+        pending = next_pending;
+
+        let futs = ready.iter().map(|w| {
+            let upstream: Vec<(String, String, String)> = w
+                .after
+                .iter()
+                .filter_map(|dep| {
+                    completed
+                        .get(dep)
+                        .map(|(name, out)| (dep.clone(), name.clone(), out.clone()))
+                })
+                .collect();
+            let worker_ref = w.clone();
+            let base_ref = user;
+            let target_ref = target_info.as_ref();
+            async move {
+                let res = execute_worker(pool, &worker_ref, base_ref, &upstream, target_ref, base).await;
+                (worker_ref.id, worker_ref.name, res)
+            }
+        });
+        let results = futures::future::join_all(futs).await;
+        for (id, name, (_wid, out, _tc, err)) in results {
+            let val = if let Some(e) = err {
+                format!("[worker error: {e}]")
+            } else {
+                out
+            };
+            completed.insert(id, (name, val));
+        }
+    }
+
+    // Final synthesis: if the last worker was a synthesis/reporter without tools,
+    // use its output directly; otherwise synthesize across all worker outputs.
+    let final_text = if let Some(last) = workers.last().filter(|w| !w.tools && !w.after.is_empty()) {
+        completed
+            .get(&last.id)
+            .map(|(_, out)| out.clone())
+            .unwrap_or_default()
+    } else {
+        let mut combined = String::new();
+        for w in &workers {
+            if let Some((_, out)) = completed.get(&w.id) {
+                combined.push_str(&format!("## {} ({})\n{}\n\n", w.name, w.id, bound(out, 4000)));
+            }
+        }
+        let synth_prompt = format!("{user}\n\n# Worker results\n\n{combined}\nProvide a concise, actionable final synthesis for the operator.");
+        match pool
+            .complete_routed(Task::Default, "chat:orchestrate:synth", WORKER_SYSTEM, &synth_prompt)
+            .await
+        {
+            Ok((_, t)) if !t.trim().is_empty() => t,
+            _ => combined,
+        }
+    };
+
+    emit(&Event::Text { text: &final_text });
+    let (cited, unresolved) = verify_citations(&final_text, index, Some(base));
+    emit(&Event::Grounding { cited, unresolved });
+    let led = harness::budget::cost_ledger();
+    emit(&Event::Usage {
+        input: (user.len() / 4) as u64,
+        output: (final_text.len() / 4) as u64,
+        usd: led.total_usd(),
+    });
+    emit(&Event::Done);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,5 +1185,15 @@ mod tests {
         let (cited, bad) = verify_citations("[see below] and [note: careful]", &index(), None);
         assert!(cited.is_empty());
         assert!(bad.is_empty());
+    }
+
+    #[test]
+    fn plan_json_strips_fences_and_normalizes_dag() {
+        let raw = "```json\n{\"reply\":\"Running 2 workers\",\"target\":\"https://example.com\",\"workers\":[{\"id\":\"w1\",\"name\":\"Recon\",\"role\":\"recon\",\"instruction\":\"Map endpoints\",\"after\":[],\"tools\":true},{\"id\":\"w2\",\"name\":\"Report\",\"role\":\"reporter\",\"instruction\":\"Summarize\",\"after\":[\"w1\",\"missing\",\"w2\"],\"tools\":false}]}\n```";
+        let parsed = parse_plan_json(raw).expect("valid plan json");
+        assert_eq!(parsed.target.as_deref(), Some("https://example.com"));
+        let norm = normalize_workers(parsed.workers, 6);
+        assert_eq!(norm.len(), 2);
+        assert_eq!(norm[1].after, vec!["w1".to_string()]);
     }
 }

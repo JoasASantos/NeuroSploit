@@ -180,7 +180,7 @@ struct Cli {
     #[arg(long = "provision", global = true)]
     provision: bool,
     /// Extra MCP tool server from the curated catalog (nmap, kali, playwright,
-    /// burp, rea, neurosploit). Repeatable.
+    /// burp, rea, aimlapi, neurosploit). Repeatable.
     #[arg(long = "mcp-server", global = true)]
     mcp_server: Vec<String>,
     /// Stealth / OPSEC mode: slower and quieter, living-off-the-land. Lowers
@@ -2173,7 +2173,7 @@ pub(crate) async fn subscription_preflight(cfg: &RunConfig) {
 pub(crate) fn spawn_engagement(base: &Path, mut cfg: RunConfig, mut mcp: bool, mode: Mode) -> Spawned {
     // Auto-configuration: fill what the backend can detect (model, tools,
     // economy, MCP). Never touches scope/authorization/high-impact flags.
-    harness::autoconfig::apply(&mut cfg, &mut mcp, matches!(mode, Mode::Black));
+    harness::autoconfig::apply(&mut cfg, &mut mcp, matches!(mode, Mode::Black | Mode::Host));
     let lib = agents::load(base);
     let run_id = format!("ns-{}-{}", now_ts(), sanitize(&cfg.target));
     let workdir = base.join("runs").join(&run_id);
@@ -2253,9 +2253,14 @@ pub(crate) fn spawn_engagement(base: &Path, mut cfg: RunConfig, mut mcp: bool, m
     let fallback = pool.fallback_handle();
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(256);
     let task = tokio::spawn(async move {
+        // Cloud engagements have their own phased pipeline and must not be
+        // treated as a generic host by the reactive engine.
+        let reactive_host = cfg.reactive
+            && !cfg.profile.as_deref().is_some_and(|p| p.starts_with("cloud"));
         match mode {
             Mode::White => harness::run_whitebox(cfg, &lib, &pool, tx).await,
             Mode::Grey => harness::run_greybox(cfg, &lib, &pool, tx).await,
+            Mode::Host if reactive_host => harness::run_reactive(cfg, &lib, &pool, tx).await,
             Mode::Host => harness::run_host(cfg, &lib, &pool, tx).await,
             Mode::Ai => harness::pipeline::run_ai(cfg, &lib, &pool, tx).await,
             Mode::Skills => harness::pipeline::run_skills_audit(cfg, &lib, &pool, tx).await,

@@ -62,6 +62,12 @@ pub fn providers() -> Vec<Provider> {
             models: vec!["anthropic/claude-fable-5-2", "anthropic/claude-mythos-5-2", "anthropic/claude-opus-5-5", "anthropic/claude-fable-5-1", "anthropic/claude-mythos-5-1", "anthropic/claude-opus-4-8", "z-ai/glm-5.3", "qwen/qwen3.8-max", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro", "meta-llama/llama-3.3-70b-instruct"] },
         Provider { key: "orcarouter", label: "OrcaRouter", base_url: "https://api.orcarouter.ai/v1", env_key: "ORCAROUTER_API_KEY", kind: "api",
             models: vec!["orcarouter/auto", "orcarouter/free", "orcarouter/fusion", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro", "deepseek/deepseek-chat"] },
+        // AI/ML API — OpenAI-compatible gateway (https://aimlapi.com). The base
+        // URL is fixed (no env override), so AIMLAPI_API_KEY only goes to
+        // api.aimlapi.com. Use `aimlapi:<model-id>` with any chat model it
+        // lists at /v1/models; the defaults below all support tool calls and streaming.
+        Provider { key: "aimlapi", label: "AI/ML API", base_url: "https://api.aimlapi.com/v1", env_key: "AIMLAPI_API_KEY", kind: "api",
+            models: vec!["anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "openai/gpt-5.6-sol", "google/gemini-3.8-flash", "x-ai/grok-4-7", "zhipu/glm-5.3", "alibaba/qwen3.8-max", "moonshot/kimi-k3-1-pro", "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4.1-flash"] },
         // bf16.ai — 1M-context uncensored open-weight models with Zero Data Retention
         // and native tool calling (https://bf16.ai). Keys start with `sk-bf16-`.
         Provider { key: "bf16", label: "bf16.ai", base_url: "https://api.bf16.ai/v1", env_key: "BF16_API_KEY", kind: "api",
@@ -1708,5 +1714,87 @@ mod response_tests {
         assert_eq!(m2.force_backend, Some(false));
         // Even with pool subscription=true, force_backend=false means want_cli=false
         assert!(!m2.use_cli(true));
+    }
+}
+
+#[cfg(test)]
+mod aimlapi_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn aimlapi_is_registered_on_its_exact_https_host() {
+        let p = provider_for("aimlapi").expect("aimlapi is in the provider registry");
+        assert_eq!(p.label, "AI/ML API");
+        assert_eq!(p.env_key, "AIMLAPI_API_KEY");
+        assert_eq!(p.kind, "api");
+        let url = reqwest::Url::parse(p.base_url).unwrap();
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.host_str(), Some("api.aimlapi.com"));
+        assert_eq!(url.path(), "/v1");
+        assert!(!p.models.is_empty());
+        // `aimlapi:` with no model picks the first listed one.
+        assert_eq!(ModelRef::parse("aimlapi:").model, p.models[0]);
+    }
+
+    /// Read one HTTP request head from a test socket.
+    async fn read_head(sock: &mut tokio::net::TcpStream) -> String {
+        let mut buf = vec![0u8; 8192];
+        let mut got = Vec::new();
+        loop {
+            let n = sock.read(&mut buf).await.unwrap();
+            if n == 0 { break; }
+            got.extend_from_slice(&buf[..n]);
+            if got.windows(4).any(|w| w == b"\r\n\r\n") { break; }
+        }
+        String::from_utf8_lossy(&got).to_ascii_lowercase()
+    }
+
+    #[tokio::test]
+    async fn aimlapi_key_is_not_forwarded_on_a_redirect_to_another_host() {
+        // Same request shape as chat_labeled: the shared client, bearer auth
+        // with the provider's key. The first server stands in for the
+        // provider and redirects to a second origin.
+        let p = provider_for("aimlapi").expect("aimlapi is in the provider registry");
+        let key = format!("{}-test-value", p.env_key.to_ascii_lowercase());
+
+        let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other_addr = other.local_addr().unwrap();
+        let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first_addr = first.local_addr().unwrap();
+
+        let first_task = tokio::spawn(async move {
+            let (mut s, _) = first.accept().await.unwrap();
+            let head = read_head(&mut s).await;
+            let resp = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{other_addr}/v1/chat/completions\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            s.write_all(resp.as_bytes()).await.unwrap();
+            head
+        });
+        let other_task = tokio::spawn(async move {
+            let (mut s, _) = other.accept().await.unwrap();
+            let head = read_head(&mut s).await;
+            let body = "{}";
+            let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            s.write_all(resp.as_bytes()).await.unwrap();
+            head
+        });
+
+        let client = ChatClient::new();
+        let _ = client
+            .http
+            .post(format!("http://{first_addr}/v1/chat/completions"))
+            .json(&serde_json::json!({"model": p.models[0]}))
+            .bearer_auth(&key)
+            .send()
+            .await
+            .unwrap();
+        let first_head = first_task.await.unwrap();
+        let other_head = other_task.await.unwrap();
+        assert!(first_head.contains(&format!("authorization: bearer {key}")));
+        assert!(!other_head.contains("authorization"), "key leaked across the redirect: {other_head}");
+        assert!(!other_head.contains(&key));
     }
 }

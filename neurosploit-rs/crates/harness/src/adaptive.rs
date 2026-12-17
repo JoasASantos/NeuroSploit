@@ -339,7 +339,7 @@ impl AdaptiveEngine {
             for rec in triggered.iter().take(10) {
                 s.push_str(&format!("  [{class}] {payload} ({enc:?})\n",
                     class = rec.class,
-                    payload = &rec.payload[..rec.payload.len().min(120)],
+                    payload = crate::limits::head(&rec.payload, 120),
                     enc = rec.encoding));
             }
         }
@@ -789,6 +789,27 @@ fn concatenate_split(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_block_cuts_a_payload_without_splitting_a_character() {
+        // Bypass payloads use multi-byte characters (fullwidth brackets);
+        // the journal keeps 120 bytes of each. Slide one across that cut.
+        for pad in 115..=120 {
+            let mut engine = AdaptiveEngine::new();
+            engine.record(PayloadRecord {
+                payload: format!("{}＜script＞", "a".repeat(pad)),
+                class: "XSS".into(),
+                target_param: "q".into(),
+                encoding: Encoding::None,
+                outcome: Outcome::Triggered,
+                waf_response: None,
+                response_code: 200,
+                response_len: 0,
+                timestamp: 0,
+            });
+            assert!(engine.prompt_block().contains(&"a".repeat(pad)), "pad {pad}");
+        }
+    }
 
     #[test]
     fn test_generate_xss_payloads() {

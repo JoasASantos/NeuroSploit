@@ -51,6 +51,7 @@ pub fn add_recon(dg: &mut DualGraph, target: &str, recon: &str, in_scope: &dyn F
     let mut added = dg.assets.upsert(kind, &thost, BTreeMap::new(), "target") as usize;
     let root_id = dg.assets.find(kind, &thost).map(|a| a.id.clone());
     added += add_recon_text(dg, recon, &thost, &root_id, in_scope);
+    added += add_services(dg, recon, &thost, &root_id);
 
     let (Some(s), Some(e)) = (recon.find('{'), recon.rfind('}')) else { return added };
     if e <= s {
@@ -140,6 +141,44 @@ fn add_recon_text(
             ) {
                 dg.assets.relate(root, &sub, AssetRelation::ParentOf);
             }
+        }
+    }
+    added
+}
+
+/// Pull open services out of nmap / svc_probe output (`22/tcp open ssh ...`,
+/// `--- 445/tcp smb Microsoft Windows ...`) so host/AD engagements get real
+/// service assets for the planner to schedule against.
+fn add_services(
+    dg: &mut DualGraph,
+    recon: &str,
+    thost: &str,
+    root_id: &Option<String>,
+) -> usize {
+    let re = regex::Regex::new(
+        r"(?m)(?:^|\s)(\d{1,5})/(tcp|udp)\s+(?:open\s+)?([A-Za-z0-9][A-Za-z0-9._-]*)",
+    )
+    .unwrap();
+    let mut added = 0usize;
+    let mut seen = std::collections::BTreeSet::new();
+    for cap in re.captures_iter(recon) {
+        let port = &cap[1];
+        let proto = &cap[2];
+        let svc = cap[3].to_ascii_lowercase();
+        let value = format!("{thost}:{port}/{proto} ({svc})");
+        if !seen.insert(value.clone()) || added >= MAX_NEW_ASSETS {
+            continue;
+        }
+        let mut meta = BTreeMap::new();
+        meta.insert("port".to_string(), port.to_string());
+        meta.insert("proto".to_string(), proto.to_string());
+        meta.insert("service".to_string(), svc.clone());
+        added += dg.assets.upsert(AssetKind::Service, &value, meta, "service-scan") as usize;
+        if let (Some(root), Some(sid)) = (
+            root_id,
+            dg.assets.find(AssetKind::Service, &value).map(|a| a.id.clone()),
+        ) {
+            dg.assets.relate(&sid, root, AssetRelation::ServesOn);
         }
     }
     added
@@ -290,6 +329,20 @@ mod tests {
         add_findings(&mut dg, "https://t.com", &[finding("f2", "https://evil.com/a", true)], &scope);
         assert!(dg.assets.nodes.iter().all(|a| !a.value.contains("evil.com")));
         assert_eq!(dg.exploration.nodes.iter().filter(|n| n.kind == ExplorationKind::Finding).count(), 1);
+    }
+
+    #[test]
+    fn host_recon_services_become_service_assets() {
+        let mut dg = DualGraph::default();
+        let scan = "22/tcp  open  ssh     OpenSSH 8.9p1\n445/tcp open  microsoft-ds\n--- 443/tcp ssl/https nginx";
+        add_recon(&mut dg, "10.0.0.5", scan, &|_| true);
+        let svc: Vec<&str> = dg.assets.nodes.iter()
+            .filter(|a| a.kind == AssetKind::Service)
+            .map(|a| a.value.as_str())
+            .collect();
+        assert!(svc.contains(&"10.0.0.5:22/tcp (ssh)"), "got {svc:?}");
+        assert!(svc.contains(&"10.0.0.5:445/tcp (microsoft-ds)"), "got {svc:?}");
+        assert!(svc.contains(&"10.0.0.5:443/tcp (ssl)"), "got {svc:?}");
     }
 
     #[test]

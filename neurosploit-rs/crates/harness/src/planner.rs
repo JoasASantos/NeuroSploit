@@ -368,7 +368,7 @@ impl Planner {
                     target: extract_target_from_fact(&fact.content),
                     agent_hint: "xss_reflected".to_string(),
                     priority: 80,
-                    rationale: format!("Unfiltered reflection detected: {}", &fact.content[..fact.content.len().min(80)]),
+                    rationale: format!("Unfiltered reflection detected: {}", crate::limits::head(&fact.content, 80)),
                     depends_on: vec![],
                     asset_id: None,
                 });
@@ -499,7 +499,7 @@ impl Planner {
                 target: extract_target_from_fact(&hint.content),
                 agent_hint: suggest_agent_for_hint(&hint.content),
                 priority: 50,
-                rationale: format!("Hint worth investigating: {}", &hint.content[..hint.content.len().min(80)]),
+                rationale: format!("Hint worth investigating: {}", crate::limits::head(&hint.content, 80)),
                 depends_on: vec![],
                 asset_id: None,
             })
@@ -525,7 +525,7 @@ impl Planner {
                     agent_hint: node.agent.clone(),
                     priority: 40 - retry_count * 10,
                     rationale: format!("Retry #{} after failure: {}", retry_count + 1,
-                        &node.content[..node.content.len().min(60)]),
+                        crate::limits::head(&node.content, 60)),
                     depends_on: vec![],
                     asset_id: None,
                 });

@@ -102,9 +102,14 @@ fn parse_models(body: &serde_json::Value) -> Vec<String> {
         .or_else(|| body.get("models"))
         .and_then(|v| v.as_array())
         .or_else(|| body.as_array());
+    // Catalogs that tag each row with its API (AI/ML API: `type`) list every
+    // modality; keep the chat-completions rows only.
+    const CHAT_TYPE: &str = "openai/chat-completions";
+    let typed = arr.is_some_and(|a| a.iter().any(|m| m.get("type").and_then(|t| t.as_str()) == Some(CHAT_TYPE)));
     let mut out: Vec<String> = arr
         .map(|a| {
             a.iter()
+                .filter(|m| !typed || m.get("type").and_then(|t| t.as_str()) == Some(CHAT_TYPE))
                 .filter_map(|m| {
                     m.get("id").or_else(|| m.get("name")).and_then(|v| v.as_str()).or_else(|| m.as_str())
                 })
@@ -118,7 +123,27 @@ fn parse_models(body: &serde_json::Value) -> Vec<String> {
     out
 }
 
+/// The URL whose answer says whether `key` is valid. Usually `/models`, but
+/// AI/ML API serves `/models` to anyone, so a 200 there would accept any key;
+/// its `/key` endpoint answers 401 to a bad one.
+fn auth_probe_url(base_url: &str, provider: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    if provider == "aimlapi" {
+        format!("{base}/key")
+    } else {
+        format!("{base}/models")
+    }
+}
+
 async fn probe(client: &reqwest::Client, base_url: &str, provider: &str, key: &str) -> Probe {
+    if provider == "aimlapi" {
+        match client.get(auth_probe_url(base_url, provider)).bearer_auth(key).send().await {
+            Ok(r) if r.status().is_success() || r.status().as_u16() == 429 => {}
+            Ok(r) if matches!(r.status().as_u16(), 401 | 403) => return Probe::Rejected,
+            Ok(r) => return Probe::Unreachable(format!("HTTP {}", r.status().as_u16())),
+            Err(e) => return Probe::Unreachable(if e.is_timeout() { "timeout".into() } else { "unreachable".into() }),
+        }
+    }
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let req = if provider == "anthropic" {
         client.get(&url).header("x-api-key", key).header("anthropic-version", "2023-06-01")
@@ -267,6 +292,52 @@ mod tests {
         assert_eq!(provider_by_prefix("sk-orca-abc"), Some("orcarouter"));
         assert_eq!(provider_by_prefix("sk-nc-abc"), Some("nodecode"));
         assert_eq!(provider_by_prefix("sk-proj-abc"), Some("openai"));
+    }
+
+    #[test]
+    fn aimlapi_key_is_checked_on_key_not_on_its_public_model_list() {
+        let p = provider_for("aimlapi").expect("aimlapi is in the provider registry");
+        assert_eq!(auth_probe_url(p.base_url, p.key), "https://api.aimlapi.com/v1/key");
+        assert_eq!(auth_probe_url("https://api.openai.com/v1/", "openai"), "https://api.openai.com/v1/models");
+    }
+
+    #[test]
+    fn typed_catalog_keeps_chat_completion_rows_only() {
+        let aiml = serde_json::json!({"data":[
+            {"id":"deepseek/deepseek-v4.1-flash","type":"openai/chat-completions"},
+            {"id":"google/veo-4","type":"video"},
+            {"id":"deepseek/deepseek-v4.1-flash","type":"anthropic/messages"}
+        ]});
+        assert_eq!(parse_models(&aiml), vec!["deepseek/deepseek-v4.1-flash"]);
+        // Anthropic tags rows `type: "model"`; untouched.
+        let anth = serde_json::json!({"data":[{"id":"claude-opus-5-5","type":"model"}]});
+        assert_eq!(parse_models(&anth), vec!["claude-opus-5-5"]);
+    }
+
+    #[tokio::test]
+    async fn aimlapi_bad_key_is_rejected_even_though_models_answers_200() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = l.accept().await else { break };
+                let mut buf = vec![0u8; 4096];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let resp = if head.starts_with("GET /v1/key") {
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                } else {
+                    let body = r#"{"data":[{"id":"x/chat","type":"openai/chat-completions"}]}"#;
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                };
+                let _ = s.write_all(resp.as_bytes()).await;
+            }
+        });
+        let base = format!("http://{addr}/v1");
+        assert!(matches!(probe(&http(), &base, "aimlapi", "bad").await, Probe::Rejected));
+        // Any other provider still trusts /models.
+        assert!(matches!(probe(&http(), &base, "openai", "bad").await, Probe::Ok(_)));
     }
 
     #[test]

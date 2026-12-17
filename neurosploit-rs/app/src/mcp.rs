@@ -626,7 +626,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "neurosploit_tool_mcp",
-            "description": "Manage curated MCP tool servers (nmap, kali, playwright, burp, rea, neurosploit) in ./mcp.servers.json, or print/test their config.",
+            "description": "Manage curated MCP tool servers (nmap, kali, playwright, burp, rea, aimlapi, neurosploit) in ./mcp.servers.json, or print/test their config.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

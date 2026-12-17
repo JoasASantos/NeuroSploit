@@ -78,6 +78,9 @@ pub struct ReactiveConfig {
     /// Run directory, for the step-level worker activity store (`<workdir>/activity`).
     pub workdir: Option<PathBuf>,
     pub planner: PlannerConfig,
+    /// Engagement profile driving worker roles/catalog: `run` (web), `host`/`network`,
+    /// `ad`. `None` behaves as `run`.
+    pub profile: Option<String>,
 }
 
 impl ReactiveConfig {
@@ -89,6 +92,7 @@ impl ReactiveConfig {
             max_total_intents: 200, max_failures_per_target: 3, state_dir: None,
             workdir: None,
             planner: PlannerConfig::default(),
+            profile: None,
         }
     }
 }
@@ -312,8 +316,56 @@ async fn planner_loop(s: Arc<Shared>, cfg: Arc<ReactiveConfig>) -> EndReason {
         }
         last_signature = sig;
 
-        let intents = { let g = s.graph.lock().unwrap(); planner.wake(&g, &adaptive) };
+        let mut intents = { let g = s.graph.lock().unwrap(); planner.wake(&g, &adaptive) };
         s.counters.lock().unwrap().rounds += 1;
+
+        // AD recipe chain: in an Active Directory engagement the recipe owns
+        // the ordered path (credential validation → roast → enumerate → ADCS →
+        // privilege), so each runnable step becomes a Chain intent. Targets
+        // carry a step suffix because the queue dedupes by action|target.
+        if cfg.profile.as_deref() == Some("ad") {
+            let facts: Vec<String> = {
+                let g = s.graph.lock().unwrap();
+                let mut f: Vec<String> = g
+                    .exploration
+                    .nodes
+                    .iter()
+                    .filter(|n| matches!(n.kind, ExplorationKind::Fact | ExplorationKind::Finding))
+                    .map(|n| n.content.clone())
+                    .collect();
+                f.extend(crate::ad_recipe::facts_from_run(
+                    cfg.workdir.as_deref().and_then(|p| p.to_str()),
+                ));
+                f
+            };
+            let round = s.counters.lock().unwrap().rounds;
+            for step in crate::ad_recipe::plan(&facts) {
+                let target = format!("{}#ad:{}", cfg.target, step.id);
+                if intents.iter().any(|i| i.action == IntentAction::Chain && i.target == target) {
+                    continue;
+                }
+                intents.push(PlannerIntent {
+                    id: format!("ad-{round}-{}", step.id),
+                    action: IntentAction::Chain,
+                    target,
+                    agent_hint: String::new(),
+                    priority: if step.high_impact { 9 } else { 6 },
+                    rationale: format!(
+                        "AD recipe step '{}': {}{}",
+                        step.name,
+                        step.rationale,
+                        if step.tool_hint.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" (tool: {})", step.tool_hint)
+                        }
+                    ),
+                    depends_on: vec![],
+                    asset_id: None,
+                });
+            }
+        }
+        let intents = intents;
         {
             let mut q = s.queue.lock().unwrap();
             let mut c = s.counters.lock().unwrap();

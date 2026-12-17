@@ -159,14 +159,18 @@ pub async fn run(base: &Path, mut cfg: RunConfig, mcp: bool, mode: Mode) -> anyh
     let mut ui = Ui::new(&target_s, &models, mode_s);
 
     let mut task = tokio::spawn(async move {
+        let reactive_host = cfg.reactive
+            && !cfg.profile.as_deref().is_some_and(|p| p.starts_with("cloud"));
         match mode {
             Mode::White => harness::run_whitebox(cfg, &lib, &pool, tx).await,
             Mode::Grey => harness::run_greybox(cfg, &lib, &pool, tx).await,
+            Mode::Host if reactive_host => harness::run_reactive(cfg, &lib, &pool, tx).await,
             Mode::Host => harness::run_host(cfg, &lib, &pool, tx).await,
             Mode::Ai => harness::pipeline::run_ai(cfg, &lib, &pool, tx).await,
             Mode::Skills => harness::pipeline::run_skills_audit(cfg, &lib, &pool, tx).await,
             Mode::Mobile => harness::run_mobile(cfg, &lib, &pool, tx).await,
             Mode::Container => harness::run_container(cfg, &lib, &pool, tx).await,
+            Mode::Black if cfg.reactive => harness::run_reactive(cfg, &lib, &pool, tx).await,
             Mode::Black => harness::run(cfg, &lib, &pool, tx).await,
         }
     });

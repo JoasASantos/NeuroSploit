@@ -27,6 +27,13 @@ pub fn boundary(s: &str, i: usize) -> usize {
     i
 }
 
+/// The longest prefix of `s` that fits in `max` bytes and ends on a
+/// character boundary. `&s[..s.len().min(max)]` panics when `max` falls
+/// inside a multi-byte character; this cuts just before it instead.
+pub fn head(s: &str, max: usize) -> &str {
+    &s[..boundary(s, max)]
+}
+
 /// Clip to at most `max` **bytes**, preserving the head and the tail and
 /// marking what was omitted. Never panics on multi-byte input.
 pub fn clip(s: &str, max: usize) -> String {
@@ -100,5 +107,16 @@ mod tests {
         assert_eq!(boundary(s, 1), 1);
         assert_eq!(boundary(s, 2), 1, "index 2 is inside 'é'");
         assert_eq!(boundary(s, 3), 3);
+    }
+
+    #[test]
+    fn head_never_splits_a_character() {
+        let s = "ab—cé€d";
+        for max in 0..=s.len() + 1 {
+            let h = head(s, max);
+            assert!(h.len() <= max, "max {max}: {h:?}");
+            assert!(s.starts_with(h), "max {max}: {h:?}");
+            assert!(max > s.len() || s.is_char_boundary(max) == (h.len() == max), "max {max}: {h:?}");
+        }
     }
 }

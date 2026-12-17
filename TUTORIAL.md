@@ -156,6 +156,7 @@ export TOGETHER_API_KEY=...              # together:*
 export MOONSHOT_API_KEY=...              # moonshot:*  (Kimi K3/K2)
 export OPENROUTER_API_KEY=...            # openrouter:*
 export ORCAROUTER_API_KEY=...            # orcarouter:*  (OpenAI-compatible gateway)
+export AIMLAPI_API_KEY=...               # aimlapi:*     (OpenAI-compatible gateway)
 export BF16_API_KEY=sk-bf16-v1-...       # bf16:*        (1M-context uncensored gateway, ZDR)
 export NODECODE_API_KEY=...              # nodecode:*    (Cyber v1, https://nodecode.ai/docs/cyber)
 # ollama: no key (local)

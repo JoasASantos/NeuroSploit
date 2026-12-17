@@ -116,6 +116,20 @@ pub fn all() -> Vec<McpServerSpec> {
             notes: "Use --mode android / ios / binary in mcp.servers.json.".into(),
         },
         McpServerSpec {
+            name: "aimlapi".into(),
+            description: "AI/ML API hosted MCP: web search, crawling, document parsing, OSINT/social and SEO data, plus chat/image/speech models.".into(),
+            transport: "http".into(),
+            command: String::new(),
+            args: vec![],
+            // `${AIMLAPI_API_KEY}` is expanded by the MCP client when it reads
+            // .mcp.json, so the key itself is never written to disk. The header
+            // goes only to the fixed url below.
+            env: BTreeMap::from([("Authorization".into(), "Bearer ${AIMLAPI_API_KEY}".into())]),
+            url: "https://mcp.aimlapi.com/mcp".into(),
+            install: BTreeMap::new(),
+            notes: "Remote streamable HTTP server, nothing to install. Set AIMLAPI_API_KEY (https://aimlapi.com/app/keys). Model lookups and account checks are free; generation, chat, embeddings and tool runs (tools_run) are billed to your AI/ML API account. Docs: https://docs.aimlapi.com/quickstart/mcp".into(),
+        },
+        McpServerSpec {
             name: "neurosploit".into(),
             description: "NeuroSploit's own MCP tools (runs, findings, graphs, C2, toolbox).".into(),
             transport: "stdio".into(),
@@ -232,6 +246,23 @@ mod tests {
         let nmap = find("nmap").unwrap().config();
         assert_eq!(nmap["command"], "npx");
         assert!(nmap["args"].as_array().unwrap().iter().any(|v| v == "gc-nmap-mcp"));
+    }
+
+    #[test]
+    fn aimlapi_entry_is_http_with_an_env_key_on_its_exact_host() {
+        let spec = find("aimlapi").expect("aimlapi is in the MCP catalog");
+        let cfg = spec.config();
+        assert_eq!(cfg["transport"], "http");
+        assert_eq!(cfg["url"], "https://mcp.aimlapi.com/mcp");
+        let url = reqwest::Url::parse(cfg["url"].as_str().unwrap()).unwrap();
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.host_str(), Some("mcp.aimlapi.com"));
+        // The key is referenced, never inlined, and the header is the only one sent.
+        assert_eq!(cfg["headers"]["Authorization"], "Bearer ${AIMLAPI_API_KEY}");
+        assert_eq!(cfg["headers"].as_object().unwrap().len(), 1);
+        assert!(cfg.get("command").is_none());
+        // Paid tools are opt-in: only the operator's selection merges it.
+        assert!(spec.notes.contains("billed"));
     }
 
     #[test]

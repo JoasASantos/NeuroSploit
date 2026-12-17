@@ -100,6 +100,7 @@ pub mod sandbox;
 pub mod sarif;
 pub mod skill;
 pub mod scope;
+pub mod state;
 pub mod taint;
 pub mod teamboard;
 pub mod recon_compact;

@@ -183,10 +183,15 @@
           <header class="chat-head">
             <div>
               <div class="chat-title" id="chatTitle">Chat</div>
-              <div class="chat-sub" id="chatSub">Ask about this engagement — answered from its own runs and findings</div>
+              <div class="chat-sub" id="chatSub">Orchestrate parallel security workers from natural language, or ask about past runs</div>
             </div>
             <div class="chat-head-right">
-              <label class="chat-tools-toggle" title="Let the chat run real tools. Needs an attached run: its target is what scopes them.">
+              <select id="chatMode" class="input-sm chat-mode-select" title="Chat mode">
+                <option value="orchestrate" selected>Orchestrate (Workers)</option>
+                <option value="ask">Ask (Q&amp;A)</option>
+              </select>
+              <input type="text" id="chatTarget" class="input-sm chat-target-input" placeholder="Target URL / IP (optional)" title="Optional target scope for workers">
+              <label class="chat-tools-toggle" id="chatToolsWrap" hidden title="Let Q&amp;A chat run real tools. Needs an attached run: its target is what scopes them.">
                 <input type="checkbox" id="chatTools">
                 <span>Tools</span>
               </label>
@@ -201,6 +206,19 @@
           </form>
           <div class="chat-picker" id="chatPicker" hidden></div>
         </div>
+        <aside class="chat-wf-pane" id="chatWfPane">
+          <div class="wf-head">
+            <div class="wf-head-left">
+              <span class="wf-title">Workflow &amp; Workers</span>
+              <span class="wf-target-badge" id="wfTargetBadge" hidden></span>
+            </div>
+            <div class="wf-tabs" id="wfTabs">
+              <button type="button" class="wf-tab active" data-wf-tab="workflow">Workflow</button>
+              <button type="button" class="wf-tab" data-wf-tab="loop">Execution Loop</button>
+            </div>
+          </div>
+          <div class="wf-body" id="chatWfBody"></div>
+        </aside>
       </div>
     </section>
 

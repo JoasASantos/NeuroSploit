@@ -361,7 +361,7 @@ fn compact_graph_block(graph_dir: &std::path::Path, dg: &crate::exploration_grap
 
 /// Operator directives (focus instructions + auth material) prepended to
 /// recon/exploit prompts so the engagement is steered as the user asked.
-fn operator_directives(cfg: &RunConfig) -> String {
+pub(crate) fn operator_directives(cfg: &RunConfig) -> String {
     let mut s = String::new();
     // Authorization preamble: injected whenever the operator has scoped the
     // engagement (target set = scope exists). Establishes that authorization is
@@ -864,7 +864,7 @@ const { chromium } = require('playwright');
             if stderr.contains("Cannot find module") || stderr.contains("playwright") {
                 let _ = tx.send("⚠ browser prefetch: Playwright not installed — run `npx -y playwright@latest install chromium`".into()).await;
             } else {
-                let _ = tx.send(format!("⚠ browser prefetch: failed to parse output (stderr: {})", &stderr[..stderr.len().min(200)])).await;
+                let _ = tx.send(format!("⚠ browser prefetch: failed to parse output (stderr: {})", crate::limits::head(&stderr, 200))).await;
             }
             return String::new();
         }
@@ -7981,11 +7981,11 @@ pub async fn run_mobile(cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sen
     finish(cfg, lib, pool, recon, transcript, findings, selected, &mut rl, crate::grounding::GroundMode::Empirical, String::new(), tx).await
 }
 
-const HOST_RECON_SYS: &str = "You are an infrastructure recon specialist on an AUTHORIZED engagement against a HOST/IP. Actively scan with rustscan/nmap (and netexec/smbclient where relevant) to map open ports, services, versions and auth surfaces. Use any provided SSH/Windows credentials to enumerate from inside. Do not ask permission; proceed. Reply with a compact JSON object (host, os, ports, services, auth, ad). No prose.";
+pub(crate) const HOST_RECON_SYS: &str = "You are an infrastructure recon specialist on an AUTHORIZED engagement against a HOST/IP. Actively scan with rustscan/nmap (and netexec/smbclient where relevant) to map open ports, services, versions and auth surfaces. Use any provided SSH/Windows credentials to enumerate from inside. Do not ask permission; proceed. Reply with a compact JSON object (host, os, ports, services, auth, ad). No prose.";
 
 const CLOUD_RECON_SYS: &str = "You are the recon stage of an AUTHORIZED cloud security assessment. Using the provider's CLI (aws / az / gcloud) with the credentials already present in the environment, make READ-ONLY calls to establish: the caller identity and the account / subscription / project it belongs to, the enabled regions, which services are in use, and where identities, storage, compute, secrets and serverless functions exist. Do not create, modify or delete anything. Reply with a COMPACT JSON object with keys {provider, identity, account, regions, services, identities, storage, compute, secrets, notes}. No prose.";
 
-const HOST_TOOLING: &str = "TOOLING (best on Kali): nmap/rustscan (ports), netexec/crackmapexec + smbclient (SMB/AD), ssh/sshpass + linpeas (Linux), evil-winrm + winPEAS + impacket (Windows), bloodhound-python/SharpHound (AD), hashcat (offline cracking). Use only supplied credentials; never brute force or run destructive/DoS actions.\n\n";
+pub(crate) const HOST_TOOLING: &str = "TOOLING (best on Kali): nmap/rustscan (ports), netexec/crackmapexec + smbclient (SMB/AD), ssh/sshpass + linpeas (Linux), evil-winrm + winPEAS + impacket (Windows), bloodhound-python/SharpHound (AD), hashcat (offline cracking). Use only supplied credentials; never brute force or run destructive/DoS actions.\n\n";
 
 /// Infrastructure engagement: scan/enumerate an IP/host and run Linux/Windows/AD
 /// agents. Mirrors the web pipeline but selects from the `infra` agent set.
