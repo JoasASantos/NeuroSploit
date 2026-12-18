@@ -181,21 +181,37 @@
         </aside>
         <div class="chat-main">
           <header class="chat-head">
-            <div>
+            <div class="chat-head-top">
               <div class="chat-title" id="chatTitle">Chat</div>
-              <div class="chat-sub" id="chatSub">Orchestrate parallel security workers from natural language, or ask about past runs</div>
-            </div>
-            <div class="chat-head-right">
-              <select id="chatMode" class="input-sm chat-mode-select" title="Chat mode">
-                <option value="orchestrate" selected>Orchestrate (Workers)</option>
-                <option value="ask">Ask (Q&amp;A)</option>
-              </select>
-              <input type="text" id="chatTarget" class="input-sm chat-target-input" placeholder="Target URL / IP (optional)" title="Optional target scope for workers">
-              <label class="chat-tools-toggle" id="chatToolsWrap" hidden title="Let Q&amp;A chat run real tools. Needs an attached run: its target is what scopes them.">
-                <input type="checkbox" id="chatTools">
-                <span>Tools</span>
-              </label>
-              <select id="chatModel" class="input-sm" title="Model"></select>
+              <div class="chat-head-controls">
+                <div class="chat-mode-tabs">
+                  <button type="button" class="chat-mode-tab active" data-chat-mode="orchestrate">Orchestrate</button>
+                  <button type="button" class="chat-mode-tab" data-chat-mode="ask">Ask</button>
+                </div>
+                <input type="text" id="chatTarget" class="chat-target-pill" placeholder="Target URL / IP" title="Optional target scope for workers">
+                <label class="chat-tools-toggle" id="chatToolsWrap" hidden title="Let Q&amp;A chat run real tools. Needs an attached run: its target is what scopes them.">
+                  <input type="checkbox" id="chatTools">
+                  <span>Tools</span>
+                </label>
+                <div class="chat-model-pill" id="chatModelPill" title="Model">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/></svg>
+                  <span id="chatModelLabel">Default</span>
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
+                </div>
+                <select id="chatModel" class="chat-model-hidden" title="Model"></select>
+                <button type="button" class="chat-stop-btn" id="chatStopBtn" title="Stop current run">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                  Stop
+                </button>
+                <span class="chat-queue-badge" id="chatQueueBadge" title="Queued prompts">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+                  <span id="chatQueueCount">0</span> queued
+                </span>
+                <select id="chatMode" class="chat-model-hidden">
+                  <option value="orchestrate" selected>Orchestrate (Workers)</option>
+                  <option value="ask">Ask (Q&amp;A)</option>
+                </select>
+              </div>
             </div>
           </header>
           <div class="chat-stream" id="chatStream"></div>

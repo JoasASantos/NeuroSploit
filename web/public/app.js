@@ -4942,6 +4942,8 @@ $('#btnNewEngagement')?.addEventListener('click', () => { if (window.matchMedia(
 // no longer a drawer.
 window.matchMedia(NARROW).addEventListener('change', (m) => { if (!m.matches) setSidebar(false); });
 
+var chat = { id: null, list: [], refs: [], streaming: false, picker: null, activePlan: null, planningMsg: '', planningWorkers: [], selectedWorkerId: null, wfTab: 'workflow', queue: [], abortCtrl: null };
+
 async function boot() {
   applyTheme();
   // Land on whatever the address says, so a reload and a shared link both
@@ -11078,7 +11080,7 @@ $('#btnC2TaskRun')?.addEventListener('click', async () => {
 // because a reference that silently vanishes reads as the model not knowing.
 // ---------------------------------------------------------------------------
 
-const chat = { id: null, list: [], refs: [], streaming: false, picker: null, activePlan: null, planningMsg: '', selectedWorkerId: null, wfTab: 'workflow' };
+// chat is forward-declared before boot() to avoid TDZ — see _chatState above boot.
 
 async function loadChat() {
   try {
@@ -11176,6 +11178,7 @@ async function consumeChatSse(response, chatId) {
       } else if (ev.type === 'plan_status') {
         progress = ev.message || 'Planning workers…';
         chat.planningMsg = progress;
+        if (ev.workers) chat.planningWorkers = ev.workers.map(w => typeof w === 'string' ? w : w.name || w.id);
         chat.activePlan = null;
         renderChatWorkflow();
       } else if (ev.type === 'plan') {
@@ -11311,24 +11314,34 @@ async function openChat(id) {
 }
 
 const CHAT_SUGGESTIONS = [
-  { tag: 'Parallel Recon + Vulns', text: 'Run recon on https://example.com, then test SQLi, XSS and auth bypass in parallel and write a findings report' },
-  { tag: 'API Security', text: 'Map API endpoints and test IDOR, broken object-level auth and JWT weaknesses on the target' },
-  { tag: 'Infra / Host', text: 'Enumerate open ports, TLS configuration, HTTP headers and exposed admin panels on the target' },
-  { tag: 'Analyze Past Run', text: 'Summarize the highest-severity validated findings from @run and recommend the next exploitation steps' },
+  { tag: 'Parallel Recon + Vulns', icon: 'globe', text: 'Run recon on https://example.com, then test SQLi, XSS and auth bypass in parallel and write a findings report' },
+  { tag: 'API Security', icon: 'shield', text: 'Map API endpoints and test IDOR, broken object-level auth and JWT weaknesses on the target' },
+  { tag: 'Infra / Host', icon: 'server', text: 'Enumerate open ports, TLS configuration, HTTP headers and exposed admin panels on the target' },
+  { tag: 'Analyze Past Run', icon: 'chart', text: 'Summarize the highest-severity validated findings from @run and recommend the next exploitation steps' },
 ];
+const SUGG_ICONS = {
+  globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 2.6 3 14.4 0 17M12 3.5c-3 2.6-3 14.4 0 17"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.2 19.5 6v5.6c0 4.4-3.1 7.5-7.5 9.2-4.4-1.7-7.5-4.8-7.5-9.2V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg>',
+  server: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4" width="17" height="6" rx="1.5"/><rect x="3.5" y="14" width="17" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>',
+  chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V11M10 20V4M16 20v-6M21 20H3"/></svg>',
+};
 
 function renderChatStream(c) {
   const el = $('#chatStream');
   if (!el) return;
   if (!c || !(c.messages || []).length) {
     el.innerHTML = `<div class="chat-empty">
-      <b>NeuroSploit Multi-Worker Chat</b>
-      <p>Describe an engagement or security task. The planner splits it into parallel specialist workers with real tools, or answers directly from your runs.</p>
+      <div class="chat-empty-hero"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/></svg></div>
+      <b>What should your agents do?</b>
+      <p>Describe a goal. NeuroSploit designs a workflow of specialist security workers, wires their tools, and runs it live.</p>
       <p class="chat-empty-hint">Set a Target URL above or type <code>@</code> to attach a run, finding or target.</p>
       <div class="chat-suggestions">${CHAT_SUGGESTIONS.map((s) => `
         <button type="button" class="chat-sugg" data-sugg="${esc(s.text)}">
-          <span class="chat-sugg-tag">${esc(s.tag)}</span>
-          <span class="chat-sugg-text">${esc(s.text)}</span>
+          <span class="chat-sugg-icon">${SUGG_ICONS[s.icon] || ''}</span>
+          <span class="chat-sugg-body">
+            <span class="chat-sugg-tag">${esc(s.tag)}</span>
+            <span class="chat-sugg-text">${esc(s.text)}</span>
+          </span>
         </button>`).join('')}
       </div>
     </div>`;
@@ -11364,6 +11377,11 @@ function chatWorkerPlan(plan) {
   const pct = total ? Math.round((done / total) * 100) : 0;
   const statusLabel = running ? `running (${running})` : done === total ? 'completed' : 'queued';
   const targetChip = plan.target ? `<span class="chat-plan-target">${esc(plan.target)}</span>` : '';
+  const workerChips = plan.workers.slice(0, 6).map(w => {
+    const st = w.status || 'queued';
+    return `<span class="chat-plan-worker-chip"><span class="wdot st-${st}"></span>${esc(w.name || w.id)}</span>`;
+  }).join('');
+  const moreChip = total > 6 ? `<span class="chat-plan-worker-chip" style="color:var(--text-faint)">+${total - 6} more</span>` : '';
   return `<div class="chat-plan chat-plan-compact" data-select-plan="1">
     <div class="chat-plan-head">
       <span class="chat-plan-title">Workflow · ${done}/${total} workers · ${esc(statusLabel)}</span>
@@ -11371,6 +11389,7 @@ function chatWorkerPlan(plan) {
     </div>
     <div class="chat-plan-bar"><div class="chat-plan-bar-fill" style="width:${pct}%"></div></div>
     ${plan.reply ? `<div class="chat-plan-reply">${esc(plan.reply)}</div>` : ''}
+    <div class="chat-plan-workers">${workerChips}${moreChip}</div>
   </div>`;
 }
 
@@ -11402,19 +11421,23 @@ function renderChatWorkflow() {
     }
   }
   if (chat.planningMsg && !chat.activePlan) {
+    const designingChips = (chat.planningWorkers || []).slice(0, 5).map((w, i) =>
+      `<span class="wf-designing-chip" style="animation-delay:${i * .08}s"><span class="wdc-dot" style="background:var(--accent,#9b87ff);animation:chatPulse 1.2s ${i*.15}s ease infinite"></span>${esc(w)}</span>`
+    ).join('');
     body.innerHTML = `<div class="wf-empty">
-      <div class="wf-pulse"><i class="spin"></i></div>
-      <div class="wf-empty-title">Architecting workers…</div>
+      <div class="wf-pulse"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="color:var(--accent,#9b87ff);animation:chatSpin 2s linear infinite"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></div>
+      <div class="wf-empty-title">Designing your workflow…</div>
       <div class="wf-empty-sub">${esc(chat.planningMsg)}</div>
+      ${designingChips ? `<div class="wf-designing-nodes">${designingChips}</div>` : ''}
     </div>`;
     return;
   }
   const plan = chat.activePlan;
   if (!plan || !Array.isArray(plan.workers) || !plan.workers.length) {
     body.innerHTML = `<div class="wf-empty">
-      <div class="wf-empty-ico">⬡</div>
-      <div class="wf-empty-title">Your workflow will appear here</div>
-      <div class="wf-empty-sub">Ask NeuroSploit to run a task in Orchestrate mode — watch specialist workers wire together, run agent tools in parallel, and stream their execution loop live.</div>
+      <div class="wf-empty-ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="color:var(--accent,#9b87ff)"><path d="M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z"/></svg></div>
+      <div class="wf-empty-title">Workflow canvas</div>
+      <div class="wf-empty-sub">Ask NeuroSploit to run a task in <b>Orchestrate</b> mode — specialist workers wire together, run tools in parallel, and stream their results live.</div>
     </div>`;
     return;
   }
@@ -11453,34 +11476,38 @@ function renderChatWorkflow() {
         ${wave.map((w) => {
           const st = w.status || 'queued';
           const active = sel && sel.id === w.id ? ' selected' : '';
-          return `<button type="button" class="wf-node status-${esc(st)}${active}" data-wf-worker="${esc(w.id)}">
+          const toolN = w.tools?.length || 0;
+          const progLine = w.progress && st === 'running' ? `<div style="font-size:10px;color:var(--text-dim);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><i class="spin" style="font-size:9px"></i> ${esc(w.progress)}</div>` : '';
+          return `<button type="button" class="wf-node status-${esc(st)}${active}" data-wf-worker="${esc(w.id)}" style="animation-delay:${wi * 0.08 + wave.indexOf(w) * 0.04}s">
             <div class="wf-node-top">
               <span class="wf-node-dot status-${esc(st)}"></span>
               <span class="wf-node-name">${esc(w.name)}</span>
             </div>
             <div class="wf-node-meta">
               <span>${esc(w.role || 'worker')}</span>
-              <span>${w.tools?.length || 0} tool(s)</span>
+              <span>${toolN ? toolN + ' tool' + (toolN > 1 ? 's' : '') : 'idle'}</span>
             </div>
+            ${progLine}
           </button>`;
         }).join('')}
       </div>
     `).join('')}
   </div>`;
 
+  const selSt = sel?.status || 'queued';
   const inspHtml = sel ? `<div class="wf-inspector">
     <div class="wf-insp-head">
       <div>
         <div class="wf-insp-title">${esc(sel.name)}</div>
-        <div class="wf-insp-sub">${esc(sel.role || 'worker')} · ${sel.after?.length ? `after ${sel.after.map(esc).join(', ')}` : 'root wave'}${sel.tools ? ` · ${sel.tools.length} tool call(s)` : ''}</div>
+        <div class="wf-insp-sub">${esc(sel.role || 'worker')} · ${sel.after?.length ? `depends on ${sel.after.map(esc).join(', ')}` : 'root wave'}${sel.tools ? ` · ${sel.tools.length} tool call${sel.tools.length !== 1 ? 's' : ''}` : ''}</div>
       </div>
-      <span class="chat-worker-status status-${esc(sel.status || 'queued')}">${sel.status === 'running' ? '<i class="spin"></i> ' : ''}${esc(sel.status || 'queued')}</span>
+      <span class="chat-worker-status status-${esc(selSt)}">${selSt === 'running' ? '<i class="spin"></i> ' : ''}${esc(selSt)}</span>
     </div>
-    <div class="wf-insp-inst">${esc(sel.instruction || '')}</div>
-    ${sel.progress ? `<div class="chat-worker-prog"><i class="spin"></i> ${esc(sel.progress)}</div>` : ''}
+    ${sel.instruction ? `<div class="wf-insp-inst">${esc(sel.instruction)}</div>` : ''}
+    ${sel.progress ? `<div class="wf-insp-progress"><svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg> ${esc(sel.progress)}</div>` : ''}
     ${chatToolCards(sel.tools)}
     ${sel.error ? `<div class="chat-worker-err">${esc(sel.error)}</div>` : ''}
-    ${sel.output ? `<div class="wf-insp-out"><div class="wf-insp-out-lbl">Worker Output</div><div class="wf-insp-out-body">${mdLite(sel.output)}</div></div>` : ''}
+    ${sel.output ? `<div class="wf-insp-out"><div class="wf-insp-out-lbl">Output</div><div class="wf-insp-out-body">${mdLite(sel.output)}</div></div>` : ''}
   </div>` : '';
 
   body.innerHTML = dagHtml + inspHtml;
@@ -11678,43 +11705,79 @@ $('#chatBox')?.addEventListener('keydown', (e) => {
   }
 });
 
-$('#chatMode')?.addEventListener('change', (e) => {
-  const orch = e.target.value === 'orchestrate';
+// ── Mode tabs ──
+$$('[data-chat-mode]').forEach(btn => btn.addEventListener('click', () => {
+  const mode = btn.dataset.chatMode;
+  $$('[data-chat-mode]').forEach(b => b.classList.toggle('active', b === btn));
+  const sel = $('#chatMode'); if (sel) sel.value = mode;
+  const orch = mode === 'orchestrate';
   const targetEl = $('#chatTarget');
   const toolsWrap = $('#chatToolsWrap');
-  const sub = $('#chatSub');
   const box = $('#chatBox');
   if (targetEl) targetEl.hidden = !orch;
   if (toolsWrap) toolsWrap.hidden = orch;
-  if (sub) sub.textContent = orch
-    ? 'Orchestrate parallel security workers from natural language, or ask about past runs'
-    : 'Ask about this engagement — answered from its own runs and findings';
   if (box) box.placeholder = orch
-    ? 'Describe a pentest task or question (e.g. "Recon https://target.com and test SQLi + XSS in parallel") — @ to attach runs.'
+    ? 'Describe a pentest task — @ to attach runs. Enter to send.'
     : 'Ask a question — @ to reference a run, finding or target. Enter to send.';
+}));
+
+// ── Model pill → open hidden select ──
+$('#chatModelPill')?.addEventListener('click', () => {
+  const sel = $('#chatModel');
+  if (sel) { sel.style.cssText = 'position:absolute;opacity:0;pointer-events:auto;width:1px;height:1px;top:0;left:0'; sel.focus(); sel.click(); }
+});
+$('#chatModel')?.addEventListener('change', () => {
+  const sel = $('#chatModel');
+  const lbl = $('#chatModelLabel');
+  if (lbl && sel) {
+    const txt = sel.selectedOptions[0]?.textContent || 'Default';
+    lbl.textContent = txt.length > 22 ? txt.slice(0, 20) + '…' : txt;
+  }
+  sel.style.cssText = '';
+  sel.className = 'chat-model-hidden';
 });
 
-$('#chatForm')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  if (chat.streaming) return;
-  const box = $('#chatBox');
-  const message = (box?.value || '').trim();
-  if (!message) return;
+// ── Stop button ──
+$('#chatStopBtn')?.addEventListener('click', async () => {
+  if (chat.abortCtrl) chat.abortCtrl.abort();
+  if (chat.id) {
+    try { await api(`/api/chat/${encodeURIComponent(chat.id)}/stop`, { method: 'POST' }); } catch {}
+  }
+});
 
+function chatSetStreaming(on) {
+  chat.streaming = on;
+  const sendBtn = $('#btnChatSend');
+  const stopBtn = $('#chatStopBtn');
+  if (sendBtn) sendBtn.disabled = on;
+  if (stopBtn) stopBtn.classList.toggle('visible', on);
+}
+
+// ── Queue badge ──
+function chatUpdateQueueBadge() {
+  const badge = $('#chatQueueBadge');
+  const count = $('#chatQueueCount');
+  if (badge) badge.classList.toggle('visible', chat.queue.length > 0);
+  if (count) count.textContent = chat.queue.length;
+}
+
+async function chatProcessQueue() {
+  while (chat.queue.length > 0) {
+    const next = chat.queue.shift();
+    chatUpdateQueueBadge();
+    await chatSendMessage(next.message, next.refs);
+  }
+}
+
+async function chatSendMessage(message, refs) {
   if (!chat.id) {
     try {
       const c = await api('/api/chat', { method: 'POST' });
       chat.id = c.id;
-    } catch (err) { return toast(err.message, 'error'); }
+    } catch (err) { toast(err.message, 'error'); return; }
   }
 
   const stream = $('#chatStream');
-  const refs = chat.refs.slice();
-  box.value = '';
-  box.style.height = 'auto';
-  chat.refs = [];
-  renderChatRefs();
-
   if (stream) {
     if (stream.querySelector('.chat-empty')) stream.innerHTML = '';
     stream.insertAdjacentHTML('beforeend', chatBubble({ role: 'user', content: message }));
@@ -11723,8 +11786,8 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
     stream.scrollTop = stream.scrollHeight;
   }
 
-  chat.streaming = true;
-  const sendBtn = $('#btnChatSend'); if (sendBtn) sendBtn.disabled = true;
+  chatSetStreaming(true);
+  chat.abortCtrl = new AbortController();
 
   try {
     const mode = $('#chatMode')?.value || 'orchestrate';
@@ -11732,28 +11795,50 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
     const r = await apiFetch(`/api/chat/${encodeURIComponent(chat.id)}/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message,
-        refs,
-        model: $('#chatModel')?.value || '',
-        tools: !!$('#chatTools')?.checked,
-        mode,
-        target,
-      }),
+      body: JSON.stringify({ message, refs, model: $('#chatModel')?.value || '', tools: !!$('#chatTools')?.checked, mode, target }),
+      signal: chat.abortCtrl.signal,
     });
     if (!r.ok) throw new Error(`send failed (${r.status})`);
     await consumeChatSse(r, chat.id);
     chat.list = await api('/api/chat').catch(() => chat.list);
     renderChatList();
   } catch (err) {
-    const pend = $('#chatPending');
-    if (pend) {
-      pend.removeAttribute('id');
-      pend.classList.remove('pending');
-      pend.querySelector('.chat-msg-body').innerHTML = `<span class="chat-err">${esc(err.message)}</span>`;
+    if (err.name === 'AbortError') {
+      const pend = $('#chatPending');
+      if (pend) { pend.removeAttribute('id'); pend.classList.remove('pending'); pend.querySelector('.chat-msg-body').innerHTML = '<span class="chat-err">Stopped by user</span>'; }
+    } else {
+      const pend = $('#chatPending');
+      if (pend) { pend.removeAttribute('id'); pend.classList.remove('pending'); pend.querySelector('.chat-msg-body').innerHTML = `<span class="chat-err">${esc(err.message)}</span>`; }
     }
   } finally {
-    chat.streaming = false;
-    if (sendBtn) sendBtn.disabled = false;
+    chat.abortCtrl = null;
+    chatSetStreaming(false);
   }
+}
+
+$('#chatForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const box = $('#chatBox');
+  const message = (box?.value || '').trim();
+  if (!message) return;
+  const refs = chat.refs.slice();
+  box.value = '';
+  box.style.height = 'auto';
+  chat.refs = [];
+  renderChatRefs();
+
+  if (chat.streaming) {
+    chat.queue.push({ message, refs });
+    chatUpdateQueueBadge();
+    const stream = $('#chatStream');
+    if (stream) {
+      stream.insertAdjacentHTML('beforeend',
+        `<div class="chat-msg user" style="opacity:.5"><div class="chat-msg-body">${esc(message)} <span style="font-size:10px;opacity:.6">(queued)</span></div></div>`);
+      stream.scrollTop = stream.scrollHeight;
+    }
+    return;
+  }
+
+  await chatSendMessage(message, refs);
+  if (chat.queue.length) await chatProcessQueue();
 });

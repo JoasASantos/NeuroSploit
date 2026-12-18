@@ -211,9 +211,10 @@ async function chatWrite(c) {
 const activeChats = new Map();
 
 function chatAsk(request, onEvent) {
-  return new Promise((resolve) => {
+  const p = new Promise((resolve) => {
     if (!BIN) return resolve({ error: 'neurosploit binary not found' });
     const child = spawn(BIN, ['chat'], { cwd: ROOT, env: { ...process.env, ...envOverrides() } });
+    p._child = child;
     let buf = '';
     let stderr = '';
     child.stdout.on('data', (d) => {
@@ -222,7 +223,7 @@ function chatAsk(request, onEvent) {
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i).trim();
         buf = buf.slice(i + 1);
-        if (!line.startsWith('{')) continue;   // the CLI's [auto] banner lines
+        if (!line.startsWith('{')) continue;
         try { onEvent(JSON.parse(line)); } catch { /* not ours */ }
       }
     });
@@ -232,6 +233,7 @@ function chatAsk(request, onEvent) {
     child.stdin.write(JSON.stringify(request));
     child.stdin.end();
   });
+  return p;
 }
 
 
@@ -4304,7 +4306,7 @@ async function handleRequest(req, res, webAuth) {
         };
         res.once('close', () => {});
 
-        const r = await chatAsk({
+        const chatPromise = chatAsk({
           message,
           history: c.messages.slice(0, -1).map(({ role, content }) => ({ role, content })),
           refs: Array.isArray(body.refs) ? body.refs : [],
@@ -4346,6 +4348,8 @@ async function handleRequest(req, res, webAuth) {
           }
           broadcast(ev);
         });
+        act._child = chatPromise._child;
+        const r = await chatPromise;
         if (r.error) broadcast({ type: 'error', message: r.error });
 
         if (act.answer || act.plan) {
@@ -4361,6 +4365,22 @@ async function handleRequest(req, res, webAuth) {
         broadcast({ type: 'saved' });
         setTimeout(() => { if (activeChats.get(c.id) === act) activeChats.delete(c.id); }, 30000).unref?.();
         return res.end();
+      }
+    }
+
+    {
+      const stopMatch = p.match(/^\/api\/chat\/([\w-]{1,64})\/stop$/);
+      if (stopMatch && req.method === 'POST') {
+        const act = activeChats.get(stopMatch[1]);
+        if (act && !act.done) {
+          if (act._child) { try { act._child.kill('SIGTERM'); } catch {} }
+          act.done = true;
+          const ev = { type: 'error', message: 'Stopped by user' };
+          act.events.push(ev);
+          for (const fn of act.listeners) { try { fn(ev); } catch {} }
+          for (const fn of act.listeners) { try { fn({ type: 'saved' }); } catch {} }
+        }
+        return sendJson(res, 200, { ok: true });
       }
     }
 
