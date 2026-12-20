@@ -114,6 +114,10 @@ pub fn providers() -> Vec<Provider> {
             models: vec!["z-ai/glm-5.3-uncensored", "deepseek-ai/deepseek-v4.1-flash-uncensored", "moonshotai/kimi-k3.1-pro-uncensored", "qwen/qwen3.8-27b-uncensored", "z-ai/glm-5.3-flash-uncensored", "deepseek/deepseek-v4-pro"] },
         Provider { key: "nodecode", label: "Nodecode", base_url: "https://api.nodecode.ai/v1", env_key: "NODECODE_API_KEY", kind: "api",
             models: vec!["nodecode-cyber-v1"] },
+        // Scrokroad — OpenAI-compatible API for open-weight models, uncensored variants
+        // included (https://scrokroad.com/docs). Keys start with `sk_sr_`.
+        Provider { key: "scrokroad", label: "Scrokroad", base_url: "https://api.scrokroad.com/v1", env_key: "SCROKROAD_API_KEY", kind: "api",
+            models: vec!["deepseek-v4.1-flash-uncensored", "deepseek-v4.1-flash-uncensored-turbo", "glm-5.3-uncensored", "glm-5.3-flash-uncensored", "kimi-k3.1-pro-uncensored", "qwen4-35b-uncensored"] },
         Provider { key: "ollama", label: "Ollama (local)", base_url: "http://localhost:11434/v1", env_key: "OLLAMA_API_KEY", kind: "api",
             models: vec!["qwen2.5-coder:32b", "qwq:32b", "deepseek-r1:32b", "llama3.3:70b"] },
         // llama.cpp server (`llama-server`, OpenAI-compatible). Runs CPU-only or
@@ -1662,6 +1666,14 @@ mod response_tests {
         assert_eq!(p.base_url, "https://api.nodecode.ai/v1");
         assert_eq!(p.env_key, "NODECODE_API_KEY");
         assert!(p.models.contains(&"nodecode-cyber-v1"), "catalog: {:?}", p.models);
+    }
+
+    #[test]
+    fn scrokroad_provider_registered() {
+        let p = provider_for("scrokroad").expect("scrokroad provider");
+        assert_eq!(p.base_url, "https://api.scrokroad.com/v1");
+        assert_eq!(p.env_key, "SCROKROAD_API_KEY");
+        assert_eq!(p.models.first(), Some(&"deepseek-v4.1-flash-uncensored"));
     }
 
     #[test]

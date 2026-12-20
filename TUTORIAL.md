@@ -159,6 +159,7 @@ export ORCAROUTER_API_KEY=...            # orcarouter:*  (OpenAI-compatible gate
 export AIMLAPI_API_KEY=...               # aimlapi:*     (OpenAI-compatible gateway)
 export BF16_API_KEY=sk-bf16-v1-...       # bf16:*        (1M-context uncensored gateway, ZDR)
 export NODECODE_API_KEY=...              # nodecode:*    (Cyber v1, https://nodecode.ai/docs/cyber)
+export SCROKROAD_API_KEY=sk_sr_live_...  # scrokroad:*   (open-weight and uncensored models; needs --model)
 # ollama: no key (local)
 # LiteLLM proxy: point at your gateway and route any model through it:
 export LITELLM_BASE_URL=http://localhost:4000/v1   # your LiteLLM proxy

@@ -206,9 +206,9 @@ CVE lookup and AD/host receipts are also part of the flow: fingerprints are enri
 
 ## Providers
 
-28 LLM providers supported — API key, local subscription, or AWS Bedrock:
+29 LLM providers supported — API key, local subscription, or AWS Bedrock:
 
-`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `orcarouter` · `aimlapi` · `bf16` · `opencode` · `nous` · `venice` · `morse` · `nodecode` · `bedrock` · `ollama` · `llamacpp` · `vllm` · `lmstudio` · `litellm`
+`anthropic` · `openai` · `gemini` · `azure` · `xai` · `nvidia_nim` · `deepseek` · `mistral` · `qwen` · `zai` · `moonshot` · `groq` · `together` · `openrouter` · `orcarouter` · `aimlapi` · `bf16` · `opencode` · `nous` · `venice` · `morse` · `nodecode` · `scrokroad` · `bedrock` · `ollama` · `llamacpp` · `vllm` · `lmstudio` · `litellm`
 
 AWS Bedrock (native Converse/SigV4): `--model bedrock:<model-id>` with `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (+ `AWS_SESSION_TOKEN`); region via `BEDROCK_REGION` / `AWS_REGION`.
 
@@ -219,6 +219,8 @@ AI/ML API (OpenAI-compatible gateway): `AIMLAPI_API_KEY` → `https://api.aimlap
 bf16.ai (1M-context uncensored OpenAI-compatible gateway with Zero Data Retention): `BF16_API_KEY` → `https://api.bf16.ai/v1`; e.g. `bf16:bf16/auto` or `bf16:zai-org/glm-5.3-uncensored`. Keys are detected by the `sk-bf16-` prefix.
 
 [Nodecode](https://nodecode.ai/docs/cyber) (Cyber v1, OpenAI-compatible): `NODECODE_API_KEY` → `https://api.nodecode.ai/v1`; e.g. `nodecode:nodecode-cyber-v1`. Keys are detected by the `sk-nc-` prefix.
+
+[Scrokroad](https://scrokroad.com/docs) (OpenAI-compatible API for open-weight models, including uncensored variants): `SCROKROAD_API_KEY` → `https://api.scrokroad.com/v1`; e.g. `scrokroad:deepseek-v4.1-flash-uncensored` or `scrokroad:glm-5.3-uncensored`. Keys are detected by the `sk_sr_` prefix. It is never chosen as the starting model automatically: pass `--model scrokroad:<model-id>`.
 
 Multi-model voting: `--model anthropic:claude-opus-4-8 --model openai:gpt-5.1 --vote-n 3`
 
