@@ -304,18 +304,38 @@ impl ModelPool {
     /// HTTP API, with a short retry/backoff. `label` (e.g. the agent name) tags
     /// the streamed activity so each command/tool is attributable.
     async fn one(&self, label: &str, m: &ModelRef, system: &str, user: &str) -> Result<String> {
+        self.one_inner(label, m, system, user, &[]).await
+    }
+
+    async fn one_inner(
+        &self,
+        label: &str,
+        m: &ModelRef,
+        system: &str,
+        user: &str,
+        images: &[crate::models::VisionImage],
+    ) -> Result<String> {
         use crate::resilience::{classify_error, ErrorClass, MAX_TRANSIENT_RETRIES, retry_delay};
 
         if self.is_cancelled() {
             return Err(anyhow!("cancelled"));
         }
         let use_cli = m.use_cli(self.subscription);
-        let cache_key = crate::cache::key(&m.provider, &m.model, use_cli, system, user);
-        if let Some(hit) = crate::cache::get(&cache_key) {
-            if let Some(tx) = self.progress() {
-                let _ = tx.send(format!("cache hit → {}:{}", m.provider, m.model));
+        let mut text_only = images.is_empty();
+        // Vision requests are not cached: the text-only key would collide with a
+        // plain run of the same prompt and hide the attached image.
+        let cache_key = if images.is_empty() {
+            Some(crate::cache::key(&m.provider, &m.model, use_cli, system, user))
+        } else {
+            None
+        };
+        if let Some(k) = &cache_key {
+            if let Some(hit) = crate::cache::get(k) {
+                if let Some(tx) = self.progress() {
+                    let _ = tx.send(format!("cache hit → {}:{}", m.provider, m.model));
+                }
+                return Ok(hit);
             }
-            return Ok(hit);
         }
         let progress = self.progress();
         let mut last = anyhow::anyhow!("no attempt");
@@ -331,8 +351,10 @@ impl ModelPool {
                     self.client
                         .chat_cli(label, &m.provider, &m.model, system, user, self.mcp_config.as_deref(), progress.clone())
                         .await
-                } else {
+                } else if text_only {
                     self.client.chat_labeled(label, m, system, user).await
+                } else {
+                    self.client.chat_vision(label, m, system, user, images).await
                 }
             };
             let r = tokio::select! {
@@ -342,7 +364,9 @@ impl ModelPool {
             };
             match r {
                 Ok(t) => {
-                    crate::cache::put(&cache_key, &m.model, &t);
+                    if let Some(k) = &cache_key {
+                        crate::cache::put(k, &m.model, &t);
+                    }
                     return Ok(t);
                 }
                 Err(e) => {
@@ -354,6 +378,12 @@ impl ModelPool {
                             return Err(anyhow!("context_overflow: {e}"));
                         }
                         ErrorClass::ImageRejection => {
+                            // The model rejected the image parts — retry this
+                            // same model as text-only so the turn is not lost.
+                            if !text_only {
+                                text_only = true;
+                                continue;
+                            }
                             return Err(anyhow!("image_rejection: {e}"));
                         }
                         ErrorClass::Transient => {
@@ -374,6 +404,35 @@ impl ModelPool {
 
     /// Router-aware completion. `label` tags streamed activity (agent name).
     pub async fn complete_routed(&self, task: Task, label: &str, system: &str, user: &str) -> Result<(ModelRef, String)> {
+        self.complete_routed_inner(task, label, system, user, &[]).await
+    }
+
+    /// Vision-aware completion: same routing as [`complete_routed`], attaching
+    /// `images` to the prompt when the routed backend supports them. A model
+    /// that rejects the image parts falls back to text-only for the same turn,
+    /// so a vision failure never costs the worker its step.
+    pub async fn complete_vision(
+        &self,
+        task: Task,
+        label: &str,
+        system: &str,
+        user: &str,
+        images: &[crate::models::VisionImage],
+    ) -> Result<(ModelRef, String)> {
+        if images.is_empty() {
+            return self.complete_routed(task, label, system, user).await;
+        }
+        self.complete_routed_inner(task, label, system, user, images).await
+    }
+
+    async fn complete_routed_inner(
+        &self,
+        task: Task,
+        label: &str,
+        system: &str,
+        user: &str,
+        images: &[crate::models::VisionImage],
+    ) -> Result<(ModelRef, String)> {
         // Every prompt leaves the process watermarked, so a transcript, a cached
         // completion, or a corpus scraped from any of them still says which
         // engine and which build wrote it. Off with NEUROSPLOIT_WATERMARK=off.
@@ -414,6 +473,9 @@ impl ModelPool {
                     }
                 }
             }
+            // Prefer models that have actually completed this task before. A
+            // model with no history keeps its provider-preference order.
+            crate::model_quality::reorder(&format!("{:?}", task), &mut order);
             let mut last = anyhow!("no candidate models");
             let mut exhausted = false;
             let mut auth_failed = false;
@@ -421,18 +483,21 @@ impl ModelPool {
                 if self.is_cancelled() {
                     return Err(anyhow!("cancelled"));
                 }
-                match self.one(label, m, system, user).await {
+                match self.one_inner(label, m, system, user, images).await {
                     Ok(text) => {
                         self.reset_auth_fails();
                         self.record_tokens(text.len());
+                        crate::model_quality::remember(&format!("{:?}", task), m, true);
                         return Ok((m.clone(), text));
                     }
                     Err(e) => {
                         if is_auth_failure(&e) {
                             auth_failed = true;
                             self.inc_auth_fails();
+                            crate::model_quality::remember(&format!("{:?}", task), m, false);
                         } else if is_exhaustion(&e) {
                             exhausted = true;
+                            crate::model_quality::remember(&format!("{:?}", task), m, false);
                         }
                         last = e;
                     }

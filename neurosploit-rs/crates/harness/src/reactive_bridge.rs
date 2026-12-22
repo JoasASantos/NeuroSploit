@@ -1040,7 +1040,9 @@ pub async fn run_reactive(
                 format!("\n{}\n", *mcp_context)
             };
             let probe_block = if probe_context.is_empty() { String::new() } else { (*probe_context).clone() };
-            let activity_block = crate::activity::prompt_block(cfg.workdir.as_deref(), None);
+            // Compact the shared activity transcript so a long run keeps the
+            // signal (receipts, findings, errors) without overflowing the window.
+            let activity_block = crate::context::compact(&crate::activity::prompt_block(cfg.workdir.as_deref(), None), 6000);
             // With the worker tool loop on, the model must see the real catalog so
             // it calls existing tool IDs instead of hallucinating (and burning rounds).
             let catalog_block = if tool_budget.is_some() {
@@ -1058,11 +1060,18 @@ pub async fn run_reactive(
                 String::new()
             };
             let c2x_block = crate::c2_reuse::context();
-            let ad_block = crate::ad_recipe::prompt_block(cfg.workdir.as_deref());
+            let ad_block = crate::recipe::prompt_block(cfg.workdir.as_deref());
+            // Cross-run few-shot memory (opt-in): proven techniques + exemplars
+            // seed the worker so it tries what worked before, not a re-derivation.
+            let campaign_block = if std::env::var("NEUROSPLOIT_CAMPAIGN").ok().as_deref() == Some("1") {
+                crate::campaign::seed_block(catalog_mode, "")
+            } else {
+                String::new()
+            };
 
             let user = format!(
                 "Target: {}\nTask: {:?}\nSpecific target: {}\nRationale: {}{}\
-                 {}{}{}{}{}{}{}{}\n\
+                 {}{}{}{}{}{}{}{}{}\n\
                  Execute this task. Report results using the prefixes: Finding:, Fact:, Negative:\n\
                  {}",
                 cfg.target,
@@ -1078,13 +1087,17 @@ pub async fn run_reactive(
                 catalog_block,
                 c2x_block,
                 ad_block,
+                campaign_block,
                 if ctx.wrapping() { "\nWRAP-UP: Time is running out. Persist your results NOW and stop." } else { "" },
             );
 
-            // AD receipts extracted deterministically from the tools this worker
-            // runs (netexec/impacket/certipy) become facts for the chain.
-            let mut ad_facts: Vec<String> = Vec::new();
-            let mut cve_facts: Vec<String> = Vec::new();
+             // AD receipts extracted deterministically from the tools this worker
+             // runs (netexec/impacket/certipy) become facts for the chain.
+             let mut ad_facts: Vec<String> = Vec::new();
+             let mut cve_facts: Vec<String> = Vec::new();
+             // Cloud/container/pivot receipts (aws/gcloud/az/kubectl/docker/chisel…)
+             // close the non-AD recipe chains the same way.
+             let mut wf_facts: Vec<String> = Vec::new();
             let result = if let Some(budget) = tool_budget.clone() {
                 // Impactful, cost-aware worker: plan → run real tools → observe →
                 // decide, bounded by the shared budget. Every tool call is recorded
@@ -1140,6 +1153,22 @@ pub async fn run_reactive(
                             ad_facts.push(f);
                         }
                     }
+                    let cloud = crate::cloud_evidence::classify(&run.tool, &combined);
+                    crate::cloud_evidence::record(cfg.workdir.as_deref(), &cloud);
+                    for r in cloud {
+                        let f = r.fact();
+                        if !wf_facts.contains(&f) {
+                            wf_facts.push(f);
+                        }
+                    }
+                    let re = crate::re_evidence::classify(&run.tool, &combined);
+                    crate::cloud_evidence::record(cfg.workdir.as_deref(), &re);
+                    for r in re {
+                        let f = r.fact();
+                        if !wf_facts.contains(&f) {
+                            wf_facts.push(f);
+                        }
+                    }
                     // Fingerprint → known CVE (offline index). The agent still
                     // verifies with a nuclei template / PoC before reporting.
                     let fps = crate::cve_lookup::extract(&combined);
@@ -1153,6 +1182,11 @@ pub async fn run_reactive(
                 if !ad_facts.is_empty() {
                     let _ = tx
                         .send(format!("[reactive] AD evidence: {} receipt-fact(s)", ad_facts.len()))
+                        .await;
+                }
+                if !wf_facts.is_empty() {
+                    let _ = tx
+                        .send(format!("[reactive] cloud/container evidence: {} receipt-fact(s)", wf_facts.len()))
                         .await;
                 }
                 if !cve_facts.is_empty() {
@@ -1258,6 +1292,17 @@ pub async fn run_reactive(
             // Deterministic AD receipts join the model-reported facts so they
             // enter the exploration graph and gate the AD recipe steps.
             for f in ad_facts.drain(..) {
+                // A cleartext/recoverable password is a vulnerability, not just
+                // a fact — surface it as a finding so it lands in the report.
+                if let Some(rest) = f.strip_prefix("ad:cleartext:") {
+                    let who = rest.trim_end_matches('@').trim();
+                    let finding = format!(
+                        "credentials exposed: cleartext/recoverable password in Active Directory ({who})"
+                    );
+                    if !findings.contains(&finding) {
+                        findings.push(finding);
+                    }
+                }
                 if !facts.contains(&f) {
                     facts.push(f);
                 }
@@ -1265,6 +1310,48 @@ pub async fn run_reactive(
             for f in cve_facts.drain(..) {
                 if !facts.contains(&f) {
                     facts.push(f);
+                }
+            }
+            for f in wf_facts.drain(..) {
+                if !facts.contains(&f) {
+                    facts.push(f);
+                }
+            }
+
+            // Impact chaining: a finding of ANY class becomes a receipt that
+            // unlocks follow-up recipes (XSS→session hijack, SQLi→extract,
+            // SSRF→metadata, SSTI/deser/upload/bof→RCE, …) regardless of the
+            // surface it was found on. Structure only — no secrets, no prose.
+            for text in &findings {
+                if let Some(class) = crate::impact_chain::cwe_class(cwe_of(text)) {
+                    let f = format!("wf:{}:{}", class, intent.target);
+                    if !facts.contains(&f) {
+                        facts.push(f);
+                    }
+                }
+            }
+
+            // Wire facts: every measured exchange / worker output is new
+            // surface. Turn it back into leads the planner wakes on, so the
+            // wire potentiates the run instead of only gating findings.
+            {
+                let wf = crate::wire_facts::from_text(&response, &cfg.target);
+                let leads = crate::wire_facts::leads(&wf);
+                for lead in &leads {
+                    if !facts.contains(lead) {
+                        facts.push(lead.clone());
+                    }
+                }
+                if !leads.is_empty() {
+                    let payload = serde_json::json!({
+                        "count": leads.len(),
+                        "leads": leads.iter().take(50).cloned().collect::<Vec<_>>()
+                    });
+                    let _ = tx.send(format!("lead_json: {payload}")).await;
+                    let _ = tx.send(format!(
+                        "[reactive] wire facts: {} new lead(s) fed back to the planner",
+                        leads.len()
+                    )).await;
                 }
             }
 
@@ -1293,6 +1380,14 @@ pub async fn run_reactive(
                     worker_loot.push(cred_line);
                 }
                 let _ = crate::economy::record(a).await;
+            }
+            // Wire-derived secrets join the ladder the same way the economy
+            // harvest does, so a token/credential observed on the wire is tried
+            // deterministically in the same run.
+            for line in crate::wire_facts::loot(&response, &cfg.target) {
+                if !worker_loot.contains(&line) {
+                    worker_loot.push(line);
+                }
             }
             for f in ladder_step(&cfg, &live, &worker_loot, &tx).await {
                 if !facts.contains(&f) {
@@ -1377,6 +1472,46 @@ pub async fn run_reactive(
         let _ = ladder_step(&cfg, &live_sessions, &final_loot, &tx).await;
     }
     findings.extend(live_sessions.lock().unwrap().findings.clone());
+
+    // Cross-run campaign memory (opt-in). Remember what worked and the
+    // credentials/sessions the run verified, so the next engagement reuses them
+    // instead of re-deriving from scratch.
+    if std::env::var("NEUROSPLOIT_CAMPAIGN").ok().as_deref() == Some("1") {
+        let scope = if catalog_mode == "ad" {
+            "ad"
+        } else if catalog_mode == "host" {
+            "host"
+        } else {
+            "web"
+        };
+        for f in &findings {
+            let technique = if f.cwe.is_empty() { f.agent.clone() } else { format!("cwe-{}", f.cwe) };
+            crate::campaign::remember_technique(scope, &technique, f.validated);
+            // Few-shot exemplar: a validated finding's class + proof, so the
+            // next run seeds the LLM with what actually worked.
+            if f.validated {
+                if let Some(class) = crate::impact_chain::cwe_class(&f.cwe) {
+                    let text = if f.payload.is_empty() { f.title.clone() } else { format!("{} — {}", f.title, f.payload) };
+                    crate::campaign::remember_exemplar(class, &text);
+                }
+            }
+        }
+        // Scope the lock so the guard is dropped before the next await: a
+        // std MutexGuard held across .await makes the whole future !Send.
+        {
+            let sessions = live_sessions.lock().unwrap();
+            for r in &sessions.sessions {
+                crate::campaign::remember_credential(&r.credential.user, &r.credential.secret, &r.host, &r.credential.kind);
+            }
+        }
+        for a in &final_graph.assets.nodes {
+            crate::campaign::remember_asset(&a.value);
+        }
+        let _ = tx.send("[reactive] campaign memory updated".into()).await;
+    }
+
+    // Persist model/task routing quality so the preference survives a restart.
+    crate::model_quality::save();
 
     RunOutput {
         target: cfg.target.clone(),

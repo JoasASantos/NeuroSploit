@@ -1168,6 +1168,13 @@ function attachLiveJob(id, target, name, pinnedAgents) {
   es.addEventListener('graph', (e) => { const d = sseJson(e); if (d) updateGraphTab(d); });
   es.addEventListener('planner', (e) => { const d = sseJson(e); if (d) updatePlannerTab(d); });
   es.addEventListener('noise', (e) => { const d = sseJson(e); if (d) updateNoiseTab(d); });
+  es.addEventListener('lead', (e) => {
+    const d = sseJson(e);
+    if (d && state.currentJob) {
+      (state.currentJob.leads ||= []).push(...(d.leads || []));
+      appendLog(`🎯 ${d.count || 0} new lead(s) fed back to the planner${(d.leads || []).length ? ` — ${d.leads.slice(0, 3).join(', ')}` : ''}`);
+    }
+  });
   es.addEventListener('exploration', (e) => {
     const d = sseJson(e);
     if (d && state.currentJob) {
@@ -4942,7 +4949,7 @@ $('#btnNewEngagement')?.addEventListener('click', () => { if (window.matchMedia(
 // no longer a drawer.
 window.matchMedia(NARROW).addEventListener('change', (m) => { if (!m.matches) setSidebar(false); });
 
-var chat = { id: null, list: [], refs: [], streaming: false, picker: null, activePlan: null, planningMsg: '', planningWorkers: [], selectedWorkerId: null, wfTab: 'workflow', queue: [], abortCtrl: null };
+var chat = { id: null, list: [], refs: [], streaming: false, picker: null, activePlan: null, planningMsg: '', planningWorkers: [], selectedWorkerId: null, wfTab: 'workflow', queue: [], queueBusy: false, queueSeq: 0, stopPromise: null, abortCtrl: null, openSeq: 0 };
 
 async function boot() {
   applyTheme();
@@ -11134,11 +11141,32 @@ function renderChatList() {
   }));
   $$('[data-chat-del]', el).forEach((x) => x.addEventListener('click', async (e) => {
     e.stopPropagation();
+    const deletedId = x.dataset.chatDel;
+    const deletingCurrent = chat.id === deletedId;
+    if (deletingCurrent) {
+      // Stop consuming and drop queued prompts before the server stops the
+      // child; otherwise the queue could fire another send mid-delete.
+      chat.openSeq++;
+      const oldStream = chatStreamCtrl; chatStreamCtrl = null; oldStream?.abort();
+      const oldSend = chat.abortCtrl; chat.abortCtrl = null; oldSend?.abort();
+      chatSetStreaming(false);
+      chat.queue = chat.queue.filter((q) => q.chatId !== deletedId);
+      chatUpdateQueueBadge();
+    }
     try {
-      await api(`/api/chat/${encodeURIComponent(x.dataset.chatDel)}`, { method: 'DELETE' });
-      if (chat.id === x.dataset.chatDel) { chat.id = null; renderChatStream(null); }
+      await api(`/api/chat/${encodeURIComponent(deletedId)}`, { method: 'DELETE' });
+      if (chat.id === deletedId) {
+        chat.id = null;
+        chat.refs = [];
+        chat.activePlan = null;
+        chat.planningMsg = '';
+        renderChatStream(null);
+      }
       await loadChat();
-    } catch (err) { toast(err.message, 'error'); }
+    } catch (err) {
+      toast(err.message, 'error');
+      if (deletingCurrent && chat.id === deletedId) openChat(deletedId);
+    }
   }));
 }
 
@@ -11263,29 +11291,38 @@ async function consumeChatSse(response, chatId) {
 }
 
 async function attachChatStream(id) {
-  if (chatStreamCtrl) chatStreamCtrl.abort();
-  chatStreamCtrl = new AbortController();
-  chat.streaming = true;
-  const sendBtn = $('#btnChatSend'); if (sendBtn) sendBtn.disabled = true;
+  if (chatStreamCtrl) { const old = chatStreamCtrl; chatStreamCtrl = null; old.abort(); }
+  const ctrl = new AbortController();
+  chatStreamCtrl = ctrl;
+  chatSetStreaming(true);
   try {
-    const r = await apiFetch(`/api/chat/${encodeURIComponent(id)}/stream`, { signal: chatStreamCtrl.signal });
+    const r = await apiFetch(`/api/chat/${encodeURIComponent(id)}/stream`, { signal: ctrl.signal });
     if (r.ok) {
       await consumeChatSse(r, id);
       chat.list = await api('/api/chat').catch(() => chat.list);
       renderChatList();
     }
   } catch (err) {
-    if (err.name !== 'AbortError') toast(err.message, 'error');
+    if (err.name !== 'AbortError' && chat.id === id) toast(err.message, 'error');
   } finally {
-    chat.streaming = false;
-    if (sendBtn) sendBtn.disabled = false;
+    if (chatStreamCtrl === ctrl) {
+      chatStreamCtrl = null;
+      if (chat.id === id) {
+        chatSetStreaming(false);
+        if (chat.queue.some((q) => q.chatId === id)) chatProcessQueue();
+      }
+    }
   }
 }
 
 async function openChat(id) {
+  const seq = ++chat.openSeq;
   try {
-    if (chatStreamCtrl) { chatStreamCtrl.abort(); chatStreamCtrl = null; }
     const c = await api(`/api/chat/${encodeURIComponent(id)}`);
+    if (seq !== chat.openSeq) return;
+    if (chatStreamCtrl) { const old = chatStreamCtrl; chatStreamCtrl = null; old.abort(); }
+    if (chat.abortCtrl) { const old = chat.abortCtrl; chat.abortCtrl = null; old.abort(); }
+    chatSetStreaming(false);
     chat.id = c.id;
     chat.refs = [];
     const lastWithPlan = [...(c.messages || [])].reverse().find((m) => m.plan && Array.isArray(m.plan.workers) && m.plan.workers.length);
@@ -11304,13 +11341,17 @@ async function openChat(id) {
         stream.scrollTop = stream.scrollHeight;
       }
       renderChatWorkflow();
+      chatRenderQueued();
       attachChatStream(c.id);
     } else {
       renderChatWorkflow();
+      chatRenderQueued();
+      if (chat.queue.some((q) => q.chatId === c.id)) chatProcessQueue();
     }
     const t = $('#chatTitle'); if (t) t.textContent = c.title || 'Chat';
     if (c.model) { const sel = $('#chatModel'); if (sel) sel.value = c.model; }
-  } catch (e) { toast(e.message, 'error'); }
+    chatUpdateQueueBadge();
+  } catch (e) { if (seq === chat.openSeq) toast(e.message, 'error'); }
 }
 
 const CHAT_SUGGESTIONS = [
@@ -11739,9 +11780,18 @@ $('#chatModel')?.addEventListener('change', () => {
 
 // ── Stop button ──
 $('#chatStopBtn')?.addEventListener('click', async () => {
+  if (chat.stopPromise) return;
+  const id = chat.id;
   if (chat.abortCtrl) chat.abortCtrl.abort();
-  if (chat.id) {
-    try { await api(`/api/chat/${encodeURIComponent(chat.id)}/stop`, { method: 'POST' }); } catch {}
+  if (!id) return;
+  const p = api(`/api/chat/${encodeURIComponent(id)}/stop`, { method: 'POST' })
+    .catch(() => {})
+    .finally(() => { if (chat.stopPromise === p) chat.stopPromise = null; });
+  chat.stopPromise = p;
+  await p;
+  if (chat.id === id) {
+    chatSetStreaming(false);
+    if (chat.queue.some((q) => q.chatId === id)) chatProcessQueue();
   }
 });
 
@@ -11753,29 +11803,74 @@ function chatSetStreaming(on) {
   if (stopBtn) stopBtn.classList.toggle('visible', on);
 }
 
-// ── Queue badge ──
+// ── Queue badge and placeholders ──
 function chatUpdateQueueBadge() {
   const badge = $('#chatQueueBadge');
   const count = $('#chatQueueCount');
-  if (badge) badge.classList.toggle('visible', chat.queue.length > 0);
-  if (count) count.textContent = chat.queue.length;
+  const n = chat.id ? chat.queue.filter((q) => q.chatId === chat.id).length : 0;
+  if (badge) badge.classList.toggle('visible', n > 0);
+  if (count) count.textContent = n;
+}
+
+function chatQueuedBubble(q) {
+  return `<div class="chat-msg user" data-queued-id="${q.qid}" style="opacity:.5"><div class="chat-msg-body">${esc(q.message)} <span style="font-size:10px;opacity:.6">(queued)</span></div></div>`;
+}
+
+function chatRenderQueued() {
+  const stream = $('#chatStream');
+  if (!stream) return;
+  stream.querySelectorAll('[data-queued-id]').forEach((el) => el.remove());
+  let added = false;
+  for (const q of chat.queue) {
+    if (q.chatId !== chat.id) continue;
+    stream.insertAdjacentHTML('beforeend', chatQueuedBubble(q));
+    added = true;
+  }
+  if (added) stream.scrollTop = stream.scrollHeight;
+}
+
+function chatReadOptions() {
+  return {
+    mode: $('#chatMode')?.value || 'orchestrate',
+    target: ($('#chatTarget')?.value || '').trim(),
+    model: $('#chatModel')?.value || '',
+    tools: !!$('#chatTools')?.checked,
+  };
 }
 
 async function chatProcessQueue() {
-  while (chat.queue.length > 0) {
-    const next = chat.queue.shift();
+  if (chat.queueBusy) return;
+  chat.queueBusy = true;
+  try {
+    for (;;) {
+      if (chat.stopPromise) await chat.stopPromise;
+      const targetId = chat.id;
+      if (!targetId || chat.streaming) break;
+      const i = chat.queue.findIndex((q) => q.chatId === targetId);
+      if (i < 0) break;
+      const [next] = chat.queue.splice(i, 1);
+      document.querySelector(`#chatStream [data-queued-id="${next.qid}"]`)?.remove();
+      chatUpdateQueueBadge();
+      await chatSendMessage(next.message, next.refs, next.options);
+      if (chat.id !== targetId) break;
+    }
+  } finally {
+    chat.queueBusy = false;
     chatUpdateQueueBadge();
-    await chatSendMessage(next.message, next.refs);
+    if (chat.id && !chat.streaming && !chat.stopPromise && chat.queue.some((q) => q.chatId === chat.id)) {
+      void chatProcessQueue();
+    }
   }
 }
 
-async function chatSendMessage(message, refs) {
+async function chatSendMessage(message, refs, options = chatReadOptions()) {
   if (!chat.id) {
     try {
       const c = await api('/api/chat', { method: 'POST' });
       chat.id = c.id;
     } catch (err) { toast(err.message, 'error'); return; }
   }
+  const sendChatId = chat.id;
 
   const stream = $('#chatStream');
   if (stream) {
@@ -11787,32 +11882,46 @@ async function chatSendMessage(message, refs) {
   }
 
   chatSetStreaming(true);
-  chat.abortCtrl = new AbortController();
+  const ctrl = new AbortController();
+  chat.abortCtrl = ctrl;
 
   try {
-    const mode = $('#chatMode')?.value || 'orchestrate';
-    const target = ($('#chatTarget')?.value || '').trim();
-    const r = await apiFetch(`/api/chat/${encodeURIComponent(chat.id)}/send`, {
+    const opts = options || chatReadOptions();
+    const r = await apiFetch(`/api/chat/${encodeURIComponent(sendChatId)}/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, refs, model: $('#chatModel')?.value || '', tools: !!$('#chatTools')?.checked, mode, target }),
-      signal: chat.abortCtrl.signal,
+      body: JSON.stringify({
+        message, refs,
+        model: opts.model || '',
+        tools: !!opts.tools,
+        mode: opts.mode || 'orchestrate',
+        target: opts.target || '',
+      }),
+      signal: ctrl.signal,
     });
-    if (!r.ok) throw new Error(`send failed (${r.status})`);
-    await consumeChatSse(r, chat.id);
+    if (!r.ok) {
+      const out = await r.json().catch(() => ({}));
+      throw new Error(out.error || `send failed (${r.status})`);
+    }
+    await consumeChatSse(r, sendChatId);
     chat.list = await api('/api/chat').catch(() => chat.list);
     renderChatList();
   } catch (err) {
-    if (err.name === 'AbortError') {
+    if (chat.id === sendChatId) {
       const pend = $('#chatPending');
-      if (pend) { pend.removeAttribute('id'); pend.classList.remove('pending'); pend.querySelector('.chat-msg-body').innerHTML = '<span class="chat-err">Stopped by user</span>'; }
-    } else {
-      const pend = $('#chatPending');
-      if (pend) { pend.removeAttribute('id'); pend.classList.remove('pending'); pend.querySelector('.chat-msg-body').innerHTML = `<span class="chat-err">${esc(err.message)}</span>`; }
+      if (pend) {
+        pend.removeAttribute('id');
+        pend.classList.remove('pending');
+        pend.querySelector('.chat-msg-body').innerHTML = err.name === 'AbortError'
+          ? '<span class="chat-err">Stopped by user</span>'
+          : `<span class="chat-err">${esc(err.message)}</span>`;
+      }
     }
   } finally {
-    chat.abortCtrl = null;
-    chatSetStreaming(false);
+    if (chat.abortCtrl === ctrl) {
+      chat.abortCtrl = null;
+      if (chat.id === sendChatId) chatSetStreaming(false);
+    }
   }
 }
 
@@ -11822,23 +11931,24 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
   const message = (box?.value || '').trim();
   if (!message) return;
   const refs = chat.refs.slice();
+  const options = chatReadOptions();
   box.value = '';
   box.style.height = 'auto';
   chat.refs = [];
   renderChatRefs();
 
   if (chat.streaming) {
-    chat.queue.push({ message, refs });
+    const q = { chatId: chat.id, qid: ++chat.queueSeq, message, refs, options };
+    chat.queue.push(q);
     chatUpdateQueueBadge();
     const stream = $('#chatStream');
     if (stream) {
-      stream.insertAdjacentHTML('beforeend',
-        `<div class="chat-msg user" style="opacity:.5"><div class="chat-msg-body">${esc(message)} <span style="font-size:10px;opacity:.6">(queued)</span></div></div>`);
+      stream.insertAdjacentHTML('beforeend', chatQueuedBubble(q));
       stream.scrollTop = stream.scrollHeight;
     }
     return;
   }
 
-  await chatSendMessage(message, refs);
-  if (chat.queue.length) await chatProcessQueue();
+  await chatSendMessage(message, refs, options);
+  if (chat.queue.some((q) => q.chatId === chat.id)) await chatProcessQueue();
 });

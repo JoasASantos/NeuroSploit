@@ -200,6 +200,7 @@ pub async fn run(
     let mut seen_actions: BTreeSet<String> = BTreeSet::new();
     let mut repeats = 0usize;
     let host = crate::scope::host_of(target);
+    let mut pending_images: Vec<crate::models::VisionImage> = Vec::new();
 
     for round in 1..=cfg.max_rounds {
         if pool.stop_exploiting() {
@@ -215,7 +216,14 @@ pub async fn run(
                 return AgenticResult { final_text, runs, rounds_used: round - 1, stopped_reason: "run-wide round budget exhausted".into() };
             }
         }
-        let reply = match pool.complete_routed(Task::Exploit, label, &sys, &turn_user).await {
+        let vision_now = crate::vision::vision_enabled() && !pending_images.is_empty();
+        let call_res = if vision_now {
+            pool.complete_vision(Task::Exploit, label, &sys, &turn_user, &pending_images).await
+        } else {
+            pool.complete_routed(Task::Exploit, label, &sys, &turn_user).await
+        };
+        pending_images.clear();
+        let reply = match call_res {
             Ok((_, text)) => text,
             Err(e) => {
                 let _ = tx.send(format!("agentic[{label}] round {round} failed: {e}")).await;
@@ -416,6 +424,22 @@ pub async fn run(
             "Previous action: {tool} {args}\n{}RESULT:\n{obs}\n\nWhat's your next action? Reply with the SAME JSON protocol (one tool call, or {{\"action\":\"done\",...}}).",
             if ok { "" } else { "(it failed — try a different tool or args, or stop)\n" }
         );
+        // If the tool just wrote a screenshot (or any image) and vision is on,
+        // show it to the model on the next turn. Bounded: at most 2 images,
+        // 4 MB each, and only paths that exist as files.
+        if crate::vision::vision_enabled() {
+            let cands = crate::vision::image_paths_in_output(&obs, 4);
+            if !cands.is_empty() {
+                let loaded = crate::vision::load_vision_images(&cands, 2, 4 * 1024 * 1024);
+                if !loaded.images.is_empty() {
+                    let _ = tx.send(format!(
+                        "agentic[{label}] round {round}: attaching {} image(s) for vision on the next turn",
+                        loaded.images.len()
+                    )).await;
+                    pending_images = loaded.images;
+                }
+            }
+        }
     }
     // The exit that failed every intent of run ns-1796741749.
     let why = "it used all its rounds on tool calls";

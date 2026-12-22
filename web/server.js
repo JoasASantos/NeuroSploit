@@ -209,12 +209,45 @@ async function chatWrite(c) {
 /// from runCli because that one buffers to completion, and the point here is
 /// that the operator sees the answer as it lands.
 const activeChats = new Map();
+const chatStarts = new Map();
+
+function stopActiveChat(act, message = 'Stopped by user') {
+  if (!act || act.done || act.stopped) return false;
+  act.stopped = true;
+  act.stopMessage = message;
+  const child = act._child;
+  if (child) {
+    try { child.kill('SIGTERM'); } catch { /* already gone */ }
+    const hardKill = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } }, 2000);
+    hardKill.unref?.();
+    act._killTimer = hardKill;
+  }
+  const emit = act._emit || ((ev) => {
+    act.events.push(ev);
+    for (const fn of act.listeners) { try { fn(ev); } catch { /* disconnected */ } }
+  });
+  emit({ type: 'error', message });
+  emit({ type: 'saved' });
+  try { act._endSend?.(); } catch { /* already ended */ }
+  return true;
+}
+
+async function waitChatFinished(act, ms = 3000) {
+  if (!act || act.done || !act._finished) return;
+  let timer;
+  try {
+    await Promise.race([
+      act._finished,
+      new Promise((resolve) => { timer = setTimeout(resolve, ms); timer.unref?.(); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
 
 function chatAsk(request, onEvent) {
+  let child;
   const p = new Promise((resolve) => {
     if (!BIN) return resolve({ error: 'neurosploit binary not found' });
-    const child = spawn(BIN, ['chat'], { cwd: ROOT, env: { ...process.env, ...envOverrides() } });
-    p._child = child;
+    child = spawn(BIN, ['chat'], { cwd: ROOT, env: { ...process.env, ...envOverrides() } });
     let buf = '';
     let stderr = '';
     child.stdout.on('data', (d) => {
@@ -233,6 +266,7 @@ function chatAsk(request, onEvent) {
     child.stdin.write(JSON.stringify(request));
     child.stdin.end();
   });
+  p._child = child;
   return p;
 }
 
@@ -2458,6 +2492,16 @@ function ingestLine(job, rawLine) {
       job.push({ type: 'noise', data });
     } catch { /* ignore */ }
   }
+  // Wire-fact leads — new attack surface the harness fed back into the planner.
+  const leadJson = norm.match(/^lead_json:\s*(.+)$/);
+  if (leadJson) {
+    try {
+      const data = JSON.parse(leadJson[1]);
+      if (!job.leads) job.leads = [];
+      for (const l of data.leads || []) if (!job.leads.includes(l)) job.leads.push(l);
+      job.push({ type: 'lead', data });
+    } catch { /* ignore */ }
+  }
 
   const rep = line.match(/report:\s*(file:\/\/\S+)/);
   if (rep) job.reportUrl = rep[1];
@@ -3962,6 +4006,45 @@ async function handleRequest(req, res, webAuth) {
     }
     if (req.method === 'GET' && p === '/api/meta') return sendJson(res, 200, getMeta(req));
 
+    // ---- cross-run campaign memory (read-only, secrets redacted) ----
+    if (req.method === 'GET' && p === '/api/campaign') {
+      const base = process.env.NEUROSPLOIT_CAMPAIGN_DIR || path.join(process.cwd(), '.neurosploit', 'campaign');
+      let store = { techniques: {}, credentials: [], assets: [] };
+      try { store = JSON.parse(await fsp.readFile(path.join(base, 'state.json'), 'utf8')); } catch { /* no store yet */ }
+      const techniques = Object.entries(store.techniques || {})
+        .map(([k, v]) => ({ technique: k, works: v.works || 0, total: v.total || 0, hit: v.total ? (v.works / v.total) : 0 }))
+        .filter((t) => t.works > 0)
+        .sort((a, b) => b.hit - a.hit);
+      return sendJson(res, 200, {
+        techniques: techniques.slice(0, 50),
+        credentialCount: (store.credentials || []).length,
+        assetCount: (store.assets || []).length,
+      });
+    }
+
+    // ---- fleet job queue (read-only) ----
+    if (req.method === 'GET' && p === '/api/queue') {
+      const base = process.env.NEUROSPLOIT_QUEUE_DIR || path.join(process.cwd(), '.neurosploit', 'queue');
+      const counts = { pending: 0, running: 0, done: 0, failed: 0 };
+      const jobs = [];
+      for (const st of Object.keys(counts)) {
+        try {
+          const dir = path.join(base, st);
+          const files = await fsp.readdir(dir).catch(() => []);
+          counts[st] = files.filter((f) => f.endsWith('.json')).length;
+          for (const f of files.slice(0, 10)) {
+            if (!f.endsWith('.json')) continue;
+            try {
+              const j = JSON.parse(await fsp.readFile(path.join(dir, f), 'utf8'));
+              delete j.payload;
+              jobs.push({ ...j, status: st });
+            } catch { /* skip */ }
+          }
+        } catch { /* missing dir */ }
+      }
+      return sendJson(res, 200, { counts, jobs });
+    }
+
     // ---- agents / lead board ----
     if (req.method === 'GET' && p === '/api/agents') {
       return sendJson(res, 200, await loadAgents());
@@ -4239,7 +4322,7 @@ async function handleRequest(req, res, webAuth) {
         const act = activeChats.get(cm[1]);
         return sendJson(res, 200, {
           ...c,
-          running: !!act && !act.done,
+          running: !!act && !act.done && !act.stopped,
           activePlan: act ? act.plan : null,
           planningMsg: act ? act.planningMsg : '',
           pendingAnswer: act ? act.answer : '',
@@ -4247,6 +4330,17 @@ async function handleRequest(req, res, webAuth) {
       }
       if (cm && req.method === 'DELETE') {
         if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const starting = chatStarts.get(cm[1]);
+        if (starting) await starting;
+        const act = activeChats.get(cm[1]);
+        if (act) {
+          act.deleted = true;
+          if (!act.done) {
+            stopActiveChat(act, 'Conversation deleted');
+            await waitChatFinished(act);
+          }
+          activeChats.delete(cm[1]);
+        }
         await fsp.rm(path.join(CHAT_DIR, `${cm[1]}.json`), { force: true });
         return sendJson(res, 200, { ok: true });
       }
@@ -4258,7 +4352,7 @@ async function handleRequest(req, res, webAuth) {
         if (!act) return sendJson(res, 404, { error: 'no active stream' });
         if (!await sseInit(req, res)) return;
         for (const ev of act.events) sseSend(res, 'data', ev);
-        if (act.done) { sseSend(res, 'data', { type: 'saved' }); return res.end(); }
+        if (act.done || act.stopped) { sseSend(res, 'data', { type: 'saved' }); return res.end(); }
         const onEv = (ev) => {
           sseSend(res, 'data', ev);
           if (ev.type === 'saved') res.end();
@@ -4272,114 +4366,140 @@ async function handleRequest(req, res, webAuth) {
       const sm = p.match(/^\/api\/chat\/([\w-]{1,64})\/send$/);
       if (sm && req.method === 'POST') {
         if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
-        const c = await chatRead(sm[1]);
-        if (!c) return sendJson(res, 404, { error: 'no such conversation' });
-        const body = await readBody(req);
-        const message = String(body.message || '').trim();
-        if (!message) return sendJson(res, 400, { error: 'empty message' });
-
-        c.messages.push({ role: 'user', content: message, at: Date.now() });
-        // The first message names the conversation: a list of "New
-        // conversation" is unusable once there are more than two.
-        if (c.title === 'New conversation') c.title = message.slice(0, 60);
-        if (body.model) c.model = String(body.model);
-        await chatWrite(c);
-
-        if (!await sseInit(req, res)) return;
-        const act = {
-          events: [],
-          listeners: new Set(),
-          answer: '',
-          tools: [],
-          grounding: null,
-          plan: null,
-          planningMsg: '',
-          done: false,
-        };
-        activeChats.set(c.id, act);
-        const broadcast = (ev) => {
-          act.events.push(ev);
-          sseSend(res, 'data', ev);
-          for (const fn of act.listeners) {
-            try { fn(ev); } catch {}
-          }
-        };
-        res.once('close', () => {});
-
-        const chatPromise = chatAsk({
-          message,
-          history: c.messages.slice(0, -1).map(({ role, content }) => ({ role, content })),
-          refs: Array.isArray(body.refs) ? body.refs : [],
-          model: c.model || '',
-          tools: body.tools === true,
-          mode: body.mode === 'orchestrate' ? 'orchestrate' : 'ask',
-          target: typeof body.target === 'string' ? body.target.trim() : '',
-          workers_max: Number(body.workersMax) > 0 ? Number(body.workersMax) : 0,
-          subscription: body.subscription === true,
-        }, (ev) => {
-          if (ev.type === 'text') act.answer += ev.text;
-          else if (ev.type === 'tool') act.tools.push(ev);
-          else if (ev.type === 'grounding') act.grounding = ev;
-          else if (ev.type === 'plan_status') act.planningMsg = ev.message || '';
-          else if (ev.type === 'plan') {
-            act.planningMsg = '';
-            act.plan = {
-              reply: ev.reply || '',
-              target: ev.target || null,
-              workers: (ev.workers || []).map((w) => ({ ...w, status: 'queued', tools: [], output: '', progress: '', error: null })),
-            };
-          } else if (ev.type === 'worker_start' && act.plan) {
-            const w = act.plan.workers.find((x) => x.id === ev.id);
-            if (w) { w.status = 'running'; w.progress = 'starting…'; }
-          } else if (ev.type === 'worker_progress' && act.plan) {
-            const w = act.plan.workers.find((x) => x.id === ev.id);
-            if (w) w.progress = ev.line || '';
-          } else if (ev.type === 'worker_tool' && act.plan) {
-            const w = act.plan.workers.find((x) => x.id === ev.id);
-            if (w) { w.tools.push(ev); w.progress = ''; }
-          } else if (ev.type === 'worker_done' && act.plan) {
-            const w = act.plan.workers.find((x) => x.id === ev.id);
-            if (w) {
-              w.status = ev.status || 'done';
-              w.output = ev.output || '';
-              w.error = ev.error || null;
-              w.progress = '';
-            }
-          }
-          broadcast(ev);
-        });
-        act._child = chatPromise._child;
-        const r = await chatPromise;
-        if (r.error) broadcast({ type: 'error', message: r.error });
-
-        if (act.answer || act.plan) {
-          const turn = { role: 'assistant', content: act.answer, at: Date.now() };
-          if (act.tools.length) turn.tools = act.tools;
-          if (act.grounding) turn.grounding = { cited: act.grounding.cited || [], unresolved: act.grounding.unresolved || [] };
-          if (act.plan) turn.plan = act.plan;
-          c.messages.push(turn);
-          c.at = Date.now();
-          await chatWrite(c);
+        const chatId = sm[1];
+        if (chatStarts.has(chatId) || (activeChats.get(chatId) && !activeChats.get(chatId).done)) {
+          return sendJson(res, 409, { error: 'a response is already running for this conversation' });
         }
-        act.done = true;
-        broadcast({ type: 'saved' });
-        setTimeout(() => { if (activeChats.get(c.id) === act) activeChats.delete(c.id); }, 30000).unref?.();
-        return res.end();
+        let releaseStart;
+        const startGate = new Promise((resolve) => { releaseStart = resolve; });
+        chatStarts.set(chatId, startGate);
+        try {
+          const c = await chatRead(chatId);
+          if (!c) return sendJson(res, 404, { error: 'no such conversation' });
+          const body = await readBody(req);
+          const message = String(body.message || '').trim();
+          if (!message) return sendJson(res, 400, { error: 'empty message' });
+
+          c.messages.push({ role: 'user', content: message, at: Date.now() });
+          // The first message names the conversation: a list of "New
+          // conversation" is unusable once there are more than two.
+          if (c.title === 'New conversation') c.title = message.slice(0, 60);
+          if (body.model) c.model = String(body.model);
+          await chatWrite(c);
+
+          if (!await sseInit(req, res)) return;
+          let finishChat;
+          const act = {
+            events: [],
+            listeners: new Set(),
+            answer: '',
+            tools: [],
+            grounding: null,
+            plan: null,
+            planningMsg: '',
+            done: false,
+            stopped: false,
+            deleted: false,
+            _finished: new Promise((resolve) => { finishChat = resolve; }),
+            _resolveFinished: () => finishChat?.(),
+          };
+          activeChats.set(c.id, act);
+          releaseStart();
+          chatStarts.delete(chatId);
+          const broadcast = (ev) => {
+            act.events.push(ev);
+            sseSend(res, 'data', ev);
+            for (const fn of act.listeners) {
+              try { fn(ev); } catch { /* disconnected */ }
+            }
+          };
+          act._emit = broadcast;
+          act._endSend = () => { if (!res.writableEnded) res.end(); };
+          res.once('close', () => {});
+
+          const chatPromise = chatAsk({
+            message,
+            history: c.messages.slice(0, -1).map(({ role, content }) => ({ role, content })),
+            refs: Array.isArray(body.refs) ? body.refs : [],
+            model: c.model || '',
+            tools: body.tools === true,
+            mode: body.mode === 'orchestrate' ? 'orchestrate' : 'ask',
+            target: typeof body.target === 'string' ? body.target.trim() : '',
+            workers_max: Number(body.workersMax) > 0 ? Number(body.workersMax) : 0,
+            subscription: body.subscription === true,
+          }, (ev) => {
+            if (act.stopped) return;
+            if (ev.type === 'text') act.answer += ev.text;
+            else if (ev.type === 'tool') act.tools.push(ev);
+            else if (ev.type === 'grounding') act.grounding = ev;
+            else if (ev.type === 'plan_status') act.planningMsg = ev.message || '';
+            else if (ev.type === 'plan') {
+              act.planningMsg = '';
+              act.plan = {
+                reply: ev.reply || '',
+                target: ev.target || null,
+                workers: (ev.workers || []).map((w) => ({ ...w, status: 'queued', tools: [], output: '', progress: '', error: null })),
+              };
+            } else if (ev.type === 'worker_start' && act.plan) {
+              const w = act.plan.workers.find((x) => x.id === ev.id);
+              if (w) { w.status = 'running'; w.progress = 'starting…'; }
+            } else if (ev.type === 'worker_progress' && act.plan) {
+              const w = act.plan.workers.find((x) => x.id === ev.id);
+              if (w) w.progress = ev.line || '';
+            } else if (ev.type === 'worker_tool' && act.plan) {
+              const w = act.plan.workers.find((x) => x.id === ev.id);
+              if (w) { w.tools.push(ev); w.progress = ''; }
+            } else if (ev.type === 'worker_done' && act.plan) {
+              const w = act.plan.workers.find((x) => x.id === ev.id);
+              if (w) {
+                w.status = ev.status || 'done';
+                w.output = ev.output || '';
+                w.error = ev.error || null;
+                w.progress = '';
+              }
+            }
+            broadcast(ev);
+          });
+          act._child = chatPromise._child;
+          try {
+            const r = await chatPromise;
+            if (r.error && !act.stopped) broadcast({ type: 'error', message: r.error });
+
+            if (!act.deleted && (act.answer || act.plan || act.stopped)) {
+              let content = act.answer;
+              if (act.stopped) content = `${content ? `${content}\n\n` : ''}**${act.stopMessage || 'Stopped by user'}**`;
+              const turn = { role: 'assistant', content, at: Date.now() };
+              if (act.tools.length) turn.tools = act.tools;
+              if (act.grounding) turn.grounding = { cited: act.grounding.cited || [], unresolved: act.grounding.unresolved || [] };
+              if (act.plan) turn.plan = act.plan;
+              c.messages.push(turn);
+              c.at = Date.now();
+              await chatWrite(c);
+            }
+          } catch (err) {
+            if (!act.stopped) broadcast({ type: 'error', message: err?.message || String(err) });
+          } finally {
+            act.done = true;
+            if (act._killTimer) clearTimeout(act._killTimer);
+            if (!act.stopped) broadcast({ type: 'saved' });
+            setTimeout(() => { if (activeChats.get(c.id) === act) activeChats.delete(c.id); }, 30000).unref?.();
+            act._resolveFinished();
+            act._endSend();
+          }
+        } finally {
+          releaseStart();
+          if (chatStarts.get(chatId) === startGate) chatStarts.delete(chatId);
+        }
       }
     }
 
     {
       const stopMatch = p.match(/^\/api\/chat\/([\w-]{1,64})\/stop$/);
       if (stopMatch && req.method === 'POST') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
         const act = activeChats.get(stopMatch[1]);
-        if (act && !act.done) {
-          if (act._child) { try { act._child.kill('SIGTERM'); } catch {} }
-          act.done = true;
-          const ev = { type: 'error', message: 'Stopped by user' };
-          act.events.push(ev);
-          for (const fn of act.listeners) { try { fn(ev); } catch {} }
-          for (const fn of act.listeners) { try { fn({ type: 'saved' }); } catch {} }
-        }
+        stopActiveChat(act, 'Stopped by user');
+        await waitChatFinished(act);
         return sendJson(res, 200, { ok: true });
       }
     }

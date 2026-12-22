@@ -88,6 +88,10 @@ pub fn classify(tool: &str, output: &str) -> Vec<AdReceipt> {
     let re_esc = Regex::new(r"(?i)\bESC\d+\b").expect("esc regex");
     let re_cve = Regex::new(r"(?i)CVE-\d{4}-\d{4,7}").expect("cve regex");
     let re_suid = Regex::new(r"-rws[rwx-]{6}").expect("suid regex");
+    // Cleartext/recoverable password shapes. `pass=value`, `description: pwd=value`,
+    // and the well-known recoverable-password attributes.
+    let re_pw_assign = Regex::new(r"(?i)\b(password|passwd|pwd|pass)\s*[:=]\s*(\S{4,})").expect("pw assign regex");
+    let re_pw_natural = Regex::new(r"(?i)\bpassword\s+(?:is|for|of)\s+(\S{4,})").expect("pw natural regex");
 
     let mut c = Collector::new();
     for line in output.lines() {
@@ -173,8 +177,67 @@ pub fn classify(tool: &str, output: &str) -> Vec<AdReceipt> {
         if re_suid.is_match(line) {
             c.add_line("suid", line, &re_principal, &re_ip);
         }
+
+        // --- cleartext / recoverable passwords in AD attributes -------------
+        // Family-independent: a password in `description`/`info`, a GPP
+        // `cpassword`, a readable LAPS `ms-Mcs-AdmPwd`, or a bare
+        // `password=value` — all mean the same thing: a recoverable credential.
+        if let Some(kind) = cleartext_kind(line, &l, &re_pw_assign, &re_pw_natural) {
+            let principal = re_principal.captures(line).map(|c| c[1].to_string()).unwrap_or_default();
+            let host = re_ip.captures(line).map(|c| c[1].to_string()).unwrap_or_default();
+            c.add("cleartext", format!("{}:{}", kind, principal), host, line);
+        }
     }
     c.out
+}
+
+/// Which cleartext-password class a line evidences, if any.
+fn cleartext_kind(line: &str, l: &str, re_assign: &Regex, re_natural: &Regex) -> Option<&'static str> {
+    // Group Policy Preferences (AES-256 with a public key) — recoverable.
+    if l.contains("cpassword") {
+        return Some("gpp");
+    }
+    // LAPS password readable by this principal.
+    if l.contains("ms-mcs-admpwd") || l.contains("mslaps-password") {
+        return Some("laps");
+    }
+    // Schema attributes that hold a password value directly.
+    if l.contains("userpassword") || l.contains("unicodepwd") || l.contains("unixuserpassword") {
+        if l.contains('=') || l.contains(':') {
+            return Some("attribute");
+        }
+    }
+    // `description` / `info` / `comment` carrying a password value.
+    if (l.contains("description") || l.contains("info") || l.contains("comment")) && re_assign.is_match(line) {
+        return Some("attribute");
+    }
+    // A bare `password=value` / `pass=value` with a real (non-masked) value.
+    if let Some(caps) = re_assign.captures(line) {
+        let v = &caps[2];
+        if !looks_masked(v) {
+            return Some("field");
+        }
+    }
+    // "password is/for/of <value>".
+    if let Some(caps) = re_natural.captures(line) {
+        if !looks_masked(&caps[1]) {
+            return Some("field");
+        }
+    }
+    None
+}
+
+/// A masked/placeholder value is not a recovered password.
+fn looks_masked(v: &str) -> bool {
+    let t = v.trim_matches(|c: char| c == '"' || c == '\'' || c == ')' || c == ',');
+    if t.len() < 4 {
+        return true;
+    }
+    let all_masked = t.chars().all(|c| matches!(c, '*' | 'x' | 'X' | '?' | '•' | '.'));
+    let placeholders = [
+        "password", "passwd", "secret", "redacted", "hidden", "masked", "*****", "changeme", "example",
+    ];
+    all_masked || placeholders.iter().any(|p| t.eq_ignore_ascii_case(p))
 }
 
 /// Run every tool-family classifier over the text and merge the receipts. Use
@@ -278,5 +341,43 @@ Administrator:500:aad3b435b51404eeaad3b435b51404ee:31d6cfe0d16ae931b73c59d7e0c08
         assert!(r.iter().any(|x| x.kind == "suid"));
         let r = classify("winpeas", "AlwaysInstallElevated set to 1");
         assert!(r.iter().any(|x| x.kind == "alwaysinstallelevated"));
+    }
+
+    #[test]
+    fn gpp_cpassword_is_cleartext() {
+        let out = "<Properties action=\"U\" user=\"svc_backup\" cpassword=\"AES-encrypted-blob\"/>";
+        let r = classify("ldap", out);
+        assert!(r.iter().any(|x| x.kind == "cleartext" && x.principal.contains("gpp")));
+    }
+
+    #[test]
+    fn laps_and_attribute_passwords_are_cleartext() {
+        let r = classify("ldapsearch", "ms-Mcs-AdmPwd: 7!xY2$pQz");
+        assert!(r.iter().any(|x| x.kind == "cleartext" && x.principal.contains("laps")));
+        let r = classify("ldapsearch", "userPassword: Summer2023!");
+        assert!(r.iter().any(|x| x.kind == "cleartext" && x.principal.contains("attribute")));
+    }
+
+    #[test]
+    fn description_with_password_is_cleartext() {
+        let out = "CN=svc_sql,OU=Service: description: svc account pwd=P@ssw0rd!";
+        let r = classify("netexec", out);
+        assert!(r.iter().any(|x| x.kind == "cleartext"));
+    }
+
+    #[test]
+    fn masked_or_placeholder_values_are_not_cleartext() {
+        assert!(classify("ldap", "password=****").is_empty());
+        assert!(classify("ldap", "password=changeme").is_empty());
+        assert!(classify("ldap", "password=").is_empty());
+        assert!(!classify("ldap", "the description is informative").iter().any(|x| x.kind == "cleartext"));
+    }
+
+    #[test]
+    fn cleartext_unlocks_reuse_recipe() {
+        use crate::ad_recipe::plan;
+        let facts = vec!["ad:cleartext:gpp:svc@10.0.0.5".to_string()];
+        let steps = plan(&facts);
+        assert!(steps.iter().any(|s| s.id == "cleartext-reuse"));
     }
 }
