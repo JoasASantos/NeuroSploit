@@ -175,6 +175,15 @@ pub fn recipes() -> Vec<AdStep> {
             rationale: "With root/SYSTEM, dump local hashes/secrets for reuse.",
             high_impact: true,
         },
+        AdStep {
+            id: "cleartext-reuse",
+            name: "Reuse the cleartext/recoverable password",
+            requires: vec!["cleartext"],
+            produces: vec!["cred", "smbadmin"],
+            tool_hint: "Authenticate as the recovered principal across in-scope hosts (netexec/impacket/ssh)",
+            rationale: "A cleartext/recoverable password is a credential; reuse it to widen the foothold.",
+            high_impact: false,
+        },
     ]
 }
 

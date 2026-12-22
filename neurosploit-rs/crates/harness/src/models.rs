@@ -152,6 +152,78 @@ fn resolve_key(p: &Provider) -> String {
     k
 }
 
+/// Whether native JSON structured output is enabled (opt-in).
+fn json_mode_on() -> bool {
+    std::env::var("NEUROSPLOIT_JSON_MODE").ok().as_deref() == Some("1")
+}
+
+/// Does this prompt already demand a JSON answer? Used to scope JSON mode to
+/// the finding/plan extraction calls instead of forcing it on free-form work.
+fn wants_json(system: &str, user: &str) -> bool {
+    system.to_ascii_lowercase().contains("json") || user.to_ascii_lowercase().contains("json")
+}
+
+/// Providers whose `/chat/completions` endpoint honours
+/// `response_format: {"type":"json_object"}`. Local servers and the native
+/// Bedrock Converse path are excluded (they either ignore or reject the field).
+fn json_mode_supported(key: &str) -> bool {
+    matches!(key,
+        "openai" | "azure" | "deepseek" | "mistral" | "groq" | "together"
+        | "openrouter" | "orcarouter" | "aimlapi" | "bf16" | "nodecode"
+        | "moonshot" | "qwen" | "zai" | "xai" | "nvidia_nim" | "gemini"
+        | "venice" | "morse" | "nous" | "opencode" | "litellm"
+    )
+}
+
+/// An inline image for a multimodal (vision) request: a MIME type and the
+/// base64-encoded bytes.
+#[derive(Clone, Debug)]
+pub struct VisionImage {
+    pub mime: String,
+    pub base64: String,
+}
+
+impl VisionImage {
+    pub fn new(mime: impl Into<String>, base64: impl Into<String>) -> Self {
+        VisionImage { mime: mime.into(), base64: base64.into() }
+    }
+}
+
+/// Build the `messages` array for a request. With no images this is the plain
+/// system+user text pair the text path has always sent; with images the user
+/// turn becomes OpenAI-style content parts (text + `image_url` data URIs).
+pub fn build_messages(system: &str, user: &str, images: &[VisionImage]) -> serde_json::Value {
+    if images.is_empty() {
+        return serde_json::json!([
+            {"role": "system", "content": system},
+            {"role": "user", "content": user}
+        ]);
+    }
+    let mut parts = vec![serde_json::json!({ "type": "text", "text": user })];
+    for img in images {
+        parts.push(serde_json::json!({
+            "type": "image_url",
+            "image_url": { "url": format!("data:{};base64,{}", img.mime, img.base64) }
+        }));
+    }
+    serde_json::json!([
+        {"role": "system", "content": system},
+        {"role": "user", "content": parts}
+    ])
+}
+
+/// Apply `response_format: {type:"json_object"}` to an OpenAI-compatible request
+/// body. `enabled` gates the feature (from the operator flag); the provider must
+/// support it and the prompt must already want JSON. Returns true when added.
+/// Pure, so it is fully testable without a live provider.
+pub fn apply_json_mode(enabled: bool, body: &mut serde_json::Value, provider: &str, system: &str, user: &str) -> bool {
+    if enabled && wants_json(system, user) && json_mode_supported(provider) {
+        body["response_format"] = serde_json::json!({ "type": "json_object" });
+        return true;
+    }
+    false
+}
+
 /// A `provider:model` selection.
 #[derive(Clone, Debug)]
 pub struct ModelRef {
@@ -290,6 +362,17 @@ impl ChatClient {
     /// Same as [`chat`], attributing the provider-reported usage to `label` in
     /// the [`crate::usage`] ledger.
     pub async fn chat_labeled(&self, label: &str, m: &ModelRef, system: &str, user: &str) -> Result<String> {
+        self.chat_core(label, m, system, user, &[]).await
+    }
+
+    /// Multimodal (vision) completion: send `images` alongside the text prompt.
+    /// Only providers/models that accept OpenAI-style image content parts will
+    /// succeed; callers gate on that capability.
+    pub async fn chat_vision(&self, label: &str, m: &ModelRef, system: &str, user: &str, images: &[VisionImage]) -> Result<String> {
+        self.chat_core(label, m, system, user, images).await
+    }
+
+    async fn chat_core(&self, label: &str, m: &ModelRef, system: &str, user: &str, images: &[VisionImage]) -> Result<String> {
         let p = provider_for(&m.provider)
             .ok_or_else(|| anyhow!("unknown provider '{}'", m.provider))?;
         // AWS Bedrock speaks its own SigV4-signed Converse API, not the OpenAI
@@ -330,15 +413,14 @@ impl ChatClient {
             };
             format!("{}/chat/completions", base.trim_end_matches('/'))
         };
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "model": m.model,
             "max_tokens": max_tokens_for(&m.model),
             "temperature": temperature_for(),
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user}
-            ]
+            "messages": build_messages(system, user, images)
         });
+        // Native JSON structured output for providers that honour it (opt-in).
+        let _json = apply_json_mode(json_mode_on(), &mut body, p.key, system, user);
         // A custom provider may need its own egress route or headers, so it
         // gets its own client. Built-ins share the one on self.
         let prof = crate::custom_providers::profile(
@@ -1796,5 +1878,44 @@ mod aimlapi_tests {
         assert!(first_head.contains(&format!("authorization: bearer {key}")));
         assert!(!other_head.contains("authorization"), "key leaked across the redirect: {other_head}");
         assert!(!other_head.contains(&key));
+    }
+
+    #[test]
+    fn json_mode_is_opt_in_scoped_and_provider_gated() {
+        let mut body = serde_json::json!({ "model": "x" });
+        // Disabled by default.
+        assert!(!apply_json_mode(false, &mut body, "openai", "return JSON", ""));
+        assert!(body.get("response_format").is_none());
+        // Enabled + JSON prompt + supported provider => field added.
+        assert!(apply_json_mode(true, &mut body, "openai", "return JSON", "findings"));
+        assert_eq!(body["response_format"]["type"], "json_object");
+        // Enabled but the prompt doesn't ask for JSON => not forced on.
+        let mut plain = serde_json::json!({ "model": "x" });
+        assert!(!apply_json_mode(true, &mut plain, "openai", "plan next steps", "summarise"));
+        assert!(plain.get("response_format").is_none());
+        // Enabled + JSON prompt but unsupported (local) provider => skipped.
+        let mut local = serde_json::json!({ "model": "x" });
+        assert!(!apply_json_mode(true, &mut local, "ollama", "return JSON", ""));
+        assert!(local.get("response_format").is_none());
+    }
+
+    #[test]
+    fn build_messages_is_text_only_without_images() {
+        let m = build_messages("sys", "usr", &[]);
+        assert_eq!(m[0]["role"], "system");
+        assert_eq!(m[0]["content"], "sys");
+        assert_eq!(m[1]["role"], "user");
+        assert_eq!(m[1]["content"], "usr");
+    }
+
+    #[test]
+    fn build_messages_emits_image_content_parts() {
+        let img = VisionImage::new("image/png", "AAAA");
+        let m = build_messages("sys", "describe", &[img]);
+        let parts = &m[1]["content"];
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[0]["text"], "describe");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAAA");
     }
 }

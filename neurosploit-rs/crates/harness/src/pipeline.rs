@@ -2444,6 +2444,15 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
             .send(format!("🧾 AD/host receipts from recon: {ad_new} new fact(s)"))
             .await;
     }
+    // Scope-generic receipts (cloud/container/mobile/binary) from the same
+    // recon/tool text, so every mode feeds the generalized recipe engine.
+    let wf_receipts = crate::re_evidence::classify_all(&probe_facts);
+    let wf_new = crate::cloud_evidence::record(cfg.workdir.as_deref(), &wf_receipts);
+    if wf_new > 0 {
+        let _ = tx
+            .send(format!("🧾 scope receipts from recon: {wf_new} new fact(s)"))
+            .await;
+    }
 
     // Inject WAF/CDN bypass context when a challenge was detected OR the recon
     // shows a CDN/WAF in front of the target (Cloudflare can block a single
@@ -4439,6 +4448,8 @@ async fn attack_chain(pool: &ModelPool, cfg: &RunConfig, recon: &str,
             }
             let rec = crate::ad_evidence::classify_auto(&text);
             let _ = crate::ad_recipe::record(cfg.workdir.as_deref(), &rec);
+            let wf = crate::re_evidence::classify_all(&text);
+            let _ = crate::cloud_evidence::record(cfg.workdir.as_deref(), &wf);
         }
         // Keep only genuinely NEW findings (unseen key).
         let fresh: Vec<Finding> = dedup_findings(round_cands)
