@@ -647,8 +647,14 @@ impl ChatClient {
             // makes the CLI switch to API-key billing and fail with
             // "Invalid API key · Fix external API key". Strip it so the CLI
             // always uses the subscription login here.
-            cmd.env_remove("ANTHROPIC_API_KEY")
-                .env_remove("ANTHROPIC_AUTH_TOKEN");
+            //
+            // ANTHROPIC_AUTH_TOKEN / ANTHROPIC_BASE_URL are different: when both
+            // are set they describe an Anthropic-compatible gateway (e.g. a
+            // local model gateway) that the CLI authenticates through. Stripping
+            // them forced the CLI onto the subscription OAuth login, which then
+            // failed with "OAuth session expired and could not be refreshed"
+            // even though the gateway login worked. Keep them when present.
+            cmd.env_remove("ANTHROPIC_API_KEY");
         }
         if let Some(mcp) = mcp_config {
             cmd.arg("--mcp-config").arg(mcp);
