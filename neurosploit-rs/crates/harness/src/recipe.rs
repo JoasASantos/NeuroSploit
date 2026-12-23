@@ -372,6 +372,44 @@ pub fn plan(facts: &[String]) -> Vec<RecipeStep> {
         .collect()
 }
 
+/// The runnable steps of [`plan`], restricted to the surfaces an engagement
+/// actually enabled.
+///
+/// [`plan`] gates on *facts*: a step is offered the moment its receipts exist.
+/// An engagement plan also decides which surfaces are in play at all — a web
+/// playbook has no business being offered a Kubernetes escape because an SSRF
+/// happened to leak a cluster hint. `scopes` holds the enabled surface names
+/// (`web`, `cloud`, `container`, `network`); an empty list means "no
+/// restriction" and behaves exactly like [`plan`], which is what every existing
+/// caller gets.
+///
+/// Steps carrying the `any` scope are weakness-class follow-ups (XSS → session
+/// hijack, SQLi → extraction) rather than surface-specific ones, so they stay
+/// available whenever any surface is enabled.
+pub fn plan_scoped(facts: &[String], scopes: &[String]) -> Vec<RecipeStep> {
+    let steps = plan(facts);
+    if scopes.is_empty() {
+        return steps;
+    }
+    steps
+        .into_iter()
+        .filter(|s| s.scope == "any" || scopes.iter().any(|w| w == s.scope))
+        .collect()
+}
+
+/// Every high-impact step on the named surfaces, regardless of facts.
+///
+/// [`plan_scoped`] answers "what can run now"; this answers "what will need an
+/// operator's explicit allow if this plan ever gets that far", which a
+/// compiler has to know *before* the first packet, when no receipt exists yet.
+pub fn high_impact_in_scopes(scopes: &[String]) -> Vec<RecipeStep> {
+    recipes()
+        .into_iter()
+        .filter(|s| s.high_impact)
+        .filter(|s| scopes.is_empty() || s.scope == "any" || scopes.iter().any(|w| w == s.scope))
+        .collect()
+}
+
 /// Read the `wf:` wire-fact lines already in a run's exploration graph, so the
 /// recipe engine sees the same surface the planner does.
 pub fn facts_from_run(workdir: Option<&str>) -> Vec<String> {
@@ -521,6 +559,36 @@ mod tests {
         assert!(ids(&["wf:auth:/admin"]).contains(&"auth-bypass"));
         assert!(ids(&["wf:bof:0x41414141"]).contains(&"bof-exploit"));
         assert!(ids(&["wf:fmt:%n"]).contains(&"fmt-exploit"));
+    }
+
+    #[test]
+    fn plan_scoped_restricts_to_enabled_surfaces() {
+        let facts: Vec<String> = ["wf:container:docker.sock", "wf:cloud:169.254.169.254", "wf:xss:/search"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // No restriction behaves exactly like plan().
+        let all: Vec<&str> = plan_scoped(&facts, &[]).into_iter().map(|s| s.id).collect();
+        let plain: Vec<&str> = plan(&facts).into_iter().map(|s| s.id).collect();
+        assert_eq!(all, plain);
+        // Enabling only cloud drops the container steps but keeps the
+        // weakness-class follow-ups, which belong to no single surface.
+        let cloud: Vec<&str> = plan_scoped(&facts, &["cloud".to_string()]).into_iter().map(|s| s.id).collect();
+        assert!(cloud.contains(&"imds-query"));
+        assert!(!cloud.contains(&"runtime-abuse"));
+        assert!(cloud.contains(&"xss-hijack"));
+    }
+
+    #[test]
+    fn high_impact_in_scopes_is_fact_free() {
+        let cloud: Vec<&str> = high_impact_in_scopes(&["cloud".to_string()]).into_iter().map(|s| s.id).collect();
+        assert!(cloud.contains(&"iam-privesc"));
+        assert!(cloud.contains(&"storage-enum"));
+        assert!(!cloud.contains(&"container-escape"));
+        // Nothing low-impact ever appears.
+        assert!(!cloud.contains(&"imds-query"));
+        // `any` follow-ups come along with whatever surface is enabled.
+        assert!(cloud.contains(&"ssti-rce"));
     }
 
     #[test]

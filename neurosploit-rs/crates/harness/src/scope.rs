@@ -149,6 +149,39 @@ impl Pattern {
             Pattern::UrlPrefix(p) => p.clone(),
         }
     }
+
+    /// Does this pattern authorize everything `other` would?
+    ///
+    /// [`Pattern::matches`] answers "is this URL in scope"; this answers "is
+    /// this *rule* already inside my grant", which is what a caller needs
+    /// before accepting a scope entry from somewhere other than the operator.
+    /// A proposed entry is only accepted when an operator-supplied rule already
+    /// contains it, so a proposal can narrow a grant and never widen one.
+    ///
+    /// Deliberately conservative: a broader *kind* never covers a narrower
+    /// one by accident. `app.example.com` does not contain `*.example.com`
+    /// (the wildcard reaches hosts the exact rule never authorized), and no
+    /// host rule contains a CIDR.
+    pub fn contains(&self, other: &Pattern) -> bool {
+        match (self, other) {
+            // A wildcard covers its own root and anything under it.
+            (Pattern::Wildcard(root), Pattern::Wildcard(sub)) => {
+                let (root, sub) = (crate::netguard::normalize_host(root), crate::netguard::normalize_host(sub));
+                root == sub || host_is_subdomain(&sub, &root)
+            }
+            // A CIDR covers an equal-or-smaller network inside it.
+            (Pattern::Cidr { base, bits }, Pattern::Cidr { base: b2, bits: s2 }) => {
+                *s2 >= *bits && (*b2 & mask(*bits)) == *base
+            }
+            // A wildcard or CIDR cannot be covered by a host/URL rule, and a
+            // URL prefix cannot be covered by a narrower prefix on another path.
+            (_, Pattern::Wildcard(_)) | (_, Pattern::Cidr { .. }) => false,
+            // Host and URL-prefix entries reduce to "is this address in scope",
+            // which `matches` already answers for every rule kind.
+            (_, Pattern::Host(h)) => self.matches(&format!("https://{h}")),
+            (_, Pattern::UrlPrefix(p)) => self.matches(p),
+        }
+    }
 }
 
 /// Loopback spellings are the same host. An engagement authorized against
@@ -1205,4 +1238,27 @@ soft:
         assert!(p.validate_target("https://app.example.com", true).is_err());
     }
 
+    #[test]
+    fn contains_never_lets_a_proposal_widen_a_grant() {
+        let pat = |s: &str| Pattern::parse(s).unwrap();
+        // A wildcard covers its root and its sub-domains, both as hosts and as
+        // narrower wildcards.
+        assert!(pat("*.example.com").contains(&pat("app.example.com")));
+        assert!(pat("*.example.com").contains(&pat("example.com")));
+        assert!(pat("*.example.com").contains(&pat("*.eu.example.com")));
+        assert!(pat("*.example.com").contains(&pat("https://app.example.com/api")));
+        // An exact host does NOT cover the wildcard above it.
+        assert!(!pat("app.example.com").contains(&pat("*.example.com")));
+        assert!(!pat("app.example.com").contains(&pat("other.example.com")));
+        // Neither does a host rule cover a network.
+        assert!(!pat("example.com").contains(&pat("10.0.0.0/24")));
+        // CIDRs cover equal-or-smaller networks and the addresses inside them.
+        assert!(pat("10.0.0.0/8").contains(&pat("10.0.1.0/24")));
+        assert!(pat("10.0.0.0/8").contains(&pat("10.0.1.7")));
+        assert!(!pat("10.0.1.0/24").contains(&pat("10.0.0.0/8")));
+        // A URL prefix only covers deeper paths on the same host.
+        assert!(pat("https://example.com/api").contains(&pat("https://example.com/api/v2")));
+        assert!(!pat("https://example.com/api").contains(&pat("https://example.com/admin")));
+        assert!(!pat("https://example.com/api").contains(&pat("example.com")));
+    }
 }
