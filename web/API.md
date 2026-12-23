@@ -307,6 +307,9 @@ invents is never copied rather than merely deleted.
 | `POST /api/playbook/plan` | JSON `{message, history?, model?, mcpProfiles?}`. Drives `neurosploit chat` with `mode: "playbook"` — the model call lives in the harness, which owns the keys and the pool. Responds with SSE. Rate-limited with the `heavy` bucket (10/min). Same-origin only. |
 | `GET /api/playbooks` | The signed-in operator's saved Playbooks: `{id, name, at, phases, gated, armed}`. `armed` is always true — a saved Playbook is armed, never running. |
 | `GET /api/playbooks/:id` | One saved Playbook, with its notes and the chat turns that produced it. `404` for another operator's. |
+| `PUT /api/playbooks/:id` | The **operator's** own edit, under `playbook`. Unlike a planner revision this one may set `target` and `scope` — that is its purpose, and it is the operator typing. Validated: a dependency cycle returns `422` with the offending ids. Pushes a version. Same-origin only. |
+| `GET /api/playbooks/:id/versions` | History, oldest first: `{index, at, superseded_by, phases}`. |
+| `POST /api/playbooks/:id/undo` | Restores the previous version and consumes it, so a second undo steps further back. `409` when there is nothing left. Same-origin only. |
 | `DELETE /api/playbooks/:id` | Removes one. Same-origin only. `404` for another operator's. |
 
 ### `POST /api/playbook/plan` stream
@@ -327,6 +330,28 @@ const res = await fetch('/api/playbook/plan', {
 });
 // text/event-stream — read it with a streaming reader, not res.json()
 ```
+
+### Follow-ups
+
+Send an `id` with the message and the same route becomes a revision: the planner
+is asked for a **delta**, not a replacement, and the console applies it to the phases it already
+has. Every phase the delta does not name is carried across as the object it already was — a
+planner handed a whole plan reliably rewords the parts nobody asked about, and this is what stops
+it. An omitted key means "leave it alone"; an empty array means "make it empty".
+
+```jsonc
+{ "id": "…", "message": "split recon into mapping and parameter discovery" }
+```
+
+A revision is stripped in both layers. The harness removes `target`, `scope`, `authorization`,
+`capability`, `policy` and `environment` from the delta and from each phase inside it; this server's
+merge then sets `target` and `scope` back to the saved document's regardless. A delta is applied
+*by key*, so without that second strip an invented key would reach the operator's document without
+passing a parser that has no field for it.
+
+A revision that would make the plan unrunnable is refused with `{type:"error"}` and the saved
+document is left exactly as it was. Each accepted change pushes the previous document onto the
+version stack.
 
 Validation runs here as well as in the harness: unknown goal categories drop the phase, unknown
 recipe scopes drop the value, phase ids are regenerated rather than trusted, dangling and

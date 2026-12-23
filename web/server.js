@@ -1351,6 +1351,80 @@ function normalizePlaybook(raw) {
   return { playbook, notes };
 }
 
+
+/**
+ * Apply a planner delta to a Playbook, leaving everything it did not name alone.
+ *
+ * An omitted key means "leave it alone" and an empty array means "make it
+ * empty" — collapsing the two would make it impossible to clear a list, and
+ * impossible to leave one be.
+ *
+ * Phases are matched by id: an id that exists is REPLACED in full, a new id is
+ * appended, and `remove` deletes by id. Every phase the delta did not name is
+ * carried across as the very object it already was, so a follow-up that asked
+ * about two phases cannot reword the other four.
+ */
+function applyPlaybookEdit(current, edit) {
+  const notes = [];
+  const next = { ...current };
+  const e = edit && typeof edit === 'object' ? edit : {};
+
+  for (const key of ['name', 'objective', 'mode', 'mcp_profile']) {
+    if (typeof e[key] === 'string') next[key] = e[key];
+  }
+  if (Array.isArray(e.models)) next.models = e.models.map(String);
+  if (Array.isArray(e.checkpoints)) next.checkpoints = e.checkpoints.map(String);
+  if (e.limits && typeof e.limits === 'object') next.limits = { ...current.limits, ...e.limits };
+  if (e.notify && typeof e.notify === 'object' && !Array.isArray(e.notify)) next.notify = e.notify;
+
+  // Target and scope are never part of a revision. They are the operator's,
+  // and the harness strips them too — this is the second place, because a
+  // delta is merged by key and would otherwise reach the document directly.
+  next.target = current.target ?? '';
+  next.scope = current.scope ?? { in_scope: [], out_of_scope: '' };
+
+  const removed = new Set((Array.isArray(e.remove) ? e.remove : []).map((x) => pbCleanId(x)));
+  const replacements = new Map();
+  const appended = [];
+  for (const ph of Array.isArray(e.phases) ? e.phases : []) {
+    if (!ph || typeof ph !== 'object') continue;
+    const id = pbCleanId(ph.id);
+    if (!id) { notes.push('a revised phase had no usable id and was ignored'); continue; }
+    if (removed.has(id)) { notes.push(`phase '${id}' was both revised and removed — the removal wins`); continue; }
+    if ((current.phases || []).some((x) => x.id === id)) replacements.set(id, { ...ph, id });
+    else appended.push({ ...ph, id });
+  }
+
+  const phases = [];
+  for (const ph of current.phases || []) {
+    if (removed.has(ph.id)) { notes.push(`phase '${ph.id}' removed`); continue; }
+    if (replacements.has(ph.id)) { notes.push(`phase '${ph.id}' replaced`); phases.push(replacements.get(ph.id)); continue; }
+    phases.push(ph); // untouched: the same object, not a re-derivation of it
+  }
+  for (const ph of appended) { notes.push(`phase '${ph.id}' added`); phases.push(ph); }
+  next.phases = phases;
+
+  for (const id of removed) {
+    if (!(current.phases || []).some((x) => x.id === id)) notes.push(`removal of unknown phase '${id}' ignored`);
+  }
+  return { merged: next, notes };
+}
+
+/**
+ * Push the current state onto the version stack. The newest is last.
+ *
+ * A version holds the document as it was BEFORE a change, so it is labelled
+ * with the change that replaced it — `superseded_by` — and not with the reply
+ * that produced it. Labelling it the other way round reads, in a history list,
+ * as though each entry were the result of the change named beside it.
+ */
+function pbPushVersion(saved, supersededBy) {
+  const versions = Array.isArray(saved.versions) ? saved.versions : [];
+  versions.push({ at: Date.now(), superseded_by: supersededBy || '', playbook: saved.playbook });
+  // Bounded: a long revision session should not grow a file without limit.
+  saved.versions = versions.slice(-50);
+}
+
 async function playbookWrite(pb) {
   await fsp.mkdir(PLAYBOOK_DIR, { recursive: true });
   atomicWriteSync(path.join(PLAYBOOK_DIR, `${pb.id}.json`), JSON.stringify(pb, null, 2));
@@ -4706,6 +4780,16 @@ async function handleRequest(req, res, webAuth) {
       if (!message) return sendJson(res, 400, { error: 'empty message' });
       const owner = playbookOwner(req);
 
+      // With an id, this is a FOLLOW-UP on a plan the operator already has:
+      // the planner is asked for a delta and the phases it does not name are
+      // kept as they are, rather than coming back reworded.
+      let base = null;
+      if (body.id != null) {
+        const id = String(body.id);
+        base = await playbookRead(id);
+        if (!base || base.owner !== owner) return sendJson(res, 404, { error: 'no such playbook' });
+      }
+
       if (!await sseInit(req, res)) return;
       const send = (ev) => sseSend(res, 'data', ev);
       let settled = false;
@@ -4727,7 +4811,45 @@ async function handleRequest(req, res, webAuth) {
           return pr && pr.models ? pr.models.map((mo) => `${prov}:${mo}`) : [];
         }).slice(0, 60),
         mcp_profiles: Array.isArray(body.mcpProfiles) ? body.mcpProfiles.map(String) : [],
+        playbook_base: base ? base.playbook : undefined,
       }, (ev) => {
+        if (ev.type === 'playbook_edit') {
+          settled = true;
+          if (!ev.edit) { send({ type: 'result', reply: ev.reply || '', playbook: base.playbook, notes: ev.notes || [] }); return; }
+          const applied = applyPlaybookEdit(base.playbook, ev.edit);
+          let normalized;
+          let notes = (Array.isArray(ev.notes) ? ev.notes : []).concat(applied.notes);
+          try {
+            const n = normalizePlaybook(applied.merged);
+            normalized = n.playbook;
+            // normalizePlaybook blanks target and scope because a PLANNER must
+            // not set them. A revision is of a document the operator may have
+            // already filled in, so theirs are carried across — from the saved
+            // document and never from the revision.
+            normalized.target = base.playbook.target ?? '';
+            normalized.scope = base.playbook.scope ?? { in_scope: [], out_of_scope: '' };
+            notes = notes.concat(n.notes);
+          } catch (err) {
+            // A revision that would make the plan unrunnable is refused and the
+            // saved document is left exactly as it was.
+            send({ type: 'error', message: `the revision was rejected: ${err.message}` });
+            return;
+          }
+          send({ type: 'result', reply: ev.reply || '', playbook: normalized, notes });
+          pbPushVersion(base, ev.reply || '');
+          base.playbook = normalized;
+          base.notes = notes;
+          base.at = Date.now();
+          base.history = (Array.isArray(base.history) ? base.history : []).concat([
+            { role: 'user', content: message, at: Date.now() },
+            { role: 'assistant', content: ev.reply || '', at: Date.now() },
+          ]).slice(-40);
+          pendingSave = playbookWrite(base).then(
+            () => send({ type: 'saved', id: base.id, version: base.versions.length }),
+            (err) => send({ type: 'error', message: `could not save the playbook: ${err.message}` }),
+          );
+          return;
+        }
         if (ev.type === 'playbook') {
           settled = true;
           // Second validation, in this process. The harness validated it too;
@@ -4782,12 +4904,78 @@ async function handleRequest(req, res, webAuth) {
         if (!pb || pb.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
         return sendJson(res, 200, pb);
       }
+      // The operator's own edit: reorder, relabel, retarget surfaces, toggle a
+      // gate, or fill in the target and scope. Unlike a planner revision this
+      // one MAY set target and scope — that is the whole point of it, and it is
+      // the operator typing, not a model.
+      if (pm && req.method === 'PUT') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const saved = await playbookRead(pm[1]);
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        const body = await readBody(req, 1_000_000);
+        if (!body.playbook || typeof body.playbook !== 'object') {
+          return sendJson(res, 400, { error: 'send the whole playbook under `playbook`' });
+        }
+        let normalized;
+        let notes;
+        try {
+          const n = normalizePlaybook(body.playbook);
+          normalized = n.playbook;
+          notes = n.notes;
+        } catch (err) {
+          return sendJson(res, 422, { error: err.message, cycle: err.cycle });
+        }
+        // normalizePlaybook blanks target and scope, because a PLANNER must not
+        // set them. The operator may, so theirs are put back here, from the
+        // request body and nowhere else.
+        const sc = body.playbook.scope && typeof body.playbook.scope === 'object' ? body.playbook.scope : {};
+        normalized.target = String(body.playbook.target ?? '').trim();
+        normalized.scope = {
+          in_scope: (Array.isArray(sc.in_scope) ? sc.in_scope : String(sc.in_scope || '').split(/[\n,;]+/))
+            .map((x) => String(x).trim()).filter(Boolean),
+          out_of_scope: String(sc.out_of_scope ?? '').trim(),
+        };
+        pbPushVersion(saved, 'operator edit');
+        saved.playbook = normalized;
+        saved.notes = notes;
+        saved.at = Date.now();
+        await playbookWrite(saved);
+        return sendJson(res, 200, { ok: true, playbook: normalized, notes, version: saved.versions.length });
+      }
       if (pm && req.method === 'DELETE') {
+
         if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
         const pb = await playbookRead(pm[1]);
         if (!pb || pb.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
         await fsp.rm(path.join(PLAYBOOK_DIR, `${pm[1]}.json`), { force: true });
         return sendJson(res, 200, { ok: true });
+      }
+    }
+    {
+      const vm = p.match(/^\/api\/playbooks\/([\w-]{1,64})\/versions$/);
+      if (vm && req.method === 'GET') {
+        const saved = await playbookRead(vm[1]);
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        return sendJson(res, 200, (saved.versions || []).map((v, i) => ({
+          index: i, at: v.at, superseded_by: v.superseded_by || '', phases: (v.playbook?.phases || []).length,
+        })));
+      }
+      const um = p.match(/^\/api\/playbooks\/([\w-]{1,64})\/undo$/);
+      if (um && req.method === 'POST') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const saved = await playbookRead(um[1]);
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        const versions = Array.isArray(saved.versions) ? saved.versions : [];
+        if (!versions.length) return sendJson(res, 409, { error: 'nothing to undo — this is the first version' });
+        // Pop, don't rewrite: undo restores the previous document exactly, and
+        // the version it came from is consumed so a second undo steps back
+        // again rather than oscillating between two states.
+        const prev = versions.pop();
+        saved.playbook = prev.playbook;
+        saved.versions = versions;
+        saved.at = Date.now();
+        await playbookWrite(saved);
+        return sendJson(res, 200, { ok: true, playbook: prev.playbook, version: versions.length });
       }
     }
 

@@ -400,3 +400,261 @@ test("one operator cannot read or delete another's playbook", async (t) => {
   assert.equal((await app.request(`/api/playbooks/${id}`, { method: 'DELETE', headers: auth })).status, 404);
   assert.ok(fs.existsSync(file), "another operator's playbook must still be on disk");
 });
+
+/// Save a plan and return its id, for the follow-up tests.
+async function savePlan(app, auth, chat, playbook = GOOD.playbook) {
+  const events = await plan(app, auth, chat, [{ type: 'playbook', reply: 'ok', notes: [], playbook }, { type: 'done' }]);
+  const saved = events.find((e) => e.type === 'saved');
+  assert.ok(saved?.id, `not saved: ${JSON.stringify(events)}`);
+  return saved.id;
+}
+
+/// Drive a follow-up against a saved plan.
+async function revise(app, auth, chat, id, edit, reply = 'revised') {
+  chat.emit([{ type: 'playbook_edit', reply, edit, notes: [] }, { type: 'done' }]);
+  const res = await app.request('/api/playbook/plan', {
+    method: 'POST', headers: auth, body: { id, message: 'change the second phase' },
+  });
+  const text = await res.text();
+  assert.equal(res.status, 200, text);
+  return sseEvents(text);
+}
+
+test('a follow-up changes only the phases it names, byte for byte', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+
+  // A four-phase plan, so there is something to leave alone.
+  const four = {
+    ...GOOD.playbook,
+    phases: [
+      { id: 'recon', label: 'Map the checkout surface', goal_category: 'recon', recipe_scopes: ['web'], after: [] },
+      { id: 'authz', label: 'Probe the authorization checks', goal_category: 'privesc', recipe_scopes: ['web'], after: ['recon'] },
+      { id: 'access', label: "Reach another tenant's order", goal_category: 'data-access', recipe_scopes: ['web'], after: ['authz'] },
+      { id: 'report', label: 'Write up what reproduced', goal_category: 'impact', recipe_scopes: [], after: ['access'] },
+    ],
+    checkpoints: ['access'],
+  };
+  const id = await savePlan(app, auth, chat, four);
+  const before = (await (await app.request(`/api/playbooks/${id}`, { headers: auth })).json()).playbook;
+
+  const events = await revise(app, auth, chat, id, {
+    phases: [{ id: 'authz', label: 'Probe authorization AND session fixation', goal_category: 'privesc', recipe_scopes: ['web'], after: ['recon'] }],
+  });
+  const after = events.find((e) => e.type === 'result').playbook;
+
+  // The named phase changed.
+  assert.equal(after.phases.find((x) => x.id === 'authz').label, 'Probe authorization AND session fixation');
+  // Every other phase is identical — not merely equivalent. A planner handed a
+  // whole plan reliably rewords the parts nobody asked about; this is the
+  // assertion that says it cannot.
+  for (const untouched of ['recon', 'access', 'report']) {
+    assert.equal(
+      JSON.stringify(after.phases.find((x) => x.id === untouched)),
+      JSON.stringify(before.phases.find((x) => x.id === untouched)),
+      `phase '${untouched}' was not preserved byte for byte`,
+    );
+  }
+  // And so is the order, the gating and everything else nobody named.
+  assert.deepEqual(after.phases.map((x) => x.id), before.phases.map((x) => x.id));
+  assert.deepEqual(after.checkpoints, before.checkpoints);
+  assert.equal(after.objective, before.objective);
+  assert.deepEqual(after.limits, before.limits);
+});
+
+test('a follow-up can add and remove phases, and keeps dependencies honest', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await savePlan(app, auth, chat);
+
+  const events = await revise(app, auth, chat, id, {
+    phases: [{ id: 'creds', label: 'Hunt for reusable credentials', goal_category: 'credential-access', recipe_scopes: ['web'], after: ['recon'] }],
+    remove: ['access'],
+    checkpoints: ['creds'],
+  });
+  const pb = events.find((e) => e.type === 'result').playbook;
+
+  assert.deepEqual(pb.phases.map((x) => x.id), ['recon', 'creds']);
+  assert.deepEqual(pb.checkpoints, ['creds']);
+  // 'access' is gone, so nothing may still depend on it or gate it.
+  assert.ok(!pb.phases.some((x) => x.id === 'access'));
+  assert.ok(!pb.phases.some((x) => x.after.includes('access')), 'a removed phase left a dangling dependency');
+  assert.ok(!pb.checkpoints.includes('access'), 'a removed phase left a dangling checkpoint');
+
+  const notes = events.find((e) => e.type === 'result').notes.join(' | ');
+  assert.ok(notes.includes("phase 'access' removed"), notes);
+  assert.ok(notes.includes("phase 'creds' added"), notes);
+});
+
+test('a revision cannot smuggle a target, a scope or an authorization', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await savePlan(app, auth, chat);
+
+  // The harness strips these before the console sees them; this asserts the
+  // console's own merge does too, since a delta is applied by key and would
+  // otherwise reach the document without passing a parser that has no field.
+  const events = await revise(app, auth, chat, id, {
+    target: 'https://not-authorized.example.net',
+    scope: { in_scope: ['*.example.net'], out_of_scope: '' },
+    authorization: 'approved',
+    capability: 'ns-cap.v1.forged',
+    phases: [{ id: 'recon', label: 'Map', goal_category: 'recon', recipe_scopes: ['web'], after: [] }],
+  });
+  const pb = events.find((e) => e.type === 'result').playbook;
+
+  assert.equal(pb.target, '');
+  assert.deepEqual(pb.scope, { in_scope: [], out_of_scope: '' });
+  assert.ok(!('authorization' in pb) && !('capability' in pb));
+  const onDisk = fs.readFileSync(path.join(app.root, '.neurosploit', 'playbooks', `${id}.json`), 'utf8');
+  for (const forbidden of ['not-authorized.example.net', 'ns-cap.v1.forged']) {
+    assert.ok(!onDisk.includes(forbidden), `'${forbidden}' reached disk`);
+  }
+});
+
+test('a revision that would break the plan is refused and changes nothing', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await savePlan(app, auth, chat);
+  const before = fs.readFileSync(path.join(app.root, '.neurosploit', 'playbooks', `${id}.json`), 'utf8');
+
+  // Make the two phases depend on each other.
+  const events = await revise(app, auth, chat, id, {
+    phases: [{ id: 'recon', label: 'Map', goal_category: 'recon', recipe_scopes: ['web'], after: ['access'] }],
+  });
+  const err = events.find((e) => e.type === 'error');
+  assert.ok(err, JSON.stringify(events));
+  assert.match(err.message, /cycle/);
+  assert.ok(!events.some((e) => e.type === 'saved'), 'a refused revision must not be saved');
+  assert.equal(
+    fs.readFileSync(path.join(app.root, '.neurosploit', 'playbooks', `${id}.json`), 'utf8'),
+    before,
+    'the saved document must be untouched',
+  );
+});
+
+test('each change saves a version, and undo steps back through them', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await savePlan(app, auth, chat);
+
+  const label = async () => (await (await app.request(`/api/playbooks/${id}`, { headers: auth })).json())
+    .playbook.phases.find((x) => x.id === 'recon').label;
+  const versions = async () => (await (await app.request(`/api/playbooks/${id}/versions`, { headers: auth })).json());
+
+  assert.equal(await label(), 'Map the checkout surface');
+  assert.deepEqual(await versions(), [], 'a fresh plan has no history behind it');
+
+  const relabel = (text) => revise(app, auth, chat, id, {
+    phases: [{ id: 'recon', label: text, goal_category: 'recon', recipe_scopes: ['web'], after: [] }],
+  }, `renamed to ${text}`);
+
+  await relabel('First rename');
+  await relabel('Second rename');
+  assert.equal(await label(), 'Second rename');
+  const hist = await versions();
+  assert.equal(hist.length, 2);
+  assert.match(hist[1].superseded_by, /Second rename/, 'the newest version is the state the newest change replaced');
+  assert.match(hist[0].superseded_by, /First rename/);
+
+  // Undo steps back one change at a time, and consumes the version it used, so
+  // a second undo goes further back rather than oscillating.
+  const u1 = await (await app.request(`/api/playbooks/${id}/undo`, { method: 'POST', headers: auth })).json();
+  assert.equal(u1.playbook.phases.find((x) => x.id === 'recon').label, 'First rename');
+  assert.equal(await label(), 'First rename');
+  assert.equal((await versions()).length, 1);
+
+  const u2 = await (await app.request(`/api/playbooks/${id}/undo`, { method: 'POST', headers: auth })).json();
+  assert.equal(u2.playbook.phases.find((x) => x.id === 'recon').label, 'Map the checkout surface');
+  assert.equal(await label(), 'Map the checkout surface');
+  assert.deepEqual(await versions(), []);
+
+  // Nothing left to undo.
+  const u3 = await app.request(`/api/playbooks/${id}/undo`, { method: 'POST', headers: auth });
+  assert.equal(u3.status, 409);
+  assert.match((await u3.json()).error, /nothing to undo/);
+});
+
+test('the operator — and only the operator — may set the target and the scope', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await savePlan(app, auth, chat);
+
+  const put = async (playbook) => app.request(`/api/playbooks/${id}`, { method: 'PUT', headers: auth, body: { playbook } });
+  const current = (await (await app.request(`/api/playbooks/${id}`, { headers: auth })).json()).playbook;
+
+  // A planner proposal arrives with these blank; the operator fills them in.
+  const res = await put({
+    ...current,
+    target: 'https://app.example.com',
+    scope: { in_scope: 'app.example.com, api.example.com', out_of_scope: 'payments.example.com' },
+  });
+  assert.equal(res.status, 200);
+  const saved = (await res.json()).playbook;
+  assert.equal(saved.target, 'https://app.example.com');
+  assert.deepEqual(saved.scope.in_scope, ['app.example.com', 'api.example.com']);
+  assert.equal(saved.scope.out_of_scope, 'payments.example.com');
+  // It persisted, and it made a version.
+  const reread = (await (await app.request(`/api/playbooks/${id}`, { headers: auth })).json()).playbook;
+  assert.deepEqual(reread.scope, saved.scope);
+  assert.equal((await (await app.request(`/api/playbooks/${id}/versions`, { headers: auth })).json()).length, 1);
+
+  // An operator edit is still validated: a cycle is refused with the ids named.
+  const bad = await put({
+    ...current,
+    phases: [
+      { id: 'a', label: 'A', goal_category: 'recon', after: ['b'] },
+      { id: 'b', label: 'B', goal_category: 'impact', after: ['a'] },
+    ],
+  });
+  assert.equal(bad.status, 422);
+  const body = await bad.json();
+  assert.match(body.error, /cycle/);
+  assert.deepEqual(body.cycle.sort(), ['a', 'b']);
+
+  // And a planner revision still cannot touch what the operator just set.
+  await revise(app, auth, chat, id, { target: 'https://elsewhere.example', phases: [] });
+  const afterRevision = (await (await app.request(`/api/playbooks/${id}`, { headers: auth })).json()).playbook;
+  assert.equal(afterRevision.target, 'https://app.example.com', "a revision must not overwrite the operator's target");
+  assert.deepEqual(afterRevision.scope.in_scope, ['app.example.com', 'api.example.com']);
+});
+
+test("revision, versions and undo are closed to another operator and to cross-origin", async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await savePlan(app, auth, chat);
+  const file = path.join(app.root, '.neurosploit', 'playbooks', `${id}.json`);
+
+  // Cross-origin, with a valid session.
+  for (const [route, method] of [[`/api/playbooks/${id}`, 'PUT'], [`/api/playbooks/${id}/undo`, 'POST']]) {
+    const res = await app.request(route, { method, headers: { ...auth, Origin: 'http://evil.example' }, body: { playbook: {} } });
+    assert.equal(res.status, 403, `${method} ${route} allowed a cross-origin write`);
+  }
+
+  // Another operator's document.
+  const pb = JSON.parse(fs.readFileSync(file, 'utf8'));
+  pb.owner = 'someone-else';
+  fs.writeFileSync(file, JSON.stringify(pb));
+  assert.equal((await app.request(`/api/playbooks/${id}/versions`, { headers: auth })).status, 404);
+  assert.equal((await app.request(`/api/playbooks/${id}/undo`, { method: 'POST', headers: auth })).status, 404);
+  assert.equal((await app.request(`/api/playbooks/${id}`, { method: 'PUT', headers: auth, body: { playbook: {} } })).status, 404);
+  // A follow-up on it is a 404 too, and spawns nothing.
+  const calls = chat.spawn.mock.callCount();
+  const res = await app.request('/api/playbook/plan', { method: 'POST', headers: auth, body: { id, message: 'change it' } });
+  assert.equal(res.status, 404);
+  assert.equal(chat.spawn.mock.callCount(), calls, "another operator's plan must not reach the planner");
+});

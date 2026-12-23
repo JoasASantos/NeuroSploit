@@ -7,9 +7,9 @@ a set of enabled recipe surfaces and a list of operator-gated steps, and then
 the existing pipeline does exactly what it did before.
 
 > Status: the format, validation, compiler (`crates/harness/src/playbook.rs`),
-> the CLI/REPL entry point, the checkpoint gating and the chat planner ship
-> first. Follow-up edits with versions, the Run wiring and the console panel
-> land in the following changes; this page grows with them.
+> the CLI/REPL entry point, the checkpoint gating, the chat planner and
+> follow-up edits with versions and Undo ship first. The Run wiring and the
+> console panel land in the following changes; this page grows with them.
 
 ## Authorization model
 
@@ -299,6 +299,64 @@ An unreadable draft gets **one** repair attempt and exactly one. A model that
 cannot produce the shape twice will not on the third try, and each retry is the
 operator's money.
 
+## Revising one
+
+Post to `/api/playbook/plan` with the plan's `id` and it becomes a follow-up.
+The planner is then asked for a **delta** and never a replacement.
+
+That distinction is the point of the whole mode. A planner handed a plan and
+asked to "update it" returns the entire document, and the phases the operator
+did not ask about come back subtly reworded — a label tightened here, an
+objective rephrased there. The operator is then diffing six phases to find the
+two they asked for. Asking for only what changes means the rest *cannot*
+change: the console applies the delta to the phases it already has, carrying
+untouched ones across as the very objects they already were.
+
+```jsonc
+// what the planner returns
+{ "reply": "Split recon into mapping and parameter discovery.",
+  "edit": {
+    "phases": [ { "id": "recon", "label": "…", "goal_category": "recon", … } ],
+    "remove": ["old-phase-id"],
+    "checkpoints": ["…"]      // the complete new list, when it changes
+  } }
+```
+
+Only the keys present change. An **omitted key means "leave it alone"** and an
+**empty array means "make it empty"** — collapsing the two would make it
+impossible to clear a list and impossible to leave one be. A phase whose `id`
+already exists is replaced in full; a new id is appended; `remove` deletes by
+id, and dependencies and checkpoints pointing at a removed phase are dropped.
+
+A revision is stripped in both layers: the harness removes `target`, `scope`,
+`authorization`, `capability`, `policy` and `environment` from the delta (and
+from each phase in it) before the console sees it, and the console's merge sets
+`target` and `scope` back to the saved document's regardless. A delta is applied
+*by key*, so without that second strip an invented key would reach the operator's
+document without ever passing a parser that has no field for it.
+
+A revision that would make the plan unrunnable — a dependency cycle, say — is
+refused, and the saved document is left exactly as it was.
+
+### Versions and Undo
+
+| Method and path | Behavior |
+|---|---|
+| `PUT /api/playbooks/:id` | The **operator's** own edit: reorder, relabel, change surfaces, toggle a gate, and fill in the target and scope. Unlike a planner revision this one may set them — that is its purpose, and it is the operator typing. Still validated; a cycle returns `422` with the ids. |
+| `GET /api/playbooks/:id/versions` | The history, oldest first |
+| `POST /api/playbooks/:id/undo` | Restore the previous version |
+
+Every change — a planner revision or an operator edit — pushes the previous
+document onto a version stack, capped at 50. A version holds the document as it
+was **before** a change, so it is labelled `superseded_by` with the change that
+replaced it, not with the reply that produced it; labelling it the other way
+round reads, in a history list, as though each entry were the *result* of the
+change named beside it.
+
+Undo pops: it restores the previous document exactly and consumes the version it
+came from, so a second undo steps further back rather than oscillating between
+two states. With nothing left it returns `409`.
+
 ## Running one
 
 ### CLI
@@ -420,3 +478,15 @@ The `chatcli` tests cover the envelope: `{reply, playbook}` parsed through
 markdown fences and out of surrounding prose, `playbook: null` treated as an
 answer rather than a failure, and the planner prompt containing every goal
 category and recipe scope the compiler accepts — so the two lists cannot drift.
+They also cover the revision envelope: `{reply, edit}` keeping omitted keys
+omitted, an `edit` that is not an object refused, and `strip_operator_only`
+removing every operator-only key from the delta *and* from each phase inside it
+while leaving the real fields alone.
+
+The follow-up tests are the ones worth keeping honest. One of them asserts that
+after revising a four-phase plan, the three phases the delta did not name are
+`JSON.stringify`-identical to what they were — not merely equivalent. Another
+checks that a revision cannot overwrite a target the operator has already
+filled in; that one caught a real bug, because `normalizePlaybook` blanks target
+and scope (correct for a planner proposal, wrong for a revision of a document
+the operator has edited).
