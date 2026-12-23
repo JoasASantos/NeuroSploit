@@ -397,6 +397,29 @@ test('a question that needs no plan is an answer, not a failure', async (t) => {
   assert.deepEqual(await (await app.request('/api/playbooks', { headers: auth })).json(), []);
 });
 
+test("the planner's progress reaches the panel before its answer does", async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+
+  const events = await plan(app, auth, chat, [
+    { type: 'plan_status', phase: 'planning', message: 'drafting an engagement Playbook…' },
+    GOOD,
+    { type: 'done' },
+  ]);
+
+  // Without this the panel shows a spinner with nothing behind it while a model
+  // call runs, and cannot tell a slow planner from a hung one.
+  const status = events.find((e) => e.type === 'status');
+  assert.ok(status, `no status in ${JSON.stringify(events)}`);
+  assert.equal(status.phase, 'planning');
+  assert.match(status.message, /drafting/);
+  assert.ok(events.indexOf(status) < events.findIndex((e) => e.type === 'result'), 'progress must arrive before the answer');
+  // And it is progress only: it must not look like a plan.
+  assert.equal(status.playbook, undefined);
+});
+
 test('the planner is gated like every other write route', async (t) => {
   const app = fixture(t);
   const chat = mockChat(t);

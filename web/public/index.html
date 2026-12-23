@@ -61,6 +61,7 @@
       <button class="sb-nav-item" data-view="pentests"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="7.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg></span> Pentests</button>
       <button class="sb-nav-item" data-view="issues"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 21V4M5 4.5h12l-2.2 3.5L17 11.5H5"/></svg></span> Findings</button>
       <button class="sb-nav-item" data-view="prreviews"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7.5v9M18 10c0 4-6 3-11 7"/></svg></span> PR reviews</button>
+      <button class="sb-nav-item" data-view="playbooks"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M11 4h7.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H11"/><path d="M14 9h3M14 13h3"/></svg></span> Playbooks</button>
       <button class="sb-nav-item" data-view="chat"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.9 8.9 0 0 1-3.8-.9L3 20.5l1.6-4.8A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4Z"/></svg></span> Chat</button>
 
       <div class="sb-section">Assets</div>
@@ -173,6 +174,24 @@
 
     <!-- ============ PR REVIEWS ============ -->
     <!-- ============ CHAT ============ -->
+    <section class="page-view" id="playbooksView" hidden>
+      <header class="topbar">
+        <div>
+          <div class="topbar-title">Playbooks</div>
+          <div class="topbar-sub">Plan an engagement in chat, edit it, then run it. Nothing runs until you press Run.</div>
+        </div>
+        <div class="topbar-spacer"></div>
+        <button class="btn btn-sm" type="button" id="pbNew">+ New playbook</button>
+      </header>
+      <div class="page-body pb-shell">
+        <aside class="pb-side">
+          <div class="pb-side-head">Saved</div>
+          <div class="pb-list" id="pbList"></div>
+        </aside>
+        <div class="pb-main" id="pbMain"></div>
+      </div>
+    </section>
+
     <section class="page-view" id="chatView" hidden>
       <div class="chat-shell">
         <aside class="chat-side">

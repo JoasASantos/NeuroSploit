@@ -4952,6 +4952,13 @@ async function handleRequest(req, res, webAuth) {
         mcp_profiles: Array.isArray(body.mcpProfiles) ? body.mcpProfiles.map(String) : [],
         playbook_base: base ? base.playbook : undefined,
       }, (ev) => {
+        // The planner's own progress, forwarded as it arrives: drafting, a
+        // repair attempt, revising. Without it the panel shows a spinner with
+        // nothing behind it while a model call runs for twenty seconds.
+        if (ev.type === 'plan_status') {
+          send({ type: 'status', phase: ev.phase || '', message: ev.message || '' });
+          return;
+        }
         if (ev.type === 'playbook_edit') {
           settled = true;
           if (!ev.edit) { send({ type: 'result', reply: ev.reply || '', playbook: base.playbook, notes: ev.notes || [] }); return; }

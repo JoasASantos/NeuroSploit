@@ -339,6 +339,7 @@ invents is never copied rather than merely deleted.
 |---|---|
 | `{type:"plan_status", phase, message}` | `planning`, or `repairing` after a draft that could not be read |
 | `{type:"model", label}` | Which model answered |
+| `{type:"status", phase, message}` | The planner's own progress — `drafting an engagement Playbook…`, `revising…`, a repair attempt. Progress only; it never carries a plan |
 | `{type:"result", reply, playbook, notes}` | The proposal. `playbook` is `null` when the operator only asked a question. `notes` lists everything validation dropped |
 | `{type:"saved", id}` | The proposal is on disk, armed |
 | `{type:"error", message}` | The planner failed, or the plan was refused (a dependency cycle is refused, never reordered) |

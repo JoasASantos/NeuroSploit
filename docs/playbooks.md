@@ -445,6 +445,44 @@ A resumed run is re-armed with the document **it launched with**, carried by
 value in the job record rather than by id: a saved Playbook can be edited or
 deleted after launch, and a resumed engagement must continue the one it started.
 
+### The panel
+
+**Playbooks** in the sidebar. Saved documents on the left, the open one on the
+right, in four cards that follow the order the work actually takes:
+
+1. **Describe the engagement** — the planner. With a document open the same box
+   becomes *Revise the plan*: ask for a change and only the phases you name are
+   touched. Progress (`drafting…`, `revising…`) streams while the model call
+   runs. Undo steps back through the versions each change saved.
+2. **Phases** — label, goal category, recipe surfaces, dependencies and the gate
+   toggle, per phase; add, remove and reorder. Every edit saves, so every edit
+   is undoable.
+3. **Target and scope** — the operator's fields, and the only place they can be
+   set. Also the objective, the mode and the advisory model list.
+4. **What this would do** — the compiled preview, then the authorization
+   acknowledgement and Run.
+
+Two things about this panel are worth stating plainly rather than leaving to be
+inferred:
+
+**The in-scope field is the grant.** A Run from here launches with the
+document's `scope.in_scope` as `--session-in-scope`. That field is operator-only
+by construction: `PUT` is the only route that can write it, and a planner draft
+or revision is stripped of it in the console *and* has nowhere to put it in the
+harness's own struct. So from this panel the harness's "a Playbook can only
+narrow the grant" check is satisfied by construction — it is not vacuous
+elsewhere, and it is what refuses a CLI or REPL run whose document names a host
+the operator's `--in-scope` does not cover.
+
+**The acknowledgement is a prompt, not the control.** The checkbox and the
+blocker list below it stop an obvious mistake early. What actually refuses the
+run is the harness: no authorization reference, no run; a target outside the
+grant, no run — whatever the box says. The panel says so on the screen.
+
+Order in the phase list is the *document's* order. The order a run takes comes
+from **After**, which the harness resolves; when the two differ the preview says
+so and names the resolved one.
+
 ### Previewing the compile
 
 ```

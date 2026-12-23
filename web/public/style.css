@@ -3482,3 +3482,58 @@ a.chat-cite:hover { border-color: var(--accent, #7c5cff); color: var(--accent, #
 .chat-worker-out { font-size: 11px; border-top: 1px solid var(--border); padding-top: 6px; }
 .chat-worker-out > summary { cursor: pointer; color: var(--text-dim); font-weight: 600; }
 .chat-worker-out-body { margin-top: 6px; max-height: 220px; overflow-y: auto; font-size: 11px; line-height: 1.45; }
+
+/* ---------------------------------------------------------------------------
+   Playbooks — the planning panel. Two columns: saved documents on the left,
+   the open one on the right. Everything else reuses .card / .form-group, so a
+   Playbook looks like the rest of the console rather than a bolt-on.
+--------------------------------------------------------------------------- */
+/* The page scrolls as one, like Scope & safety and Settings: a nested scroller
+   here would hide the preview, which is the part an operator must read. */
+.pb-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; align-items: start; }
+.pb-side { display: flex; flex-direction: column; padding: 0; gap: 10px; position: sticky; top: 0; }
+.pb-side-head { font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--text-faint); }
+.pb-list { display: flex; flex-direction: column; gap: 4px; }
+.pb-item { text-align: left; border: 1px solid transparent; border-radius: 8px; padding: 9px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; transition: background .15s, border-color .15s; }
+.pb-item:hover { background: var(--surface-2); }
+.pb-item.active { background: var(--surface-2); border-color: var(--border); }
+.pb-item-name { font-size: var(--fs-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-item-meta { font-size: 11px; color: var(--text-faint); }
+.pb-main { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+
+.pb-reply { font-size: var(--fs-sm); line-height: 1.6; color: var(--text-dim); white-space: pre-wrap; padding: 10px 12px; background: var(--surface-2); border-radius: 9px; margin-bottom: 10px; }
+.pb-notes { margin: 8px 0 0; padding-left: 18px; font-size: var(--fs-xs); color: var(--text-faint); line-height: 1.6; }
+.pb-status { font-size: var(--fs-xs); color: var(--text-faint); margin-top: 8px; }
+.pb-ask { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.pb-ask textarea { flex: 1; resize: vertical; min-height: 44px; font: inherit; font-size: var(--fs-sm); }
+
+.pb-phase { border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; margin-top: 10px; display: flex; flex-direction: column; gap: 9px; }
+.pb-phase.gated { border-color: color-mix(in srgb, #eab308 45%, var(--border)); }
+.pb-phase-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pb-phase-id { font-family: var(--mono, monospace); font-size: 11px; color: var(--text-faint); background: var(--surface-2); padding: 3px 7px; border-radius: 6px; white-space: nowrap; }
+.pb-phase-label { flex: 1 1 180px; min-width: 140px; font-size: var(--fs-sm); }
+/* The console styles bare selects full-width; here it shares a row with the
+   label and the move buttons, so it has to be told its own size. */
+.pb-phase-cat { flex: 0 0 auto; width: 150px; font-size: var(--fs-xs); }
+.pb-phase-btns { display: flex; gap: 2px; margin-left: auto; }
+.pb-phase-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.pb-chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pb-chips-label { font-size: 11px; font-weight: 650; color: var(--text-faint); min-width: 54px; }
+.pb-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 99px; cursor: pointer; color: var(--text-faint); user-select: none; }
+.pb-chip input { display: none; }
+.pb-chip.on { background: var(--surface-2); border-color: var(--accent, var(--border)); color: var(--text); font-weight: 600; }
+.pb-gate { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-dim); margin-left: auto; cursor: pointer; }
+
+.pb-prev-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 12px; }
+.pb-prev-h { font-size: 11px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; color: var(--text-faint); margin-bottom: 6px; }
+.pb-prev-list { margin: 0; padding-left: 16px; font-size: var(--fs-xs); line-height: 1.75; color: var(--text-dim); }
+.pb-prev-list li { overflow-wrap: anywhere; }
+.pb-dim { color: var(--text-faint); }
+.pb-warn { color: var(--sev-medium-fg, var(--text-dim)); }
+.pb-ack { display: flex; gap: 9px; align-items: flex-start; font-size: var(--fs-sm); line-height: 1.5; cursor: pointer; }
+.pb-ack input { margin-top: 3px; }
+
+@media (max-width: 900px) {
+  .pb-shell { grid-template-columns: 1fr; }
+  .pb-side { position: static; }
+}

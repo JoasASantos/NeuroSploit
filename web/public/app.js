@@ -150,7 +150,7 @@ function clearFieldErrors() { $$('.field-error').forEach((el) => { el.textConten
 // view navigation
 // ---------------------------------------------------------------------------
 
-const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','pentestsView','prreviewsView','issuesView','reposView','projectsView','domainsView','networksView','vaultView','guardrailsView','integrationsView','settingsView','c2View','phishView','mcpView','toolboxView','chatView'];
+const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','pentestsView','prreviewsView','issuesView','reposView','projectsView','domainsView','networksView','vaultView','guardrailsView','integrationsView','settingsView','c2View','phishView','mcpView','toolboxView','chatView','playbooksView'];
 
 // Every view has an address. Without one the console is a single page that
 // forgets where you were on reload, cannot be linked to, and turns the back
@@ -161,6 +161,7 @@ const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','p
 const ROUTES = {
   home: '/', dash: '/dashboard', wizard: '/new', live: '/live', detail: '/run',
   pentests: '/pentests', issues: '/findings', prreviews: '/pr-reviews', chat: '/chat',
+  playbooks: '/playbooks',
   projects: '/projects', domains: '/assets', networks: '/assets/networks',
   repos: '/assets/repos', guardrails: '/scope', vault: '/credentials',
   integrations: '/integrations', settings: '/settings', toolbox: '/toolbox',
@@ -218,6 +219,7 @@ function switchView(viewName, nav = 'push') {
   if (viewName === 'settings') loadSettings();
   if (viewName === 'prreviews') loadPrReviews();
   if (viewName === 'chat') loadChat();
+  if (viewName === 'playbooks') loadPlaybooks();
   if (viewName === 'vault') loadVault();
   if (viewName === 'guardrails') loadGuardrails();
   if (viewName === 'c2') loadC2();
@@ -4950,6 +4952,19 @@ $('#btnNewEngagement')?.addEventListener('click', () => { if (window.matchMedia(
 window.matchMedia(NARROW).addEventListener('change', (m) => { if (!m.matches) setSidebar(false); });
 
 var chat = { id: null, list: [], refs: [], streaming: false, picker: null, activePlan: null, planningMsg: '', planningWorkers: [], selectedWorkerId: null, wfTab: 'workflow', queue: [], queueBusy: false, queueSeq: 0, stopPromise: null, abortCtrl: null, openSeq: 0 };
+
+// Playbooks panel state. It lives here, not with the panel's code at the end of
+// this file, because boot() restores the view the address names — landing on
+// /playbooks reaches loadPlaybooks() before a `const` declared further down has
+// been evaluated, and a temporal-dead-zone throw there kills the whole boot.
+var pb = {
+  list: [], id: null, doc: null, notes: [], versions: 0,
+  reply: '', status: '', streaming: false,
+  preview: null, previewError: '', previewing: false,
+  ack: false, authRef: '', busy: false,
+};
+var PB_CATEGORIES = ['recon', 'initial-access', 'credential-access', 'privesc', 'lateral', 'data-access', 'persistence', 'impact', 'custom'];
+var PB_SURFACES = ['web', 'cloud', 'container', 'network', 'ad', 'host'];
 
 async function boot() {
   applyTheme();
@@ -11951,4 +11966,646 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
 
   await chatSendMessage(message, refs, options);
   if (chat.queue.some((q) => q.chatId === chat.id)) await chatProcessQueue();
+});
+
+// ---------------------------------------------------------------------------
+// Playbooks — plan an engagement in chat, edit it, confirm it, then run it.
+//
+// The panel is a planning surface, not a second launcher. Everything it does
+// ends in one of three places: the planner route (which only ever writes a
+// proposal), PUT (the operator's own edit), or POST /api/exploit with a
+// playbookId — the same launch the wizard posts. Nothing here runs anything,
+// and the Run button is the only control that starts an engagement.
+//
+// Two rules the UI must not blur, because the harness enforces them whatever
+// this file does: target and scope are the operator's to type, never the
+// planner's to propose; and a Playbook can only narrow the authorized
+// boundary, so a document naming a host the grant does not cover is refused at
+// compile time, before a packet is sent.
+// ---------------------------------------------------------------------------
+
+async function loadPlaybooks() {
+  if (state.activeView !== 'playbooks') return;
+  try {
+    pb.list = await api('/api/playbooks');
+  } catch (e) {
+    pb.list = [];
+    toast(`Could not load playbooks — ${e.message}`, 'error');
+  }
+  // The authorization reference lives in Scope & safety and is what the harness
+  // actually checks. The panel only reports whether one is set.
+  try {
+    const cfg = await api('/api/config/guardrails');
+    pb.authRef = cfg.authRef || (cfg.authLetter ? 'signed letter on file' : '');
+  } catch { pb.authRef = ''; }
+  if (pb.id && !pb.list.some((x) => x.id === pb.id)) pb.id = null;
+  if (pb.id && !pb.doc) await pbOpen(pb.id);
+  renderPlaybooks();
+}
+
+async function pbOpen(id) {
+  try {
+    const got = await api(`/api/playbooks/${encodeURIComponent(id)}`);
+    pb.id = id;
+    pb.doc = got.playbook || null;
+    pb.notes = got.notes || [];
+    pb.versions = (got.versions || []).length;
+    pb.reply = '';
+    pb.preview = null;
+    pb.previewError = '';
+  } catch (e) {
+    toast(e.message, 'error');
+    pb.id = null;
+    pb.doc = null;
+  }
+  renderPlaybooks();
+}
+
+function pbPhaseIds(doc) {
+  return (doc?.phases || []).map((x) => x.id);
+}
+
+
+/// Persist the operator's edit.
+///
+/// This is the one route that may set target and scope — it is the operator
+/// typing, not a model proposing — and every call pushes a version, so Undo
+/// steps back through them. A rejected edit (a dependency cycle) leaves the
+/// saved document exactly as it was; the panel reloads from the server rather
+/// than keeping a local copy the server refused.
+async function pbSave(doc) {
+  if (!pb.id) return false;
+  pb.busy = true;
+  renderPlaybooks();
+  try {
+    const out = await api(`/api/playbooks/${encodeURIComponent(pb.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playbook: doc }),
+    });
+    pb.doc = out.playbook;
+    pb.notes = out.notes || [];
+    pb.versions = out.version || 0;
+    // The document changed, so the last preview describes a plan that no longer
+    // exists. Drop it rather than let the operator confirm a stale compile.
+    pb.preview = null;
+    pb.previewError = '';
+    return true;
+  } catch (e) {
+    toast(e.message, 'error', 8000);
+    await pbOpen(pb.id);
+    return false;
+  } finally {
+    pb.busy = false;
+    renderPlaybooks();
+  }
+}
+
+/// Edit the document in place and save. `mutate` receives a deep copy, so a
+/// refused save cannot leave a half-applied change on screen.
+async function pbEdit(mutate) {
+  if (!pb.doc) return;
+  const next = JSON.parse(JSON.stringify(pb.doc));
+  mutate(next);
+  await pbSave(next);
+}
+
+async function pbUndo() {
+  if (!pb.id) return;
+  try {
+    const out = await api(`/api/playbooks/${encodeURIComponent(pb.id)}/undo`, { method: 'POST' });
+    pb.doc = out.playbook;
+    pb.versions = out.version || 0;
+    pb.preview = null;
+    pb.previewError = '';
+    toast('Reverted to the previous version', 'info');
+  } catch (e) {
+    toast(e.message, 'info');
+  }
+  renderPlaybooks();
+}
+
+async function pbDelete(id) {
+  if (!confirm('Delete this playbook? Runs already started are not affected.')) return;
+  try {
+    await api(`/api/playbooks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (pb.id === id) { pb.id = null; pb.doc = null; pb.preview = null; }
+    await loadPlaybooks();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// --- the planner -----------------------------------------------------------
+
+/// Ask the planner for a plan, or — with a document already open — for a delta
+/// that touches only the phases the operator named.
+async function pbAsk(message) {
+  if (pb.streaming || !message.trim()) return;
+  pb.streaming = true;
+  pb.reply = '';
+  pb.status = 'Sending…';
+  renderPlaybooks();
+  try {
+    const res = await apiFetch('/api/playbook/plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, id: pb.id || undefined, mcpProfiles: [] }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error || `planner → ${res.status}`);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const frame = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const line = frame.split('\n').find((l) => l.startsWith('data: '));
+        if (!line) continue;
+        let ev;
+        try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+        if (ev.type === 'status') {
+          pb.status = ev.message || '';
+          renderPlaybooks();
+        } else if (ev.type === 'result') {
+          pb.reply = ev.reply || '';
+          pb.notes = ev.notes || [];
+          pb.status = '';
+          // A question with no plan leaves the document alone — that is the
+          // planner answering, not proposing.
+          if (ev.playbook) {
+            pb.doc = ev.playbook;
+            pb.preview = null;
+            pb.previewError = '';
+          }
+          renderPlaybooks();
+        } else if (ev.type === 'saved') {
+          pb.id = ev.id;
+          pb.versions = ev.version || pb.versions;
+          renderPlaybooks();
+        } else if (ev.type === 'error') {
+          toast(ev.message, 'error', 9000);
+          pb.status = '';
+        }
+      }
+    }
+  } catch (e) {
+    toast(e.message, 'error', 9000);
+  } finally {
+    pb.streaming = false;
+    pb.status = '';
+    // Pick up the saved copy (and its version count) for a brand-new plan.
+    if (pb.id) {
+      try {
+        pb.list = await api('/api/playbooks');
+        const got = await api(`/api/playbooks/${encodeURIComponent(pb.id)}`);
+        pb.doc = got.playbook || pb.doc;
+        pb.versions = (got.versions || []).length;
+      } catch { /* keep what the stream gave us */ }
+    }
+    renderPlaybooks();
+  }
+}
+
+// --- preview and run -------------------------------------------------------
+
+/// Compile the saved document against the grant this Run would use, and show
+/// the result. The compile happens in the harness; this only displays it.
+async function pbPreviewNow() {
+  if (!pb.id || !pb.doc) return;
+  pb.previewing = true;
+  pb.previewError = '';
+  renderPlaybooks();
+  try {
+    // Re-read the authorization reference here, not just on entering the view:
+    // this is the moment the operator is checking whether the run would go, and
+    // a badge saying "Authorization set" for one cleared in another tab would
+    // be the one thing on this screen that is not true.
+    try {
+      const cfg = await api('/api/config/guardrails');
+      pb.authRef = cfg.authRef || (cfg.authLetter ? 'signed letter on file' : '');
+    } catch { /* keep what the view loaded with */ }
+    const grant = pbGrant();
+    const res = await apiFetch(`/api/playbooks/${encodeURIComponent(pb.id)}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(grant),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      pb.preview = null;
+      pb.previewError = out.error || `preview → ${res.status}`;
+    } else {
+      pb.preview = out;
+    }
+  } catch (e) {
+    pb.preview = null;
+    pb.previewError = e.message;
+  } finally {
+    pb.previewing = false;
+    renderPlaybooks();
+  }
+}
+
+/// The grant a Run from this panel would launch with. The document's own
+/// `target` and `scope.in_scope` are the operator's fields — they were typed
+/// here, through PUT — so they are what seeds it. Egress, sandbox and C2 are
+/// left to Scope & safety, where they belong.
+function pbGrant() {
+  const doc = pb.doc || {};
+  const inScope = Array.isArray(doc.scope?.in_scope) ? doc.scope.in_scope : [];
+  return {
+    target: String(doc.target || '').trim(),
+    inScope,
+    capability: state.authz.capability || undefined,
+    environment: state.authz.environment || undefined,
+    policyProfile: state.authz.policyProfile || undefined,
+  };
+}
+
+function pbRunBlockers() {
+  const doc = pb.doc || {};
+  const out = [];
+  if (!doc.phases?.length) out.push('the plan has no phases');
+  if (!String(doc.target || '').trim()) out.push('set the target');
+  if (!(doc.scope?.in_scope || []).length) out.push('set at least one in-scope entry');
+  if (!pb.authRef) out.push('set an authorization reference in Scope & safety');
+  if (!pb.ack) out.push('confirm you are authorized to test these targets');
+  return out;
+}
+
+async function pbRun() {
+  const blockers = pbRunBlockers();
+  if (blockers.length) { toast(blockers[0], 'error'); return; }
+  const doc = pb.doc;
+  const grant = pbGrant();
+  pb.busy = true;
+  renderPlaybooks();
+  try {
+    const res = await apiFetch('/api/exploit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({
+        mode: doc.mode === 'whitebox' || doc.mode === 'greybox' ? doc.mode : 'run',
+        name: doc.name || 'Playbook run',
+        target: grant.target,
+        inScope: grant.inScope,
+        capability: grant.capability,
+        environment: grant.environment,
+        policyProfile: grant.policyProfile,
+        outOfScope: doc.scope?.out_of_scope || undefined,
+        models: Array.isArray(doc.models) ? doc.models : [],
+        mcpProfile: doc.mcp_profile || undefined,
+        playbookId: pb.id,
+      }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok && !(res.status === 409 && out.id)) throw new Error(out.error || `/api/exploit → ${res.status}`);
+    attachLiveJob(out.id, grant.target, doc.name || 'Playbook run', []);
+  } catch (e) {
+    toast(`Failed to start: ${e.message}`, 'error', 9000);
+  } finally {
+    pb.busy = false;
+    renderPlaybooks();
+  }
+}
+
+// --- rendering -------------------------------------------------------------
+
+function renderPlaybooks() {
+  // Every edit saves, and a save re-renders. Without this, filling in the
+  // target and tabbing to the next field would drop focus mid-form on every
+  // commit — the panel would fight the operator typing into it.
+  const active = document.activeElement;
+  const keep = active && active.id && $('#pbMain')?.contains(active)
+    ? { id: active.id, start: active.selectionStart, end: active.selectionEnd }
+    : null;
+
+  const list = $('#pbList');
+  if (list) {
+    list.innerHTML = pb.list.length
+      ? pb.list.map((x) => `
+        <div class="pb-item ${x.id === pb.id ? 'active' : ''}" data-pb="${esc(x.id)}">
+          <div class="pb-item-name">${esc(x.name || 'Untitled playbook')}</div>
+          <div class="pb-item-meta">${x.phases} phase${x.phases === 1 ? '' : 's'}${x.gated ? ` · ${x.gated} gated` : ''} · armed</div>
+        </div>`).join('')
+      : '<div class="empty-state">No playbooks yet. Describe the engagement below and the planner will draft one.</div>';
+    $$('.pb-item', list).forEach((el) => el.addEventListener('click', () => pbOpen(el.dataset.pb)));
+  }
+
+  const main = $('#pbMain');
+  if (!main) return;
+  main.innerHTML = `${pbChatCard()}${pb.doc ? pbPlanCard() + pbOperatorCard() + pbPreviewCard() + pbRunCard() : ''}`;
+  pbBind(main);
+
+  if (keep) {
+    const el = document.getElementById(keep.id);
+    if (el) {
+      el.focus();
+      try { if (keep.start != null) el.setSelectionRange(keep.start, keep.end); } catch { /* not a text input */ }
+    }
+  }
+}
+
+function pbChatCard() {
+  const follow = !!pb.doc;
+  return `
+  <section class="card pb-chat">
+    <div class="card-head">
+      <div>
+        <div class="card-title">${follow ? 'Revise the plan' : 'Describe the engagement'}</div>
+        <div class="card-desc">${follow
+          ? 'Ask for a change and only the phases you name are touched — every other phase is kept exactly as it is. Each change saves a version.'
+          : 'In your own words: what is being tested and what would count as proving it. The planner proposes phases only — it cannot set a target, a scope or an authorization.'}</div>
+      </div>
+      ${pb.versions ? `<button class="btn btn-ghost btn-sm" type="button" id="pbUndoBtn">Undo (${pb.versions})</button>` : ''}
+    </div>
+    ${pb.reply ? `<div class="pb-reply">${esc(pb.reply)}</div>` : ''}
+    ${pb.notes?.length ? `<ul class="pb-notes">${pb.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    <div class="pb-ask">
+      <textarea id="pbBox" rows="2" placeholder="${follow ? 'e.g. add a phase for the admin API, gated' : 'e.g. review the checkout flow end to end and try to reach another tenant\u2019s order'}" ${pb.streaming ? 'disabled' : ''}></textarea>
+      <button class="btn btn-primary" type="button" id="pbAskBtn" ${pb.streaming ? 'disabled' : ''}>${pb.streaming ? 'Planning…' : (follow ? 'Revise' : 'Draft plan')}</button>
+    </div>
+    ${pb.status ? `<div class="pb-status">${esc(pb.status)}</div>` : ''}
+  </section>`;
+}
+
+function pbPlanCard() {
+  const doc = pb.doc;
+  const ids = pbPhaseIds(doc);
+  const gated = new Set(doc.checkpoints || []);
+  const rows = (doc.phases || []).map((ph, i) => `
+    <div class="pb-phase ${gated.has(ph.id) ? 'gated' : ''}">
+      <div class="pb-phase-top">
+        <span class="pb-phase-id">${esc(ph.id)}</span>
+        <input type="text" class="pb-phase-label" id="pb-label-${esc(ph.id)}" data-phase="${esc(ph.id)}" value="${esc(ph.label || '')}" aria-label="Phase label" />
+        <select class="pb-phase-cat" id="pb-cat-${esc(ph.id)}" data-phase="${esc(ph.id)}" aria-label="Goal category">
+          ${PB_CATEGORIES.map((c) => `<option value="${c}" ${c === ph.goal_category ? 'selected' : ''}>${c}</option>`).join('')}
+        </select>
+        <div class="pb-phase-btns">
+          <button class="btn btn-ghost btn-sm" type="button" data-move="up" data-phase="${esc(ph.id)}" ${i === 0 ? 'disabled' : ''} title="Move up">↑</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-move="down" data-phase="${esc(ph.id)}" ${i === (doc.phases.length - 1) ? 'disabled' : ''} title="Move down">↓</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-drop="${esc(ph.id)}" title="Remove phase">✕</button>
+        </div>
+      </div>
+      <div class="pb-phase-row">
+        <div class="pb-chips" role="group" aria-label="Recipe surfaces">
+          <span class="pb-chips-label">Surfaces</span>
+          ${PB_SURFACES.map((sc) => `<label class="pb-chip ${(ph.recipe_scopes || []).includes(sc) ? 'on' : ''}"><input type="checkbox" data-surface="${sc}" data-phase="${esc(ph.id)}" ${(ph.recipe_scopes || []).includes(sc) ? 'checked' : ''}><span>${sc}</span></label>`).join('')}
+        </div>
+      </div>
+      <div class="pb-phase-row">
+        <div class="pb-chips" role="group" aria-label="Depends on">
+          <span class="pb-chips-label">After</span>
+          ${ids.filter((x) => x !== ph.id).map((x) => `<label class="pb-chip ${(ph.after || []).includes(x) ? 'on' : ''}"><input type="checkbox" data-after="${esc(x)}" data-phase="${esc(ph.id)}" ${(ph.after || []).includes(x) ? 'checked' : ''}><span>${esc(x)}</span></label>`).join('')}
+          ${ids.length < 2 ? '<span class="pb-chips-label">—</span>' : ''}
+        </div>
+        <label class="pb-gate"><input type="checkbox" data-gate="${esc(ph.id)}" ${gated.has(ph.id) ? 'checked' : ''}><span>Gate high-impact steps</span></label>
+      </div>
+    </div>`).join('');
+
+  return `
+  <section class="card pb-plan">
+    <div class="card-head">
+      <div>
+        <div class="card-title">Phases</div>
+        <div class="card-desc">Order here is the document's order. The order a run actually takes comes from <b>After</b>, which the harness resolves — the preview below shows the result. A gated phase holds its high-impact steps for an explicit allow.</div>
+      </div>
+      <button class="btn btn-sm" type="button" id="pbAddPhase">+ Phase</button>
+    </div>
+    ${rows || '<div class="empty-state">No phases.</div>'}
+  </section>`;
+}
+
+function pbOperatorCard() {
+  const doc = pb.doc;
+  const inScope = Array.isArray(doc.scope?.in_scope) ? doc.scope.in_scope.join(', ') : '';
+  return `
+  <section class="card pb-operator">
+    <div class="card-head">
+      <div>
+        <div class="card-title">Target and scope</div>
+        <div class="card-desc">Yours to set, never the planner's. These build the grant the run is authorized by; the Playbook is checked <b>against</b> them and can only narrow them. A document naming anything outside this is refused before a packet is sent.</div>
+      </div>
+      <span class="status-pill ${pb.authRef ? 'ok' : 'off'}">${pb.authRef ? 'Authorization set' : 'No authorization'}</span>
+    </div>
+    <div class="field-row">
+      <div class="form-group"><label for="pbTarget">Target</label>
+        <input id="pbTarget" type="text" placeholder="https://app.example.com" value="${esc(doc.target || '')}" /></div>
+      <div class="form-group"><label for="pbMode">Mode</label>
+        <select id="pbMode">
+          ${['run', 'whitebox', 'greybox'].map((m) => `<option value="${m}" ${m === doc.mode ? 'selected' : ''}>${m}</option>`).join('')}
+        </select></div>
+    </div>
+    <div class="field-row">
+      <div class="form-group"><label for="pbInScope">In scope</label>
+        <input id="pbInScope" type="text" placeholder="app.example.com, api.example.com" value="${esc(inScope)}" />
+        <div class="field-help">Hosts, wildcards or CIDRs, comma separated. This is the allowlist.</div></div>
+      <div class="form-group"><label for="pbOutScope">Out of scope</label>
+        <input id="pbOutScope" type="text" placeholder="payments.example.com" value="${esc(doc.scope?.out_of_scope || '')}" />
+        <div class="field-help">Always wins over the allowlist.</div></div>
+    </div>
+    <div class="field-row">
+      <div class="form-group"><label for="pbObjective">Objective</label>
+        <input id="pbObjective" type="text" placeholder="prove any path to unauthorized order access" value="${esc(doc.objective || '')}" /></div>
+      <div class="form-group"><label for="pbModels">Models <span class="req">optional</span></label>
+        <input id="pbModels" type="text" placeholder="anthropic:claude-opus-4-8" value="${esc((doc.models || []).join(', '))}" />
+        <div class="field-help">Advisory. The run takes its models from the launcher.</div></div>
+    </div>
+    ${pb.authRef ? '' : '<div class="fm-caveat">No authorization reference is set. A Playbook run is refused without one — set it in <b>Scope &amp; safety</b>.</div>'}
+  </section>`;
+}
+
+function pbPreviewCard() {
+  const p = pb.preview;
+  const doc = pb.doc;
+  const docOrder = pbPhaseIds(doc);
+  const resolved = p?.phase_order || [];
+  const reordered = p && resolved.length === docOrder.length && resolved.join() !== docOrder.join();
+  return `
+  <section class="card pb-preview">
+    <div class="card-head">
+      <div>
+        <div class="card-title">What this would do</div>
+        <div class="card-desc">The harness compiles the document against the grant above and reports the result. Nothing runs: no agent, no request, no model call.</div>
+      </div>
+      <button class="btn btn-sm" type="button" id="pbPreviewBtn" ${pb.previewing ? 'disabled' : ''}>${pb.previewing ? 'Compiling…' : 'Compile preview'}</button>
+    </div>
+    ${pb.previewError ? `<div class="fm-caveat"><b>Refused.</b> ${esc(pb.previewError)}</div>` : ''}
+    ${!p ? `<div class="empty-state">${pb.previewError ? 'Fix the document or the grant, then compile again.' : 'Compile the preview to see the goals, the boundary and which phases are gated.'}</div>` : `
+      <div class="pb-prev-grid">
+        <div>
+          <div class="pb-prev-h">Goals seeded (${p.goal_count ?? (p.goals || []).length})</div>
+          <ul class="pb-prev-list">${(p.goals || []).map((g) => `<li>${esc(g.title)} <span class="pb-dim">${esc(g.category || '')}</span></li>`).join('') || '<li class="pb-dim">none</li>'}</ul>
+        </div>
+        <div>
+          <div class="pb-prev-h">Boundary</div>
+          <ul class="pb-prev-list">
+            ${(p.scope?.allow || []).map((x) => `<li><span class="badge badge-ok">allow</span> ${esc(x)}</li>`).join('')}
+            ${(p.scope?.deny || []).map((x) => `<li><span class="badge badge-muted">deny</span> ${esc(x)}</li>`).join('')}
+          </ul>
+        </div>
+        <div>
+          <div class="pb-prev-h">Phase order${reordered ? ' <span class="pb-dim">(resolved from After)</span>' : ''}</div>
+          <ol class="pb-prev-list">${(p.phase_lines || resolved).map((l) => `<li>${esc(l)}</li>`).join('')}</ol>
+          ${reordered ? '<div class="field-help">The run takes this order, not the order of the list above.</div>' : ''}
+        </div>
+        <div>
+          <div class="pb-prev-h">Gates</div>
+          <ul class="pb-prev-list">
+            <li>Checkpoints raised to <b>${esc(p.checkpoints_at_least || 'record')}</b></li>
+            ${(p.gated_steps || []).length ? `<li>${(p.gated_steps || []).length} high-impact step(s) gated</li>` : '<li class="pb-dim">no high-impact steps in a gated phase</li>'}
+            ${(p.unenforceable_steps || []).length ? `<li class="pb-warn">Held by the plan and the first-active checkpoint only, with no command-level rule: ${esc((p.unenforceable_steps || []).join(', '))}</li>` : ''}
+          </ul>
+        </div>
+      </div>
+      ${(p.notes || []).length ? `<ul class="pb-notes">${p.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}`}
+  </section>`;
+}
+
+function pbRunCard() {
+  const blockers = pbRunBlockers();
+  return `
+  <section class="card pb-run">
+    <label class="pb-ack">
+      <input type="checkbox" id="pbAck" ${pb.ack ? 'checked' : ''}>
+      <span>I am authorized to test the targets above, and the scope here matches that authorization.</span>
+    </label>
+    <div class="field-help">This confirmation is a prompt, not the control. The harness refuses the run without an authorization reference, and refuses any target outside the grant, whatever this box says.</div>
+    ${blockers.length ? `<ul class="pb-notes">${blockers.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+    <div class="page-actions">
+      <button class="btn btn-ghost" type="button" id="pbDeleteBtn">Delete</button>
+      <button class="btn btn-primary" type="button" id="pbRunBtn" ${blockers.length || pb.busy ? 'disabled' : ''}>${pb.busy ? 'Starting…' : 'Run engagement →'}</button>
+    </div>
+  </section>`;
+}
+
+// --- bindings --------------------------------------------------------------
+
+function pbBind(root) {
+  const box = $('#pbBox', root);
+  const ask = () => {
+    const message = (box?.value || '').trim();
+    if (!message) return;
+    box.value = '';
+    pbAsk(message);
+  };
+  $('#pbAskBtn', root)?.addEventListener('click', ask);
+  box?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask(); }
+  });
+  $('#pbUndoBtn', root)?.addEventListener('click', pbUndo);
+  $('#pbPreviewBtn', root)?.addEventListener('click', pbPreviewNow);
+  $('#pbRunBtn', root)?.addEventListener('click', pbRun);
+  $('#pbDeleteBtn', root)?.addEventListener('click', () => pbDelete(pb.id));
+  $('#pbAck', root)?.addEventListener('change', (e) => {
+    pb.ack = e.target.checked;
+    // Re-render only the run card's disabled state; a full re-render here would
+    // steal focus from the checkbox the operator just ticked.
+    const btn = $('#pbRunBtn', root);
+    if (btn) btn.disabled = pbRunBlockers().length > 0 || pb.busy;
+  });
+
+  // Operator fields commit on change (blur or Enter), not per keystroke: each
+  // save pushes a version, and a version per character would bury the real ones.
+  const commit = async () => {
+    const models = ($('#pbModels', root)?.value || '').split(/[,;\s]+/).filter(Boolean);
+    await pbEdit((d) => {
+      d.target = ($('#pbTarget', root)?.value || '').trim();
+      d.mode = $('#pbMode', root)?.value || 'run';
+      d.objective = ($('#pbObjective', root)?.value || '').trim();
+      d.models = models;
+      d.scope = {
+        in_scope: ($('#pbInScope', root)?.value || '').split(/[,;\s]+/).filter(Boolean),
+        out_of_scope: ($('#pbOutScope', root)?.value || '').trim(),
+      };
+    });
+  };
+  ['#pbTarget', '#pbInScope', '#pbOutScope', '#pbObjective', '#pbModels', '#pbMode'].forEach((sel) => {
+    $(sel, root)?.addEventListener('change', commit);
+  });
+
+  // Phase edits.
+  $$('.pb-phase-label', root).forEach((el) => el.addEventListener('change', () => {
+    const id = el.dataset.phase;
+    pbEdit((d) => { const ph = d.phases.find((x) => x.id === id); if (ph) ph.label = el.value.trim(); });
+  }));
+  $$('.pb-phase-cat', root).forEach((el) => el.addEventListener('change', () => {
+    const id = el.dataset.phase;
+    pbEdit((d) => { const ph = d.phases.find((x) => x.id === id); if (ph) ph.goal_category = el.value; });
+  }));
+  $$('[data-surface]', root).forEach((el) => el.addEventListener('change', () => {
+    const { phase, surface } = el.dataset;
+    pbEdit((d) => {
+      const ph = d.phases.find((x) => x.id === phase);
+      if (!ph) return;
+      const set = new Set(ph.recipe_scopes || []);
+      if (el.checked) set.add(surface); else set.delete(surface);
+      ph.recipe_scopes = [...set];
+    });
+  }));
+  $$('[data-after]', root).forEach((el) => el.addEventListener('change', () => {
+    const { phase } = el.dataset;
+    const dep = el.dataset.after;
+    pbEdit((d) => {
+      const ph = d.phases.find((x) => x.id === phase);
+      if (!ph) return;
+      const set = new Set(ph.after || []);
+      if (el.checked) set.add(dep); else set.delete(dep);
+      ph.after = [...set];
+    });
+  }));
+  $$('[data-gate]', root).forEach((el) => el.addEventListener('change', () => {
+    const id = el.dataset.gate;
+    pbEdit((d) => {
+      const set = new Set(d.checkpoints || []);
+      if (el.checked) set.add(id); else set.delete(id);
+      d.checkpoints = [...set];
+    });
+  }));
+  $$('[data-move]', root).forEach((el) => el.addEventListener('click', () => {
+    const id = el.dataset.phase;
+    const dir = el.dataset.move === 'up' ? -1 : 1;
+    pbEdit((d) => {
+      const i = d.phases.findIndex((x) => x.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= d.phases.length) return;
+      [d.phases[i], d.phases[j]] = [d.phases[j], d.phases[i]];
+    });
+  }));
+  $$('[data-drop]', root).forEach((el) => el.addEventListener('click', () => {
+    const id = el.dataset.drop;
+    pbEdit((d) => {
+      d.phases = d.phases.filter((x) => x.id !== id);
+      // Leave nothing dangling: a dependency on a phase that no longer exists,
+      // or a gate on one, would be dropped by validation with a note — doing it
+      // here means the operator sees the result rather than a surprise note.
+      for (const ph of d.phases) ph.after = (ph.after || []).filter((x) => x !== id);
+      d.checkpoints = (d.checkpoints || []).filter((x) => x !== id);
+    });
+  }));
+  $('#pbAddPhase', root)?.addEventListener('click', () => {
+    pbEdit((d) => {
+      const n = (d.phases || []).length + 1;
+      d.phases = [...(d.phases || []), { id: `phase-${n}`, label: `Phase ${n}`, goal_category: 'recon', recipe_scopes: ['web'], after: [] }];
+    });
+  });
+}
+
+$('#pbNew')?.addEventListener('click', () => {
+  pb.id = null;
+  pb.doc = null;
+  pb.notes = [];
+  pb.reply = '';
+  pb.versions = 0;
+  pb.preview = null;
+  pb.previewError = '';
+  pb.ack = false;
+  renderPlaybooks();
+  $('#pbBox')?.focus();
 });
