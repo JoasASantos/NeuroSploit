@@ -1189,6 +1189,29 @@ async function materializeCreds(body, jobId) {
 // file content (collectionData) or points at a path already on disk
 // (collectionPath). Uploaded content is written to a temp file so the CLI's
 // --collection flag can read it.
+/// The operator-confirmed Playbook, written where the CLI's --playbook can read
+/// it. The document is whatever POST /api/exploit resolved from `playbookId`:
+/// the saved file, owned by this operator, already normalized. The launch body
+/// cannot carry a Playbook inline — one source of truth, and one that was
+/// reviewed.
+///
+/// Note what is NOT taken from it: target, scope, capability. Those reach the
+/// harness only through authArgs(), from the fields the operator filled in on
+/// the launch form. The Playbook names phases; the operator names the boundary.
+function playbookFile(jobId) {
+  return path.join(os.tmpdir(), 'neurosploit-web', `${jobId}.playbook.json`);
+}
+
+async function materializePlaybook(body, jobId) {
+  const doc = body.playbook;
+  if (!doc || typeof doc !== 'object') return undefined;
+  const dir = path.join(os.tmpdir(), 'neurosploit-web');
+  await fsp.mkdir(dir, { recursive: true });
+  const file = playbookFile(jobId);
+  await fsp.writeFile(file, JSON.stringify(doc, null, 2));
+  return file;
+}
+
 async function materializeCollection(body, jobId) {
   if (body.collectionPath) return body.collectionPath; // path on disk wins
   if (!body.collectionData) return undefined;
@@ -1433,6 +1456,74 @@ async function playbookWrite(pb) {
 async function playbookRead(id) {
   if (!/^[\w-]{1,64}$/.test(id)) return null;
   return readJsonSafe(path.join(PLAYBOOK_DIR, `${id}.json`), null);
+}
+
+/// Compile a Playbook against the grant the operator is about to launch with,
+/// and report what it would do — without running it.
+///
+/// The compile lives in the harness, so this spawns the same binary the run
+/// does and reads back one JSON line. It deliberately does NOT reimplement the
+/// decision here: the console's job is to show the operator the harness's
+/// answer, not a second opinion that could disagree with it.
+///
+/// The grant flags mirror what a web run actually gets: --session-in-scope and
+/// the launcher's own `lab`/`web` defaults become --in-scope/--environment/
+/// --policy on the `run` subcommand, which feed the same apply_authorization.
+/// Egress, sandbox and C2 are left out on purpose — none of them is part of the
+/// boundary the compile checks, and the preview returns before they are read.
+async function previewPlaybook(doc, grant) {
+  if (!BIN) throw new Error('neurosploit binary not found — run `cargo build --release` in neurosploit-rs/');
+  const target = String((grant && grant.target) || doc.target || '').trim();
+  if (!target) throw new Error('set the target first — a Playbook compiles against the grant, and the grant is seeded from it');
+
+  const dir = path.join(os.tmpdir(), 'neurosploit-web');
+  await fsp.mkdir(dir, { recursive: true });
+  const file = path.join(dir, `preview-${crypto.randomUUID()}.json`);
+  await fsp.writeFile(file, JSON.stringify(doc, null, 2));
+
+  const args = [
+    'run', target,
+    '--playbook', file,
+    '--playbook-preview',
+    '--environment', String((grant && grant.environment) || 'lab'),
+    '--policy', String((grant && grant.policyProfile) || 'web'),
+  ];
+  for (const entry of (grant && grant.inScope) || []) args.push('--in-scope', String(entry));
+  if (grant && grant.capability) args.push('--capability-token', String(grant.capability));
+
+  // The authorization reference, and nothing else. It is the one value in the
+  // run's environment the compile actually reads (apply_authorization), and a
+  // preview that returns before any model call has no use for API keys.
+  const env = {};
+  const authz = engagementAuthorization();
+  if (authz) env.NEUROSPLOIT_AUTHORIZATION = authz;
+
+  try {
+    const { stdout, stderr, code } = await runBinary(args, 60000, env);
+    const line = stdout.split('\n').reverse().find((l) => l.startsWith('playbook-preview '));
+    if (!line) {
+      const why = (stderr || stdout).trim().split('\n').filter(Boolean).pop() || `exited ${code}`;
+      throw new Error(why.replace(/^Error:\s*/, ''));
+    }
+    return JSON.parse(line.slice('playbook-preview '.length));
+  } finally {
+    fsp.rm(file, { force: true }).catch(() => {});
+  }
+}
+
+/// Run the harness binary to completion and collect its output. Used by the
+/// Playbook preview, which is a pure compile — no engagement, no streaming.
+function runBinary(args, timeoutMs, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(BIN, args, { cwd: ROOT, env: { ...process.env, ...(env || {}) } });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } reject(new Error('the preview timed out')); }, timeoutMs);
+    child.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
+    child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ stdout, stderr, code }); });
+  });
 }
 
 /** Saved playbooks belonging to `owner`, newest first. */
@@ -2626,6 +2717,7 @@ class Job extends EventEmitter {
       interrupted: !!this.interrupted,
       resumable: !!this.resumable,
       agentStatus: this.agentStatus || {},
+      playbook: this.playbook || null,
     };
   }
 }
@@ -3202,6 +3294,11 @@ function sanitizeLaunch(body) {
     c2Authorization: body.c2Authorization || undefined,
     c2Persistence: !!body.c2Persistence,
     c2Lateral: !!body.c2Lateral,
+    // The Playbook this run was launched with, by value. Not by id: the saved
+    // document can be edited or deleted after launch, and a resumed run must
+    // continue the engagement it started, not a later draft of it.
+    playbookId: body.playbookId || undefined,
+    playbook: body.playbook && typeof body.playbook === 'object' ? body.playbook : undefined,
   };
 }
 
@@ -3236,6 +3333,12 @@ function buildReplScript(body) {
   if (body.tokenLimit) lines.push(`/budget token ${body.tokenLimit}`);
   for (const fw of body.compliance || []) lines.push(`/compliance ${fw}`);
   lines.push((body.agents || []).length ? `/only ${body.agents.join(',')}` : '/only clear');
+  // The reviewed Playbook. `clear` matters as much as the arm: a REPL session
+  // persists its settings to .neurosploit/session.json, which every web run in
+  // this project shares, so a run launched without a Playbook must say so
+  // rather than silently inherit the last one armed. Same reason as
+  // `/only clear` below.
+  lines.push(body.playbookPath ? `/playbook ${body.playbookPath}` : '/playbook clear');
   // Economy preset last, so it wins over the per-knob settings above.
   if (body.quick) lines.push('/quick');
   // Options with no global flag, set through the session's own commands.
@@ -3257,7 +3360,8 @@ async function startJobViaRepl(body) {
   const id = crypto.randomUUID();
   const credsPath = await materializeCreds(body, id);
   const collectionPath = await materializeCollection(body, id);
-  const script = buildReplScript({ ...body, creds: credsPath, collectionPath });
+  const playbookPath = await materializePlaybook(body, id);
+  const script = buildReplScript({ ...body, creds: credsPath, collectionPath, playbookPath });
   const scopePath = await materializeScope(body, id);
   const auth = authArgs({ ...body, scopePath });
   const job = new Job(id, BIN, auth, body.repo || body.target || '', body.name || '');
@@ -3265,6 +3369,7 @@ async function startJobViaRepl(body) {
   job.projectId = body.projectId || null;
   job.dupKey = `${body.mode || 'run'} ${body.target || body.repo || ''}`;
   job.repl = true;
+  job.playbook = body.playbook ? { id: body.playbookId || '', name: String(body.playbook.name || '') } : null;
   // Non-secret params needed to relaunch this job after a restart. No API keys,
   // no creds-file contents — only what rebuilds the engagement shape so a
   // resumed REPL can `/continue` the harness checkpoint.
@@ -3381,6 +3486,23 @@ function relaunchJobViaRepl(job) {
   const script = [];
   if (launch.subscription !== undefined) script.push(`/sub ${launch.subscription ? 'on' : 'off'}`);
   if ((launch.models || []).length) script.push(`/model ${launch.models.join(',')}`);
+  // Re-arm the Playbook this job launched with: /continue on an interrupted run
+  // rebuilds the engagement from the session, so the plan has to be back in it
+  // before the harness compiles the continuation. Written again rather than
+  // assumed present, since the temp file may not have survived the restart.
+  if (launch.playbook && typeof launch.playbook === 'object') {
+    try {
+      const file = playbookFile(job.id);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      atomicWriteSync(file, JSON.stringify(launch.playbook, null, 2));
+      script.push(`/playbook ${file}`);
+    } catch (err) {
+      job.push({ type: 'log', line: `[web] could not re-arm the playbook: ${err.message} — resuming without it` });
+      script.push('/playbook clear');
+    }
+  } else {
+    script.push('/playbook clear');
+  }
   script.push('/continue');
   for (const line of script) child.stdin.write(line + '\n');
   persistJob(job);
@@ -3409,6 +3531,9 @@ function loadPersistedJobs() {
     job.startedAt = rec.startedAt || Date.now();
     job.repl = !!rec.interactive;
     job.launch = rec.launch || null;
+    job.playbook = rec.playbook || (rec.launch && rec.launch.playbook
+      ? { id: rec.launch.playbookId || '', name: String(rec.launch.playbook.name || '') }
+      : null);
     if (rec.launch) job.dupKey = `${rec.launch.mode || 'run'} ${rec.launch.target || rec.launch.repo || ''}`;
     job.feed = rec.feedTail || [];
     job.child = null;
@@ -4091,7 +4216,7 @@ const RATE_WINDOW_MS = 60_000;
 const RATE_LIMITS = [
   { name: 'launch', max: 6, match: (m, p) => m === 'POST' && (p === '/api/exploit' || p === '/api/repl') },
   { name: 'stdin', max: 120, match: (m, p) => m === 'POST' && (/^\/api\/exploit\/[^/]+\/input$/.test(p) || /^\/api\/repl\/[^/]+\/input$/.test(p)) },
-  { name: 'heavy', max: 10, match: (m, p) => m !== 'GET' && m !== 'HEAD' && (p === '/api/keys' || /^\/api\/keys\/(verify|detect)$/.test(p) || p.startsWith('/api/leads/') || p === '/api/playbook/plan' || /\/retests?(?:\/|$)/.test(p)) },
+  { name: 'heavy', max: 10, match: (m, p) => m !== 'GET' && m !== 'HEAD' && (p === '/api/keys' || /^\/api\/keys\/(verify|detect)$/.test(p) || p.startsWith('/api/leads/') || p === '/api/playbook/plan' || /^\/api\/playbooks\/[\w-]{1,64}\/preview$/.test(p) || /\/retests?(?:\/|$)/.test(p)) },
 ];
 const rateBuckets = new Map();
 function rateLimit(req, p) {
@@ -4439,6 +4564,20 @@ async function handleRequest(req, res, webAuth) {
       const replMode = body.mode || 'run';
       const replCapable = ['run', 'whitebox', 'greybox'].includes(replMode)
         && !replBlockers(body.extraArgs, replMode).length;
+      // A Playbook comes from the operator's saved, reviewed document — never
+      // inline in the launch body, and never from another operator. Only the
+      // phases travel: target, scope and capability stay with the form fields
+      // below, which is what authArgs() turns into the grant.
+      if (body.playbookId) {
+        if (!replCapable) {
+          return sendJson(res, 422, { error: 'a Playbook needs the interactive path — run/whitebox/greybox with no option that forces the one-shot CLI' });
+        }
+        const saved = await playbookRead(String(body.playbookId));
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        body.playbook = saved.playbook;
+      } else {
+        delete body.playbook;
+      }
       const job = replCapable ? await startJobViaRepl(body) : await startJob(body);
       const response = { id: job.id, interactive: !!job.repl };
       if (idemKey) {
@@ -4976,6 +5115,27 @@ async function handleRequest(req, res, webAuth) {
         saved.at = Date.now();
         await playbookWrite(saved);
         return sendJson(res, 200, { ok: true, playbook: prev.playbook, version: versions.length });
+      }
+
+      // The confirmation screen. Compiles the saved document against the grant
+      // the operator is about to launch with, and reports what it would do —
+      // the goal seed, the boundary, which phases are gated, which gated steps
+      // no command-level rule recognizes. Nothing runs: the harness returns as
+      // soon as the grant exists, before budget, egress or credentials.
+      const cm = p.match(/^\/api\/playbooks\/([\w-]{1,64})\/preview$/);
+      if (cm && req.method === 'POST') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const saved = await playbookRead(cm[1]);
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        const body = await readBody(req);
+        try {
+          const out = await previewPlaybook(saved.playbook, body);
+          return sendJson(res, 200, out);
+        } catch (err) {
+          // A refusal is an answer, not a server fault: it is exactly the
+          // refusal Run would give, and the operator wants to read it here.
+          return sendJson(res, 422, { error: err.message, refused: true });
+        }
       }
     }
 

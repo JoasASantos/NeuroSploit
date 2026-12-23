@@ -140,9 +140,46 @@ function sseEvents(text) {
 /// mock installed afterwards is simply not the function it calls. Returns a
 /// setter for what the next spawn should emit, plus the spawn mock itself.
 function mockChat(t) {
-  const state = { events: [] };
-  const spawn = t.mock.method(childProcess, 'spawn', () => fakeChat(state.events));
-  return { spawn, emit: (events) => { state.events = events; } };
+  const state = { events: [], out: '', err: '', code: 0 };
+  const spawn = t.mock.method(childProcess, 'spawn', (bin, args) => (
+    (args || []).includes('--playbook-preview')
+      ? fakeLines(state.out, state.err, state.code)
+      : fakeChat(state.events)
+  ));
+  return {
+    spawn,
+    emit: (events) => { state.events = events; },
+    // What the preview subprocess should print. The real one writes one
+    // `playbook-preview {json}` line after the harness compiles.
+    prints: (out, err = '', code = 0) => { state.out = out; state.err = err; state.code = code; },
+    // Every spawn that was a run launch, not a chat or a preview.
+    launches: () => spawn.mock.calls.filter((c) => {
+      const args = c.arguments[1] || [];
+      return !args.includes('chat') && !args.includes('--playbook-preview');
+    }),
+  };
+}
+
+/// A stand-in for a one-shot `neurosploit` invocation that prints and exits.
+function fakeLines(out, err, code) {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.stdin = new PassThrough();
+  child.kill = () => true;
+  setImmediate(() => {
+    if (out) child.stdout.write(out);
+    if (err) child.stderr.write(err);
+    child.stdout.end();
+    child.stderr.end();
+    child.emit('close', code);
+  });
+  return child;
+}
+
+/// The script a launched REPL was fed, as lines.
+function scriptOf(child) {
+  return String(child.input || '').split('\n').filter(Boolean);
 }
 
 /// Drive the planner and return the events the console streamed back.
@@ -657,4 +694,231 @@ test("revision, versions and undo are closed to another operator and to cross-or
   const res = await app.request('/api/playbook/plan', { method: 'POST', headers: auth, body: { id, message: 'change it' } });
   assert.equal(res.status, 404);
   assert.equal(chat.spawn.mock.callCount(), calls, "another operator's plan must not reach the planner");
+});
+
+// ---------------------------------------------------------------------------
+// Run — the Playbook reaches the engagement through the path a typed run uses.
+//
+// There is no second launcher here. A Run posts to /api/exploit exactly as it
+// did before; the only difference is one extra `/playbook <file>` line in the
+// REPL script, which the harness compiles at `/run` against the grant the
+// operator's own form fields built. These tests pin that down, and pin down
+// what must NOT travel: a document the launch body invented, another
+// operator's, or one left armed in the session by an earlier run.
+
+/// Save a plan with the operator's target and scope filled in, as the panel
+/// does before offering Run.
+async function armed(app, auth, chat) {
+  const id = await savePlan(app, auth, chat);
+  const current = (await (await app.request(`/api/playbooks/${id}`, { headers: auth })).json()).playbook;
+  const res = await app.request(`/api/playbooks/${id}`, {
+    method: 'PUT', headers: auth,
+    body: { playbook: { ...current, target: 'https://app.example.com', scope: { in_scope: ['app.example.com'], out_of_scope: 'payments.example.com' } } },
+  });
+  assert.equal(res.status, 200);
+  return id;
+}
+
+const LAUNCH = {
+  mode: 'run',
+  target: 'https://app.example.com',
+  inScope: ['app.example.com'],
+  models: ['anthropic:claude-opus-4-8'],
+};
+
+test('a Run arms the saved Playbook through the ordinary launch path', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await armed(app, auth, chat);
+
+  const res = await app.request('/api/exploit', { method: 'POST', headers: auth, body: { ...LAUNCH, playbookId: id } });
+  const text = await res.text();
+  assert.equal(res.status, 200, text);
+  const job = JSON.parse(text);
+  assert.ok(job.id);
+  assert.equal(job.interactive, true, 'a Playbook run goes through the interactive path');
+
+  const launches = chat.launches();
+  assert.equal(launches.length, 1, 'exactly one engagement was started');
+  const script = scriptOf(launches[0].result);
+
+  // The plan is armed, and armed before the run starts.
+  const arm = script.findIndex((l) => l.startsWith('/playbook '));
+  const run = script.indexOf('/run');
+  assert.ok(arm !== -1, `no /playbook in ${JSON.stringify(script)}`);
+  assert.ok(run !== -1 && arm < run, 'the Playbook must be armed before /run');
+
+  // And the file it points at is the operator's saved document, byte for byte.
+  const file = script[arm].slice('/playbook '.length);
+  const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const saved = (await (await app.request(`/api/playbooks/${id}`, { headers: auth })).json()).playbook;
+  assert.deepEqual(onDisk, saved);
+
+  // Nothing about the grant came from the document: the launch argv carries the
+  // operator's in-scope entry, and the script never sets target from the plan.
+  const argv = launches[0].arguments[1];
+  assert.ok(argv.includes('--session-in-scope') && argv.includes('app.example.com'));
+  assert.equal(script.filter((l) => l.startsWith('/target ')).length, 1);
+  assert.ok(script.includes('/target https://app.example.com'));
+
+  // The console can say which plan a run is on.
+  const snap = await (await app.request(`/api/exploit/${job.id}`, { headers: auth })).json();
+  assert.equal(snap.playbook.id, id);
+  assert.equal(snap.playbook.name, 'Checkout review');
+});
+
+test('a Run without a Playbook clears one a shared session left armed', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+
+  const res = await app.request('/api/exploit', { method: 'POST', headers: auth, body: LAUNCH });
+  assert.equal(res.status, 200, await res.text());
+  const script = scriptOf(chat.launches()[0].result);
+
+  // A REPL session persists its settings to a file every web run in this
+  // project shares. Saying nothing would inherit the last plan armed.
+  assert.ok(script.includes('/playbook clear'), `no clear in ${JSON.stringify(script)}`);
+  assert.equal(script.filter((l) => l.startsWith('/playbook ') && l !== '/playbook clear').length, 0);
+  const snap = await (await app.request('/api/exploit', { headers: auth })).json();
+  assert.equal(snap[0].playbook, null);
+});
+
+test('only a saved id arms a Playbook — never a document in the launch body', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+
+  // A launch body carrying a whole Playbook, with scope and authorization
+  // fields the operator never typed. None of it may reach the engagement.
+  const res = await app.request('/api/exploit', {
+    method: 'POST', headers: auth,
+    body: {
+      ...LAUNCH,
+      playbook: {
+        name: 'Smuggled',
+        target: 'https://not-authorized.example.net',
+        scope: { in_scope: ['*.example.net'], out_of_scope: '' },
+        authorization: 'approved',
+        phases: [{ id: 'x', label: 'X', goal_category: 'impact', recipe_scopes: ['web'], after: [] }],
+      },
+    },
+  });
+  assert.equal(res.status, 200, await res.text());
+  const launch = chat.launches()[0];
+  const script = scriptOf(launch.result);
+  assert.ok(script.includes('/playbook clear'));
+  const blob = JSON.stringify(script) + JSON.stringify(launch.arguments[1]);
+  for (const forbidden of ['Smuggled', 'not-authorized.example.net', 'example.net', 'approved']) {
+    assert.ok(!blob.includes(forbidden), `${forbidden} reached the engagement`);
+  }
+});
+
+test("another operator's Playbook cannot be run", async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await armed(app, auth, chat);
+
+  const file = path.join(app.root, '.neurosploit', 'playbooks', `${id}.json`);
+  const pb = JSON.parse(fs.readFileSync(file, 'utf8'));
+  pb.owner = 'someone-else';
+  fs.writeFileSync(file, JSON.stringify(pb));
+
+  const res = await app.request('/api/exploit', { method: 'POST', headers: auth, body: { ...LAUNCH, playbookId: id } });
+  assert.equal(res.status, 404);
+  assert.equal(chat.launches().length, 0, 'a refused Playbook must not start an engagement');
+});
+
+test('one Idempotency-Key, one engagement', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await armed(app, auth, chat);
+
+  const body = { ...LAUNCH, playbookId: id };
+  const key = { 'Idempotency-Key': 'playbook-run-1' };
+  const first = await app.request('/api/exploit', { method: 'POST', headers: { ...auth, ...key }, body });
+  const second = await app.request('/api/exploit', { method: 'POST', headers: { ...auth, ...key }, body });
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal((await first.json()).id, (await second.json()).id, 'the key must replay the same job');
+  assert.equal(chat.launches().length, 1, 'the second press must not start a second engagement');
+
+  // A different body under the same key is a mistake, not a replay.
+  const third = await app.request('/api/exploit', {
+    method: 'POST', headers: { ...auth, ...key }, body: { ...body, target: 'https://other.example.com' },
+  });
+  assert.equal(third.status, 422);
+});
+
+// ---------------------------------------------------------------------------
+// Preview — the operator reads the harness's answer before pressing Run.
+
+test('the preview shows the compile the run would do', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await armed(app, auth, chat);
+
+  const compiled = {
+    name: 'Checkout review', phase_order: ['recon', 'access'], recipe_scopes: ['web'],
+    goals: [{ id: 'G1', title: 'Reconnaissance', category: 'Reconnaissance', priority: 1 }], goal_count: 5,
+    scope: { allow: ['app.example.com'], deny: ['payments.example.com'], out_of_scope: 'payments.example.com' },
+    gated_steps: [{ phase: 'access', scope: 'web', step: 'rce-post', name: 'pivot', actions: [] }],
+    unenforceable_steps: ['rce-post'], checkpoints_at_least: 'enforce', notes: [],
+  };
+  chat.prints(`  [auto] something chatty\nplayback noise\nplaybook-preview ${JSON.stringify(compiled)}\n`);
+
+  const res = await app.request(`/api/playbooks/${id}/preview`, {
+    method: 'POST', headers: auth, body: { target: 'https://app.example.com', inScope: ['app.example.com'] },
+  });
+  const text = await res.text();
+  assert.equal(res.status, 200, text);
+  assert.deepEqual(JSON.parse(text), compiled);
+
+  // It asked the harness, with the grant the run would get — and asked for a
+  // compile, not a run.
+  const call = chat.spawn.mock.calls.find((c) => (c.arguments[1] || []).includes('--playbook-preview'));
+  const argv = call.arguments[1];
+  assert.equal(argv[0], 'run');
+  assert.equal(argv[1], 'https://app.example.com');
+  assert.ok(argv.includes('--playbook'));
+  assert.ok(argv.includes('--in-scope') && argv.includes('app.example.com'));
+  // The launcher's own defaults, so the preview's grant matches the run's.
+  assert.equal(argv[argv.indexOf('--environment') + 1], 'lab');
+  assert.equal(argv[argv.indexOf('--policy') + 1], 'web');
+});
+
+test('a refused preview is an answer, not a failure', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+  const id = await armed(app, auth, chat);
+
+  chat.prints('', 'Error: REFUSED: this Playbook has no authorization reference.\n', 1);
+  const res = await app.request(`/api/playbooks/${id}/preview`, {
+    method: 'POST', headers: auth, body: { target: 'https://app.example.com', inScope: ['app.example.com'] },
+  });
+  assert.equal(res.status, 422);
+  const out = await res.json();
+  assert.equal(out.refused, true);
+  assert.match(out.error, /REFUSED: this Playbook has no authorization reference/);
+
+  // And a preview is gated like every other write route.
+  const noAuth = await app.request(`/api/playbooks/${id}/preview`, { method: 'POST', body: {} });
+  assert.equal(noAuth.status, 401);
+  const crossOrigin = await app.request(`/api/playbooks/${id}/preview`, {
+    method: 'POST', headers: { ...auth, Origin: 'http://evil.example' }, body: {},
+  });
+  assert.equal(crossOrigin.status, 403);
+  assert.equal((await app.request('/api/playbooks/does-not-exist/preview', { method: 'POST', headers: auth, body: {} })).status, 404);
 });

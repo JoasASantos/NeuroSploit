@@ -333,6 +333,12 @@ enum Cmd {
         /// authorization reference are already present.
         #[arg(long = "playbook")]
         playbook: Option<String>,
+        /// Compile --playbook against the grant, report what it would do as one
+        /// JSON line, and exit. Nothing runs: no agent, no request, no model
+        /// call. It is the same load + compile the run performs, so a preview
+        /// that is refused is a run that would be refused.
+        #[arg(long = "playbook-preview")]
+        playbook_preview: bool,
         /// Environment, which scales every risk score: lab · development ·
         /// staging · production · ot-production (aliases: ics, scada).
         #[arg(long = "environment", default_value = "production")]
@@ -1603,7 +1609,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Internal { graph, scaffold, from, expand, mermaid, save } => {
             handle_internal(graph.as_deref(), scaffold.as_deref(), &from, expand, mermaid, save.as_deref())?
         }
-        Cmd::Run { url, models, max_agents, vote_n, chain_depth, recon, quick, offline, subscription, mcp, mcp_profile, creds, focus, objective, out_of_scope, in_scope, scope_file, playbook, environment, policy, budget, token_limit, deep_test_limit, coverage_first, depth_first, sample_per_route, revalidate_poc, compliance, jira, only, all_agents, verbose, autonomy, reactive } => {
+        Cmd::Run { url, models, max_agents, vote_n, chain_depth, recon, quick, offline, subscription, mcp, mcp_profile, creds, focus, objective, out_of_scope, in_scope, scope_file, playbook, playbook_preview, environment, policy, budget, token_limit, deep_test_limit, coverage_first, depth_first, sample_per_route, revalidate_poc, compliance, jira, only, all_agents, verbose, autonomy, reactive } => {
             let url = if url.starts_with("http") { url } else { format!("https://{url}") };
             // A wildcard target (`*.zoom.us`) is domain-wide: seed recon with the
             // apex (a literal `*.zoom.us` has no DNS record to probe) and widen
@@ -1641,6 +1647,16 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
             apply_authorization(&mut cfg, &in_scope, cli.capability_token.clone(), &environment, &policy)?;
+            // A preview answers one question — what would this Playbook do to
+            // the goals, the boundary and the gates — and it answers it here,
+            // as early as the grant exists. Everything below this line is run
+            // setup: budget, egress, credentials. None of it is needed to
+            // compile a document, and leaving it out keeps "nothing runs"
+            // true of a preview even for a target that has no route yet.
+            if playbook_preview {
+                println!("playbook-preview {}", preview_playbook(&cfg, playbook.as_deref())?);
+                return Ok(());
+            }
             apply_budget(&mut cfg, budget.as_deref(), token_limit, deep_test_limit, coverage_first, depth_first, sample_per_route)?;
             if quick { apply_quick(&mut cfg); }
             apply_network(&mut cfg, &cli)?;
@@ -2606,6 +2622,79 @@ pub fn apply_playbook(cfg: &mut RunConfig, path: Option<&str>) -> anyhow::Result
     raise_checkpoints(&plan);
     cfg.playbook = Some(plan);
     Ok(())
+}
+
+/// Compile a Playbook against the grant and report what it would do, as JSON,
+/// without running anything.
+///
+/// The operator's confirmation screen reads this. It shares `load` + `compile`
+/// with [`apply_playbook`] and differs only in stopping instead of continuing
+/// into the engagement, so a preview that compiles is the compile the run
+/// performs — and one that is refused names the same refusal.
+///
+/// Takes `cfg` by shared reference on purpose: a preview must not be able to
+/// move the boundary, raise the checkpoint mode or seed the prompts.
+pub fn preview_playbook(cfg: &RunConfig, path: Option<&str>) -> anyhow::Result<String> {
+    let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) else {
+        anyhow::bail!("--playbook-preview needs --playbook <file>");
+    };
+    let v = harness::playbook::load(std::path::Path::new(path)).map_err(|e| anyhow::anyhow!("playbook {e}"))?;
+    let compiled = harness::playbook::compile(
+        &v,
+        &harness::playbook::Grant {
+            scope: &cfg.scope,
+            authorization: cfg.authorization.as_deref(),
+            target: &cfg.target,
+        },
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    let plan = compiled.summary();
+    let goals: Vec<serde_json::Value> = compiled
+        .goals
+        .pending_goals()
+        .iter()
+        .map(|g| {
+            serde_json::json!({
+                "id": g.id,
+                "title": g.title,
+                "category": serde_json::to_value(&g.category).unwrap_or(serde_json::Value::Null),
+                "priority": g.priority,
+            })
+        })
+        .collect();
+    let mut notes = v.notes.clone();
+    notes.extend(compiled.notes.iter().cloned());
+
+    let preview = serde_json::json!({
+        "name": plan.name,
+        "objective": plan.objective,
+        "phase_order": plan.phase_order,
+        "phase_lines": plan.phase_lines,
+        "recipe_scopes": plan.recipe_scopes,
+        "goals": goals,
+        "goal_count": compiled.goals.goal_count(),
+        // The boundary as the run would enforce it. `allow` is the operator's
+        // grant, byte for byte; `deny` is it plus whatever the Playbook
+        // excluded. Exclusions already beat the allowlist in ScopePolicy.
+        "scope": {
+            "allow": compiled.scope.hard.iter().map(|p| p.as_text()).collect::<Vec<_>>(),
+            "deny": compiled.scope.exclude.iter().map(|p| p.as_text()).collect::<Vec<_>>(),
+            "out_of_scope": plan.out_of_scope,
+        },
+        "gated_steps": plan.gated_steps,
+        // Named separately because "gated" promises less for these: no
+        // command-level rule recognizes them, so only the plan and the
+        // first-active checkpoint hold them.
+        "unenforceable_steps": harness::playbook::unenforceable_steps(&plan.gated_steps),
+        // What the plan REQUIRES, not the delta against whatever this process's
+        // environment happens to say. The run raises to at least this and never
+        // lowers, so two previews of one document always agree.
+        "checkpoints_at_least": if plan.gated_steps.is_empty() { "record" } else { "enforce" },
+        "limits": compiled.limits,
+        "notes": notes,
+    });
+    Ok(serde_json::to_string(&preview)?)
 }
 
 /// The mode to raise to, or `None` when the current one is already at least as
@@ -4100,6 +4189,68 @@ mod playbook_wiring_tests {
         assert!(block.contains("ENGAGEMENT PLAYBOOK"));
         assert!(block.contains("Map the surface"));
         assert!(block.contains("OPERATOR-GATED STEPS"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The preview must answer the operator's question — what would this do —
+    /// and answer it without doing any of it.
+    #[test]
+    fn a_preview_reports_the_plan_and_changes_nothing() {
+        let path = doc_at("preview", DOC);
+        let cfg = armed("https://app.example.com", &["app.example.com"], Some("SOW-2026-114"));
+        let raw = preview_playbook(&cfg, Some(path.to_str().unwrap())).expect("compiles");
+        let v: serde_json::Value = serde_json::from_str(&raw).expect("one JSON object");
+
+        assert_eq!(v["name"], "Checkout review");
+        assert_eq!(v["phase_order"][0], "recon");
+        assert_eq!(v["phase_order"][1], "access");
+        assert_eq!(v["recipe_scopes"][0], "web");
+        assert!(v["goal_count"].as_u64().unwrap() > 0, "the goal seed is reported");
+        assert!(v["goals"].as_array().unwrap().iter().any(|g| !g["title"].as_str().unwrap_or("").is_empty()));
+
+        // The boundary, as the run would enforce it: the operator's allowlist,
+        // and the Playbook's exclusion on the deny side.
+        assert_eq!(v["scope"]["allow"].as_array().unwrap().len(), cfg.scope.hard.len());
+        assert!(v["scope"]["deny"].as_array().unwrap().iter().any(|p| p == "payments.example.com"));
+
+        // Gating is reported per step, and the steps with no command-level rule
+        // are named separately rather than counted as enforced.
+        let gated = v["gated_steps"].as_array().unwrap();
+        assert!(!gated.is_empty());
+        assert!(gated.iter().all(|g| g["phase"] == "access"));
+        assert_eq!(v["checkpoints_at_least"], "enforce");
+
+        // Nothing moved: the preview holds cfg by shared reference, so this is
+        // a compile-time guarantee as well as an assertion.
+        assert!(cfg.playbook.is_none());
+        assert!(cfg.objective.is_none());
+        assert_eq!(cfg.budget.token_limit, 0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A preview of a document the grant does not cover names the same refusal
+    /// the run would, so the operator sees it before pressing Run, not after.
+    #[test]
+    fn a_preview_is_refused_exactly_where_the_run_is() {
+        let path = doc_at("preview-refuse", DOC);
+        let p = path.to_str().unwrap();
+
+        let no_auth = armed("https://app.example.com", &["app.example.com"], None);
+        let e = preview_playbook(&no_auth, Some(p)).unwrap_err().to_string();
+        assert!(e.contains("authorization"), "{e}");
+
+        let no_grant = armed("https://app.example.com", &[], Some("SOW-2026-114"));
+        let e = preview_playbook(&no_grant, Some(p)).unwrap_err().to_string();
+        assert!(e.to_lowercase().contains("scope"), "{e}");
+
+        let elsewhere = armed("https://other.example.com", &["other.example.com"], Some("SOW-2026-114"));
+        let e = preview_playbook(&elsewhere, Some(p)).unwrap_err().to_string();
+        assert!(e.contains("app.example.com"), "{e}");
+
+        // And a preview without a document is an error, not an empty answer.
+        let armed_cfg = armed("https://app.example.com", &["app.example.com"], Some("SOW-2026-114"));
+        assert!(preview_playbook(&armed_cfg, None).is_err());
+        assert!(preview_playbook(&armed_cfg, Some("  ")).is_err());
         let _ = std::fs::remove_file(path);
     }
 

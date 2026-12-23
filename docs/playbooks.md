@@ -394,6 +394,103 @@ The armed path is kept in the session snapshot alongside the API-collection
 path, so it survives a restart. It still compiles, and can still be refused, at
 the next `/run`.
 
+### From the web console
+
+The panel's Run button posts to `POST /api/exploit`, the same route every other
+web engagement uses, with one extra field:
+
+```jsonc
+{
+  "mode": "run",
+  "target": "https://app.example.com",   // the operator's field
+  "inScope": ["app.example.com"],        // the operator's field
+  "playbookId": "pb-7f3c…"               // which saved document to arm
+}
+```
+
+The console resolves `playbookId` to the saved document, checks it belongs to
+the signed-in operator, writes it to
+`$TMPDIR/neurosploit-web/<jobId>.playbook.json`, and adds one line to the REPL
+script it already builds:
+
+```
+/target https://app.example.com
+/model …
+…
+/playbook /tmp/neurosploit-web/<jobId>.playbook.json
+/run
+```
+
+That is the whole launch path. There is no second engine, no separate runner and
+no new authorization surface: the same `startJobViaRepl`, the same argv from
+`authArgs()`, the same SSE stream, the same `stop` / `pause` / `continue` /
+`resume` / `report` routes, and the same `Idempotency-Key` replay.
+
+Three things are deliberate:
+
+- **Only a saved id arms one.** A Playbook cannot be passed inline in the launch
+  body. The document that runs is the one the operator reviewed and saved, owned
+  by the operator launching it.
+- **A launch with no Playbook says so.** The script emits `/playbook clear`. A
+  REPL session persists its settings to `.neurosploit/session.json`, which every
+  web run in this project shares, so a run that stayed silent would inherit
+  whatever the previous one armed.
+- **Nothing about the boundary comes from the document.** `target`, `inScope`
+  and the capability token reach the harness only through the launch form, as
+  `authArgs()` builds them. The Playbook names phases; the operator names the
+  boundary. If the two disagree — an `in_scope` entry the grant does not cover —
+  the compile refuses and the run does not start.
+
+A resumed run is re-armed with the document **it launched with**, carried by
+value in the job record rather than by id: a saved Playbook can be edited or
+deleted after launch, and a resumed engagement must continue the one it started.
+
+### Previewing the compile
+
+```
+POST /api/playbooks/:id/preview
+{ "target": "https://app.example.com", "inScope": ["app.example.com"] }
+```
+
+The confirmation screen. It answers one question — what would this document do
+to the goals, the boundary and the gates — and answers it by running the same
+compile the run performs:
+
+```sh
+neurosploit run <target> --playbook <file> --playbook-preview
+```
+
+`--playbook-preview` returns as soon as the grant exists, right after
+`apply_authorization` and **before** budget, egress or credentials are touched.
+Nothing runs: no agent, no request, no model call. It prints one
+`playbook-preview {…}` line and exits — `0` when the document compiles, `1` with
+the refusal on stderr when it does not.
+
+The console does not re-implement the decision. It spawns the binary, reads that
+line back and shows it; a refusal comes back as `422` with `refused: true` and
+the harness's own wording, because the refusal *is* the answer the operator
+wants before pressing Run.
+
+The preview reports:
+
+| Field | What it says |
+|---|---|
+| `goals`, `goal_count` | The goal seed, as `from_instructions` plus the phase categories built it |
+| `scope.allow` | The operator's allowlist, byte for byte |
+| `scope.deny` | It plus the Playbook's exclusions, which always win |
+| `phase_order`, `phase_lines` | The resolved order, gates marked |
+| `gated_steps` | Every high-impact step in a gated phase, with the checkpoint actions that recognize it |
+| `unenforceable_steps` | The gated steps **no command-level rule recognizes** — held by the plan and the first-active checkpoint only |
+| `checkpoints_at_least` | `enforce` when anything is gated, else `record`. What the run raises to; it never lowers |
+| `limits`, `notes` | The ceilings, and everything validation dropped |
+
+`checkpoints_at_least` reports what the plan *requires*, not a delta against the
+current process environment, so two previews of one document always agree.
+
+Only the authorization reference is passed into the preview's environment. It is
+the one value in a run's environment the compile actually reads, and a preview
+that returns before any model call has no use for API keys.
+
 ### What a run takes from the document, and what it does not
 
 | Document field | Effect on the run |
@@ -405,6 +502,13 @@ the next `/run`.
 | `phases`, `checkpoints` | Become the goal seed, the enabled surfaces, the gated steps, and the prompt block |
 | `models`, `mcp_profile` | **Advisory.** The console reads them to pre-fill the operator's form; the run takes both from the launcher, so a flag the operator typed is never overridden by a file |
 | `name`, `target`, `notify`, `limits.max_minutes`, `limits.budget_usd` | Recorded; no effect on the run yet |
+
+A web run's grant comes from `--session-in-scope` and the target seed. The
+console materializes a scope file for the one-shot CLI modes, but `authArgs()`
+does not pass `--scope-file` on the interactive path, so a web run's allowlist is
+the in-scope entries plus the seed — not a scope file. This predates Playbooks
+and is unchanged by them; the preview mirrors it rather than promising a
+boundary the run would not have.
 
 Anything the operator already set on the command line wins. Exclusions are the
 one exception, and they are additive: the operator's and the Playbook's both
@@ -428,7 +532,7 @@ cargo test -p neurosploit-harness checkpoint::
 cargo test -p neurosploit-harness scope::tests::contains
 cargo test -p neurosploit-harness --test checkpoint_allow_file
 cargo test -p neurosploit-harness --test checkpoint_first_active
-cargo test -p neurosploit playbook_wiring
+cargo test -p neurosploit playbook_wiring   # includes the preview
 cargo test -p neurosploit chatcli
 node --test web/test/playbook.test.js
 ```

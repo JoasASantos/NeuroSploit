@@ -216,8 +216,28 @@ Body:
   "agents": ["sqli_error", "idor"],  // --only <name>, repeated — the lead-board selection
   "auth": "Authorization: Bearer <token>",  // target auth header — see Target auth below
   "roles": [{ "name": "admin", "header": "Authorization: Bearer ..." }],  // multi-identity access-control testing
+  "playbookId": "pb-7f3c…",  // arm a saved engagement Playbook — see Playbooks below
 }
 ```
+
+### Arming a Playbook (`playbookId`)
+
+`playbookId` names one of the signed-in operator's **saved** Playbooks. The server resolves it,
+checks the owner, writes the document to `os.tmpdir()/neurosploit-web/<job-id>.playbook.json` and
+adds `/playbook <file>` to the REPL script before `/run`. Everything else about the launch is
+unchanged: same route, same argv, same SSE stream, same `Idempotency-Key`.
+
+- A Playbook cannot be sent inline in the launch body — only a saved id arms one, and only its
+  owner's.
+- `422` when the launch is not on the interactive path (`run`/`whitebox`/`greybox` with no option
+  that forces the one-shot CLI); `404` for an unknown or another operator's id.
+- A launch **without** `playbookId` emits `/playbook clear`, so it cannot inherit a plan a previous
+  run left in the shared session file.
+- `target`, `inScope` and the capability token are **not** read from the document. The Playbook
+  names phases; these fields name the boundary. The harness refuses the run if the document asks
+  for anything the grant does not cover.
+- The job snapshot gains `playbook: {id, name}` (or `null`), so the console can say which plan a
+  run is on.
 
 ### Target auth (`auth` / `roles`)
 
@@ -310,6 +330,7 @@ invents is never copied rather than merely deleted.
 | `PUT /api/playbooks/:id` | The **operator's** own edit, under `playbook`. Unlike a planner revision this one may set `target` and `scope` — that is its purpose, and it is the operator typing. Validated: a dependency cycle returns `422` with the offending ids. Pushes a version. Same-origin only. |
 | `GET /api/playbooks/:id/versions` | History, oldest first: `{index, at, superseded_by, phases}`. |
 | `POST /api/playbooks/:id/undo` | Restores the previous version and consumes it, so a second undo steps further back. `409` when there is nothing left. Same-origin only. |
+| `POST /api/playbooks/:id/preview` | Compile this Playbook against the grant in the body (`{target, inScope, capability?, environment?, policyProfile?}`) and report what the run would do — goals, scope, gated steps — **without running anything**. `422` with `refused: true` and the harness's own wording when the compile is refused. Rate-limited with the `heavy` bucket. Same-origin only. |
 | `DELETE /api/playbooks/:id` | Removes one. Same-origin only. `404` for another operator's. |
 
 ### `POST /api/playbook/plan` stream
