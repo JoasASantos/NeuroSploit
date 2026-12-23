@@ -459,6 +459,11 @@ impl Reader {
 pub struct SessionAuth {
     pub capability: Option<String>,
     pub in_scope: Vec<String>,
+    /// A scope config to import as the session's grant, passed at launch for
+    /// the same reason the entries above are: it is the boundary, so it comes
+    /// from whoever started the session, not from inside it. `/scope-file`
+    /// imports one interactively; this is the launcher's equivalent.
+    pub scope_file: Option<String>,
     pub environment: Option<String>,
     pub policy: Option<String>,
     /// Egress route. Passed in like the grant, and for the same reason: a
@@ -469,6 +474,50 @@ pub struct SessionAuth {
     pub oob_http: Option<String>,
     pub oob_dns: Option<String>,
     pub sms: Option<String>,
+}
+
+/// Build the session's grant from what the launcher supplied.
+///
+/// Mirrors `Cmd::Run` deliberately. A scope file is the BASE and the whole
+/// allowlist: nothing seeds the target into it, so a target outside the
+/// imported scope is denied rather than quietly authorized. `--session-in-scope`
+/// entries are added on top of it. With no file the session keeps the policy it
+/// resumed with and the entries are added to that, which is what this launcher
+/// has always done.
+///
+/// Returns the policy, whether a file was actually applied (which pins the
+/// scope, so picking a target later cannot clobber it), and anything the
+/// operator should be told.
+pub(crate) fn launcher_grant(
+    current: harness::scope::ScopePolicy,
+    scope_file: Option<&str>,
+    in_scope: &[String],
+) -> (harness::scope::ScopePolicy, bool, Vec<String>) {
+    let mut notes = Vec::new();
+    let mut pinned = false;
+    let mut policy = current;
+
+    if let Some(path) = scope_file.map(str::trim).filter(|p| !p.is_empty()) {
+        match harness::scope::ScopePolicy::from_file(std::path::Path::new(path)) {
+            // A file with no hard scope authorizes nothing. Applying it would
+            // turn a configured boundary into an empty one, which reads as "no
+            // restrictions" everywhere downstream — the opposite of what the
+            // operator wrote it for. Refuse it and say so.
+            Ok(sp) if sp.hard.is_empty() => {
+                notes.push(format!("{path} sets no hard scope — nothing would be authorized; not applied"));
+            }
+            Ok(sp) => {
+                policy = sp;
+                pinned = true;
+            }
+            Err(e) => notes.push(format!("scope-file {path}: {e} — not applied")),
+        }
+    }
+
+    for entry in in_scope {
+        policy.allow(entry);
+    }
+    (policy, pinned, notes)
 }
 
 pub async fn repl(base: &Path, auth: SessionAuth) -> anyhow::Result<()> {
@@ -508,8 +557,20 @@ pub async fn repl(base: &Path, auth: SessionAuth) -> anyhow::Result<()> {
             _ => harness::policy::EngagementPolicy::web(s.engagement.safety.environment),
         };
     }
-    for entry in &auth.in_scope {
-        s.policy.allow(entry);
+    {
+        let (policy, pinned, notes) = launcher_grant(
+            std::mem::take(&mut s.policy),
+            auth.scope_file.as_deref(),
+            &auth.in_scope,
+        );
+        s.policy = policy;
+        if pinned {
+            s.scope_pinned = true;
+            println!("  \x1b[32m📋 scope imported\x1b[0m — {}", s.policy.summary());
+        }
+        for note in notes {
+            println!("  \x1b[33m⚠ {note}\x1b[0m");
+        }
     }
     s.transport = auth.transport.clone();
     s.oob_domain = auth.oob_domain.clone();
@@ -774,7 +835,25 @@ pub async fn repl(base: &Path, auth: SessionAuth) -> anyhow::Result<()> {
                     if ts.len() > 1 { println!("  targets ({}): {}", ts.len(), seeds.join(", ")); println!("  \x1b[2m/run tests them sequentially, one report each\x1b[0m"); }
                     else { println!("  target: {}", seeds.first().cloned().unwrap_or_default()); }
                     if s.scope_pinned {
-                        println!("  \x1b[2mscope: using the imported scope ({}) — target must fall inside it\x1b[0m", s.policy.summary());
+                        // Say which of the two cases this is. An imported scope
+                        // is never widened to fit a target, so a target outside
+                        // it produces a run that starts and then denies every
+                        // request — worth one loud line now instead of a silent
+                        // dead run later.
+                        let outside: Vec<&str> = ts
+                            .iter()
+                            .filter(|t| !s.policy.in_hard_scope(t))
+                            .map(|t| t.as_str())
+                            .collect();
+                        if outside.is_empty() {
+                            println!("  \x1b[2mscope: using the imported scope ({})\x1b[0m", s.policy.summary());
+                        } else {
+                            println!(
+                                "  \x1b[33m⚠ outside the imported scope: {} — the run will be denied. Widen the scope config or pick a target inside it.\x1b[0m",
+                                outside.join(", ")
+                            );
+                            println!("  \x1b[2mauthorized: {}\x1b[0m", s.policy.summary());
+                        }
                     } else if let Some(d) = &wildcard_domain {
                         println!("  \x1b[2mscope: *.{d} — apex + all subdomains authorized; recon will enumerate subdomains\x1b[0m");
                         // Nudge recon toward active subdomain discovery for a domain-wide engagement.
@@ -3520,5 +3599,112 @@ mod nl_tests {
                 "{c} must reach the dispatch as typed"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod launcher_grant_tests {
+    use super::*;
+    use harness::scope::{Action, ScopePolicy};
+
+    fn scope_yaml(body: &str, name: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("ns-launcher-grant-{name}-{}.yaml", std::process::id()));
+        std::fs::write(&p, body).expect("write fixture");
+        p
+    }
+
+    /// The operator configured a boundary in the console. Before this it was
+    /// written to disk, passed to the launcher and then dropped on the floor:
+    /// the exclusions never applied and the rate guardrails never applied.
+    #[test]
+    fn an_imported_scope_file_becomes_the_grant() {
+        let f = scope_yaml(
+            "hard:\n  - app.example.com\n  - api.example.com\nexclude:\n  - payments.example.com\n",
+            "base",
+        );
+        let (policy, pinned, notes) =
+            launcher_grant(ScopePolicy::default(), Some(f.to_str().unwrap()), &[]);
+
+        assert!(pinned, "an applied file pins the scope, so a later /target cannot clobber it");
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(policy.check("https://app.example.com/x", Action::Observe).allowed());
+        assert!(policy.check("https://api.example.com/x", Action::Observe).allowed());
+        assert!(!policy.check("https://payments.example.com/x", Action::Observe).allowed());
+        // Nothing seeds a target into it, exactly as `run --scope-file` behaves:
+        // a target outside the imported scope is denied, not quietly authorized.
+        assert!(!policy.check("https://elsewhere.example.com/x", Action::Observe).allowed());
+        let _ = std::fs::remove_file(f);
+    }
+
+    /// The file is the base; --session-in-scope adds to it. Same order as
+    /// `Cmd::Run`, where the file loads before apply_authorization.
+    #[test]
+    fn in_scope_entries_add_to_the_imported_file() {
+        let f = scope_yaml("hard:\n  - app.example.com\nexclude:\n  - payments.example.com\n", "add");
+        let (policy, pinned, _) = launcher_grant(
+            ScopePolicy::default(),
+            Some(f.to_str().unwrap()),
+            &["admin.example.com".to_string()],
+        );
+        assert!(pinned);
+        assert!(policy.check("https://app.example.com/x", Action::Observe).allowed());
+        assert!(policy.check("https://admin.example.com/x", Action::Observe).allowed());
+        // An exclusion from the file still wins over an entry added after it.
+        let (policy, _, _) = launcher_grant(
+            ScopePolicy::default(),
+            Some(f.to_str().unwrap()),
+            &["payments.example.com".to_string()],
+        );
+        assert!(!policy.check("https://payments.example.com/x", Action::Observe).allowed());
+        let _ = std::fs::remove_file(f);
+    }
+
+    /// A file that authorizes nothing must not be mistaken for a file that
+    /// restricts nothing.
+    #[test]
+    fn a_file_with_no_hard_scope_is_refused_loudly() {
+        let f = scope_yaml("exclude:\n  - payments.example.com\n", "empty");
+        let (policy, pinned, notes) = launcher_grant(
+            ScopePolicy::default(),
+            Some(f.to_str().unwrap()),
+            &["app.example.com".to_string()],
+        );
+        assert!(!pinned, "an unusable file must not pin the scope");
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("no hard scope"), "{notes:?}");
+        // The session falls back to what it had plus the operator's entries.
+        assert!(policy.check("https://app.example.com/x", Action::Observe).allowed());
+        let _ = std::fs::remove_file(f);
+    }
+
+    #[test]
+    fn a_missing_file_is_reported_and_changes_nothing() {
+        let (policy, pinned, notes) = launcher_grant(
+            ScopePolicy::default(),
+            Some("/nope/does-not-exist.yaml"),
+            &["app.example.com".to_string()],
+        );
+        assert!(!pinned);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("not applied"), "{notes:?}");
+        assert!(policy.check("https://app.example.com/x", Action::Observe).allowed());
+    }
+
+    /// With no file the launcher behaves exactly as it did before: the session
+    /// keeps the policy it resumed with, and the entries are added to it.
+    #[test]
+    fn no_file_leaves_the_old_behaviour_alone() {
+        let mut current = ScopePolicy::default();
+        current.allow("kept.example.com");
+        let (policy, pinned, notes) =
+            launcher_grant(current, None, &["added.example.com".to_string()]);
+        assert!(!pinned);
+        assert!(notes.is_empty());
+        assert!(policy.check("https://kept.example.com/x", Action::Observe).allowed());
+        assert!(policy.check("https://added.example.com/x", Action::Observe).allowed());
+
+        let (policy, pinned, _) = launcher_grant(ScopePolicy::default(), Some("   "), &[]);
+        assert!(!pinned);
+        assert!(policy.hard.is_empty());
     }
 }

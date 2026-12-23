@@ -945,3 +945,100 @@ test('a refused preview is an answer, not a failure', async (t) => {
   assert.equal(crossOrigin.status, 403);
   assert.equal((await app.request('/api/playbooks/does-not-exist/preview', { method: 'POST', headers: auth, body: {} })).status, 404);
 });
+
+// ---------------------------------------------------------------------------
+// The scope config reaches the engagement.
+//
+// It did not. materializeScope() wrote the operator's boundary to disk and
+// passed the path to authArgs(), which ignored it — so on the interactive path
+// (every run/whitebox/greybox launch, the default) the exclusions and the rate
+// guardrails were configured in the console and never applied. The in-scope
+// entries went through, so the run looked authorized; it was simply wider than
+// the operator had asked for. These tests are what that bug would have failed.
+
+const SCOPE = {
+  hard: ['app.example.com', 'api.example.com'],
+  exclude: ['payments.example.com'],
+  rateLimit: 30,
+  allowDestructive: false,
+};
+
+test("the operator's scope config reaches the engagement", async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+
+  const res = await app.request('/api/exploit', { method: 'POST', headers: auth, body: { ...LAUNCH, scope: SCOPE } });
+  assert.equal(res.status, 200, await res.text());
+
+  const argv = chat.launches()[0].arguments[1];
+  const i = argv.indexOf('--session-scope-file');
+  assert.ok(i !== -1, `the scope file never reached the launcher: ${JSON.stringify(argv)}`);
+
+  // And the file holds the boundary, not just the allowlist. The exclusions and
+  // the rate limit are the part that had no other way in.
+  const yaml = fs.readFileSync(argv[i + 1], 'utf8');
+  assert.match(yaml, /app\.example\.com/);
+  assert.match(yaml, /payments\.example\.com/);
+  assert.match(yaml, /max_requests_per_minute: 30/);
+  assert.match(yaml, /allow_destructive_methods: false/);
+
+  // It is the base of the grant: the in-scope entries are still passed, and the
+  // harness adds them on top of the file.
+  assert.ok(argv.includes('--session-in-scope') && argv.includes('app.example.com'));
+});
+
+test('a launch with no scope config passes no scope file', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+
+  const res = await app.request('/api/exploit', { method: 'POST', headers: auth, body: LAUNCH });
+  assert.equal(res.status, 200, await res.text());
+  const argv = chat.launches()[0].arguments[1];
+  assert.ok(!argv.includes('--session-scope-file'), `${JSON.stringify(argv)}`);
+
+  // A scope config with an empty allowlist authorizes nothing and must not be
+  // mistaken for one that restricts nothing — it is not written at all.
+  const second = await app.request('/api/exploit', {
+    method: 'POST', headers: auth,
+    body: { ...LAUNCH, target: 'https://other.example.com', scope: { hard: [], exclude: ['x.example.com'] } },
+  });
+  assert.equal(second.status, 200, await second.text());
+  assert.ok(!chat.launches()[1].arguments[1].includes('--session-scope-file'));
+});
+
+test('a resumed run comes back inside the same boundary', async (t) => {
+  const app = fixture(t);
+  const chat = mockChat(t);
+  await app.start();
+  const auth = await login(app);
+
+  // Subscription, so the resume below is not refused for a provider key that
+  // only ever lived in the memory of the process the restart replaced.
+  const res = await app.request('/api/exploit', {
+    method: 'POST', headers: auth, body: { ...LAUNCH, models: [], subscription: true, scope: SCOPE },
+  });
+  const { id } = await res.json();
+
+  // The job record is what a resume rebuilds from, and it must carry the scope
+  // by value: the temp file may not survive the restart that caused the resume.
+  const rec = JSON.parse(fs.readFileSync(path.join(app.root, '.neurosploit', 'web-jobs', `${id}.json`), 'utf8'));
+  assert.deepEqual(rec.launch.scope, SCOPE);
+
+  // Restart the console the way a crash would: the job comes back interrupted,
+  // and resuming it has to rebuild the same boundary from that record.
+  await app.start();
+  const auth2 = await login(app);
+  const resumed = await app.request(`/api/exploit/${id}/resume`, { method: 'POST', headers: auth2 });
+  assert.equal(resumed.status, 200, await resumed.text());
+
+  const argv = chat.launches().at(-1).arguments[1];
+  const i = argv.indexOf('--session-scope-file');
+  assert.ok(i !== -1, `the resumed run lost its scope config: ${JSON.stringify(argv)}`);
+  const yaml = fs.readFileSync(argv[i + 1], 'utf8');
+  assert.match(yaml, /payments\.example\.com/);
+  assert.match(yaml, /max_requests_per_minute: 30/);
+});

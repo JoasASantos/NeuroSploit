@@ -54,6 +54,13 @@ struct Cli {
     /// Extra authorized hosts for an interactive session.
     #[arg(long = "session-in-scope", global = true)]
     session_in_scope: Vec<String>,
+    /// Import a scope config (hard allowlist + exclusions + guardrails) as an
+    /// interactive session's grant. The launcher's equivalent of `/scope-file`:
+    /// the boundary comes from whoever starts the session, not from inside it.
+    /// Like `--scope-file` on `run`, the imported allowlist is the whole grant —
+    /// the target is not added to it.
+    #[arg(long = "session-scope-file", global = true)]
+    session_scope_file: Option<String>,
     /// Environment for an interactive session: lab · development · staging ·
     /// production · ot-production.
     #[arg(long = "session-environment", global = true)]
@@ -1400,6 +1407,7 @@ async fn main() -> anyhow::Result<()> {
             let auth = repl::SessionAuth {
                 capability: cli.capability_token.clone().or_else(|| std::env::var("NEUROSPLOIT_CAPABILITY").ok()).filter(|t| !t.trim().is_empty()),
                 in_scope: cli.session_in_scope.clone(),
+                scope_file: cli.session_scope_file.clone(),
                 environment: cli.session_environment.clone(),
                 policy: cli.session_policy.clone(),
                 transport: cli.transport.clone(),

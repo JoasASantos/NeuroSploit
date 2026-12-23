@@ -25,7 +25,8 @@ carry any:
   parse time.
 - The **grant** comes from the operator through the launcher: the
   `ScopePolicy` that `apply_authorization` builds from the target,
-  `--in-scope` / `--session-in-scope`, `--scope-file` and a capability token.
+  `--in-scope` / `--session-in-scope`, `--scope-file` /
+  `--session-scope-file` and a capability token.
   `playbook::compile` never adds an entry to that allowlist.
 - A Playbook's `scope.in_scope` is checked *against* the grant. Every entry must
   already be contained by an operator rule (`Pattern::contains`), otherwise the
@@ -541,13 +542,6 @@ that returns before any model call has no use for API keys.
 | `models`, `mcp_profile` | **Advisory.** The console reads them to pre-fill the operator's form; the run takes both from the launcher, so a flag the operator typed is never overridden by a file |
 | `name`, `target`, `notify`, `limits.max_minutes`, `limits.budget_usd` | Recorded; no effect on the run yet |
 
-A web run's grant comes from `--session-in-scope` and the target seed. The
-console materializes a scope file for the one-shot CLI modes, but `authArgs()`
-does not pass `--scope-file` on the interactive path, so a web run's allowlist is
-the in-scope entries plus the seed — not a scope file. This predates Playbooks
-and is unchanged by them; the preview mirrors it rather than promising a
-boundary the run would not have.
-
 Anything the operator already set on the command line wins. Exclusions are the
 one exception, and they are additive: the operator's and the Playbook's both
 hold, because an exclusion can only ever narrow.
@@ -572,6 +566,7 @@ cargo test -p neurosploit-harness --test checkpoint_allow_file
 cargo test -p neurosploit-harness --test checkpoint_first_active
 cargo test -p neurosploit playbook_wiring   # includes the preview
 cargo test -p neurosploit chatcli
+cargo test -p neurosploit launcher_grant
 node --test web/test/playbook.test.js
 ```
 

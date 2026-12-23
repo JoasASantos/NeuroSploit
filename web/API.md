@@ -239,6 +239,23 @@ unchanged: same route, same argv, same SSE stream, same `Idempotency-Key`.
 - The job snapshot gains `playbook: {id, name}` (or `null`), so the console can say which plan a
   run is on.
 
+### Scope config (`scope`)
+
+The boundary the operator built in **Scope & safety** — the hard allowlist, the
+exclusions and the guardrails (rate limit, destructive methods, account creation).
+The server writes it as a scope YAML to `os.tmpdir()/neurosploit-web/<job-id>.scope.yaml`
+and passes it at launch: `--scope-file` on the one-shot CLI modes,
+`--session-scope-file` on the interactive path.
+
+It is the **base** of the grant and the whole allowlist — nothing seeds the target
+into it, exactly as `run --scope-file` behaves — and `inScope` entries are added on
+top. A target outside it produces a run that is denied rather than one that is
+quietly authorized; the session says so at launch. A config whose allowlist is empty
+authorizes nothing, so it is not written and not passed.
+
+It is carried in the job record by value, so a resumed run comes back inside the
+same boundary even though the temp file may not have survived the restart.
+
 ### Target auth (`auth` / `roles`)
 
 If `creds` is omitted and either `auth` or `roles` is set, the server writes a minimal

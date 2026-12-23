@@ -3231,6 +3231,12 @@ async function startJob(body) {
 function authArgs(body) {
   const args = [];
   if (body.capability) args.push('--capability-token', body.capability);
+  // The scope config the operator built in the console. It is the BASE of the
+  // grant — the in-scope entries below add to it — and it carries the
+  // exclusions and the rate guardrails, which have no other way in. Launcher
+  // level, like the rest of this function: a session must not be able to
+  // reimport its own boundary once it is running.
+  if (body.scopePath) args.push('--session-scope-file', body.scopePath);
   for (const entry of body.inScope || []) args.push('--session-in-scope', entry);
   if (body.environment) args.push('--session-environment', body.environment);
   if (body.policyProfile) args.push('--session-policy', body.policyProfile);
@@ -3299,6 +3305,10 @@ function sanitizeLaunch(body) {
     // continue the engagement it started, not a later draft of it.
     playbookId: body.playbookId || undefined,
     playbook: body.playbook && typeof body.playbook === 'object' ? body.playbook : undefined,
+    // The scope config, by value: a resumed run must come back inside the same
+    // boundary it started in, and the temp file it was written to may not have
+    // survived the restart.
+    scope: body.scope && typeof body.scope === 'object' ? body.scope : undefined,
   };
 }
 
@@ -3323,10 +3333,10 @@ function buildReplScript(body) {
   if (body.collectionPath) lines.push(`/collection ${body.collectionPath}`);
   if (body.research) lines.push(`/research on`);
   // Settings the wizard collects that are NOT already applied as launch flags
-  // (authArgs) or the scope file. Emitted via the REPL's own commands so a web
-  // run enforces exactly what a typed session would. Capability, in-scope,
-  // intercept, sandbox, OOB, environment, policy and the scope allowlist are
-  // handled at launch in authArgs()/materializeScope() — do not re-emit them here.
+  // (authArgs). Emitted via the REPL's own commands so a web run enforces
+  // exactly what a typed session would. Capability, in-scope, intercept,
+  // sandbox, OOB, environment, policy and the scope file are handled at launch
+  // in authArgs() — do not re-emit them here.
   if (body.classes) lines.push(`/class ${Array.isArray(body.classes) ? body.classes.join(',') : body.classes}`);
   if (body.revalidatePoc) lines.push('/revalidate on');
   if (body.budget && body.budget !== 'unlimited') lines.push(`/budget ${body.budget}`);
@@ -3433,7 +3443,25 @@ async function startJobViaRepl(body) {
 /// findings) so the browser's live view simply resumes streaming.
 function relaunchJobViaRepl(job) {
   const launch = job.launch || {};
-  const auth = authArgs(launch);
+  // Rewrite the scope config before rebuilding the argv: the resumed session
+  // has to come back inside the same boundary, and the temp file from the
+  // original launch may be gone. Written synchronously because this function is.
+  let scopePath;
+  if (launch.scope && typeof launch.scope === 'object') {
+    try {
+      const hard = (Array.isArray(launch.scope.hard) ? launch.scope.hard : String(launch.scope.hard || '').split(/[\n,;]+/))
+        .map((x) => String(x).trim()).filter(Boolean);
+      if (hard.length) {
+        scopePath = path.join(os.tmpdir(), 'neurosploit-web', `${job.id}.scope.yaml`);
+        fs.mkdirSync(path.dirname(scopePath), { recursive: true });
+        atomicWriteSync(scopePath, buildScopeYaml(launch.scope));
+      }
+    } catch (err) {
+      scopePath = undefined;
+      job.push({ type: 'log', line: `[web] could not rewrite the scope config: ${err.message} — resuming on the in-scope entries alone` });
+    }
+  }
+  const auth = authArgs({ ...launch, scopePath });
   job.repl = true;
   job.done = false;
   job.exitCode = null;
