@@ -153,7 +153,7 @@ pub(crate) const ACCEPTED: &[&str] = &[
     "/authorize", "/grant", "/inscope-set", "/scope-file", "/scopefile", "/import-scope", "/authorization", "/authz", "/program", "/logs", "/mcp", "/memory", "/model", "/models", "/objective", "/objectives", "/observe",
     "/observe-only", "/offline",
     "/onboard", "/only", "/oos", "/outofscope", "/policy", "/providers", "/proxy", "/class", "/classes", "/focus-class", "/compliance", "/comply", "/budget", "/research", "/quick", "/economy", "/eco", "/q", "/quit", "/recon",
-    "/pause", "/repo", "/report", "/results", "/resume", "/retest", "/revalidate", "/run", "/runs",
+    "/pause", "/playbook", "/repo", "/report", "/results", "/resume", "/retest", "/revalidate", "/run", "/runs",
     "/sandbox", "/scope", "/scope-out", "/show", "/status", "/stop", "/sub", "/subscription", "/target",
     "/temp-email", "/tempmail", "/theme", "/timeout", "/ua", "/url", "/useragent", "/validate",
     "/votes",
@@ -163,7 +163,7 @@ pub(crate) const ACCEPTED: &[&str] = &[
 /// All slash-commands, for Tab completion.
 const COMMANDS: &[&str] = &[
     "/help", "/onboard", "/show", "/config", "/providers", "/model", "/key", "/sub", "/target",
-    "/scope-file",     "/authorization", "/class",     "/repo", "/auth", "/creds", "/collection", "/focus", "/objective", "/scope-out", "/attach", "/context", "/mcp", "/offline",
+    "/scope-file",     "/authorization", "/class",     "/repo", "/auth", "/creds", "/collection", "/playbook", "/focus", "/objective", "/scope-out", "/attach", "/context", "/mcp", "/offline",
     "/class", "/research", "/quick", "/economy", "/eco", "/sandbox", "/votes", "/chain", "/recon", "/tempmail", "/timeout", "/proxy", "/burp", "/ua", "/agents", "/only", "/theme", "/clear", "/run", "/stop", "/pause", "/continue", "/runs", "/results", "/report",
     "/status", "/logs", "/diff", "/retest", "/validate", "/finding", "/pocs", "/expand", "/integrations",
     "/memory", "/forget", "/graph", "/inscope", "/observe", "/guardrail", "/policy",
@@ -289,6 +289,11 @@ struct Session {
     creds: Option<String>,
     /// Imported API collection (Postman/OpenAPI/HAR) path — tested as surface.
     collection: Option<String>,
+    /// A reviewed engagement Playbook (JSON path). Armed here, compiled at
+    /// /run against the session's FINAL grant — never before, because a
+    /// Playbook may only narrow a boundary and the boundary is not settled
+    /// until the operator stops typing.
+    playbook: Option<String>,
     instructions: Option<String>,
     /// Engagement objective / rules-of-engagement context (why + what matters).
     objective: Option<String>,
@@ -354,6 +359,7 @@ impl Default for Session {
             roles: Vec::new(),
             creds: None,
             collection: None,
+            playbook: None,
             instructions: None,
             objective: None,
             authorization: None,
@@ -876,6 +882,36 @@ pub async fn repl(base: &Path, auth: SessionAuth) -> anyhow::Result<()> {
                     }
                 }
             }
+            "/playbook" => {
+                // Arming only. The document is parsed and validated now, so a
+                // typo is caught while the operator is still looking at it, but
+                // it is NOT compiled until /run: compiling checks the Playbook
+                // against the grant, and the grant is whatever the session ends
+                // up with, not whatever it has mid-setup.
+                if arg.is_empty() {
+                    println!("  playbook: {}", s.playbook.clone().unwrap_or_else(||
+                        "(none) — arm one with /playbook <file.json>; it compiles at /run and can only NARROW scope".into()));
+                } else if arg == "clear" || arg == "off" {
+                    s.playbook = None;
+                    println!("  playbook cleared");
+                } else {
+                    match harness::playbook::load(std::path::Path::new(arg)) {
+                        Ok(v) => {
+                            for note in &v.notes { println!("  \x1b[33m⚠ {note}\x1b[0m"); }
+                            s.playbook = Some(arg.to_string());
+                            println!("  \x1b[1;35m▣ playbook armed\x1b[0m: {} — {} phase(s)",
+                                if v.playbook.name.is_empty() { "(unnamed)" } else { &v.playbook.name },
+                                v.playbook.phases.len());
+                            for ph in &v.playbook.phases {
+                                let gate = if v.playbook.checkpoints.contains(&ph.id) { " \x1b[33m[gated]\x1b[0m" } else { "" };
+                                println!("    \x1b[2m[{}] {} — {}\x1b[0m{gate}", ph.id, ph.label, ph.goal_category);
+                            }
+                            println!("  \x1b[2mnothing runs yet — set /target, the scope and the authorization, then /run\x1b[0m");
+                        }
+                        Err(e) => println!("  \x1b[33m⚠ {e}\x1b[0m"),
+                    }
+                }
+            }
             "/focus" | "/instructions" => {
                 if arg == "clear" { s.instructions = None; println!("  focus cleared"); continue; }
                 if arg.is_empty() { println!("  focus: {}", s.instructions.clone().unwrap_or_else(|| "(none)".into())); continue; }
@@ -1230,6 +1266,12 @@ pub async fn repl(base: &Path, auth: SessionAuth) -> anyhow::Result<()> {
             "/run" | "/go" => {
                 if active.as_ref().map(|a| !a.done.load(Ordering::Relaxed)).unwrap_or(false) {
                     println!("  a run is already active — /status to check, /stop to halt it.");
+                } else if let Err(e) = preflight_playbook(&s) {
+                    // An armed Playbook is compiled against the session's final
+                    // grant before anything launches, so a refusal is reported
+                    // once, here, instead of surfacing from whichever execution
+                    // path happened to be taken.
+                    println!("  \x1b[31m✗ {e}\x1b[0m");
                 } else {
                     resumable = None; // a fresh /run supersedes any recovered interrupted run
                     save_session(&s);
@@ -1945,6 +1987,12 @@ async fn run(base: &Path, s: &Session, history: &mut Vec<RunRecord>) {
     }
     cfg.api_collection = s.collection.clone();
     crate::apply_creds(&mut cfg, s.creds.as_deref()).await;
+    // Compiled last, against the grant the session actually ended up with. A
+    // refusal stops the run here rather than letting it start unauthorized.
+    if let Err(e) = crate::apply_playbook(&mut cfg, s.playbook.as_deref()) {
+        println!("  \x1b[31m✗ {e}\x1b[0m");
+        return;
+    }
 
     let mode = match &m { M::Grey { .. } => "greybox", M::White(_) => "white-box", M::Black(_) => "black-box" };
     let result = match m {
@@ -1961,6 +2009,34 @@ async fn run(base: &Path, s: &Session, history: &mut Vec<RunRecord>) {
         }
         Err(e) => println!("  \x1b[31m✗ run failed: {e}\x1b[0m"),
     }
+}
+
+/// Compile the session's armed Playbook against the grant the session has
+/// right now, discarding the result.
+///
+/// The point is the refusal, not the output: a Playbook that asks for a host
+/// the operator did not authorize, or that has no authorization reference to
+/// run under, must stop the run before a target is even picked. Both execution
+/// paths compile it again for real; this is what makes the operator see one
+/// clear message instead of whichever path reported first.
+fn preflight_playbook(s: &Session) -> Result<(), String> {
+    let Some(path) = s.playbook.as_deref() else { return Ok(()) };
+    let v = harness::playbook::load(std::path::Path::new(path))?;
+    let target = s.target.clone().or_else(|| s.repo.clone()).unwrap_or_default();
+    let authorization = s
+        .authorization
+        .clone()
+        .or_else(|| std::env::var("NEUROSPLOIT_AUTHORIZATION").ok().filter(|a| !a.trim().is_empty()));
+    harness::playbook::compile(
+        &v,
+        &harness::playbook::Grant {
+            scope: &s.policy,
+            authorization: authorization.as_deref(),
+            target: &target,
+        },
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// Launch an engagement in the BACKGROUND: it streams live via the editor's
@@ -2027,6 +2103,12 @@ async fn start_background(base: &Path, s: &Session, reader: &mut Reader,
     if matches!(mode_e, crate::Mode::Grey) { cfg.repo = s.repo.clone(); }
     cfg.api_collection = s.collection.clone();
     crate::apply_creds(&mut cfg, s.creds.as_deref()).await;
+    // Compiled last, against the grant the session actually ended up with. A
+    // refusal returns None, which the caller reports as "no run started".
+    if let Err(e) = crate::apply_playbook(&mut cfg, s.playbook.as_deref()) {
+        println!("  \x1b[31m✗ {e}\x1b[0m");
+        return None;
+    }
     crate::subscription_preflight(&cfg).await; // warn early if the CLI isn't logged in
 
     let mut printer = reader.external_printer()?; // None on piped stdin → blocking fallback
@@ -2418,6 +2500,10 @@ struct Snapshot {
     creds: Option<String>,
     #[serde(default)]
     collection: Option<String>,
+    /// Path to an armed Playbook. Kept across sessions like the collection
+    /// path; it still compiles — and can still be refused — at the next /run.
+    #[serde(default)]
+    playbook: Option<String>,
     instructions: Option<String>,
     #[serde(default)]
     objective: Option<String>,
@@ -2441,6 +2527,7 @@ fn save_session(s: &Session) {
         vote_n: s.vote_n, max_agents: s.max_agents, target: s.target.clone(),
         repo: s.repo.clone(), auth: s.auth.clone(), creds: s.creds.clone(),
         collection: s.collection.clone(),
+        playbook: s.playbook.clone(),
         instructions: s.instructions.clone(),
         objective: s.objective.clone(), out_of_scope: s.out_of_scope.clone(),
         scope_in: s.policy.hard.iter().map(|p| p.as_text()).collect(),
@@ -2461,6 +2548,7 @@ fn load_session(s: &mut Session) -> bool {
     s.max_agents = snap.max_agents;
     s.target = snap.target; s.repo = snap.repo; s.auth = snap.auth;
     s.creds = snap.creds; s.collection = snap.collection; s.instructions = snap.instructions;
+    s.playbook = snap.playbook;
     s.objective = snap.objective; s.out_of_scope = snap.out_of_scope;
     if let Some(soft) = snap.soft { s.policy.soft = soft; }
     for t in snap.scope_in { s.policy.allow(&t); }
@@ -2836,6 +2924,7 @@ fn help() {
     h("/collection <path>", "import API collection(s) — file or directory of .json (Postman/OpenAPI/HAR)");
     h("/focus <text>",      "steer the tests (or just type the instruction)");
     h("/objective <text>",  "engagement goal/context — shapes what agents prioritise & count as impact");
+    h("/playbook <file>",   "arm a reviewed engagement Playbook (JSON) — compiles at /run; can only NARROW scope");
     h("/scope-out <text>",  "out-of-scope exclusions — host-shaped entries become ENFORCED denials");
     h("/inscope <patterns>","authorize more hosts: host · *.domain · 10.0.0.0/24 · https://host/path");
     h("/observe <host>",    "observe-only: discovery allowed there, interaction blocked");

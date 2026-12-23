@@ -446,6 +446,12 @@ pub(crate) fn operator_directives(cfg: &RunConfig) -> String {
     s.push_str(&crate::activity::prompt_block(cfg.workdir.as_deref(), None));
     // Existing external C2 footholds to reuse instead of re-establishing.
     s.push_str(&crate::c2_reuse::context());
+    // The operator-approved plan, when the run was armed with a Playbook: what
+    // the engagement is for, in what order, and which steps are gated. Context
+    // only — the boundary is still the scope policy.
+    if let Some(plan) = &cfg.playbook {
+        s.push_str(&plan.prompt_block());
+    }
     // Automatic fact-gated AD/host chain (privesc, ADCS, delegation, DCSync…).
     s.push_str(&crate::ad_recipe::prompt_block(cfg.workdir.as_deref()));
     // Adaptive payload intelligence: WAF bypass history, target stack, parameter profiles.

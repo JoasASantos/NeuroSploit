@@ -1060,7 +1060,14 @@ pub async fn run_reactive(
                 String::new()
             };
             let c2x_block = crate::c2_reuse::context();
-            let ad_block = crate::recipe::prompt_block(cfg.workdir.as_deref());
+            // The operator-approved plan, when the run was armed with a
+            // Playbook. Prepended to the fact-gated next steps so a worker
+            // reads the engagement's shape before the chain's current edge.
+            let ad_block = format!(
+                "{}{}",
+                cfg.playbook.as_ref().map(|p| p.prompt_block()).unwrap_or_default(),
+                crate::recipe::prompt_block(cfg.workdir.as_deref())
+            );
             // Cross-run few-shot memory (opt-in): proven techniques + exemplars
             // seed the worker so it tries what worked before, not a re-derivation.
             let campaign_block = if std::env::var("NEUROSPLOIT_CAMPAIGN").ok().as_deref() == Some("1") {

@@ -6,10 +6,10 @@ on. It adds no execution engine: on Run it becomes a goal seed, a scope policy,
 a set of enabled recipe surfaces and a list of operator-gated steps, and then
 the existing pipeline does exactly what it did before.
 
-> Status: the format, validation and compiler (`crates/harness/src/playbook.rs`)
-> ship first. The CLI/REPL entry point, the checkpoint gating, the chat planner
-> and the console panel land in the following changes; this page grows with
-> them.
+> Status: the format, validation, compiler (`crates/harness/src/playbook.rs`)
+> and the CLI/REPL entry point ship first. The checkpoint gating, the chat
+> planner and the console panel land in the following changes; this page grows
+> with them.
 
 ## Authorization model
 
@@ -154,12 +154,75 @@ arguments; recipe steps are plan nodes. Only four correspond one-to-one today:
 Claiming more would mean asserting a gate that does not fire. The rest are held
 by their phase gate alone — which is what the next change wires up.
 
-## Tests
+## Running one
+
+### CLI
+
+```sh
+neurosploit run https://app.example.com \
+  --playbook ./checkout.json \
+  --in-scope app.example.com \
+  --model anthropic:claude-opus-4-8
+```
+
+The authorization reference comes from the console or from
+`NEUROSPLOIT_AUTHORIZATION`; without one the run is refused. `--playbook` is
+applied **last**, after every other flag, so the document is checked against the
+final grant and cannot be widened by something parsed after it.
+
+### Interactive session
 
 ```
+/playbook ./checkout.json     arm it — parsed and validated now, compiled at /run
+/playbook                     show what is armed
+/playbook clear               disarm
+/run                          compile against the session's grant, then launch
+```
+
+`/playbook` only **arms**. The document is parsed and validated immediately, so
+a typo is caught while the operator is still looking at it, but it is not
+compiled until `/run`: compiling checks the Playbook against the grant, and the
+grant is whatever the session ends up with, not whatever it has mid-setup.
+
+A refusal is reported once, by a preflight in `/run`, before a target is picked
+— not by whichever execution path happened to report first.
+
+The armed path is kept in the session snapshot alongside the API-collection
+path, so it survives a restart. It still compiles, and can still be refused, at
+the next `/run`.
+
+### What a run takes from the document, and what it does not
+
+| Document field | Effect on the run |
+|---|---|
+| `scope.in_scope` | **Checked against the grant.** Never added to the allowlist |
+| `scope.out_of_scope` | Added as a policy exclusion *and* as the prompt-level constraint |
+| `objective` | Becomes `--objective`, only when the operator set none |
+| `limits.max_tokens` | Becomes the budget ceiling, only when the operator set none |
+| `phases`, `checkpoints` | Become the goal seed, the enabled surfaces, the gated steps, and the prompt block |
+| `models`, `mcp_profile` | **Advisory.** The console reads them to pre-fill the operator's form; the run takes both from the launcher, so a flag the operator typed is never overridden by a file |
+| `name`, `target`, `notify`, `limits.max_minutes`, `limits.budget_usd` | Recorded; no effect on the run yet |
+
+Anything the operator already set on the command line wins. Exclusions are the
+one exception, and they are additive: the operator's and the Playbook's both
+hold, because an exclusion can only ever narrow.
+
+### In the prompts
+
+`PlanSummary::prompt_block()` is injected where the existing fact-gated blocks
+are — `pipeline.rs` for the phased pipeline, `reactive_bridge.rs` for the
+reactive workers — so every agent reads the engagement's shape before the
+chain's current edge. It carries the plan, the enabled surfaces, the gated step
+ids, the exclusions and the goal status. It is read-only context and grants
+nothing.
+
+## Tests
+
+```sh
 cargo test -p neurosploit-harness playbook::
 cargo test -p neurosploit-harness recipe::
 cargo test -p neurosploit-harness scope::tests::contains
+cargo test -p neurosploit playbook_wiring
 ```
 
 The compiler's own tests cover: a known Playbook compiling to the expected
@@ -168,3 +231,10 @@ without an authorization reference; refusal when the document asks for a host
 the grant does not cover; `out_of_scope` overriding `in_scope`; unknown
 categories and scopes dropped; cycles rejected; and that no field in the
 document can carry authorization.
+
+The wiring tests cover the other half: that an armed Playbook actually reaches
+the `RunConfig` (plan, surfaces, gated steps, objective, exclusions, ceiling,
+prompt block); that a run **without** one is bit-for-bit unaffected; that each
+refusal stops the run and leaves nothing armed; that the operator's own
+objective, ceiling and exclusions win; and that the allowlist after a compile is
+byte-for-byte the one the operator supplied.

@@ -193,6 +193,16 @@ pub fn parse(raw: &str) -> Result<Playbook, Invalid> {
     }
 }
 
+/// Read and validate a Playbook document from disk.
+///
+/// One error type for the caller, because an operator pointing at a file wants
+/// to be told what is wrong with it, not which layer noticed.
+pub fn load(path: &std::path::Path) -> Result<Validated, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let pb = parse(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+    validate(pb).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// A validated Playbook plus what validation had to throw away.
 #[derive(Debug, Clone)]
 pub struct Validated {
@@ -465,6 +475,87 @@ pub fn checkpoint_actions(step: &str) -> &'static [&'static str] {
     }
 }
 
+/// The plan as the rest of the run carries it: everything the compile produced
+/// except the policy, which the run enforces through [`crate::types::RunConfig`]'s
+/// own `scope` rather than through a second copy.
+///
+/// Deliberately inert. It is read into agent prompts as context and written
+/// into the run's record; it authorizes nothing, and nothing downstream
+/// consults it to decide whether a packet may be sent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlanSummary {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub objective: String,
+    /// Phase ids, in the order they were resolved to.
+    #[serde(default)]
+    pub phase_order: Vec<String>,
+    /// The same phases as `id — label (category)`, for the prompt block.
+    #[serde(default)]
+    pub phase_lines: Vec<String>,
+    #[serde(default)]
+    pub recipe_scopes: Vec<String>,
+    #[serde(default)]
+    pub gated_steps: Vec<GatedStep>,
+    #[serde(default)]
+    pub out_of_scope: String,
+    #[serde(default)]
+    pub goals: GoalTracker,
+}
+
+impl PlanSummary {
+    /// The plan, as the block injected into every agent prompt.
+    ///
+    /// Read-only context, in the same register as the existing fact-gated
+    /// blocks: it says what the engagement is for and what is gated, and it
+    /// repeats that scope is the boundary. It grants nothing.
+    pub fn prompt_block(&self) -> String {
+        if self.phase_order.is_empty() {
+            return String::new();
+        }
+        let mut s = String::from("\n\nENGAGEMENT PLAYBOOK (operator-approved plan; authorized scope only):\n");
+        if !self.name.is_empty() {
+            s.push_str(&format!("PLAN: {}\n", self.name));
+        }
+        if !self.objective.is_empty() {
+            s.push_str(&format!("OBJECTIVE: {}\n", self.objective));
+        }
+        s.push_str("PHASES (in order; a phase runs only after the ones it depends on):\n");
+        for (i, line) in self.phase_lines.iter().enumerate() {
+            s.push_str(&format!("  {}. {line}\n", i + 1));
+        }
+        if !self.recipe_scopes.is_empty() {
+            s.push_str(&format!("ENABLED SURFACES: {}\n", self.recipe_scopes.join(", ")));
+        }
+        if !self.gated_steps.is_empty() {
+            let mut ids: Vec<&str> = self.gated_steps.iter().map(|g| g.step.as_str()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            s.push_str(&format!(
+                "OPERATOR-GATED STEPS (do NOT run these without an explicit operator allow): {}\n",
+                ids.join(", ")
+            ));
+        }
+        if !self.out_of_scope.is_empty() {
+            s.push_str(&format!("OUT OF SCOPE (hard constraint): {}\n", self.out_of_scope));
+        }
+        s.push_str(&self.goals.planner_context());
+        s
+    }
+
+    /// One line for the operator's console, before anything runs.
+    pub fn summary_line(&self) -> String {
+        format!(
+            "{} phase(s), {} goal(s), surfaces [{}], {} gated step(s)",
+            self.phase_order.len(),
+            self.goals.goal_count(),
+            if self.recipe_scopes.is_empty() { "none".into() } else { self.recipe_scopes.join(", ") },
+            self.gated_steps.len()
+        )
+    }
+}
+
 /// A Playbook turned into the harness's own inputs.
 #[derive(Debug, Clone)]
 pub struct Compiled {
@@ -475,8 +566,12 @@ pub struct Compiled {
     pub recipe_scopes: Vec<String>,
     /// High-impact steps inside gated phases, needing an explicit operator allow.
     pub gated_steps: Vec<GatedStep>,
+    /// The Playbook's own name, for the record and the prompt block.
+    pub name: String,
     /// Phase ids in the order they were resolved to.
     pub phase_order: Vec<String>,
+    /// The same phases rendered for the prompt block.
+    pub phase_lines: Vec<String>,
     /// The objective text, as the operator left it.
     pub objective: String,
     /// Exclusions, carried for the prompt-level constraint as well as the policy.
@@ -547,7 +642,21 @@ pub fn compile(v: &Validated, grant: &Grant<'_>) -> Result<Compiled, Refusal> {
         scope,
         recipe_scopes,
         gated_steps,
+        name: pb.name.clone(),
         phase_order: pb.phases.iter().map(|p| p.id.clone()).collect(),
+        phase_lines: pb
+            .phases
+            .iter()
+            .map(|p| {
+                let gated = if pb.checkpoints.contains(&p.id) { " [operator-gated]" } else { "" };
+                let after = if p.after.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (after: {})", p.after.join(", "))
+                };
+                format!("[{}] {} — {}{after}{gated}", p.id, p.label, p.goal_category)
+            })
+            .collect(),
         objective: pb.objective.clone(),
         out_of_scope: pb.scope.out_of_scope.clone(),
         limits: pb.limits.clone(),
@@ -609,40 +718,25 @@ impl Compiled {
         out
     }
 
-    /// The plan, as the block injected into every agent prompt.
-    ///
-    /// Read-only context, in the same register as the existing fact-gated
-    /// blocks: it says what the engagement is for and what is gated, and it
-    /// repeats that scope is the boundary. It grants nothing.
+    /// The inert half of the compile, for the run to carry and the prompts to
+    /// read. The policy is deliberately not in it: there is one scope per run,
+    /// and it is the one the network layer enforces.
+    pub fn summary(&self) -> PlanSummary {
+        PlanSummary {
+            name: self.name.clone(),
+            objective: self.objective.clone(),
+            phase_order: self.phase_order.clone(),
+            phase_lines: self.phase_lines.clone(),
+            recipe_scopes: self.recipe_scopes.clone(),
+            gated_steps: self.gated_steps.clone(),
+            out_of_scope: self.out_of_scope.clone(),
+            goals: self.goals.clone(),
+        }
+    }
+
+    /// See [`PlanSummary::prompt_block`].
     pub fn prompt_block(&self) -> String {
-        if self.phase_order.is_empty() {
-            return String::new();
-        }
-        let mut s = String::from("\n\nENGAGEMENT PLAYBOOK (operator-approved plan; authorized scope only):\n");
-        if !self.objective.is_empty() {
-            s.push_str(&format!("OBJECTIVE: {}\n", self.objective));
-        }
-        s.push_str("PHASES (in order):\n");
-        for (i, id) in self.phase_order.iter().enumerate() {
-            s.push_str(&format!("  {}. [{}]\n", i + 1, id));
-        }
-        if !self.recipe_scopes.is_empty() {
-            s.push_str(&format!("ENABLED SURFACES: {}\n", self.recipe_scopes.join(", ")));
-        }
-        if !self.gated_steps.is_empty() {
-            let mut ids: Vec<&str> = self.gated_steps.iter().map(|g| g.step.as_str()).collect();
-            ids.sort_unstable();
-            ids.dedup();
-            s.push_str(&format!(
-                "OPERATOR-GATED STEPS (do NOT run without an explicit allow): {}\n",
-                ids.join(", ")
-            ));
-        }
-        if !self.out_of_scope.is_empty() {
-            s.push_str(&format!("OUT OF SCOPE (hard constraint): {}\n", self.out_of_scope));
-        }
-        s.push_str(&self.goals.planner_context());
-        s
+        self.summary().prompt_block()
     }
 }
 

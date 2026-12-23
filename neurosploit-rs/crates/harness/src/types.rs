@@ -482,6 +482,14 @@ pub struct RunConfig {
     /// overlapping IPs never mix.
     #[serde(default)]
     pub engagement: Option<String>,
+    /// The compiled Playbook plan, when the run was armed with one.
+    ///
+    /// Context only. Scope and authorization were already applied to `scope`
+    /// and `authorization` by the compiler; this is the inert record of the
+    /// plan, injected into agent prompts and written into the run's artifacts.
+    /// Nothing downstream consults it to decide whether a packet may be sent.
+    #[serde(default)]
+    pub playbook: Option<crate::playbook::PlanSummary>,
 }
 
 fn default_autonomy() -> String {
@@ -559,6 +567,7 @@ impl RunConfig {
             skip_gates: false,
             planner_model: None,
             engagement: None,
+            playbook: None,
         }
     }
 }
