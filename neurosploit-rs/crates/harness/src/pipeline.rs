@@ -88,6 +88,96 @@ fn aborted_with(cfg: &RunConfig, denied: Option<String>) -> RunOutput {
     }
 }
 
+/// How long the first-active checkpoint holds an engagement waiting for the
+/// operator, in seconds. Fifteen minutes by default: long enough that a human
+/// can read the plan, short enough that a forgotten run does not sit forever.
+fn checkpoint_wait_secs() -> u64 {
+    std::env::var("NEUROSPLOIT_CHECKPOINT_WAIT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(900)
+}
+
+/// The operator checkpoint between recon and the first exploit agent.
+///
+/// A command-level classifier cannot see this decision: by the time a payload
+/// is an argument, the choice to start attacking was already made. So it is
+/// gated here, at the one place in the run where passive becomes active.
+///
+/// Behaviour follows the existing three modes exactly, which is what keeps this
+/// from changing any run that did not ask for it:
+///
+/// * `off` (the CLI default) — nothing happens.
+/// * `record` (what the console already passes) — one line, one audit step,
+///   and the engagement proceeds.
+/// * `enforce` — the engagement holds until an operator grants
+///   [`crate::checkpoint::FIRST_ACTIVE`], through the env allow-list or the
+///   allow-file, and is refused if the wait runs out.
+///
+/// With `enforce` and no allow channel configured at all, it refuses at once
+/// rather than holding for fifteen minutes: a gate nobody can open is a
+/// denial, and an operator deserves to be told that now instead of later.
+///
+/// Public so it can be tested on its own. Driving a whole engagement to the
+/// recon/exploit boundary to see this fire costs minutes per attempt, which is
+/// the wrong price for a safety rail that has to be right.
+pub async fn first_active_checkpoint(tx: &tokio::sync::mpsc::Sender<String>) -> Result<(), String> {
+    use crate::checkpoint::{self, GateDecision};
+    match checkpoint::gate_first_active() {
+        GateDecision::Allow => Ok(()),
+        GateDecision::Record(v) => {
+            let _ = tx
+                .send(format!("checkpoint: first active step — allowing {} ({})", v.id, v.reason))
+                .await;
+            crate::activity::record_step("checkpoint", "engagement:first-active", &format!("record:{}", v.id), 0, true);
+            Ok(())
+        }
+        GateDecision::Block(v) => {
+            if !checkpoint::allow_channel_open() {
+                let why = format!(
+                    "checkpoints are set to enforce but no operator allow channel is configured — \
+                     set {} to a file the console can write, or NEUROSPLOIT_CHECKPOINT_ALLOW={}",
+                    checkpoint::ALLOW_FILE_ENV,
+                    checkpoint::FIRST_ACTIVE
+                );
+                let _ = tx.send(format!("checkpoint BLOCKED {} — {why}", v.id)).await;
+                crate::activity::record_step("checkpoint", "engagement:first-active", "blocked:no-allow-channel", 2, false);
+                return Err(format!("DENY_CHECKPOINT_NO_OPERATOR: {why}"));
+            }
+            let wait = checkpoint_wait_secs();
+            let _ = tx
+                .send(format!(
+                    "⛔ operator checkpoint: the engagement is about to start ACTIVE testing. \
+                     Waiting up to {wait}s for an explicit allow of `{}` — recon findings are kept.",
+                    v.id
+                ))
+                .await;
+            crate::activity::record_step("checkpoint", "engagement:first-active", "waiting", 0, true);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+            let mut announced = 0u64;
+            while std::time::Instant::now() < deadline {
+                if checkpoint::allowlisted(checkpoint::FIRST_ACTIVE) {
+                    let _ = tx.send(format!("✅ operator allowed {} — starting active testing", v.id)).await;
+                    crate::activity::record_step("checkpoint", "engagement:first-active", "allowed:operator", 0, true);
+                    return Ok(());
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                // One reminder a minute, so a watching operator sees it is alive
+                // without the feed being buried.
+                let left = deadline.saturating_duration_since(std::time::Instant::now()).as_secs();
+                if left / 60 != announced {
+                    announced = left / 60;
+                    let _ = tx.send(format!("checkpoint: still waiting for the operator — {left}s left")).await;
+                }
+            }
+            let why = format!("no operator allow for `{}` within {wait}s", v.id);
+            let _ = tx.send(format!("checkpoint BLOCKED {} — {why}", v.id)).await;
+            crate::activity::record_step("checkpoint", "engagement:first-active", "blocked:timeout", 2, false);
+            Err(format!("DENY_CHECKPOINT_TIMEOUT: {why}"))
+        }
+    }
+}
+
 const AUTHORIZATION_PREAMBLE: &str = "\
 SECURITY TESTING HARNESS — ENGAGEMENT CONTEXT\n\
 \n\
@@ -2757,6 +2847,25 @@ pub async fn run(mut cfg: RunConfig, lib: &Library, pool: &ModelPool, tx: Sender
     if !prior_known.is_empty() {
         let _ = tx.send(format!("📚 loaded {} confirmed finding(s) from prior runs — agents will skip known vulns", prior_known.len())).await;
         run_snap.findings_so_far.extend(prior_known.clone());
+    }
+
+    // The operator checkpoint between recon and the first exploit agent. Recon
+    // is already done and kept; a refusal here returns it rather than throwing
+    // the engagement away.
+    if let Err(code) = first_active_checkpoint(&tx).await {
+        // Persist what recon produced, exactly as the other pre-exploit exits
+        // do: a refused engagement still has to show its work.
+        let artifacts = persist(&cfg, &recon, "", &[]);
+        return RunOutput {
+            target: cfg.target.clone(),
+            workdir: cfg.workdir.clone().unwrap_or_default(),
+            findings: vec![],
+            agents_ran: vec![],
+            candidates: 0,
+            recon,
+            artifacts,
+            denied: Some(code),
+        };
     }
 
     run_snap.agents_pending = selected.iter().map(|a| a.name.clone()).collect();

@@ -6,8 +6,8 @@ on. It adds no execution engine: on Run it becomes a goal seed, a scope policy,
 a set of enabled recipe surfaces and a list of operator-gated steps, and then
 the existing pipeline does exactly what it did before.
 
-> Status: the format, validation, compiler (`crates/harness/src/playbook.rs`)
-> and the CLI/REPL entry point ship first. The checkpoint gating, the chat
+> Status: the format, validation, compiler (`crates/harness/src/playbook.rs`),
+> the CLI/REPL entry point and the checkpoint gating ship first. The chat
 > planner and the console panel land in the following changes; this page grows
 > with them.
 
@@ -140,9 +140,10 @@ to the same sequence.
 `Compiled::gated_steps` lists the high-impact recipe steps a gated phase could
 reach, and `gated_actions()` reduces them to `checkpoint` action ids.
 
-That mapping is deliberately **partial**. The checkpoint gate in
+That mapping is **partial, and the gap is structural**. The checkpoint gate in
 `crates/harness/src/checkpoint.rs` classifies *commands*, by tool and
-arguments; recipe steps are plan nodes. Only four correspond one-to-one today:
+arguments. A step whose execution is a command maps onto a rule the gate can
+enforce:
 
 | Recipe step | Checkpoint action |
 |---|---|
@@ -150,9 +151,76 @@ arguments; recipe steps are plan nodes. Only four correspond one-to-one today:
 | `adcs-abuse` | `ad.adcs-abuse` |
 | `delegation-abuse` | `ad.delegation-abuse` |
 | `dump-local` | `cred.dump` |
+| `iam-privesc` | `cloud.iam-privesc` |
+| `storage-enum` | `cloud.data-access` |
+| `container-escape` | `container.escape` |
 
-Claiming more would mean asserting a gate that does not fire. The rest are held
-by their phase gate alone — which is what the next change wires up.
+A step whose execution is an **HTTP payload** — `ssti-rce`, `upload-shell`,
+`deser-rce`, `rce-post`, the memory-corruption steps — reaches the target
+through a request body the gate never inspects. No mapping would make those
+fire. They are held by the first-active checkpoint below and by the plan the
+agent is told not to run without an allow, and `apply_playbook` prints exactly
+which steps those are, so "gated" never over-promises:
+
+```
+gated by the plan + the first-active checkpoint only (no command-level rule):
+rce-post, ssti-rce, deser-rce, upload-shell, bof-exploit, fmt-exploit, uaf-exploit
+```
+
+## Checkpoints
+
+### The three modes, unchanged
+
+`--checkpoints off | record | enforce` (env `NEUROSPLOIT_CHECKPOINTS`):
+
+- **off** — the CLI default. Nothing gates, nothing is logged.
+- **record** — what the console already passes, and what `autoconfig` turns on
+  by itself. High-impact actions are allowed and written to the audit trail.
+- **enforce** — a high-impact action runs only if its id is explicitly allowed.
+
+A Playbook **raises** this and never lowers it. A Playbook naming gated phases
+asks for a gate, so it will not run under `off`; one with no gated phase still
+gets `record`. An operator who typed `enforce` keeps `enforce` — raising is
+always safe, because it only adds a place that says no.
+
+### The checkpoint before the first active step
+
+`checkpoint::FIRST_ACTIVE` (`engagement.first-active`) gates the moment recon
+stops and the first exploit agent is about to launch. It is consulted in
+`pipeline.rs`, immediately before the phase changes to `exploit`.
+
+This is a decision a command-level classifier can never see: by the time a
+payload is an argument, the choice to start attacking was already made.
+
+Under `enforce` the engagement **holds** — recon findings are kept and
+persisted — until an operator grants `engagement.first-active`, and is refused
+with `DENY_CHECKPOINT_TIMEOUT` if the wait runs out
+(`NEUROSPLOIT_CHECKPOINT_WAIT`, 900s by default). If no allow channel is
+configured at all it refuses *at once* with `DENY_CHECKPOINT_NO_OPERATOR`
+rather than holding for fifteen minutes: a gate nobody can open is a denial, and
+an operator deserves to be told that now.
+
+Under `record` it logs one line and proceeds. Under `off` it does nothing —
+which is why adding it changed no run that had not asked for it.
+
+### Answering a checkpoint while the run waits
+
+The env allow-list is fixed at launch, which makes `enforce` a mode you can only
+satisfy by relaunching: a blocked step becomes a dead run rather than a
+question. `NEUROSPLOIT_CHECKPOINT_ALLOW_FILE` points at a file that is **re-read
+on every check**, so a grant written while a run is in flight releases it.
+
+```sh
+export NEUROSPLOIT_CHECKPOINT_ALLOW_FILE=/tmp/ns-allow.json
+# then, while the run waits:
+echo '{"allow":["engagement.first-active"]}' > /tmp/ns-allow.json
+```
+
+The file is either a JSON array, an object with an `allow` array, or one id per
+line (`#` comments allowed) — the console writes JSON, an operator at a shell
+writes a line. `*` grants everything. An unreadable or malformed file grants
+nothing: a broken allow is not an allow. Revoking closes the gate again, so the
+file is a live channel and not a one-way latch.
 
 ## Running one
 
@@ -221,9 +289,18 @@ nothing.
 ```sh
 cargo test -p neurosploit-harness playbook::
 cargo test -p neurosploit-harness recipe::
+cargo test -p neurosploit-harness checkpoint::
 cargo test -p neurosploit-harness scope::tests::contains
+cargo test -p neurosploit-harness --test checkpoint_allow_file
+cargo test -p neurosploit-harness --test checkpoint_first_active
 cargo test -p neurosploit playbook_wiring
 ```
+
+The two checkpoint tests are **integration** tests, in two separate files, for a
+reason worth not undoing: they mutate process environment variables, and tests
+inside one binary run as parallel threads. Two files means two processes, which
+is what actually keeps them from racing each other and the library's 1400-odd
+unit tests.
 
 The compiler's own tests cover: a known Playbook compiling to the expected
 goals, scope, surfaces and gated steps; refusal without `in_scope`; refusal
@@ -236,5 +313,15 @@ The wiring tests cover the other half: that an armed Playbook actually reaches
 the `RunConfig` (plan, surfaces, gated steps, objective, exclusions, ceiling,
 prompt block); that a run **without** one is bit-for-bit unaffected; that each
 refusal stops the run and leaves nothing armed; that the operator's own
-objective, ceiling and exclusions win; and that the allowlist after a compile is
-byte-for-byte the one the operator supplied.
+objective, ceiling and exclusions win; that enforcement is only ever raised; and
+that the allowlist after a compile is byte-for-byte the one the operator
+supplied.
+
+The checkpoint tests cover the gate: that the new cloud and container rules fire
+on the mutating verbs without catching recon (`aws iam attach-user-policy` is
+gated, `aws iam list-attached-user-policies` is not; `aws s3 sync` is gated,
+`aws s3 ls` is not; `docker run -v /:/mnt` is gated, `docker ps` is not); that a
+malformed allow-file grants nothing; that the first-active gate refuses at once
+with no channel, times out with a channel and no grant, never waits on a
+standing grant, and — the case the file exists for — **releases a run when the
+grant is written while it is already waiting**.

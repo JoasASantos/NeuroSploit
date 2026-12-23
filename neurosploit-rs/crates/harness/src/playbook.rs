@@ -461,18 +461,45 @@ pub struct GatedStep {
 
 /// The [`crate::checkpoint`] action ids a recipe step corresponds to.
 ///
-/// Deliberately partial. The checkpoint gate classifies *commands*, by tool and
-/// arguments; recipe steps are plan nodes. Only these four have a one-to-one
-/// correspondence today, and claiming more would mean asserting a gate that
-/// does not fire. The rest are held by their phase gate alone.
+/// Still partial, and the gap is structural rather than unfinished work. The
+/// checkpoint gate classifies *commands*, by tool and arguments; a recipe step
+/// is a plan node. A step whose execution is a command — DCSync, an IAM
+/// mutation, a container escape — maps onto a rule the gate can enforce. A step
+/// whose execution is an HTTP payload — `ssti-rce`, `upload-shell`,
+/// `deser-rce` — reaches the target through a request body the gate never
+/// inspects, so no mapping here would make it fire. Those are held by
+/// [`crate::checkpoint::FIRST_ACTIVE`], which gates the engagement's transition
+/// to active testing as a whole, and by the plan the agent is told not to run
+/// without an allow.
 pub fn checkpoint_actions(step: &str) -> &'static [&'static str] {
     match step {
+        // AD / host, enforceable at the command level.
         "dcsync" => &["ad.dcsync"],
         "adcs-abuse" => &["ad.adcs-abuse"],
         "delegation-abuse" => &["ad.delegation-abuse"],
         "dump-local" => &["cred.dump"],
+        // Cloud and container, enforceable since this change.
+        "iam-privesc" => &["cloud.iam-privesc"],
+        "storage-enum" => &["cloud.data-access"],
+        "container-escape" => &["container.escape"],
+        // Steps whose execution is a request body, not a command.
         _ => &[],
     }
+}
+
+/// Recipe steps a gated phase can reach that the command-level gate cannot see.
+///
+/// Reported to the operator so "gated" never over-promises: these are held by
+/// the first-active gate and by the agent's instructions, not by a rule that
+/// inspects the action.
+pub fn unenforceable_steps(gated: &[GatedStep]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for g in gated.iter().filter(|g| g.actions.is_empty()) {
+        if !out.contains(&g.step) {
+            out.push(g.step.clone());
+        }
+    }
+    out
 }
 
 /// The plan as the rest of the run carries it: everything the compile produced

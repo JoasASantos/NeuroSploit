@@ -2603,8 +2603,57 @@ pub fn apply_playbook(cfg: &mut RunConfig, path: Option<&str>) -> anyhow::Result
         println!("  \x1b[2mplaybook limit: {} tokens\x1b[0m", compiled.limits.max_tokens);
     }
 
+    raise_checkpoints(&plan);
     cfg.playbook = Some(plan);
     Ok(())
+}
+
+/// The mode to raise to, or `None` when the current one is already at least as
+/// strong. Pure, so the precedence is tested without touching process state.
+fn raised_mode(has_gated_steps: bool, have: harness::checkpoint::Enforcement) -> Option<&'static str> {
+    use harness::checkpoint::Enforcement;
+    let rank = |e: Enforcement| match e {
+        Enforcement::Off => 0,
+        Enforcement::Record => 1,
+        Enforcement::Enforce => 2,
+    };
+    let want = if has_gated_steps { Enforcement::Enforce } else { Enforcement::Record };
+    (rank(want) > rank(have)).then_some(if want == Enforcement::Enforce { "enforce" } else { "record" })
+}
+
+/// Raise the checkpoint enforcement a Playbook run needs — never lower it.
+///
+/// A Playbook that names gated phases is asking for a gate, so it must not run
+/// under `off`; and every Playbook run keeps the operator checkpoint before the
+/// first active step, which is the one an engagement most needs. Raising is
+/// always safe (it adds a place that says no), so it wins over a weaker
+/// `--checkpoints` on the same command line. Lowering is never done here: an
+/// operator who typed `enforce` keeps `enforce`.
+fn raise_checkpoints(plan: &harness::playbook::PlanSummary) {
+    use harness::checkpoint::{self, Enforcement};
+    if let Some(mode) = raised_mode(!plan.gated_steps.is_empty(), Enforcement::from_env()) {
+        std::env::set_var("NEUROSPLOIT_CHECKPOINTS", mode);
+        println!("  \x1b[2mplaybook: checkpoints raised to {mode}\x1b[0m");
+    }
+
+    // Be honest about what "gated" buys. A step whose execution is a command is
+    // held by a rule the gate enforces; one whose execution is an HTTP payload
+    // reaches the target through a request body the gate never inspects, and is
+    // held only by the first-active checkpoint and the agent's instructions.
+    let soft = harness::playbook::unenforceable_steps(&plan.gated_steps);
+    if !soft.is_empty() {
+        println!(
+            "  \x1b[2mgated by the plan + the first-active checkpoint only (no command-level rule): {}\x1b[0m",
+            soft.join(", ")
+        );
+    }
+    if Enforcement::from_env() == Enforcement::Enforce && !checkpoint::allow_channel_open() {
+        println!(
+            "  \x1b[33m⚠ checkpoints enforce, but no operator allow channel: set {} to a file the \
+             console can write, or the run stops before active testing\x1b[0m",
+            checkpoint::ALLOW_FILE_ENV
+        );
+    }
 }
 
 #[derive(Subcommand)]
@@ -4105,6 +4154,41 @@ mod playbook_wiring_tests {
         let oos = cfg.out_of_scope.as_deref().unwrap();
         assert!(oos.contains("/admin") && oos.contains("payments.example.com"), "{oos}");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_playbook_raises_checkpoints_but_never_lowers_them() {
+        use harness::checkpoint::Enforcement::{Enforce, Off, Record};
+        // Gated phases demand a gate: off and record are both raised to enforce.
+        assert_eq!(raised_mode(true, Off), Some("enforce"));
+        assert_eq!(raised_mode(true, Record), Some("enforce"));
+        // An operator who already typed enforce keeps it, with no second word.
+        assert_eq!(raised_mode(true, Enforce), None);
+        // A Playbook with no gated phase still gets the audit trail, and still
+        // never weakens what the operator asked for.
+        assert_eq!(raised_mode(false, Off), Some("record"));
+        assert_eq!(raised_mode(false, Record), None);
+        assert_eq!(raised_mode(false, Enforce), None, "a Playbook must never lower enforcement");
+    }
+
+    #[test]
+    fn gating_reports_which_steps_it_cannot_actually_enforce() {
+        use harness::playbook::{unenforceable_steps, GatedStep};
+        let step = |id: &str, actions: &[&str]| GatedStep {
+            phase: "p".into(),
+            scope: "any".into(),
+            step: id.into(),
+            name: id.into(),
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+        };
+        let gated = vec![
+            step("dcsync", &["ad.dcsync"]),
+            step("container-escape", &["container.escape"]),
+            step("ssti-rce", &[]),
+            step("upload-shell", &[]),
+        ];
+        // Only the ones with no command-level rule are reported as soft.
+        assert_eq!(unenforceable_steps(&gated), vec!["ssti-rce".to_string(), "upload-shell".to_string()]);
     }
 
     #[test]
