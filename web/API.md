@@ -289,6 +289,54 @@ es.addEventListener('done', () => es.close());
 
 ---
 
+## Engagement Playbooks
+
+A Playbook is a reviewed engagement plan — an objective and an ordered set of phases — drafted in
+chat, edited by the operator, and compiled by the harness into the goals, scope and operator-gated
+steps a normal run already uses. See [docs/playbooks.md](../docs/playbooks.md) for the format and
+the authorization model.
+
+The planner **proposes**. It runs nothing, and it cannot authorize anything: the target, the scope
+and the authorization reference are collected from the operator at Run and never come from the
+plan. Both this server and the harness blank `target` and `scope` on every proposal, and the
+document is rebuilt from an explicit key allowlist, so an `authorization` or `capability` a model
+invents is never copied rather than merely deleted.
+
+| Method and path | Behavior |
+|---|---|
+| `POST /api/playbook/plan` | JSON `{message, history?, model?, mcpProfiles?}`. Drives `neurosploit chat` with `mode: "playbook"` — the model call lives in the harness, which owns the keys and the pool. Responds with SSE. Rate-limited with the `heavy` bucket (10/min). Same-origin only. |
+| `GET /api/playbooks` | The signed-in operator's saved Playbooks: `{id, name, at, phases, gated, armed}`. `armed` is always true — a saved Playbook is armed, never running. |
+| `GET /api/playbooks/:id` | One saved Playbook, with its notes and the chat turns that produced it. `404` for another operator's. |
+| `DELETE /api/playbooks/:id` | Removes one. Same-origin only. `404` for another operator's. |
+
+### `POST /api/playbook/plan` stream
+
+| `event: data` payload | Meaning |
+|---|---|
+| `{type:"plan_status", phase, message}` | `planning`, or `repairing` after a draft that could not be read |
+| `{type:"model", label}` | Which model answered |
+| `{type:"result", reply, playbook, notes}` | The proposal. `playbook` is `null` when the operator only asked a question. `notes` lists everything validation dropped |
+| `{type:"saved", id}` | The proposal is on disk, armed |
+| `{type:"error", message}` | The planner failed, or the plan was refused (a dependency cycle is refused, never reordered) |
+
+```js
+const res = await fetch('/api/playbook/plan', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ message: 'test the checkout flow end to end' }),
+});
+// text/event-stream — read it with a streaming reader, not res.json()
+```
+
+Validation runs here as well as in the harness: unknown goal categories drop the phase, unknown
+recipe scopes drop the value, phase ids are regenerated rather than trusted, dangling and
+self-referencing dependencies are dropped with a note, and a real dependency cycle is refused. The
+duplication is deliberate — the planner's answer reaches this process first, so this is where a
+malformed document is stopped before it is written to disk. An unreadable draft gets exactly one
+repair attempt.
+
+---
+
 ## REPL sessions
 
 Spawns the CLI with **no subcommand** — the same interactive session `neurosploit` launches from

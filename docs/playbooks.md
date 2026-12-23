@@ -7,9 +7,9 @@ a set of enabled recipe surfaces and a list of operator-gated steps, and then
 the existing pipeline does exactly what it did before.
 
 > Status: the format, validation, compiler (`crates/harness/src/playbook.rs`),
-> the CLI/REPL entry point and the checkpoint gating ship first. The chat
-> planner and the console panel land in the following changes; this page grows
-> with them.
+> the CLI/REPL entry point, the checkpoint gating and the chat planner ship
+> first. Follow-up edits with versions, the Run wiring and the console panel
+> land in the following changes; this page grows with them.
 
 ## Authorization model
 
@@ -222,6 +222,83 @@ writes a line. `*` grants everything. An unreadable or malformed file grants
 nothing: a broken allow is not an allow. Revoking closes the gate again, so the
 file is a live channel and not a one-way latch.
 
+## Generating one from chat
+
+A Playbook can be drafted conversationally. The planner **proposes**; it runs
+nothing and authorizes nothing.
+
+### Where the model call happens
+
+In the harness, not in the console. `web/server.js` has the API keys but no
+chat-completion client, and the model pool, failover, rate limiting and token
+accounting all live in Rust. So `POST /api/playbook/plan` drives
+`neurosploit chat` with `mode: "playbook"`, and the console owns the half that
+is actually its job: validating the answer, persisting it, and showing the
+operator what was thrown away.
+
+This is a deliberate split, not an accident of layering. It also means the
+planner's system prompt is built from `playbook::GOAL_CATEGORIES` and
+`playbook::RECIPE_SCOPES` — the same constants the compiler accepts — so the
+vocabulary offered to the model and the vocabulary the harness enforces cannot
+drift apart. There is a test that asserts exactly that.
+
+### `POST /api/playbook/plan`
+
+```jsonc
+// request
+{ "message": "test the checkout flow end to end",
+  "history": [ { "role": "user", "content": "…" } ],   // optional, last 20 kept
+  "model": "anthropic:claude-opus-4-8",                 // optional
+  "mcpProfiles": ["web"] }                              // optional
+```
+
+Responds with SSE. Each frame is one event:
+
+| Event | Meaning |
+|---|---|
+| `plan_status` | `planning`, or `repairing` after an unreadable draft |
+| `model` | which model answered |
+| `result` | `{ reply, playbook, notes }` — `playbook` is `null` for a question that needed no plan |
+| `saved` | `{ id }` — the proposal is on disk, **armed** |
+| `error` | the planner failed, or the plan was refused |
+
+`GET /api/playbooks` lists the operator's own, `GET` and `DELETE
+/api/playbooks/:id` read and remove one. A saved Playbook is armed, never
+running: there is no state in it a run could start from without the operator
+pressing Run.
+
+### What the planner is not allowed to produce
+
+- **No target and no scope.** Both are blanked after parsing, whatever the model
+  wrote, in the harness *and* again in the console. A planner that could set
+  them would be a model authorizing a test — and a proposal that merely
+  *showed* a target would read to an operator as a target already authorized.
+- **No authorization and no capability.** `playbook::Playbook` has no such
+  field to deserialize into, and the console rebuilds the document from an
+  explicit key allowlist, so an invented key cannot survive. It is not deleted;
+  it is never copied.
+- **No model this install cannot reach.** References outside the configured
+  providers are dropped with a note, as is an unconfigured MCP profile.
+
+The system prompt also tells the model never to write a host, URL or IP
+anywhere in the plan — but that instruction is the convenience, not the control.
+The control is that neither layer has anywhere to put one.
+
+### Validated twice, on purpose
+
+`web/server.js` re-runs the same rules the harness applies: unknown goal
+categories drop the phase, unknown recipe scopes drop the value, ids are
+regenerated, dangling and self-referencing dependencies are dropped, and a real
+cycle is refused. The duplication is intentional — the planner's answer reaches
+the console first, so that is where a malformed or over-reaching document has to
+be stopped before it is written to disk or shown as a plan. If the two ever
+disagree, the operator sees the stricter of the two, which is the direction a
+disagreement should fail in.
+
+An unreadable draft gets **one** repair attempt and exactly one. A model that
+cannot produce the shape twice will not on the third try, and each retry is the
+operator's money.
+
 ## Running one
 
 ### CLI
@@ -294,6 +371,8 @@ cargo test -p neurosploit-harness scope::tests::contains
 cargo test -p neurosploit-harness --test checkpoint_allow_file
 cargo test -p neurosploit-harness --test checkpoint_first_active
 cargo test -p neurosploit playbook_wiring
+cargo test -p neurosploit chatcli
+node --test web/test/playbook.test.js
 ```
 
 The two checkpoint tests are **integration** tests, in two separate files, for a
@@ -325,3 +404,19 @@ malformed allow-file grants nothing; that the first-active gate refuses at once
 with no channel, times out with a channel and no grant, never waits on a
 standing grant, and — the case the file exists for — **releases a run when the
 grant is written while it is already waiting**.
+
+The console tests drive the whole planner route against a stand-in for
+`neurosploit chat`, so the path is exercised without a model: a proposal is
+returned, saved and listed as armed with no job started; a planner answer
+carrying a target, a scope, an `authorization`, a `capability` and an invented
+`policy` loses all of them, and none of those strings reach disk; unknown
+categories and scopes are dropped with a note each; a cycle is refused and
+nothing is saved; a self-reference is dropped; ids are regenerated so a
+`../../etc/passwd` cannot become one; a question with no plan is an answer; the
+route is gated for session, origin and empty input before anything is spawned;
+and one operator can neither read nor delete another's Playbook.
+
+The `chatcli` tests cover the envelope: `{reply, playbook}` parsed through
+markdown fences and out of surrounding prose, `playbook: null` treated as an
+answer rather than a failure, and the planner prompt containing every goal
+category and recipe scope the compiler accepts — so the two lists cannot drift.

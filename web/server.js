@@ -174,6 +174,7 @@ const RUNS_DIR = path.join(ROOT, 'runs');
 // ---------------------------------------------------------------------------
 
 const CHAT_DIR = path.join(ROOT, '.neurosploit', 'chats');
+const PLAYBOOK_DIR = path.join(ROOT, '.neurosploit', 'playbooks');
 
 async function chatList() {
   try {
@@ -1196,6 +1197,195 @@ async function materializeCollection(body, jobId) {
   const file = path.join(dir, `${jobId}.collection.json`);
   await fsp.writeFile(file, body.collectionData);
   return file;
+}
+
+
+// ---------------------------------------------------------------------------
+// Engagement Playbooks — the chat planner's output, validated here as well as
+// in the harness.
+//
+// The harness compiles a Playbook and enforces the boundary; this layer is the
+// second check, and it is not redundant. The planner's answer arrives here
+// first, so this is where a malformed or over-reaching document is stopped
+// before it is ever written to disk or shown to the operator as a plan. The
+// rules below mirror `crates/harness/src/playbook.rs` deliberately: if the two
+// ever disagree, the operator sees the stricter of the two, which is the
+// direction a disagreement should fail in.
+//
+// Two properties this file is responsible for:
+//
+//  * Nothing a model wrote can carry authorization. The output is rebuilt from
+//    an explicit key allowlist, so `authorization`, `capability`, a top-level
+//    `in_scope` or any other invented field cannot survive — not because they
+//    are deleted one by one, but because they are never copied.
+//  * Target and scope are the operator's. They are blanked here even though the
+//    harness blanks them too, because a planner proposal that showed a target
+//    would read to an operator as a target that had been authorized.
+// ---------------------------------------------------------------------------
+
+const PB_CATEGORIES = [
+  'recon', 'initial-access', 'credential-access', 'privesc',
+  'lateral', 'data-access', 'persistence', 'impact', 'custom',
+];
+const PB_SCOPES = ['web', 'cloud', 'container', 'network', 'ad', 'host'];
+const PB_MODES = ['run', 'whitebox', 'greybox'];
+
+function pbCleanId(raw) {
+  return String(raw ?? '')
+    .trim().toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function pbNum(v, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(Math.floor(n * 1000) / 1000, max);
+}
+
+/**
+ * Validate and normalize a Playbook document.
+ *
+ * Returns { playbook, notes }. Throws an Error with `.cycle` set when the
+ * phase dependencies form a cycle — the one problem with no safe reading,
+ * since guessing an order would quietly reorder the engagement.
+ */
+function normalizePlaybook(raw) {
+  const notes = [];
+  const src = raw && typeof raw === 'object' ? raw : {};
+
+  const phases = [];
+  const seen = new Set();
+  const incoming = Array.isArray(src.phases) ? src.phases : [];
+  for (let i = 0; i < incoming.length; i += 1) {
+    const ph = incoming[i] && typeof incoming[i] === 'object' ? incoming[i] : {};
+    const label = String(ph.label ?? '').trim();
+    const category = String(ph.goal_category ?? '').trim().toLowerCase();
+    if (!PB_CATEGORIES.includes(category)) {
+      notes.push(`phase '${label || `#${i + 1}`}' dropped — unknown goal category '${category}' (known: ${PB_CATEGORIES.join(', ')})`);
+      continue;
+    }
+    const proposed = pbCleanId(ph.id);
+    let id = proposed;
+    if (!id || seen.has(id)) {
+      id = `p${phases.length + 1}`;
+      if (proposed) notes.push(`phase id '${proposed}' replaced with '${id}' (empty or duplicate)`);
+    }
+    seen.add(id);
+    const scopes = [];
+    for (const s of Array.isArray(ph.recipe_scopes) ? ph.recipe_scopes : []) {
+      const v = String(s ?? '').trim().toLowerCase();
+      if (!v) continue;
+      if (!PB_SCOPES.includes(v)) { notes.push(`phase '${id}': unknown recipe scope '${v}' dropped`); continue; }
+      if (!scopes.includes(v)) scopes.push(v);
+    }
+    phases.push({
+      id,
+      label: label || `Phase ${phases.length + 1}`,
+      goal_category: category,
+      recipe_scopes: scopes,
+      after: Array.isArray(ph.after) ? ph.after : [],
+    });
+  }
+  if (!phases.length) throw new Error('a Playbook needs at least one phase');
+
+  // Dependencies: a typo is dropped, a cycle is refused.
+  const valid = new Set(phases.map((x) => x.id));
+  for (const ph of phases) {
+    const deps = [];
+    for (const d of ph.after) {
+      const dep = pbCleanId(d);
+      if (dep === ph.id) { notes.push(`phase '${ph.id}': dependency on itself dropped`); continue; }
+      if (!valid.has(dep)) { notes.push(`phase '${ph.id}': dependency on unknown phase '${dep}' dropped`); continue; }
+      if (!deps.includes(dep)) deps.push(dep);
+    }
+    ph.after = deps;
+  }
+
+  // Kahn, keeping document order among phases ready at the same time, so a
+  // valid Playbook always normalizes to the same sequence.
+  const ordered = [];
+  const done = new Set();
+  let rest = phases.slice();
+  while (rest.length) {
+    const ready = rest.filter((x) => x.after.every((d) => done.has(d)));
+    if (!ready.length) {
+      const err = new Error(`phase dependencies form a cycle: ${rest.map((x) => x.id).join(' \u2192 ')}`);
+      err.cycle = rest.map((x) => x.id);
+      throw err;
+    }
+    for (const x of ready) { ordered.push(x); done.add(x.id); }
+    rest = rest.filter((x) => !done.has(x.id));
+  }
+
+  const checkpoints = [];
+  for (const c of Array.isArray(src.checkpoints) ? src.checkpoints : []) {
+    const id = pbCleanId(c);
+    if (!valid.has(id)) { notes.push(`checkpoint on unknown phase '${id}' dropped`); continue; }
+    if (!checkpoints.includes(id)) checkpoints.push(id);
+  }
+
+  let mode = String(src.mode ?? '').trim().toLowerCase();
+  if (!mode) mode = 'run';
+  else if (!PB_MODES.includes(mode)) { notes.push(`unknown mode '${mode}' — using 'run'`); mode = 'run'; }
+
+  // Rebuilt from an allowlist: an invented key cannot survive because it is
+  // never copied. `target` and `scope` stay blank — they are the operator's.
+  const playbook = {
+    name: String(src.name ?? '').trim(),
+    target: '',
+    scope: { in_scope: [], out_of_scope: '' },
+    objective: String(src.objective ?? '').trim(),
+    mode,
+    models: (Array.isArray(src.models) ? src.models : []).map((x) => String(x ?? '').trim()).filter(Boolean),
+    mcp_profile: String(src.mcp_profile ?? '').trim(),
+    phases: ordered,
+    checkpoints,
+    limits: {
+      max_minutes: pbNum(src.limits?.max_minutes, 10080),
+      max_tokens: pbNum(src.limits?.max_tokens, 100_000_000),
+      budget_usd: pbNum(src.limits?.budget_usd, 1_000_000),
+    },
+    notify: src.notify && typeof src.notify === 'object' && !Array.isArray(src.notify) ? src.notify : {},
+  };
+  return { playbook, notes };
+}
+
+async function playbookWrite(pb) {
+  await fsp.mkdir(PLAYBOOK_DIR, { recursive: true });
+  atomicWriteSync(path.join(PLAYBOOK_DIR, `${pb.id}.json`), JSON.stringify(pb, null, 2));
+}
+
+async function playbookRead(id) {
+  if (!/^[\w-]{1,64}$/.test(id)) return null;
+  return readJsonSafe(path.join(PLAYBOOK_DIR, `${id}.json`), null);
+}
+
+/** Saved playbooks belonging to `owner`, newest first. */
+async function playbookList(owner) {
+  let names = [];
+  try { names = await fsp.readdir(PLAYBOOK_DIR); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    if (!n.endsWith('.json')) continue;
+    const pb = await readJsonSafe(path.join(PLAYBOOK_DIR, n), null);
+    if (!pb || pb.owner !== owner) continue;
+    out.push({
+      id: pb.id,
+      name: pb.playbook?.name || 'Untitled playbook',
+      at: pb.at || 0,
+      phases: (pb.playbook?.phases || []).length,
+      gated: (pb.playbook?.checkpoints || []).length,
+      // A saved Playbook is ARMED, never running. There is no state here that
+      // a run could be started from without the operator pressing Run.
+      armed: true,
+    });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+function playbookOwner(req) {
+  return (req.authUser && req.authUser.username) || 'dev';
 }
 
 // ---------------------------------------------------------------------------
@@ -3827,7 +4017,7 @@ const RATE_WINDOW_MS = 60_000;
 const RATE_LIMITS = [
   { name: 'launch', max: 6, match: (m, p) => m === 'POST' && (p === '/api/exploit' || p === '/api/repl') },
   { name: 'stdin', max: 120, match: (m, p) => m === 'POST' && (/^\/api\/exploit\/[^/]+\/input$/.test(p) || /^\/api\/repl\/[^/]+\/input$/.test(p)) },
-  { name: 'heavy', max: 10, match: (m, p) => m !== 'GET' && m !== 'HEAD' && (p === '/api/keys' || /^\/api\/keys\/(verify|detect)$/.test(p) || p.startsWith('/api/leads/') || /\/retests?(?:\/|$)/.test(p)) },
+  { name: 'heavy', max: 10, match: (m, p) => m !== 'GET' && m !== 'HEAD' && (p === '/api/keys' || /^\/api\/keys\/(verify|detect)$/.test(p) || p.startsWith('/api/leads/') || p === '/api/playbook/plan' || /\/retests?(?:\/|$)/.test(p)) },
 ];
 const rateBuckets = new Map();
 function rateLimit(req, p) {
@@ -4500,6 +4690,103 @@ async function handleRequest(req, res, webAuth) {
         const act = activeChats.get(stopMatch[1]);
         stopActiveChat(act, 'Stopped by user');
         await waitChatFinished(act);
+        return sendJson(res, 200, { ok: true });
+      }
+    }
+
+    // ── Engagement Playbooks ──────────────────────────────────────────────
+    // The planner produces a PROPOSAL. Saving one arms it; nothing here runs
+    // anything, and the document it writes carries no target, no scope and no
+    // authorization — those are collected from the operator at Run.
+    if (req.method === 'POST' && p === '/api/playbook/plan') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+      if (!BIN) return sendJson(res, 500, { error: 'neurosploit binary not found' });
+      const body = await readBody(req, 1_000_000);
+      const message = String(body.message || '').trim();
+      if (!message) return sendJson(res, 400, { error: 'empty message' });
+      const owner = playbookOwner(req);
+
+      if (!await sseInit(req, res)) return;
+      const send = (ev) => sseSend(res, 'data', ev);
+      let settled = false;
+      // The save starts inside the (synchronous) event callback but finishes
+      // after it, so the stream has to wait for it — otherwise the operator is
+      // told the plan is ready and the `saved` id never arrives.
+      let pendingSave = null;
+
+      const result = await chatAsk({
+        message,
+        history: Array.isArray(body.history) ? body.history.slice(-20) : [],
+        model: String(body.model || ''),
+        mode: 'playbook',
+        subscription: !!body.subscription,
+        // Only what this install can actually reach, so the planner does not
+        // propose a model there is no key or login for.
+        models_available: [...apiKeys.keys()].flatMap((prov) => {
+          const pr = PROVIDERS.find((P) => P.key === prov);
+          return pr && pr.models ? pr.models.map((mo) => `${prov}:${mo}`) : [];
+        }).slice(0, 60),
+        mcp_profiles: Array.isArray(body.mcpProfiles) ? body.mcpProfiles.map(String) : [],
+      }, (ev) => {
+        if (ev.type === 'playbook') {
+          settled = true;
+          // Second validation, in this process. The harness validated it too;
+          // if the two ever disagree the operator sees the stricter result.
+          let normalized = null;
+          let notes = Array.isArray(ev.notes) ? ev.notes.slice() : [];
+          if (ev.playbook) {
+            try {
+              const n = normalizePlaybook(ev.playbook);
+              normalized = n.playbook;
+              notes = notes.concat(n.notes);
+            } catch (err) {
+              send({ type: 'error', message: `the planner's Playbook was rejected: ${err.message}` });
+              return;
+            }
+          }
+          send({ type: 'result', reply: ev.reply || '', playbook: normalized, notes });
+          if (normalized) {
+            const saved = {
+              id: crypto.randomUUID(),
+              owner,
+              at: Date.now(),
+              playbook: normalized,
+              notes,
+              // What the operator typed, kept so a follow-up has the thread.
+              history: [{ role: 'user', content: message, at: Date.now() },
+                        { role: 'assistant', content: ev.reply || '', at: Date.now() }],
+            };
+            pendingSave = playbookWrite(saved).then(
+              () => send({ type: 'saved', id: saved.id }),
+              (err) => send({ type: 'error', message: `could not save the playbook: ${err.message}` }),
+            );
+          }
+          return;
+        }
+        send(ev);
+      });
+
+      if (result && result.error) send({ type: 'error', message: result.error });
+      else if (!settled) send({ type: 'error', message: 'the planner returned nothing' });
+      if (pendingSave) await pendingSave;
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    if (req.method === 'GET' && p === '/api/playbooks') {
+      return sendJson(res, 200, await playbookList(playbookOwner(req)));
+    }
+    {
+      const pm = p.match(/^\/api\/playbooks\/([\w-]{1,64})$/);
+      if (pm && req.method === 'GET') {
+        const pb = await playbookRead(pm[1]);
+        if (!pb || pb.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        return sendJson(res, 200, pb);
+      }
+      if (pm && req.method === 'DELETE') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const pb = await playbookRead(pm[1]);
+        if (!pb || pb.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        await fsp.rm(path.join(PLAYBOOK_DIR, `${pm[1]}.json`), { force: true });
         return sendJson(res, 200, { ok: true });
       }
     }

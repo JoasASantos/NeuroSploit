@@ -72,6 +72,14 @@ pub struct ChatRequest {
     /// Use local subscription CLI auth when available.
     #[serde(default)]
     pub subscription: bool,
+    /// Playbook mode: the `provider:model` references the console already has
+    /// configured, so the planner proposes one of those and not a model this
+    /// install cannot reach.
+    #[serde(default)]
+    pub models_available: Vec<String>,
+    /// Playbook mode: the MCP tool profiles the console already has configured.
+    #[serde(default)]
+    pub mcp_profiles: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -147,6 +155,10 @@ enum Event<'a> {
     WorkerTool { id: String, tool: String, command: String, code: i32, preview: String },
     /// One worker finished (done or error).
     WorkerDone { id: String, status: String, output: String, tools_count: usize, error: Option<String> },
+    /// A Playbook proposal. `playbook` is null when the operator only asked a
+    /// question that needs no plan. `notes` is what validation threw away, so
+    /// the operator sees a thinner plan rather than silently receiving one.
+    Playbook { reply: String, playbook: Option<serde_json::Value>, notes: Vec<String> },
     Usage { input: u64, output: u64, usd: f64 },
     Error { message: String },
     Done,
@@ -542,6 +554,9 @@ pub async fn handle(base: &Path) -> anyhow::Result<()> {
     if req.mode.eq_ignore_ascii_case("orchestrate") {
         return handle_orchestrate(base, &pool, &req, &user, &index).await;
     }
+    if req.mode.eq_ignore_ascii_case("playbook") {
+        return handle_playbook(&pool, &req, &user).await;
+    }
 
     // Tool mode: only with a run attached, and only within that run's scope.
     let anchor = if req.tools { tool_anchor(base, &req.refs) } else { None };
@@ -723,6 +738,198 @@ async fn synthesise(
             result.stopped_reason
         ),
     }
+}
+
+/// The Playbook planner.
+///
+/// Builds the system prompt from the harness's own vocabulary — the goal
+/// categories and recipe scopes come from [`harness::playbook`], not from a
+/// list typed twice — then parses, validates and hands back a proposal.
+///
+/// Three things it deliberately does NOT do, and they are the reason the
+/// planner is allowed to exist at all:
+///
+/// 1. It never returns a target or a scope. Both are blanked after parsing,
+///    whatever the model wrote. Authorization, target and scope come from the
+///    operator in the console; a planner that could set them would be a model
+///    authorizing a test.
+/// 2. It never returns an authorization or capability field, because
+///    [`harness::playbook::Playbook`] has no such field to deserialize into.
+/// 3. It does not run anything. The result is a document the operator edits and
+///    then arms.
+async fn handle_playbook(pool: &ModelPool, req: &ChatRequest, user: &str) -> anyhow::Result<()> {
+    emit(&Event::PlanStatus { phase: "planning".into(), message: "drafting an engagement Playbook…".into() });
+
+    let sys = playbook_system(req);
+    let (label, raw) = match pool.complete_routed(Task::Default, "chat:playbook", &sys, user).await {
+        Ok((m, text)) => (m.label(), text),
+        Err(e) => {
+            emit(&Event::Error { message: format!("the planner model failed: {e}") });
+            emit(&Event::Done);
+            return Ok(());
+        }
+    };
+    emit(&Event::Model { label });
+
+    // One repair attempt, and exactly one. A model that cannot produce the
+    // shape twice is not going to on the third try, and each retry is the
+    // operator's money.
+    let (reply, parsed) = match split_playbook(&raw) {
+        Ok(v) => v,
+        Err(first_err) => {
+            emit(&Event::PlanStatus {
+                phase: "repairing".into(),
+                message: "the draft was not valid JSON — asking once for a correction".into(),
+            });
+            let repair = format!(
+                "{user}\n\n# Your previous answer could not be read\n\nIt failed as: {first_err}\n\n\
+                 Return ONLY the JSON object described above, with no prose and no markdown fences."
+            );
+            match pool.complete_routed(Task::Default, "chat:playbook:repair", &sys, &repair).await {
+                Ok((_, raw2)) => match split_playbook(&raw2) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        emit(&Event::Error { message: format!("the planner did not return a usable Playbook: {e}") });
+                        emit(&Event::Done);
+                        return Ok(());
+                    }
+                },
+                Err(e) => {
+                    emit(&Event::Error { message: format!("the planner model failed on the correction: {e}") });
+                    emit(&Event::Done);
+                    return Ok(());
+                }
+            }
+        }
+    };
+
+    // A question with no plan is a legitimate answer, not a failure.
+    let Some(pb) = parsed else {
+        emit(&Event::Playbook { reply, playbook: None, notes: vec![] });
+        emit(&Event::Done);
+        return Ok(());
+    };
+
+    match harness::playbook::validate(pb) {
+        Ok(mut v) => {
+            // Target and scope are the operator's, always. Blanking them here
+            // rather than trusting the prompt is what makes that true.
+            v.playbook.target = String::new();
+            v.playbook.scope = Default::default();
+            v.notes.push(
+                "target and scope were left blank: they come from the operator in the console, never from the planner"
+                    .to_string(),
+            );
+            // Only what this install can actually reach.
+            if !req.models_available.is_empty() {
+                let before = v.playbook.models.len();
+                v.playbook.models.retain(|m| req.models_available.iter().any(|a| a == m));
+                if v.playbook.models.len() != before {
+                    v.notes.push("dropped model references this install has no key or login for".to_string());
+                }
+            }
+            if !req.mcp_profiles.is_empty() && !v.playbook.mcp_profile.is_empty()
+                && !req.mcp_profiles.contains(&v.playbook.mcp_profile)
+            {
+                v.notes.push(format!("dropped unconfigured mcp profile '{}'", v.playbook.mcp_profile));
+                v.playbook.mcp_profile = String::new();
+            }
+            let json = serde_json::to_value(&v.playbook).unwrap_or(serde_json::Value::Null);
+            emit(&Event::Playbook { reply, playbook: Some(json), notes: v.notes });
+        }
+        Err(e) => {
+            // A structural problem the operator has to see: a cycle has no safe
+            // reading, so it is reported rather than quietly reordered.
+            emit(&Event::Error { message: format!("the planner's Playbook was rejected: {e}") });
+        }
+    }
+    emit(&Event::Done);
+    Ok(())
+}
+
+/// Pull `{reply, playbook}` out of a model answer. `Ok((reply, None))` is the
+/// chat-only case: a question that needed no plan.
+fn split_playbook(raw: &str) -> Result<(String, Option<harness::playbook::Playbook>), String> {
+    let t = raw.trim();
+    let body = t
+        .strip_prefix("```json")
+        .or_else(|| t.strip_prefix("```"))
+        .map(str::trim_start)
+        .unwrap_or(t);
+    let body = body.strip_suffix("```").map(str::trim_end).unwrap_or(body);
+    let slice = match (body.find('{'), body.rfind('}')) {
+        (Some(a), Some(b)) if b > a => &body[a..=b],
+        _ => return Err("the answer contained no JSON object".into()),
+    };
+    let v: serde_json::Value = serde_json::from_str(slice).map_err(|e| e.to_string())?;
+    let reply = v.get("reply").and_then(|r| r.as_str()).unwrap_or("").trim().to_string();
+    match v.get("playbook") {
+        None | Some(serde_json::Value::Null) => Ok((reply, None)),
+        Some(inner) => {
+            let pb: harness::playbook::Playbook =
+                serde_json::from_value(inner.clone()).map_err(|e| format!("the `playbook` object did not fit: {e}"))?;
+            Ok((reply, Some(pb)))
+        }
+    }
+}
+
+/// The planner's system prompt, built from the harness's own vocabulary.
+fn playbook_system(req: &ChatRequest) -> String {
+    use harness::playbook::{GOAL_CATEGORIES, RECIPE_SCOPES};
+    let models = if req.models_available.is_empty() {
+        "(the console will choose)".to_string()
+    } else {
+        req.models_available.join(", ")
+    };
+    let profiles = if req.mcp_profiles.is_empty() { "(none configured)".to_string() } else { req.mcp_profiles.join(", ") };
+    format!(
+        r#"You are NeuroSploit's Engagement Playbook planner, talking to the operator running the test.
+
+Turn the operator's request into an editable engagement Playbook: an ordered set of phases,
+each with one clear objective. You do NOT run anything and you do NOT authorize anything —
+the operator reviews what you produce, fills in the target and the scope themselves, and
+presses Run.
+
+Respond with ONLY a JSON object, no prose outside it:
+{{
+  "reply": "1-3 sentences for the operator explaining the plan",
+  "playbook": {{
+    "name": "short label for this plan",
+    "objective": "free text: why this test runs and what counts as impact",
+    "mode": "run | whitebox | greybox",
+    "models": ["provider:model"],
+    "mcp_profile": "one of the configured profiles, or \"\"",
+    "phases": [
+      {{ "id": "recon", "label": "what this phase achieves",
+         "goal_category": "recon", "recipe_scopes": ["web"], "after": [] }}
+    ],
+    "checkpoints": ["phase ids whose high-impact steps need an explicit operator allow"],
+    "limits": {{ "max_minutes": 90, "max_tokens": 400000, "budget_usd": 25 }}
+  }}
+}}
+
+goal_category MUST be one of: {categories}
+recipe_scopes entries MUST be from: {scopes}
+models MUST come from what this install has configured: {models}
+mcp_profile MUST be one of: {profiles}
+
+RULES
+- One phase per clear objective. Usually 2-6 phases; more than that is a checklist, not a plan.
+- A phase that depends on another phase's result lists that phase's id in "after".
+  Phases with the same "after" run in the same wave.
+- Put a phase id in "checkpoints" when its work includes anything destructive, credential-dumping,
+  persistence-installing or otherwise high-impact. When in doubt, gate it.
+- NEVER write a target, a host, a URL, an IP, a scope list or an authorization reference anywhere
+  in the playbook. You do not know what the operator is authorized to touch, and a plan that
+  names a target reads as permission it cannot grant. Describe phases by what they achieve.
+- If the operator is only asking a question and wants no plan, answer it and return
+  {{"reply": "...", "playbook": null}}.
+- Write "reply", "name", "label" and "objective" in the operator's own language."#,
+        categories = GOAL_CATEGORIES.join(" · "),
+        scopes = RECIPE_SCOPES.join(" · "),
+        models = models,
+        profiles = profiles,
+    )
 }
 
 const PLANNER_SYSTEM: &str = "\
@@ -1195,5 +1402,48 @@ mod tests {
         let norm = normalize_workers(parsed.workers, 6);
         assert_eq!(norm.len(), 2);
         assert_eq!(norm[1].after, vec!["w1".to_string()]);
+    }
+
+    #[test]
+    fn split_playbook_reads_a_fenced_envelope_and_the_chat_only_case() {
+        let fenced = "```json\n{\"reply\":\"Here is the plan\",\"playbook\":{\"name\":\"P\",\
+\"phases\":[{\"id\":\"a\",\"label\":\"A\",\"goal_category\":\"recon\"}]}}\n```";
+        let (reply, pb) = split_playbook(fenced).expect("parses through the fence");
+        assert_eq!(reply, "Here is the plan");
+        assert_eq!(pb.expect("a playbook").phases.len(), 1);
+
+        // A question that needs no plan is an answer, not a failure.
+        let (reply, pb) = split_playbook(r#"{"reply":"No plan needed","playbook":null}"#).unwrap();
+        assert_eq!(reply, "No plan needed");
+        assert!(pb.is_none());
+        let (_, pb) = split_playbook(r#"{"reply":"just answering"}"#).unwrap();
+        assert!(pb.is_none());
+
+        // Prose around the object is tolerated; prose instead of it is not.
+        assert!(split_playbook("Sure!\n{\"reply\":\"ok\",\"playbook\":null}\nHope that helps").is_ok());
+        assert!(split_playbook("I cannot do that").is_err());
+        assert!(split_playbook("{ not json at all").is_err());
+    }
+
+    #[test]
+    fn the_planner_prompt_is_built_from_the_harness_vocabulary() {
+        let req = ChatRequest {
+            message: String::new(), history: vec![], refs: vec![], model: String::new(),
+            tools: false, mode: "playbook".into(), target: String::new(), workers_max: 0,
+            subscription: false,
+            models_available: vec!["anthropic:claude-opus-4-8".into()],
+            mcp_profiles: vec!["web".into()],
+        };
+        let sys = playbook_system(&req);
+        // Every category and scope the compiler accepts is offered to the model,
+        // so the two lists can never drift apart.
+        for c in harness::playbook::GOAL_CATEGORIES {
+            assert!(sys.contains(c), "category {c} missing from the prompt");
+        }
+        for sc in harness::playbook::RECIPE_SCOPES {
+            assert!(sys.contains(sc), "scope {sc} missing from the prompt");
+        }
+        assert!(sys.contains("anthropic:claude-opus-4-8"));
+        assert!(sys.contains("NEVER write a target"));
     }
 }
