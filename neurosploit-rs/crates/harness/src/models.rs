@@ -710,6 +710,10 @@ impl ChatClient {
         cmd.arg("-p").arg("--model").arg(model)
             .arg("--output-format").arg("stream-json").arg("--verbose")
             .arg("--dangerously-skip-permissions")
+            // Use the user's subscription login but ignore their personal ~/.claude
+            // setup (CLAUDE.md, output style, hooks, project settings): an output-style
+            // footer otherwise corrupts every reply so extract_findings sees no JSON.
+            .arg("--setting-sources").arg("")
             .env("IS_SANDBOX", "1");
         if provider == "zai" {
             // Z.ai GLM via the Claude Code CLI (devpack / cline / zcode): point
@@ -729,8 +733,14 @@ impl ChatClient {
             // makes the CLI switch to API-key billing and fail with
             // "Invalid API key · Fix external API key". Strip it so the CLI
             // always uses the subscription login here.
-            cmd.env_remove("ANTHROPIC_API_KEY")
-                .env_remove("ANTHROPIC_AUTH_TOKEN");
+            //
+            // ANTHROPIC_AUTH_TOKEN / ANTHROPIC_BASE_URL are different: when both
+            // are set they describe an Anthropic-compatible gateway (e.g. a
+            // local model gateway) that the CLI authenticates through. Stripping
+            // them forced the CLI onto the subscription OAuth login, which then
+            // failed with "OAuth session expired and could not be refreshed"
+            // even though the gateway login worked. Keep them when present.
+            cmd.env_remove("ANTHROPIC_API_KEY");
         }
         if let Some(mcp) = mcp_config {
             cmd.arg("--mcp-config").arg(mcp);
@@ -1067,7 +1077,7 @@ pub async fn cli_login_status(provider: &str) -> LoginStatus {
     // opencode/hermes take the probe prompt as an argv value, not stdin.
     let prompt_via_stdin = !matches!(bin, "opencode" | "hermes");
     match bin {
-        "claude" => { cmd.arg("-p").arg("--output-format").arg("text").arg("--dangerously-skip-permissions"); }
+        "claude" => { cmd.arg("-p").arg("--output-format").arg("text").arg("--dangerously-skip-permissions").arg("--setting-sources").arg(""); }
         "codex" => { cmd.arg("exec").arg("--dangerously-bypass-approvals-and-sandbox").arg("-"); }
         "opencode" => { cmd.arg("run").arg("--auto").arg("Reply with exactly: OK"); }
         "hermes" => { cmd.arg("chat").arg("--provider").arg("nous").arg("-Q").arg("--yolo").arg("-q").arg("Reply with exactly: OK"); }
