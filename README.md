@@ -226,13 +226,39 @@ Multi-model voting: `--model anthropic:claude-opus-4-8 --model openai:gpt-5.1 --
 
 ## Web Console
 
+<div align="center">
+
+### Login
+
+<img src="docs/screenshots/login-dark.png" width="600" alt="Login">
+
+</div>
+
 | Home | Dashboard |
 |:--:|:--:|
-| ![Home](docs/screenshots/home-dark.png) | ![Dashboard](docs/screenshots/dash-light.png) |
-| **Toolbox** | **Scope & safety** |
-| ![Toolbox](docs/screenshots/toolbox-dark.png) | ![Scope & safety](docs/screenshots/guardrails-light.png) |
+| ![Home](docs/screenshots/home-dark.png) | ![Dashboard](docs/screenshots/dash-dark.png) |
 
-More screens (dark and light) in [docs/screenshots](docs/screenshots).
+| Toolbox (237 tools) | Scope & Safety |
+|:--:|:--:|
+| ![Toolbox](docs/screenshots/toolbox-dark.png) | ![Scope & safety](docs/screenshots/guardrails-dark.png) |
+
+| Settings | Integrations |
+|:--:|:--:|
+| ![Settings](docs/screenshots/settings-dark.png) | ![Integrations](docs/screenshots/integrations-dark.png) |
+
+| Pentests | Projects |
+|:--:|:--:|
+| ![Pentests](docs/screenshots/pentests-dark.png) | ![Projects](docs/screenshots/projects-dark.png) |
+
+| Assets | Workflow Canvas |
+|:--:|:--:|
+| ![Assets](docs/screenshots/domains-dark.png) | ![Canvas](docs/screenshots/canvas-dark.png) |
+
+| Worker Board | |
+|:--:|:--:|
+| ![Board](docs/screenshots/board-dark.png) | |
+
+> Dark and light variants available in [docs/screenshots](docs/screenshots).
 
 ```bash
 neurosploit-web --open            # installed by setup.sh / setup.bat → http://localhost:4173

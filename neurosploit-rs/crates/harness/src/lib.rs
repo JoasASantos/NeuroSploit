@@ -140,6 +140,7 @@ pub mod browser_handoff;
 pub mod chisel_pivot;
 pub mod goals;
 pub mod keystore;
+pub mod playbook;
 pub mod threat_actors;
 pub mod toolbox;
 pub mod traces;

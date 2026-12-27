@@ -216,8 +216,45 @@ Body:
   "agents": ["sqli_error", "idor"],  // --only <name>, repeated — the lead-board selection
   "auth": "Authorization: Bearer <token>",  // target auth header — see Target auth below
   "roles": [{ "name": "admin", "header": "Authorization: Bearer ..." }],  // multi-identity access-control testing
+  "playbookId": "pb-7f3c…",  // arm a saved engagement Playbook — see Playbooks below
 }
 ```
+
+### Arming a Playbook (`playbookId`)
+
+`playbookId` names one of the signed-in operator's **saved** Playbooks. The server resolves it,
+checks the owner, writes the document to `os.tmpdir()/neurosploit-web/<job-id>.playbook.json` and
+adds `/playbook <file>` to the REPL script before `/run`. Everything else about the launch is
+unchanged: same route, same argv, same SSE stream, same `Idempotency-Key`.
+
+- A Playbook cannot be sent inline in the launch body — only a saved id arms one, and only its
+  owner's.
+- `422` when the launch is not on the interactive path (`run`/`whitebox`/`greybox` with no option
+  that forces the one-shot CLI); `404` for an unknown or another operator's id.
+- A launch **without** `playbookId` emits `/playbook clear`, so it cannot inherit a plan a previous
+  run left in the shared session file.
+- `target`, `inScope` and the capability token are **not** read from the document. The Playbook
+  names phases; these fields name the boundary. The harness refuses the run if the document asks
+  for anything the grant does not cover.
+- The job snapshot gains `playbook: {id, name}` (or `null`), so the console can say which plan a
+  run is on.
+
+### Scope config (`scope`)
+
+The boundary the operator built in **Scope & safety** — the hard allowlist, the
+exclusions and the guardrails (rate limit, destructive methods, account creation).
+The server writes it as a scope YAML to `os.tmpdir()/neurosploit-web/<job-id>.scope.yaml`
+and passes it at launch: `--scope-file` on the one-shot CLI modes,
+`--session-scope-file` on the interactive path.
+
+It is the **base** of the grant and the whole allowlist — nothing seeds the target
+into it, exactly as `run --scope-file` behaves — and `inScope` entries are added on
+top. A target outside it produces a run that is denied rather than one that is
+quietly authorized; the session says so at launch. A config whose allowlist is empty
+authorizes nothing, so it is not written and not passed.
+
+It is carried in the job record by value, so a resumed run comes back inside the
+same boundary even though the temp file may not have survived the restart.
 
 ### Target auth (`auth` / `roles`)
 
@@ -286,6 +323,81 @@ const es = new EventSource(`/api/exploit/${id}/events`);
 es.addEventListener('finding', (e) => console.log(JSON.parse(e.data).finding));
 es.addEventListener('done', () => es.close());
 ```
+
+---
+
+## Engagement Playbooks
+
+A Playbook is a reviewed engagement plan — an objective and an ordered set of phases — drafted in
+chat, edited by the operator, and compiled by the harness into the goals, scope and operator-gated
+steps a normal run already uses. See [docs/playbooks.md](../docs/playbooks.md) for the format and
+the authorization model.
+
+The planner **proposes**. It runs nothing, and it cannot authorize anything: the target, the scope
+and the authorization reference are collected from the operator at Run and never come from the
+plan. Both this server and the harness blank `target` and `scope` on every proposal, and the
+document is rebuilt from an explicit key allowlist, so an `authorization` or `capability` a model
+invents is never copied rather than merely deleted.
+
+| Method and path | Behavior |
+|---|---|
+| `POST /api/playbook/plan` | JSON `{message, history?, model?, mcpProfiles?}`. Drives `neurosploit chat` with `mode: "playbook"` — the model call lives in the harness, which owns the keys and the pool. Responds with SSE. Rate-limited with the `heavy` bucket (10/min). Same-origin only. |
+| `GET /api/playbooks` | The signed-in operator's saved Playbooks: `{id, name, at, phases, gated, armed}`. `armed` is always true — a saved Playbook is armed, never running. |
+| `GET /api/playbooks/:id` | One saved Playbook, with its notes and the chat turns that produced it. `404` for another operator's. |
+| `PUT /api/playbooks/:id` | The **operator's** own edit, under `playbook`. Unlike a planner revision this one may set `target` and `scope` — that is its purpose, and it is the operator typing. Validated: a dependency cycle returns `422` with the offending ids. Pushes a version. Same-origin only. |
+| `GET /api/playbooks/:id/versions` | History, oldest first: `{index, at, superseded_by, phases}`. |
+| `POST /api/playbooks/:id/undo` | Restores the previous version and consumes it, so a second undo steps further back. `409` when there is nothing left. Same-origin only. |
+| `POST /api/playbooks/:id/preview` | Compile this Playbook against the grant in the body (`{target, inScope, capability?, environment?, policyProfile?}`) and report what the run would do — goals, scope, gated steps — **without running anything**. `422` with `refused: true` and the harness's own wording when the compile is refused. Rate-limited with the `heavy` bucket. Same-origin only. |
+| `DELETE /api/playbooks/:id` | Removes one. Same-origin only. `404` for another operator's. |
+
+### `POST /api/playbook/plan` stream
+
+| `event: data` payload | Meaning |
+|---|---|
+| `{type:"plan_status", phase, message}` | `planning`, or `repairing` after a draft that could not be read |
+| `{type:"model", label}` | Which model answered |
+| `{type:"status", phase, message}` | The planner's own progress — `drafting an engagement Playbook…`, `revising…`, a repair attempt. Progress only; it never carries a plan |
+| `{type:"result", reply, playbook, notes}` | The proposal. `playbook` is `null` when the operator only asked a question. `notes` lists everything validation dropped |
+| `{type:"saved", id}` | The proposal is on disk, armed |
+| `{type:"error", message}` | The planner failed, or the plan was refused (a dependency cycle is refused, never reordered) |
+
+```js
+const res = await fetch('/api/playbook/plan', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ message: 'test the checkout flow end to end' }),
+});
+// text/event-stream — read it with a streaming reader, not res.json()
+```
+
+### Follow-ups
+
+Send an `id` with the message and the same route becomes a revision: the planner
+is asked for a **delta**, not a replacement, and the console applies it to the phases it already
+has. Every phase the delta does not name is carried across as the object it already was — a
+planner handed a whole plan reliably rewords the parts nobody asked about, and this is what stops
+it. An omitted key means "leave it alone"; an empty array means "make it empty".
+
+```jsonc
+{ "id": "…", "message": "split recon into mapping and parameter discovery" }
+```
+
+A revision is stripped in both layers. The harness removes `target`, `scope`, `authorization`,
+`capability`, `policy` and `environment` from the delta and from each phase inside it; this server's
+merge then sets `target` and `scope` back to the saved document's regardless. A delta is applied
+*by key*, so without that second strip an invented key would reach the operator's document without
+passing a parser that has no field for it.
+
+A revision that would make the plan unrunnable is refused with `{type:"error"}` and the saved
+document is left exactly as it was. Each accepted change pushes the previous document onto the
+version stack.
+
+Validation runs here as well as in the harness: unknown goal categories drop the phase, unknown
+recipe scopes drop the value, phase ids are regenerated rather than trusted, dangling and
+self-referencing dependencies are dropped with a note, and a real dependency cycle is refused. The
+duplication is deliberate — the planner's answer reaches this process first, so this is where a
+malformed document is stopped before it is written to disk. An unreadable draft gets exactly one
+repair attempt.
 
 ---
 

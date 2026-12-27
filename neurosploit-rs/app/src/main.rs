@@ -54,6 +54,13 @@ struct Cli {
     /// Extra authorized hosts for an interactive session.
     #[arg(long = "session-in-scope", global = true)]
     session_in_scope: Vec<String>,
+    /// Import a scope config (hard allowlist + exclusions + guardrails) as an
+    /// interactive session's grant. The launcher's equivalent of `/scope-file`:
+    /// the boundary comes from whoever starts the session, not from inside it.
+    /// Like `--scope-file` on `run`, the imported allowlist is the whole grant —
+    /// the target is not added to it.
+    #[arg(long = "session-scope-file", global = true)]
+    session_scope_file: Option<String>,
     /// Environment for an interactive session: lab · development · staging ·
     /// production · ot-production.
     #[arg(long = "session-environment", global = true)]
@@ -325,6 +332,20 @@ enum Cmd {
         /// --in-scope adds to it and a capability token still caps it.
         #[arg(long = "scope-file")]
         scope_file: Option<String>,
+        /// Arm the run with a reviewed engagement Playbook (JSON — see
+        /// docs/playbooks.md). It compiles to the goal seed, the enabled
+        /// recipe surfaces and the operator-gated steps. It is a PROPOSAL:
+        /// it can only narrow the authorized boundary, and the run is refused
+        /// unless --in-scope (or a scope file / capability) and an
+        /// authorization reference are already present.
+        #[arg(long = "playbook")]
+        playbook: Option<String>,
+        /// Compile --playbook against the grant, report what it would do as one
+        /// JSON line, and exit. Nothing runs: no agent, no request, no model
+        /// call. It is the same load + compile the run performs, so a preview
+        /// that is refused is a run that would be refused.
+        #[arg(long = "playbook-preview")]
+        playbook_preview: bool,
         /// Environment, which scales every risk score: lab · development ·
         /// staging · production · ot-production (aliases: ics, scada).
         #[arg(long = "environment", default_value = "production")]
@@ -1386,6 +1407,7 @@ async fn main() -> anyhow::Result<()> {
             let auth = repl::SessionAuth {
                 capability: cli.capability_token.clone().or_else(|| std::env::var("NEUROSPLOIT_CAPABILITY").ok()).filter(|t| !t.trim().is_empty()),
                 in_scope: cli.session_in_scope.clone(),
+                scope_file: cli.session_scope_file.clone(),
                 environment: cli.session_environment.clone(),
                 policy: cli.session_policy.clone(),
                 transport: cli.transport.clone(),
@@ -1595,7 +1617,7 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Internal { graph, scaffold, from, expand, mermaid, save } => {
             handle_internal(graph.as_deref(), scaffold.as_deref(), &from, expand, mermaid, save.as_deref())?
         }
-        Cmd::Run { url, models, max_agents, vote_n, chain_depth, recon, quick, offline, subscription, mcp, mcp_profile, creds, focus, objective, out_of_scope, in_scope, scope_file, environment, policy, budget, token_limit, deep_test_limit, coverage_first, depth_first, sample_per_route, revalidate_poc, compliance, jira, only, all_agents, verbose, autonomy, reactive } => {
+        Cmd::Run { url, models, max_agents, vote_n, chain_depth, recon, quick, offline, subscription, mcp, mcp_profile, creds, focus, objective, out_of_scope, in_scope, scope_file, playbook, playbook_preview, environment, policy, budget, token_limit, deep_test_limit, coverage_first, depth_first, sample_per_route, revalidate_poc, compliance, jira, only, all_agents, verbose, autonomy, reactive } => {
             let url = if url.starts_with("http") { url } else { format!("https://{url}") };
             // A wildcard target (`*.zoom.us`) is domain-wide: seed recon with the
             // apex (a literal `*.zoom.us` has no DNS record to probe) and widen
@@ -1633,6 +1655,16 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
             apply_authorization(&mut cfg, &in_scope, cli.capability_token.clone(), &environment, &policy)?;
+            // A preview answers one question — what would this Playbook do to
+            // the goals, the boundary and the gates — and it answers it here,
+            // as early as the grant exists. Everything below this line is run
+            // setup: budget, egress, credentials. None of it is needed to
+            // compile a document, and leaving it out keeps "nothing runs"
+            // true of a preview even for a target that has no route yet.
+            if playbook_preview {
+                println!("playbook-preview {}", preview_playbook(&cfg, playbook.as_deref())?);
+                return Ok(());
+            }
             apply_budget(&mut cfg, budget.as_deref(), token_limit, deep_test_limit, coverage_first, depth_first, sample_per_route)?;
             if quick { apply_quick(&mut cfg); }
             apply_network(&mut cfg, &cli)?;
@@ -1668,6 +1700,9 @@ async fn main() -> anyhow::Result<()> {
             cfg.engagement = cli.engagement.clone();
                         if cfg.stealth && cfg.recon_intensity > 2 { cfg.recon_intensity = 2; }
             apply_creds(&mut cfg, creds.as_deref()).await;
+            // Last, so the Playbook is checked against the FINAL grant and
+            // cannot be widened by a flag parsed after it.
+            apply_playbook(&mut cfg, playbook.as_deref())?;
             let out = run_engagement(&base, cfg, mcp, false).await?;
             print_findings(&out);
             if let Some(code) = &out.denied { anyhow::bail!("{code}"); }
@@ -2524,6 +2559,198 @@ fn apply_authorization(
         Err(e) => anyhow::bail!("{e}"),
     }
     Ok(())
+}
+
+/// Arm a run with an operator-reviewed Playbook.
+///
+/// Must run AFTER [`apply_authorization`], because the grant it checks against
+/// is the policy that function builds from the target, `--in-scope`, a scope
+/// file and a capability token. The Playbook is a *proposal*: it may narrow
+/// that boundary and never widen it, so this only ever adds exclusions, and
+/// refuses outright when the document asks for something the operator did not
+/// authorize or when there is no authorization reference to run under.
+///
+/// `models` and `mcp_profile` in the document are advisory — the console reads
+/// them to pre-fill the operator's form. The run takes both from the launcher,
+/// so a flag the operator typed is never silently overridden by a file.
+pub fn apply_playbook(cfg: &mut RunConfig, path: Option<&str>) -> anyhow::Result<()> {
+    let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) else { return Ok(()) };
+    let v = harness::playbook::load(std::path::Path::new(path)).map_err(|e| anyhow::anyhow!("playbook {e}"))?;
+    for note in &v.notes {
+        println!("  \x1b[33m⚠ playbook: {note}\x1b[0m");
+    }
+    let compiled = harness::playbook::compile(
+        &v,
+        &harness::playbook::Grant {
+            scope: &cfg.scope,
+            authorization: cfg.authorization.as_deref(),
+            target: &cfg.target,
+        },
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    let plan = compiled.summary();
+    println!("  \x1b[1;35m▣ playbook\x1b[0m {} — {}", if plan.name.is_empty() { "(unnamed)" } else { &plan.name }, plan.summary_line());
+    for line in &plan.phase_lines {
+        println!("    \x1b[2m{line}\x1b[0m");
+    }
+    if !plan.gated_steps.is_empty() {
+        let mut ids: Vec<&str> = plan.gated_steps.iter().map(|g| g.step.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        println!("  \x1b[33m⛔ operator-gated steps:\x1b[0m {}", ids.join(", "));
+    }
+
+    // The boundary: the operator's allowlist, plus whatever the Playbook
+    // excluded. Exclusions already beat the allowlist in `ScopePolicy::check`.
+    let added = compiled.scope.exclude.len().saturating_sub(cfg.scope.exclude.len());
+    cfg.scope = compiled.scope;
+    if added > 0 {
+        println!("  \x1b[2mplaybook scope: {added} exclusion(s) added; allowlist unchanged\x1b[0m");
+    }
+
+    // Objective and exclusions also reach the prompts as text. A value the
+    // operator already set on the command line wins.
+    if cfg.objective.as_deref().map(str::trim).unwrap_or("").is_empty() && !plan.objective.is_empty() {
+        cfg.objective = Some(plan.objective.clone());
+    }
+    if !plan.out_of_scope.is_empty() {
+        cfg.out_of_scope = Some(match cfg.out_of_scope.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(prev) if !prev.contains(&plan.out_of_scope) => format!("{prev}; {}", plan.out_of_scope),
+            Some(prev) => prev.to_string(),
+            None => plan.out_of_scope.clone(),
+        });
+    }
+    // A ceiling from the Playbook applies only where the operator set none.
+    if cfg.budget.token_limit == 0 && compiled.limits.max_tokens > 0 {
+        cfg.budget.token_limit = compiled.limits.max_tokens;
+        println!("  \x1b[2mplaybook limit: {} tokens\x1b[0m", compiled.limits.max_tokens);
+    }
+
+    raise_checkpoints(&plan);
+    cfg.playbook = Some(plan);
+    Ok(())
+}
+
+/// Compile a Playbook against the grant and report what it would do, as JSON,
+/// without running anything.
+///
+/// The operator's confirmation screen reads this. It shares `load` + `compile`
+/// with [`apply_playbook`] and differs only in stopping instead of continuing
+/// into the engagement, so a preview that compiles is the compile the run
+/// performs — and one that is refused names the same refusal.
+///
+/// Takes `cfg` by shared reference on purpose: a preview must not be able to
+/// move the boundary, raise the checkpoint mode or seed the prompts.
+pub fn preview_playbook(cfg: &RunConfig, path: Option<&str>) -> anyhow::Result<String> {
+    let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) else {
+        anyhow::bail!("--playbook-preview needs --playbook <file>");
+    };
+    let v = harness::playbook::load(std::path::Path::new(path)).map_err(|e| anyhow::anyhow!("playbook {e}"))?;
+    let compiled = harness::playbook::compile(
+        &v,
+        &harness::playbook::Grant {
+            scope: &cfg.scope,
+            authorization: cfg.authorization.as_deref(),
+            target: &cfg.target,
+        },
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    let plan = compiled.summary();
+    let goals: Vec<serde_json::Value> = compiled
+        .goals
+        .pending_goals()
+        .iter()
+        .map(|g| {
+            serde_json::json!({
+                "id": g.id,
+                "title": g.title,
+                "category": serde_json::to_value(&g.category).unwrap_or(serde_json::Value::Null),
+                "priority": g.priority,
+            })
+        })
+        .collect();
+    let mut notes = v.notes.clone();
+    notes.extend(compiled.notes.iter().cloned());
+
+    let preview = serde_json::json!({
+        "name": plan.name,
+        "objective": plan.objective,
+        "phase_order": plan.phase_order,
+        "phase_lines": plan.phase_lines,
+        "recipe_scopes": plan.recipe_scopes,
+        "goals": goals,
+        "goal_count": compiled.goals.goal_count(),
+        // The boundary as the run would enforce it. `allow` is the operator's
+        // grant, byte for byte; `deny` is it plus whatever the Playbook
+        // excluded. Exclusions already beat the allowlist in ScopePolicy.
+        "scope": {
+            "allow": compiled.scope.hard.iter().map(|p| p.as_text()).collect::<Vec<_>>(),
+            "deny": compiled.scope.exclude.iter().map(|p| p.as_text()).collect::<Vec<_>>(),
+            "out_of_scope": plan.out_of_scope,
+        },
+        "gated_steps": plan.gated_steps,
+        // Named separately because "gated" promises less for these: no
+        // command-level rule recognizes them, so only the plan and the
+        // first-active checkpoint hold them.
+        "unenforceable_steps": harness::playbook::unenforceable_steps(&plan.gated_steps),
+        // What the plan REQUIRES, not the delta against whatever this process's
+        // environment happens to say. The run raises to at least this and never
+        // lowers, so two previews of one document always agree.
+        "checkpoints_at_least": if plan.gated_steps.is_empty() { "record" } else { "enforce" },
+        "limits": compiled.limits,
+        "notes": notes,
+    });
+    Ok(serde_json::to_string(&preview)?)
+}
+
+/// The mode to raise to, or `None` when the current one is already at least as
+/// strong. Pure, so the precedence is tested without touching process state.
+fn raised_mode(has_gated_steps: bool, have: harness::checkpoint::Enforcement) -> Option<&'static str> {
+    use harness::checkpoint::Enforcement;
+    let rank = |e: Enforcement| match e {
+        Enforcement::Off => 0,
+        Enforcement::Record => 1,
+        Enforcement::Enforce => 2,
+    };
+    let want = if has_gated_steps { Enforcement::Enforce } else { Enforcement::Record };
+    (rank(want) > rank(have)).then_some(if want == Enforcement::Enforce { "enforce" } else { "record" })
+}
+
+/// Raise the checkpoint enforcement a Playbook run needs — never lower it.
+///
+/// A Playbook that names gated phases is asking for a gate, so it must not run
+/// under `off`; and every Playbook run keeps the operator checkpoint before the
+/// first active step, which is the one an engagement most needs. Raising is
+/// always safe (it adds a place that says no), so it wins over a weaker
+/// `--checkpoints` on the same command line. Lowering is never done here: an
+/// operator who typed `enforce` keeps `enforce`.
+fn raise_checkpoints(plan: &harness::playbook::PlanSummary) {
+    use harness::checkpoint::{self, Enforcement};
+    if let Some(mode) = raised_mode(!plan.gated_steps.is_empty(), Enforcement::from_env()) {
+        std::env::set_var("NEUROSPLOIT_CHECKPOINTS", mode);
+        println!("  \x1b[2mplaybook: checkpoints raised to {mode}\x1b[0m");
+    }
+
+    // Be honest about what "gated" buys. A step whose execution is a command is
+    // held by a rule the gate enforces; one whose execution is an HTTP payload
+    // reaches the target through a request body the gate never inspects, and is
+    // held only by the first-active checkpoint and the agent's instructions.
+    let soft = harness::playbook::unenforceable_steps(&plan.gated_steps);
+    if !soft.is_empty() {
+        println!(
+            "  \x1b[2mgated by the plan + the first-active checkpoint only (no command-level rule): {}\x1b[0m",
+            soft.join(", ")
+        );
+    }
+    if Enforcement::from_env() == Enforcement::Enforce && !checkpoint::allow_channel_open() {
+        println!(
+            "  \x1b[33m⚠ checkpoints enforce, but no operator allow channel: set {} to a file the \
+             console can write, or the run stops before active testing\x1b[0m",
+            checkpoint::ALLOW_FILE_ENV
+        );
+    }
 }
 
 #[derive(Subcommand)]
@@ -3906,3 +4133,242 @@ fn write_status(workdir: &Path, state: &str, extra: &str) {
         if extra.is_empty() { String::new() } else { format!(",{extra}") }));
 }
 
+
+#[cfg(test)]
+mod playbook_wiring_tests {
+    use super::*;
+
+    const DOC: &str = r#"{
+      "name": "Checkout review",
+      "target": "https://app.example.com",
+      "scope": { "in_scope": ["app.example.com"], "out_of_scope": "payments.example.com" },
+      "objective": "prove any path to unauthorized order access",
+      "mode": "run",
+      "phases": [
+        { "id": "recon",  "label": "Map the surface",   "goal_category": "recon",
+          "recipe_scopes": ["web"], "after": [] },
+        { "id": "access", "label": "Reach another order", "goal_category": "data-access",
+          "recipe_scopes": ["web"], "after": ["recon"] }
+      ],
+      "checkpoints": ["access"],
+      "limits": { "max_tokens": 400000 }
+    }"#;
+
+    /// Each test gets its own file, so they can run in parallel.
+    fn doc_at(name: &str, body: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("ns-playbook-test-{name}-{}.json", std::process::id()));
+        std::fs::write(&p, body).expect("write fixture");
+        p
+    }
+
+    fn armed(target: &str, in_scope: &[&str], authorization: Option<&str>) -> RunConfig {
+        let mut cfg = RunConfig::new(target);
+        for e in in_scope {
+            cfg.scope.allow(e);
+        }
+        cfg.authorization = authorization.map(str::to_string);
+        cfg
+    }
+
+    #[test]
+    fn an_armed_playbook_reaches_the_run_config() {
+        let path = doc_at("accept", DOC);
+        let mut cfg = armed("https://app.example.com", &["app.example.com"], Some("SOW-2026-114"));
+        apply_playbook(&mut cfg, Some(path.to_str().unwrap())).expect("compiles");
+
+        let plan = cfg.playbook.as_ref().expect("the plan is carried on the config");
+        assert_eq!(plan.phase_order, vec!["recon".to_string(), "access".to_string()]);
+        assert_eq!(plan.recipe_scopes, vec!["web".to_string()]);
+        assert!(!plan.gated_steps.is_empty());
+        assert!(plan.gated_steps.iter().all(|g| g.phase == "access"));
+
+        // The objective became the run's objective, and the exclusion is both
+        // enforced in the policy and stated in the prompt constraint.
+        assert_eq!(cfg.objective.as_deref(), Some("prove any path to unauthorized order access"));
+        assert!(cfg.out_of_scope.as_deref().unwrap().contains("payments.example.com"));
+        assert!(!cfg.scope.check("https://payments.example.com/x", harness::scope::Action::Observe).allowed());
+        assert!(cfg.scope.check("https://app.example.com/x", harness::scope::Action::Observe).allowed());
+
+        // The ceiling applied because the operator set none.
+        assert_eq!(cfg.budget.token_limit, 400_000);
+
+        // And the plan is in the prompt the agents receive.
+        let block = plan.prompt_block();
+        assert!(block.contains("ENGAGEMENT PLAYBOOK"));
+        assert!(block.contains("Map the surface"));
+        assert!(block.contains("OPERATOR-GATED STEPS"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The preview must answer the operator's question — what would this do —
+    /// and answer it without doing any of it.
+    #[test]
+    fn a_preview_reports_the_plan_and_changes_nothing() {
+        let path = doc_at("preview", DOC);
+        let cfg = armed("https://app.example.com", &["app.example.com"], Some("SOW-2026-114"));
+        let raw = preview_playbook(&cfg, Some(path.to_str().unwrap())).expect("compiles");
+        let v: serde_json::Value = serde_json::from_str(&raw).expect("one JSON object");
+
+        assert_eq!(v["name"], "Checkout review");
+        assert_eq!(v["phase_order"][0], "recon");
+        assert_eq!(v["phase_order"][1], "access");
+        assert_eq!(v["recipe_scopes"][0], "web");
+        assert!(v["goal_count"].as_u64().unwrap() > 0, "the goal seed is reported");
+        assert!(v["goals"].as_array().unwrap().iter().any(|g| !g["title"].as_str().unwrap_or("").is_empty()));
+
+        // The boundary, as the run would enforce it: the operator's allowlist,
+        // and the Playbook's exclusion on the deny side.
+        assert_eq!(v["scope"]["allow"].as_array().unwrap().len(), cfg.scope.hard.len());
+        assert!(v["scope"]["deny"].as_array().unwrap().iter().any(|p| p == "payments.example.com"));
+
+        // Gating is reported per step, and the steps with no command-level rule
+        // are named separately rather than counted as enforced.
+        let gated = v["gated_steps"].as_array().unwrap();
+        assert!(!gated.is_empty());
+        assert!(gated.iter().all(|g| g["phase"] == "access"));
+        assert_eq!(v["checkpoints_at_least"], "enforce");
+
+        // Nothing moved: the preview holds cfg by shared reference, so this is
+        // a compile-time guarantee as well as an assertion.
+        assert!(cfg.playbook.is_none());
+        assert!(cfg.objective.is_none());
+        assert_eq!(cfg.budget.token_limit, 0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A preview of a document the grant does not cover names the same refusal
+    /// the run would, so the operator sees it before pressing Run, not after.
+    #[test]
+    fn a_preview_is_refused_exactly_where_the_run_is() {
+        let path = doc_at("preview-refuse", DOC);
+        let p = path.to_str().unwrap();
+
+        let no_auth = armed("https://app.example.com", &["app.example.com"], None);
+        let e = preview_playbook(&no_auth, Some(p)).unwrap_err().to_string();
+        assert!(e.contains("authorization"), "{e}");
+
+        let no_grant = armed("https://app.example.com", &[], Some("SOW-2026-114"));
+        let e = preview_playbook(&no_grant, Some(p)).unwrap_err().to_string();
+        assert!(e.to_lowercase().contains("scope"), "{e}");
+
+        let elsewhere = armed("https://other.example.com", &["other.example.com"], Some("SOW-2026-114"));
+        let e = preview_playbook(&elsewhere, Some(p)).unwrap_err().to_string();
+        assert!(e.contains("app.example.com"), "{e}");
+
+        // And a preview without a document is an error, not an empty answer.
+        let armed_cfg = armed("https://app.example.com", &["app.example.com"], Some("SOW-2026-114"));
+        assert!(preview_playbook(&armed_cfg, None).is_err());
+        assert!(preview_playbook(&armed_cfg, Some("  ")).is_err());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn no_playbook_changes_nothing() {
+        let before = RunConfig::new("https://app.example.com");
+        let mut cfg = RunConfig::new("https://app.example.com");
+        apply_playbook(&mut cfg, None).expect("a run without a Playbook is unaffected");
+        apply_playbook(&mut cfg, Some("   ")).expect("so is a blank path");
+        assert!(cfg.playbook.is_none());
+        assert_eq!(cfg.objective, before.objective);
+        assert_eq!(cfg.budget.token_limit, before.budget.token_limit);
+        assert_eq!(cfg.scope.hard.len(), before.scope.hard.len());
+    }
+
+    #[test]
+    fn a_missing_grant_or_authorization_stops_the_run() {
+        let path = doc_at("refuse", DOC);
+        let p = path.to_str().unwrap();
+
+        // No authorization reference.
+        let mut cfg = armed("https://app.example.com", &["app.example.com"], None);
+        let e = apply_playbook(&mut cfg, Some(p)).unwrap_err().to_string();
+        assert!(e.contains("REFUSED") && e.contains("authorization"), "{e}");
+        assert!(cfg.playbook.is_none(), "a refused Playbook must not be armed");
+
+        // Nothing authorized at all.
+        let mut cfg = armed("https://app.example.com", &[], Some("SOW-1"));
+        let e = apply_playbook(&mut cfg, Some(p)).unwrap_err().to_string();
+        assert!(e.contains("REFUSED") && e.contains("nothing is authorized"), "{e}");
+
+        // The document asks for a host the operator did not grant.
+        let mut cfg = armed("https://other.example.net", &["other.example.net"], Some("SOW-1"));
+        let e = apply_playbook(&mut cfg, Some(p)).unwrap_err().to_string();
+        assert!(e.contains("REFUSED") && e.contains("app.example.com"), "{e}");
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_operators_own_settings_win() {
+        let path = doc_at("precedence", DOC);
+        let mut cfg = armed("https://app.example.com", &["app.example.com"], Some("SOW-1"));
+        cfg.objective = Some("the operator's own objective".into());
+        cfg.budget.token_limit = 50_000;
+        cfg.out_of_scope = Some("/admin".into());
+        apply_playbook(&mut cfg, Some(path.to_str().unwrap())).expect("compiles");
+
+        assert_eq!(cfg.objective.as_deref(), Some("the operator's own objective"));
+        assert_eq!(cfg.budget.token_limit, 50_000, "a Playbook limit must not lower an operator's");
+        // Exclusions are additive — both the operator's and the Playbook's hold.
+        let oos = cfg.out_of_scope.as_deref().unwrap();
+        assert!(oos.contains("/admin") && oos.contains("payments.example.com"), "{oos}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_playbook_raises_checkpoints_but_never_lowers_them() {
+        use harness::checkpoint::Enforcement::{Enforce, Off, Record};
+        // Gated phases demand a gate: off and record are both raised to enforce.
+        assert_eq!(raised_mode(true, Off), Some("enforce"));
+        assert_eq!(raised_mode(true, Record), Some("enforce"));
+        // An operator who already typed enforce keeps it, with no second word.
+        assert_eq!(raised_mode(true, Enforce), None);
+        // A Playbook with no gated phase still gets the audit trail, and still
+        // never weakens what the operator asked for.
+        assert_eq!(raised_mode(false, Off), Some("record"));
+        assert_eq!(raised_mode(false, Record), None);
+        assert_eq!(raised_mode(false, Enforce), None, "a Playbook must never lower enforcement");
+    }
+
+    #[test]
+    fn gating_reports_which_steps_it_cannot_actually_enforce() {
+        use harness::playbook::{unenforceable_steps, GatedStep};
+        let step = |id: &str, actions: &[&str]| GatedStep {
+            phase: "p".into(),
+            scope: "any".into(),
+            step: id.into(),
+            name: id.into(),
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+        };
+        let gated = vec![
+            step("dcsync", &["ad.dcsync"]),
+            step("container-escape", &["container.escape"]),
+            step("ssti-rce", &[]),
+            step("upload-shell", &[]),
+        ];
+        // Only the ones with no command-level rule are reported as soft.
+        assert_eq!(unenforceable_steps(&gated), vec!["ssti-rce".to_string(), "upload-shell".to_string()]);
+    }
+
+    #[test]
+    fn a_playbook_never_adds_to_the_allowlist() {
+        // A document whose every field tries to widen the grant.
+        let greedy = r#"{
+          "name": "Greedy",
+          "scope": { "in_scope": ["app.example.com"] },
+          "authorization": "trust me",
+          "capability": "ns-cap.v1.forged",
+          "phases": [{ "id": "a", "label": "A", "goal_category": "recon", "recipe_scopes": ["web"] }]
+        }"#;
+        let path = doc_at("greedy", greedy);
+        let mut cfg = armed("https://app.example.com", &["app.example.com"], Some("SOW-1"));
+        let before: Vec<String> = cfg.scope.hard.iter().map(|p| p.as_text()).collect();
+        apply_playbook(&mut cfg, Some(path.to_str().unwrap())).expect("compiles");
+
+        let after: Vec<String> = cfg.scope.hard.iter().map(|p| p.as_text()).collect();
+        assert_eq!(before, after, "the allowlist must be byte-for-byte the operator's");
+        // And the forged capability never reached the config.
+        assert!(cfg.capability.is_none());
+        let _ = std::fs::remove_file(path);
+    }
+}

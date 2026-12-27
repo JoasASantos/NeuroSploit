@@ -103,12 +103,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      # web/ has no test suite yet. Parsing it still catches the class of
-      # mistake that matters here: server.js and public/app.js are edited
-      # together with the Rust flags they drive, and a syntax error there
-      # takes the whole console down at start-up.
+      # Parsing catches the class of mistake that matters first: server.js and
+      # public/app.js are edited together with the Rust flags they drive, and a
+      # syntax error there takes the whole console down at start-up.
       - name: Syntax-check the console
         run: |
           for f in web/server.js web/public/app.js; do
             node --check "$f" && echo "ok  $f"
           done
+
+      # The suite exists and was never run here. It is hermetic: every test
+      # starts the server on port 0 with a temporary config directory and a
+      # stand-in for the CLI binary, so it reaches no network and no real
+      # target — which is what lets it run on every pull request.
+      - name: Test the console
+        run: node --test web/test/

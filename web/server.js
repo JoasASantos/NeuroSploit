@@ -27,7 +27,7 @@ const { EventEmitter } = require('node:events');
 const { StringDecoder } = require('node:string_decoder');
 
 // ---------------------------------------------------------------------------
-// PostgreSQL (optional — falls back to file storage when unavailable)
+// PostgreSQL (required in production — degrades to file storage for local dev)
 // ---------------------------------------------------------------------------
 let pgPool = null;
 try {
@@ -52,8 +52,11 @@ try {
       console.warn('  pg     : connection failed, falling back to file storage —', e.message);
       pgPool = null;
     });
+  } else if (process.env.NODE_ENV === 'production') {
+    console.error('FATAL: PostgreSQL is required in production. Set NS_PG_USER or DATABASE_URL.');
+    process.exit(1);
   }
-} catch { /* pg not installed — file fallback */ }
+} catch { /* pg module not installed — file fallback for local dev */ }
 
 async function pgQuery(sql, params = []) {
   if (!pgPool) return null;
@@ -174,6 +177,7 @@ const RUNS_DIR = path.join(ROOT, 'runs');
 // ---------------------------------------------------------------------------
 
 const CHAT_DIR = path.join(ROOT, '.neurosploit', 'chats');
+const PLAYBOOK_DIR = path.join(ROOT, '.neurosploit', 'playbooks');
 
 async function chatList() {
   try {
@@ -1188,6 +1192,29 @@ async function materializeCreds(body, jobId) {
 // file content (collectionData) or points at a path already on disk
 // (collectionPath). Uploaded content is written to a temp file so the CLI's
 // --collection flag can read it.
+/// The operator-confirmed Playbook, written where the CLI's --playbook can read
+/// it. The document is whatever POST /api/exploit resolved from `playbookId`:
+/// the saved file, owned by this operator, already normalized. The launch body
+/// cannot carry a Playbook inline — one source of truth, and one that was
+/// reviewed.
+///
+/// Note what is NOT taken from it: target, scope, capability. Those reach the
+/// harness only through authArgs(), from the fields the operator filled in on
+/// the launch form. The Playbook names phases; the operator names the boundary.
+function playbookFile(jobId) {
+  return path.join(os.tmpdir(), 'neurosploit-web', `${jobId}.playbook.json`);
+}
+
+async function materializePlaybook(body, jobId) {
+  const doc = body.playbook;
+  if (!doc || typeof doc !== 'object') return undefined;
+  const dir = path.join(os.tmpdir(), 'neurosploit-web');
+  await fsp.mkdir(dir, { recursive: true });
+  const file = playbookFile(jobId);
+  await fsp.writeFile(file, JSON.stringify(doc, null, 2));
+  return file;
+}
+
 async function materializeCollection(body, jobId) {
   if (body.collectionPath) return body.collectionPath; // path on disk wins
   if (!body.collectionData) return undefined;
@@ -1196,6 +1223,337 @@ async function materializeCollection(body, jobId) {
   const file = path.join(dir, `${jobId}.collection.json`);
   await fsp.writeFile(file, body.collectionData);
   return file;
+}
+
+
+// ---------------------------------------------------------------------------
+// Engagement Playbooks — the chat planner's output, validated here as well as
+// in the harness.
+//
+// The harness compiles a Playbook and enforces the boundary; this layer is the
+// second check, and it is not redundant. The planner's answer arrives here
+// first, so this is where a malformed or over-reaching document is stopped
+// before it is ever written to disk or shown to the operator as a plan. The
+// rules below mirror `crates/harness/src/playbook.rs` deliberately: if the two
+// ever disagree, the operator sees the stricter of the two, which is the
+// direction a disagreement should fail in.
+//
+// Two properties this file is responsible for:
+//
+//  * Nothing a model wrote can carry authorization. The output is rebuilt from
+//    an explicit key allowlist, so `authorization`, `capability`, a top-level
+//    `in_scope` or any other invented field cannot survive — not because they
+//    are deleted one by one, but because they are never copied.
+//  * Target and scope are the operator's. They are blanked here even though the
+//    harness blanks them too, because a planner proposal that showed a target
+//    would read to an operator as a target that had been authorized.
+// ---------------------------------------------------------------------------
+
+const PB_CATEGORIES = [
+  'recon', 'initial-access', 'credential-access', 'privesc',
+  'lateral', 'data-access', 'persistence', 'impact', 'custom',
+];
+const PB_SCOPES = ['web', 'cloud', 'container', 'network', 'ad', 'host'];
+const PB_MODES = ['run', 'whitebox', 'greybox'];
+
+function pbCleanId(raw) {
+  return String(raw ?? '')
+    .trim().toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function pbNum(v, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(Math.floor(n * 1000) / 1000, max);
+}
+
+/**
+ * Validate and normalize a Playbook document.
+ *
+ * Returns { playbook, notes }. Throws an Error with `.cycle` set when the
+ * phase dependencies form a cycle — the one problem with no safe reading,
+ * since guessing an order would quietly reorder the engagement.
+ */
+function normalizePlaybook(raw) {
+  const notes = [];
+  const src = raw && typeof raw === 'object' ? raw : {};
+
+  const phases = [];
+  const seen = new Set();
+  const incoming = Array.isArray(src.phases) ? src.phases : [];
+  for (let i = 0; i < incoming.length; i += 1) {
+    const ph = incoming[i] && typeof incoming[i] === 'object' ? incoming[i] : {};
+    const label = String(ph.label ?? '').trim();
+    const category = String(ph.goal_category ?? '').trim().toLowerCase();
+    if (!PB_CATEGORIES.includes(category)) {
+      notes.push(`phase '${label || `#${i + 1}`}' dropped — unknown goal category '${category}' (known: ${PB_CATEGORIES.join(', ')})`);
+      continue;
+    }
+    const proposed = pbCleanId(ph.id);
+    let id = proposed;
+    if (!id || seen.has(id)) {
+      id = `p${phases.length + 1}`;
+      if (proposed) notes.push(`phase id '${proposed}' replaced with '${id}' (empty or duplicate)`);
+    }
+    seen.add(id);
+    const scopes = [];
+    for (const s of Array.isArray(ph.recipe_scopes) ? ph.recipe_scopes : []) {
+      const v = String(s ?? '').trim().toLowerCase();
+      if (!v) continue;
+      if (!PB_SCOPES.includes(v)) { notes.push(`phase '${id}': unknown recipe scope '${v}' dropped`); continue; }
+      if (!scopes.includes(v)) scopes.push(v);
+    }
+    phases.push({
+      id,
+      label: label || `Phase ${phases.length + 1}`,
+      goal_category: category,
+      recipe_scopes: scopes,
+      after: Array.isArray(ph.after) ? ph.after : [],
+    });
+  }
+  if (!phases.length) throw new Error('a Playbook needs at least one phase');
+
+  // Dependencies: a typo is dropped, a cycle is refused.
+  const valid = new Set(phases.map((x) => x.id));
+  for (const ph of phases) {
+    const deps = [];
+    for (const d of ph.after) {
+      const dep = pbCleanId(d);
+      if (dep === ph.id) { notes.push(`phase '${ph.id}': dependency on itself dropped`); continue; }
+      if (!valid.has(dep)) { notes.push(`phase '${ph.id}': dependency on unknown phase '${dep}' dropped`); continue; }
+      if (!deps.includes(dep)) deps.push(dep);
+    }
+    ph.after = deps;
+  }
+
+  // Kahn, keeping document order among phases ready at the same time, so a
+  // valid Playbook always normalizes to the same sequence.
+  const ordered = [];
+  const done = new Set();
+  let rest = phases.slice();
+  while (rest.length) {
+    const ready = rest.filter((x) => x.after.every((d) => done.has(d)));
+    if (!ready.length) {
+      const err = new Error(`phase dependencies form a cycle: ${rest.map((x) => x.id).join(' \u2192 ')}`);
+      err.cycle = rest.map((x) => x.id);
+      throw err;
+    }
+    for (const x of ready) { ordered.push(x); done.add(x.id); }
+    rest = rest.filter((x) => !done.has(x.id));
+  }
+
+  const checkpoints = [];
+  for (const c of Array.isArray(src.checkpoints) ? src.checkpoints : []) {
+    const id = pbCleanId(c);
+    if (!valid.has(id)) { notes.push(`checkpoint on unknown phase '${id}' dropped`); continue; }
+    if (!checkpoints.includes(id)) checkpoints.push(id);
+  }
+
+  let mode = String(src.mode ?? '').trim().toLowerCase();
+  if (!mode) mode = 'run';
+  else if (!PB_MODES.includes(mode)) { notes.push(`unknown mode '${mode}' — using 'run'`); mode = 'run'; }
+
+  // Rebuilt from an allowlist: an invented key cannot survive because it is
+  // never copied. `target` and `scope` stay blank — they are the operator's.
+  const playbook = {
+    name: String(src.name ?? '').trim(),
+    target: '',
+    scope: { in_scope: [], out_of_scope: '' },
+    objective: String(src.objective ?? '').trim(),
+    mode,
+    models: (Array.isArray(src.models) ? src.models : []).map((x) => String(x ?? '').trim()).filter(Boolean),
+    mcp_profile: String(src.mcp_profile ?? '').trim(),
+    phases: ordered,
+    checkpoints,
+    limits: {
+      max_minutes: pbNum(src.limits?.max_minutes, 10080),
+      max_tokens: pbNum(src.limits?.max_tokens, 100_000_000),
+      budget_usd: pbNum(src.limits?.budget_usd, 1_000_000),
+    },
+    notify: src.notify && typeof src.notify === 'object' && !Array.isArray(src.notify) ? src.notify : {},
+  };
+  return { playbook, notes };
+}
+
+
+/**
+ * Apply a planner delta to a Playbook, leaving everything it did not name alone.
+ *
+ * An omitted key means "leave it alone" and an empty array means "make it
+ * empty" — collapsing the two would make it impossible to clear a list, and
+ * impossible to leave one be.
+ *
+ * Phases are matched by id: an id that exists is REPLACED in full, a new id is
+ * appended, and `remove` deletes by id. Every phase the delta did not name is
+ * carried across as the very object it already was, so a follow-up that asked
+ * about two phases cannot reword the other four.
+ */
+function applyPlaybookEdit(current, edit) {
+  const notes = [];
+  const next = { ...current };
+  const e = edit && typeof edit === 'object' ? edit : {};
+
+  for (const key of ['name', 'objective', 'mode', 'mcp_profile']) {
+    if (typeof e[key] === 'string') next[key] = e[key];
+  }
+  if (Array.isArray(e.models)) next.models = e.models.map(String);
+  if (Array.isArray(e.checkpoints)) next.checkpoints = e.checkpoints.map(String);
+  if (e.limits && typeof e.limits === 'object') next.limits = { ...current.limits, ...e.limits };
+  if (e.notify && typeof e.notify === 'object' && !Array.isArray(e.notify)) next.notify = e.notify;
+
+  // Target and scope are never part of a revision. They are the operator's,
+  // and the harness strips them too — this is the second place, because a
+  // delta is merged by key and would otherwise reach the document directly.
+  next.target = current.target ?? '';
+  next.scope = current.scope ?? { in_scope: [], out_of_scope: '' };
+
+  const removed = new Set((Array.isArray(e.remove) ? e.remove : []).map((x) => pbCleanId(x)));
+  const replacements = new Map();
+  const appended = [];
+  for (const ph of Array.isArray(e.phases) ? e.phases : []) {
+    if (!ph || typeof ph !== 'object') continue;
+    const id = pbCleanId(ph.id);
+    if (!id) { notes.push('a revised phase had no usable id and was ignored'); continue; }
+    if (removed.has(id)) { notes.push(`phase '${id}' was both revised and removed — the removal wins`); continue; }
+    if ((current.phases || []).some((x) => x.id === id)) replacements.set(id, { ...ph, id });
+    else appended.push({ ...ph, id });
+  }
+
+  const phases = [];
+  for (const ph of current.phases || []) {
+    if (removed.has(ph.id)) { notes.push(`phase '${ph.id}' removed`); continue; }
+    if (replacements.has(ph.id)) { notes.push(`phase '${ph.id}' replaced`); phases.push(replacements.get(ph.id)); continue; }
+    phases.push(ph); // untouched: the same object, not a re-derivation of it
+  }
+  for (const ph of appended) { notes.push(`phase '${ph.id}' added`); phases.push(ph); }
+  next.phases = phases;
+
+  for (const id of removed) {
+    if (!(current.phases || []).some((x) => x.id === id)) notes.push(`removal of unknown phase '${id}' ignored`);
+  }
+  return { merged: next, notes };
+}
+
+/**
+ * Push the current state onto the version stack. The newest is last.
+ *
+ * A version holds the document as it was BEFORE a change, so it is labelled
+ * with the change that replaced it — `superseded_by` — and not with the reply
+ * that produced it. Labelling it the other way round reads, in a history list,
+ * as though each entry were the result of the change named beside it.
+ */
+function pbPushVersion(saved, supersededBy) {
+  const versions = Array.isArray(saved.versions) ? saved.versions : [];
+  versions.push({ at: Date.now(), superseded_by: supersededBy || '', playbook: saved.playbook });
+  // Bounded: a long revision session should not grow a file without limit.
+  saved.versions = versions.slice(-50);
+}
+
+async function playbookWrite(pb) {
+  await fsp.mkdir(PLAYBOOK_DIR, { recursive: true });
+  atomicWriteSync(path.join(PLAYBOOK_DIR, `${pb.id}.json`), JSON.stringify(pb, null, 2));
+}
+
+async function playbookRead(id) {
+  if (!/^[\w-]{1,64}$/.test(id)) return null;
+  return readJsonSafe(path.join(PLAYBOOK_DIR, `${id}.json`), null);
+}
+
+/// Compile a Playbook against the grant the operator is about to launch with,
+/// and report what it would do — without running it.
+///
+/// The compile lives in the harness, so this spawns the same binary the run
+/// does and reads back one JSON line. It deliberately does NOT reimplement the
+/// decision here: the console's job is to show the operator the harness's
+/// answer, not a second opinion that could disagree with it.
+///
+/// The grant flags mirror what a web run actually gets: --session-in-scope and
+/// the launcher's own `lab`/`web` defaults become --in-scope/--environment/
+/// --policy on the `run` subcommand, which feed the same apply_authorization.
+/// Egress, sandbox and C2 are left out on purpose — none of them is part of the
+/// boundary the compile checks, and the preview returns before they are read.
+async function previewPlaybook(doc, grant) {
+  if (!BIN) throw new Error('neurosploit binary not found — run `cargo build --release` in neurosploit-rs/');
+  const target = String((grant && grant.target) || doc.target || '').trim();
+  if (!target) throw new Error('set the target first — a Playbook compiles against the grant, and the grant is seeded from it');
+
+  const dir = path.join(os.tmpdir(), 'neurosploit-web');
+  await fsp.mkdir(dir, { recursive: true });
+  const file = path.join(dir, `preview-${crypto.randomUUID()}.json`);
+  await fsp.writeFile(file, JSON.stringify(doc, null, 2));
+
+  const args = [
+    'run', target,
+    '--playbook', file,
+    '--playbook-preview',
+    '--environment', String((grant && grant.environment) || 'lab'),
+    '--policy', String((grant && grant.policyProfile) || 'web'),
+  ];
+  for (const entry of (grant && grant.inScope) || []) args.push('--in-scope', String(entry));
+  if (grant && grant.capability) args.push('--capability-token', String(grant.capability));
+
+  // The authorization reference, and nothing else. It is the one value in the
+  // run's environment the compile actually reads (apply_authorization), and a
+  // preview that returns before any model call has no use for API keys.
+  const env = {};
+  const authz = engagementAuthorization();
+  if (authz) env.NEUROSPLOIT_AUTHORIZATION = authz;
+
+  try {
+    const { stdout, stderr, code } = await runBinary(args, 60000, env);
+    const line = stdout.split('\n').reverse().find((l) => l.startsWith('playbook-preview '));
+    if (!line) {
+      const why = (stderr || stdout).trim().split('\n').filter(Boolean).pop() || `exited ${code}`;
+      throw new Error(why.replace(/^Error:\s*/, ''));
+    }
+    return JSON.parse(line.slice('playbook-preview '.length));
+  } finally {
+    fsp.rm(file, { force: true }).catch(() => {});
+  }
+}
+
+/// Run the harness binary to completion and collect its output. Used by the
+/// Playbook preview, which is a pure compile — no engagement, no streaming.
+function runBinary(args, timeoutMs, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(BIN, args, { cwd: ROOT, env: { ...process.env, ...(env || {}) } });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } reject(new Error('the preview timed out')); }, timeoutMs);
+    child.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
+    child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+    child.on('error', (err) => { clearTimeout(timer); reject(err); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ stdout, stderr, code }); });
+  });
+}
+
+/** Saved playbooks belonging to `owner`, newest first. */
+async function playbookList(owner) {
+  let names = [];
+  try { names = await fsp.readdir(PLAYBOOK_DIR); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    if (!n.endsWith('.json')) continue;
+    const pb = await readJsonSafe(path.join(PLAYBOOK_DIR, n), null);
+    if (!pb || pb.owner !== owner) continue;
+    out.push({
+      id: pb.id,
+      name: pb.playbook?.name || 'Untitled playbook',
+      at: pb.at || 0,
+      phases: (pb.playbook?.phases || []).length,
+      gated: (pb.playbook?.checkpoints || []).length,
+      // A saved Playbook is ARMED, never running. There is no state here that
+      // a run could be started from without the operator pressing Run.
+      armed: true,
+    });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+function playbookOwner(req) {
+  return (req.authUser && req.authUser.username) || 'dev';
 }
 
 // ---------------------------------------------------------------------------
@@ -1853,6 +2211,36 @@ async function listRuns() {
       hasReport: false,
     });
   }
+  // Merge workflow runs from PostgreSQL into the pentests list
+  if (pgPool) {
+    try {
+      const wfRes = await pgQuery(`SELECT w.id, w.workflow_id, w.target_url, w.title, w.status, w.source, w.created_at, w.started_at, w.finished_at,
+        (SELECT count(*) FROM workflow_workers ww WHERE ww.workflow_id = w.id) as worker_count,
+        w.tokens_in, w.tokens_out, w.cost_usd
+        FROM workflows w ORDER BY w.created_at DESC LIMIT 200`);
+      const onDiskWf = new Set(runs.map(r => r.id));
+      for (const wf of (wfRes?.rows || [])) {
+        const fakeId = `wf-${wf.workflow_id}`;
+        if (onDiskWf.has(fakeId)) continue;
+        const stMap = { planning: 'running', running: 'running', completed: 'complete', failed: 'interrupted', idle: 'complete' };
+        runs.push({
+          id: fakeId,
+          ts: Math.floor(new Date(wf.created_at).getTime() / 1000),
+          name: wf.title || wf.target_url || fakeId,
+          target: wf.target_url || '',
+          projectId: null,
+          state: stMap[wf.status] || wf.status || 'complete',
+          mode: 'workflow',
+          findings: 0,
+          severities: {},
+          hasReport: false,
+          source: wf.source || 'workflow',
+          workflowId: wf.id,
+          workerCount: parseInt(wf.worker_count) || 0,
+        });
+      }
+    } catch {}
+  }
   runs.sort((a, b) => b.ts - a.ts);
   return runs;
 }
@@ -2362,6 +2750,7 @@ class Job extends EventEmitter {
       interrupted: !!this.interrupted,
       resumable: !!this.resumable,
       agentStatus: this.agentStatus || {},
+      playbook: this.playbook || null,
     };
   }
 }
@@ -2875,6 +3264,12 @@ async function startJob(body) {
 function authArgs(body) {
   const args = [];
   if (body.capability) args.push('--capability-token', body.capability);
+  // The scope config the operator built in the console. It is the BASE of the
+  // grant — the in-scope entries below add to it — and it carries the
+  // exclusions and the rate guardrails, which have no other way in. Launcher
+  // level, like the rest of this function: a session must not be able to
+  // reimport its own boundary once it is running.
+  if (body.scopePath) args.push('--session-scope-file', body.scopePath);
   for (const entry of body.inScope || []) args.push('--session-in-scope', entry);
   if (body.environment) args.push('--session-environment', body.environment);
   if (body.policyProfile) args.push('--session-policy', body.policyProfile);
@@ -2938,6 +3333,15 @@ function sanitizeLaunch(body) {
     c2Authorization: body.c2Authorization || undefined,
     c2Persistence: !!body.c2Persistence,
     c2Lateral: !!body.c2Lateral,
+    // The Playbook this run was launched with, by value. Not by id: the saved
+    // document can be edited or deleted after launch, and a resumed run must
+    // continue the engagement it started, not a later draft of it.
+    playbookId: body.playbookId || undefined,
+    playbook: body.playbook && typeof body.playbook === 'object' ? body.playbook : undefined,
+    // The scope config, by value: a resumed run must come back inside the same
+    // boundary it started in, and the temp file it was written to may not have
+    // survived the restart.
+    scope: body.scope && typeof body.scope === 'object' ? body.scope : undefined,
   };
 }
 
@@ -2962,16 +3366,22 @@ function buildReplScript(body) {
   if (body.collectionPath) lines.push(`/collection ${body.collectionPath}`);
   if (body.research) lines.push(`/research on`);
   // Settings the wizard collects that are NOT already applied as launch flags
-  // (authArgs) or the scope file. Emitted via the REPL's own commands so a web
-  // run enforces exactly what a typed session would. Capability, in-scope,
-  // intercept, sandbox, OOB, environment, policy and the scope allowlist are
-  // handled at launch in authArgs()/materializeScope() — do not re-emit them here.
+  // (authArgs). Emitted via the REPL's own commands so a web run enforces
+  // exactly what a typed session would. Capability, in-scope, intercept,
+  // sandbox, OOB, environment, policy and the scope file are handled at launch
+  // in authArgs() — do not re-emit them here.
   if (body.classes) lines.push(`/class ${Array.isArray(body.classes) ? body.classes.join(',') : body.classes}`);
   if (body.revalidatePoc) lines.push('/revalidate on');
   if (body.budget && body.budget !== 'unlimited') lines.push(`/budget ${body.budget}`);
   if (body.tokenLimit) lines.push(`/budget token ${body.tokenLimit}`);
   for (const fw of body.compliance || []) lines.push(`/compliance ${fw}`);
   lines.push((body.agents || []).length ? `/only ${body.agents.join(',')}` : '/only clear');
+  // The reviewed Playbook. `clear` matters as much as the arm: a REPL session
+  // persists its settings to .neurosploit/session.json, which every web run in
+  // this project shares, so a run launched without a Playbook must say so
+  // rather than silently inherit the last one armed. Same reason as
+  // `/only clear` below.
+  lines.push(body.playbookPath ? `/playbook ${body.playbookPath}` : '/playbook clear');
   // Economy preset last, so it wins over the per-knob settings above.
   if (body.quick) lines.push('/quick');
   // Options with no global flag, set through the session's own commands.
@@ -2993,7 +3403,8 @@ async function startJobViaRepl(body) {
   const id = crypto.randomUUID();
   const credsPath = await materializeCreds(body, id);
   const collectionPath = await materializeCollection(body, id);
-  const script = buildReplScript({ ...body, creds: credsPath, collectionPath });
+  const playbookPath = await materializePlaybook(body, id);
+  const script = buildReplScript({ ...body, creds: credsPath, collectionPath, playbookPath });
   const scopePath = await materializeScope(body, id);
   const auth = authArgs({ ...body, scopePath });
   const job = new Job(id, BIN, auth, body.repo || body.target || '', body.name || '');
@@ -3001,6 +3412,7 @@ async function startJobViaRepl(body) {
   job.projectId = body.projectId || null;
   job.dupKey = `${body.mode || 'run'} ${body.target || body.repo || ''}`;
   job.repl = true;
+  job.playbook = body.playbook ? { id: body.playbookId || '', name: String(body.playbook.name || '') } : null;
   // Non-secret params needed to relaunch this job after a restart. No API keys,
   // no creds-file contents — only what rebuilds the engagement shape so a
   // resumed REPL can `/continue` the harness checkpoint.
@@ -3064,7 +3476,25 @@ async function startJobViaRepl(body) {
 /// findings) so the browser's live view simply resumes streaming.
 function relaunchJobViaRepl(job) {
   const launch = job.launch || {};
-  const auth = authArgs(launch);
+  // Rewrite the scope config before rebuilding the argv: the resumed session
+  // has to come back inside the same boundary, and the temp file from the
+  // original launch may be gone. Written synchronously because this function is.
+  let scopePath;
+  if (launch.scope && typeof launch.scope === 'object') {
+    try {
+      const hard = (Array.isArray(launch.scope.hard) ? launch.scope.hard : String(launch.scope.hard || '').split(/[\n,;]+/))
+        .map((x) => String(x).trim()).filter(Boolean);
+      if (hard.length) {
+        scopePath = path.join(os.tmpdir(), 'neurosploit-web', `${job.id}.scope.yaml`);
+        fs.mkdirSync(path.dirname(scopePath), { recursive: true });
+        atomicWriteSync(scopePath, buildScopeYaml(launch.scope));
+      }
+    } catch (err) {
+      scopePath = undefined;
+      job.push({ type: 'log', line: `[web] could not rewrite the scope config: ${err.message} — resuming on the in-scope entries alone` });
+    }
+  }
+  const auth = authArgs({ ...launch, scopePath });
   job.repl = true;
   job.done = false;
   job.exitCode = null;
@@ -3117,6 +3547,23 @@ function relaunchJobViaRepl(job) {
   const script = [];
   if (launch.subscription !== undefined) script.push(`/sub ${launch.subscription ? 'on' : 'off'}`);
   if ((launch.models || []).length) script.push(`/model ${launch.models.join(',')}`);
+  // Re-arm the Playbook this job launched with: /continue on an interrupted run
+  // rebuilds the engagement from the session, so the plan has to be back in it
+  // before the harness compiles the continuation. Written again rather than
+  // assumed present, since the temp file may not have survived the restart.
+  if (launch.playbook && typeof launch.playbook === 'object') {
+    try {
+      const file = playbookFile(job.id);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      atomicWriteSync(file, JSON.stringify(launch.playbook, null, 2));
+      script.push(`/playbook ${file}`);
+    } catch (err) {
+      job.push({ type: 'log', line: `[web] could not re-arm the playbook: ${err.message} — resuming without it` });
+      script.push('/playbook clear');
+    }
+  } else {
+    script.push('/playbook clear');
+  }
   script.push('/continue');
   for (const line of script) child.stdin.write(line + '\n');
   persistJob(job);
@@ -3145,6 +3592,9 @@ function loadPersistedJobs() {
     job.startedAt = rec.startedAt || Date.now();
     job.repl = !!rec.interactive;
     job.launch = rec.launch || null;
+    job.playbook = rec.playbook || (rec.launch && rec.launch.playbook
+      ? { id: rec.launch.playbookId || '', name: String(rec.launch.playbook.name || '') }
+      : null);
     if (rec.launch) job.dupKey = `${rec.launch.mode || 'run'} ${rec.launch.target || rec.launch.repo || ''}`;
     job.feed = rec.feedTail || [];
     job.child = null;
@@ -3827,7 +4277,7 @@ const RATE_WINDOW_MS = 60_000;
 const RATE_LIMITS = [
   { name: 'launch', max: 6, match: (m, p) => m === 'POST' && (p === '/api/exploit' || p === '/api/repl') },
   { name: 'stdin', max: 120, match: (m, p) => m === 'POST' && (/^\/api\/exploit\/[^/]+\/input$/.test(p) || /^\/api\/repl\/[^/]+\/input$/.test(p)) },
-  { name: 'heavy', max: 10, match: (m, p) => m !== 'GET' && m !== 'HEAD' && (p === '/api/keys' || /^\/api\/keys\/(verify|detect)$/.test(p) || p.startsWith('/api/leads/') || /\/retests?(?:\/|$)/.test(p)) },
+  { name: 'heavy', max: 10, match: (m, p) => m !== 'GET' && m !== 'HEAD' && (p === '/api/keys' || /^\/api\/keys\/(verify|detect)$/.test(p) || p.startsWith('/api/leads/') || p === '/api/playbook/plan' || /^\/api\/playbooks\/[\w-]{1,64}\/preview$/.test(p) || /\/retests?(?:\/|$)/.test(p)) },
 ];
 const rateBuckets = new Map();
 function rateLimit(req, p) {
@@ -4008,6 +4458,18 @@ async function handleRequest(req, res, webAuth) {
 
     // ---- cross-run campaign memory (read-only, secrets redacted) ----
     if (req.method === 'GET' && p === '/api/campaign') {
+      const pgTech = await pgQuery(
+        'SELECT technique AS key, success_count AS works, (success_count + fail_count) AS total, confidence AS hit FROM learned_techniques WHERE success_count > 0 ORDER BY confidence DESC LIMIT 50'
+      );
+      if (pgTech?.rows?.length) {
+        const pgCreds = await pgQuery('SELECT COUNT(*) AS cnt FROM credentials');
+        const pgAssets = await pgQuery('SELECT COUNT(*) AS cnt FROM assets');
+        return sendJson(res, 200, {
+          techniques: pgTech.rows.map(r => ({ technique: r.key, works: parseInt(r.works), total: parseInt(r.total), hit: parseFloat(r.hit) })),
+          credentialCount: parseInt(pgCreds?.rows?.[0]?.cnt || 0),
+          assetCount: parseInt(pgAssets?.rows?.[0]?.cnt || 0),
+        });
+      }
       const base = process.env.NEUROSPLOIT_CAMPAIGN_DIR || path.join(process.cwd(), '.neurosploit', 'campaign');
       let store = { techniques: {}, credentials: [], assets: [] };
       try { store = JSON.parse(await fsp.readFile(path.join(base, 'state.json'), 'utf8')); } catch { /* no store yet */ }
@@ -4175,6 +4637,20 @@ async function handleRequest(req, res, webAuth) {
       const replMode = body.mode || 'run';
       const replCapable = ['run', 'whitebox', 'greybox'].includes(replMode)
         && !replBlockers(body.extraArgs, replMode).length;
+      // A Playbook comes from the operator's saved, reviewed document — never
+      // inline in the launch body, and never from another operator. Only the
+      // phases travel: target, scope and capability stay with the form fields
+      // below, which is what authArgs() turns into the grant.
+      if (body.playbookId) {
+        if (!replCapable) {
+          return sendJson(res, 422, { error: 'a Playbook needs the interactive path — run/whitebox/greybox with no option that forces the one-shot CLI' });
+        }
+        const saved = await playbookRead(String(body.playbookId));
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        body.playbook = saved.playbook;
+      } else {
+        delete body.playbook;
+      }
       const job = replCapable ? await startJobViaRepl(body) : await startJob(body);
       const response = { id: job.id, interactive: !!job.repl };
       if (idemKey) {
@@ -4501,6 +4977,245 @@ async function handleRequest(req, res, webAuth) {
         stopActiveChat(act, 'Stopped by user');
         await waitChatFinished(act);
         return sendJson(res, 200, { ok: true });
+      }
+    }
+
+    // ── Engagement Playbooks ──────────────────────────────────────────────
+    // The planner produces a PROPOSAL. Saving one arms it; nothing here runs
+    // anything, and the document it writes carries no target, no scope and no
+    // authorization — those are collected from the operator at Run.
+    if (req.method === 'POST' && p === '/api/playbook/plan') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+      if (!BIN) return sendJson(res, 500, { error: 'neurosploit binary not found' });
+      const body = await readBody(req, 1_000_000);
+      const message = String(body.message || '').trim();
+      if (!message) return sendJson(res, 400, { error: 'empty message' });
+      const owner = playbookOwner(req);
+
+      // With an id, this is a FOLLOW-UP on a plan the operator already has:
+      // the planner is asked for a delta and the phases it does not name are
+      // kept as they are, rather than coming back reworded.
+      let base = null;
+      if (body.id != null) {
+        const id = String(body.id);
+        base = await playbookRead(id);
+        if (!base || base.owner !== owner) return sendJson(res, 404, { error: 'no such playbook' });
+      }
+
+      if (!await sseInit(req, res)) return;
+      const send = (ev) => sseSend(res, 'data', ev);
+      let settled = false;
+      // The save starts inside the (synchronous) event callback but finishes
+      // after it, so the stream has to wait for it — otherwise the operator is
+      // told the plan is ready and the `saved` id never arrives.
+      let pendingSave = null;
+
+      const result = await chatAsk({
+        message,
+        history: Array.isArray(body.history) ? body.history.slice(-20) : [],
+        model: String(body.model || ''),
+        mode: 'playbook',
+        subscription: !!body.subscription,
+        // Only what this install can actually reach, so the planner does not
+        // propose a model there is no key or login for.
+        models_available: [...apiKeys.keys()].flatMap((prov) => {
+          const pr = PROVIDERS.find((P) => P.key === prov);
+          return pr && pr.models ? pr.models.map((mo) => `${prov}:${mo}`) : [];
+        }).slice(0, 60),
+        mcp_profiles: Array.isArray(body.mcpProfiles) ? body.mcpProfiles.map(String) : [],
+        playbook_base: base ? base.playbook : undefined,
+      }, (ev) => {
+        // The planner's own progress, forwarded as it arrives: drafting, a
+        // repair attempt, revising. Without it the panel shows a spinner with
+        // nothing behind it while a model call runs for twenty seconds.
+        if (ev.type === 'plan_status') {
+          send({ type: 'status', phase: ev.phase || '', message: ev.message || '' });
+          return;
+        }
+        if (ev.type === 'playbook_edit') {
+          settled = true;
+          if (!ev.edit) { send({ type: 'result', reply: ev.reply || '', playbook: base.playbook, notes: ev.notes || [] }); return; }
+          const applied = applyPlaybookEdit(base.playbook, ev.edit);
+          let normalized;
+          let notes = (Array.isArray(ev.notes) ? ev.notes : []).concat(applied.notes);
+          try {
+            const n = normalizePlaybook(applied.merged);
+            normalized = n.playbook;
+            // normalizePlaybook blanks target and scope because a PLANNER must
+            // not set them. A revision is of a document the operator may have
+            // already filled in, so theirs are carried across — from the saved
+            // document and never from the revision.
+            normalized.target = base.playbook.target ?? '';
+            normalized.scope = base.playbook.scope ?? { in_scope: [], out_of_scope: '' };
+            notes = notes.concat(n.notes);
+          } catch (err) {
+            // A revision that would make the plan unrunnable is refused and the
+            // saved document is left exactly as it was.
+            send({ type: 'error', message: `the revision was rejected: ${err.message}` });
+            return;
+          }
+          send({ type: 'result', reply: ev.reply || '', playbook: normalized, notes });
+          pbPushVersion(base, ev.reply || '');
+          base.playbook = normalized;
+          base.notes = notes;
+          base.at = Date.now();
+          base.history = (Array.isArray(base.history) ? base.history : []).concat([
+            { role: 'user', content: message, at: Date.now() },
+            { role: 'assistant', content: ev.reply || '', at: Date.now() },
+          ]).slice(-40);
+          pendingSave = playbookWrite(base).then(
+            () => send({ type: 'saved', id: base.id, version: base.versions.length }),
+            (err) => send({ type: 'error', message: `could not save the playbook: ${err.message}` }),
+          );
+          return;
+        }
+        if (ev.type === 'playbook') {
+          settled = true;
+          // Second validation, in this process. The harness validated it too;
+          // if the two ever disagree the operator sees the stricter result.
+          let normalized = null;
+          let notes = Array.isArray(ev.notes) ? ev.notes.slice() : [];
+          if (ev.playbook) {
+            try {
+              const n = normalizePlaybook(ev.playbook);
+              normalized = n.playbook;
+              notes = notes.concat(n.notes);
+            } catch (err) {
+              send({ type: 'error', message: `the planner's Playbook was rejected: ${err.message}` });
+              return;
+            }
+          }
+          send({ type: 'result', reply: ev.reply || '', playbook: normalized, notes });
+          if (normalized) {
+            const saved = {
+              id: crypto.randomUUID(),
+              owner,
+              at: Date.now(),
+              playbook: normalized,
+              notes,
+              // What the operator typed, kept so a follow-up has the thread.
+              history: [{ role: 'user', content: message, at: Date.now() },
+                        { role: 'assistant', content: ev.reply || '', at: Date.now() }],
+            };
+            pendingSave = playbookWrite(saved).then(
+              () => send({ type: 'saved', id: saved.id }),
+              (err) => send({ type: 'error', message: `could not save the playbook: ${err.message}` }),
+            );
+          }
+          return;
+        }
+        send(ev);
+      });
+
+      if (result && result.error) send({ type: 'error', message: result.error });
+      else if (!settled) send({ type: 'error', message: 'the planner returned nothing' });
+      if (pendingSave) await pendingSave;
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    if (req.method === 'GET' && p === '/api/playbooks') {
+      return sendJson(res, 200, await playbookList(playbookOwner(req)));
+    }
+    {
+      const pm = p.match(/^\/api\/playbooks\/([\w-]{1,64})$/);
+      if (pm && req.method === 'GET') {
+        const pb = await playbookRead(pm[1]);
+        if (!pb || pb.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        return sendJson(res, 200, pb);
+      }
+      // The operator's own edit: reorder, relabel, retarget surfaces, toggle a
+      // gate, or fill in the target and scope. Unlike a planner revision this
+      // one MAY set target and scope — that is the whole point of it, and it is
+      // the operator typing, not a model.
+      if (pm && req.method === 'PUT') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const saved = await playbookRead(pm[1]);
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        const body = await readBody(req, 1_000_000);
+        if (!body.playbook || typeof body.playbook !== 'object') {
+          return sendJson(res, 400, { error: 'send the whole playbook under `playbook`' });
+        }
+        let normalized;
+        let notes;
+        try {
+          const n = normalizePlaybook(body.playbook);
+          normalized = n.playbook;
+          notes = n.notes;
+        } catch (err) {
+          return sendJson(res, 422, { error: err.message, cycle: err.cycle });
+        }
+        // normalizePlaybook blanks target and scope, because a PLANNER must not
+        // set them. The operator may, so theirs are put back here, from the
+        // request body and nowhere else.
+        const sc = body.playbook.scope && typeof body.playbook.scope === 'object' ? body.playbook.scope : {};
+        normalized.target = String(body.playbook.target ?? '').trim();
+        normalized.scope = {
+          in_scope: (Array.isArray(sc.in_scope) ? sc.in_scope : String(sc.in_scope || '').split(/[\n,;]+/))
+            .map((x) => String(x).trim()).filter(Boolean),
+          out_of_scope: String(sc.out_of_scope ?? '').trim(),
+        };
+        pbPushVersion(saved, 'operator edit');
+        saved.playbook = normalized;
+        saved.notes = notes;
+        saved.at = Date.now();
+        await playbookWrite(saved);
+        return sendJson(res, 200, { ok: true, playbook: normalized, notes, version: saved.versions.length });
+      }
+      if (pm && req.method === 'DELETE') {
+
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const pb = await playbookRead(pm[1]);
+        if (!pb || pb.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        await fsp.rm(path.join(PLAYBOOK_DIR, `${pm[1]}.json`), { force: true });
+        return sendJson(res, 200, { ok: true });
+      }
+    }
+    {
+      const vm = p.match(/^\/api\/playbooks\/([\w-]{1,64})\/versions$/);
+      if (vm && req.method === 'GET') {
+        const saved = await playbookRead(vm[1]);
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        return sendJson(res, 200, (saved.versions || []).map((v, i) => ({
+          index: i, at: v.at, superseded_by: v.superseded_by || '', phases: (v.playbook?.phases || []).length,
+        })));
+      }
+      const um = p.match(/^\/api\/playbooks\/([\w-]{1,64})\/undo$/);
+      if (um && req.method === 'POST') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const saved = await playbookRead(um[1]);
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        const versions = Array.isArray(saved.versions) ? saved.versions : [];
+        if (!versions.length) return sendJson(res, 409, { error: 'nothing to undo — this is the first version' });
+        // Pop, don't rewrite: undo restores the previous document exactly, and
+        // the version it came from is consumed so a second undo steps back
+        // again rather than oscillating between two states.
+        const prev = versions.pop();
+        saved.playbook = prev.playbook;
+        saved.versions = versions;
+        saved.at = Date.now();
+        await playbookWrite(saved);
+        return sendJson(res, 200, { ok: true, playbook: prev.playbook, version: versions.length });
+      }
+
+      // The confirmation screen. Compiles the saved document against the grant
+      // the operator is about to launch with, and reports what it would do —
+      // the goal seed, the boundary, which phases are gated, which gated steps
+      // no command-level rule recognizes. Nothing runs: the harness returns as
+      // soon as the grant exists, before budget, egress or credentials.
+      const cm = p.match(/^\/api\/playbooks\/([\w-]{1,64})\/preview$/);
+      if (cm && req.method === 'POST') {
+        if (!sameOrigin(req)) return sendJson(res, 403, { error: 'cross-origin request refused' });
+        const saved = await playbookRead(cm[1]);
+        if (!saved || saved.owner !== playbookOwner(req)) return sendJson(res, 404, { error: 'no such playbook' });
+        const body = await readBody(req);
+        try {
+          const out = await previewPlaybook(saved.playbook, body);
+          return sendJson(res, 200, out);
+        } catch (err) {
+          // A refusal is an answer, not a server fault: it is exactly the
+          // refusal Run would give, and the operator wants to read it here.
+          return sendJson(res, 422, { error: err.message, refused: true });
+        }
       }
     }
 
@@ -5831,6 +6546,374 @@ async function handleRequest(req, res, webAuth) {
       } catch { return sendJson(res, 200, { total_usd: 0, agents: {} }); }
     }
 
+    // ── Workflow orchestration API ───────────────────────────────────────
+    if (req.method === 'POST' && p === '/api/workflows') {
+      const body = await readBody(req);
+      const { target, title, plan, source } = body;
+      const workers = plan?.workers || [];
+      if (plan && !Array.isArray(workers)) return sendJson(res, 400, { error: 'plan.workers must be an array' });
+      const wfId = `wf-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      const res2 = await pgQuery(
+        `INSERT INTO workflows (workflow_id, target_url, title, plan_json, source, started_by)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, workflow_id, status, created_at`,
+        [wfId, target || '', title || `Workflow ${wfId}`, JSON.stringify(plan), source || 'chat', req.authUser?.id || null]
+      );
+      if (!res2) return sendJson(res, 500, { error: 'failed to create workflow' });
+      const wf = res2.rows[0];
+      for (const w of workers) {
+        await pgQuery(
+          `INSERT INTO workflow_workers (workflow_id, worker_id, name, role, instruction, model_used, depends_on, tools_used)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [wf.id, w.id || `w-${crypto.randomBytes(3).toString('hex')}`, w.name, w.role || 'specialist',
+           w.instruction || '', w.model || null, w.depends_on || [], w.tools || []]
+        );
+      }
+      return sendJson(res, 201, { workflow_id: wf.workflow_id, id: wf.id, status: wf.status });
+    }
+
+    if (req.method === 'GET' && p === '/api/workflows') {
+      const limit = Math.min(parseInt(u.searchParams.get('limit') || '50'), 200);
+      const offset = parseInt(u.searchParams.get('offset') || '0');
+      const status = u.searchParams.get('status');
+      let sql = 'SELECT id, workflow_id, target_url, title, status, source, tokens_in, tokens_out, cost_usd, started_at, finished_at, created_at FROM workflows';
+      const params = [];
+      if (status) { sql += ' WHERE status = $1'; params.push(status); }
+      sql += ` ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+      params.push(limit, offset);
+      const res2 = await pgQuery(sql, params);
+      return sendJson(res, 200, { workflows: res2?.rows || [] });
+    }
+
+    if (req.method === 'GET' && /^\/api\/workflows\/(\d+)$/.test(p)) {
+      const wfDbId = RegExp.$1;
+      const wf = await pgQuery('SELECT * FROM workflows WHERE id = $1', [wfDbId]);
+      if (!wf?.rows?.[0]) return sendJson(res, 404, { error: 'workflow not found' });
+      const workers = await pgQuery(
+        'SELECT * FROM workflow_workers WHERE workflow_id = $1 ORDER BY created_at', [wfDbId]
+      );
+      const boardTasks = await pgQuery(
+        'SELECT * FROM board_tasks WHERE workflow_id = $1 ORDER BY created_at', [wfDbId]
+      );
+      const boardNotes = await pgQuery(
+        'SELECT * FROM board_notes WHERE workflow_id = $1 ORDER BY created_at DESC LIMIT 50', [wfDbId]
+      );
+      return sendJson(res, 200, {
+        ...wf.rows[0],
+        workers: workers?.rows || [],
+        board_tasks: boardTasks?.rows || [],
+        board_notes: boardNotes?.rows || [],
+      });
+    }
+
+    if (req.method === 'PUT' && /^\/api\/workflows\/(\d+)\/status$/.test(p)) {
+      const wfDbId = RegExp.$1;
+      const body = await readBody(req);
+      if (!body.status) return sendJson(res, 400, { error: 'status is required' });
+      const extra = body.status === 'running' ? ', started_at = now()' : body.status === 'completed' || body.status === 'failed' ? ', finished_at = now()' : '';
+      await pgQuery(`UPDATE workflows SET status = $1${extra} WHERE id = $2`, [body.status, wfDbId]);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'PUT' && /^\/api\/workflows\/(\d+)\/workers\/(.+?)\/status$/.test(p)) {
+      const [, wfDbId, workerId] = p.match(/^\/api\/workflows\/(\d+)\/workers\/(.+?)\/status$/);
+      const body = await readBody(req);
+      if (!body.status) return sendJson(res, 400, { error: 'status is required' });
+      const extra = body.status === 'running' ? ', started_at = now()' : body.status === 'done' || body.status === 'error' ? ', finished_at = now()' : '';
+      const sets = [`status = $1${extra}`];
+      const params = [body.status];
+      if (body.output) { params.push(body.output); sets.push(`output = $${params.length}`); }
+      if (body.error) { params.push(body.error); sets.push(`error = $${params.length}`); }
+      if (body.tokens_in) { params.push(body.tokens_in); sets.push(`tokens_in = $${params.length}`); }
+      if (body.tokens_out) { params.push(body.tokens_out); sets.push(`tokens_out = $${params.length}`); }
+      params.push(wfDbId, workerId);
+      await pgQuery(`UPDATE workflow_workers SET ${sets.join(', ')} WHERE workflow_id = $${params.length - 1} AND worker_id = $${params.length}`, params);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Worker config API (per-worker model, instructions, skills) ─────
+    if (req.method === 'PUT' && /^\/api\/workflows\/(\d+)\/workers\/(.+?)\/config$/.test(p)) {
+      const [, wfDbId, workerId] = p.match(/^\/api\/workflows\/(\d+)\/workers\/(.+?)\/config$/);
+      const body = await readBody(req);
+      const sets = []; const params = [];
+      if (body.model !== undefined) { params.push(body.model); sets.push(`model_used = $${params.length}`); }
+      if (body.instruction !== undefined) { params.push(body.instruction); sets.push(`instruction = $${params.length}`); }
+      if (body.name !== undefined) { params.push(body.name); sets.push(`name = $${params.length}`); }
+      if (body.role !== undefined) { params.push(body.role); sets.push(`role = $${params.length}`); }
+      if (body.tools !== undefined) { params.push(body.tools); sets.push(`tools_used = $${params.length}`); }
+      if (body.skills !== undefined) { params.push(JSON.stringify(body.skills)); sets.push(`skill_hints = $${params.length}`); }
+      if (!sets.length) return sendJson(res, 400, { error: 'nothing to update' });
+      params.push(wfDbId, workerId);
+      await pgQuery(`UPDATE workflow_workers SET ${sets.join(', ')} WHERE workflow_id = $${params.length - 1} AND worker_id = $${params.length}`, params);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Add worker to existing workflow ──────────────────────────────────
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/workers$/.test(p)) {
+      const wfDbId = p.match(/^\/api\/workflows\/(\d+)\/workers$/)[1];
+      const body = await readBody(req);
+      const { name, role, instruction, model, tools, skills, depends_on } = body;
+      if (!name) return sendJson(res, 400, { error: 'name is required' });
+      const workerId = `w-${crypto.randomBytes(3).toString('hex')}`;
+      await pgQuery(
+        `INSERT INTO workflow_workers (workflow_id, worker_id, name, role, instruction, model_used, depends_on, tools_used, skill_hints)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [wfDbId, workerId, name, role || 'specialist', instruction || '', model || null, depends_on || [], tools || [], JSON.stringify(skills || [])]
+      );
+      return sendJson(res, 201, { worker_id: workerId, name, role: role || 'specialist' });
+    }
+
+    // ── Worker findings (results per worker) ─────────────────────────────
+    if (req.method === 'GET' && /^\/api\/workflows\/(\d+)\/findings$/.test(p)) {
+      const wfDbId = p.match(/^\/api\/workflows\/(\d+)\/findings$/)[1];
+      const res2 = await pgQuery(
+        `SELECT f.* FROM findings f WHERE f.run_id IN (SELECT workflow_id FROM workflows WHERE id = $1) ORDER BY f.severity_rank, f.created_at DESC`,
+        [wfDbId]
+      );
+      if (!res2?.rows?.length) {
+        const res3 = await pgQuery(
+          `SELECT ww.worker_id, ww.name, ww.output FROM workflow_workers ww WHERE ww.workflow_id = $1 AND ww.output IS NOT NULL`,
+          [wfDbId]
+        );
+        const findings = [];
+        for (const w of (res3?.rows || [])) {
+          const output = w.output || '';
+          const vulnMatches = output.match(/(?:vulnerability|finding|CVE-|CRITICAL|HIGH|MEDIUM|LOW|IDOR|XSS|SQL|SSRF|RCE|LFI|RFI|XXE|CSRF)[^\n]*/gi) || [];
+          vulnMatches.forEach(v => findings.push({ worker: w.name, worker_id: w.worker_id, raw: v.trim() }));
+        }
+        return sendJson(res, 200, { findings, source: 'parsed' });
+      }
+      return sendJson(res, 200, { findings: res2.rows, source: 'db' });
+    }
+
+    // ── Workflow ↔ Engagement bridge ─────────────────────────────────────
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/link-engagement$/.test(p)) {
+      const wfDbId = p.match(/^\/api\/workflows\/(\d+)\/link-engagement$/)[1];
+      const body = await readBody(req);
+      const { engagement_id } = body;
+      if (!engagement_id) return sendJson(res, 400, { error: 'engagement_id is required' });
+      await pgQuery(`UPDATE workflows SET engagement_id = $1 WHERE id = $2`, [engagement_id, wfDbId]);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Chat-driven workflow modification ────────────────────────────────
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/chat-modify$/.test(p)) {
+      const wfDbId = p.match(/^\/api\/workflows\/(\d+)\/chat-modify$/)[1];
+      const body = await readBody(req);
+      const { action, payload } = body;
+      if (!action) return sendJson(res, 400, { error: 'action is required' });
+
+      if (action === 'add_worker') {
+        const { name, role, instruction, model, tools, skills, depends_on } = payload || {};
+        if (!name) return sendJson(res, 400, { error: 'payload.name is required' });
+        const workerId = `w-${crypto.randomBytes(3).toString('hex')}`;
+        await pgQuery(
+          `INSERT INTO workflow_workers (workflow_id, worker_id, name, role, instruction, model_used, depends_on, tools_used, skill_hints)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [wfDbId, workerId, name, role || 'specialist', instruction || '', model || null, depends_on || [], tools || [], JSON.stringify(skills || [])]
+        );
+        return sendJson(res, 201, { action: 'worker_added', worker_id: workerId });
+      }
+      if (action === 'update_worker') {
+        const { worker_id, model, instruction, skills, tools } = payload || {};
+        if (!worker_id) return sendJson(res, 400, { error: 'payload.worker_id is required' });
+        const sets = []; const params = [];
+        if (model) { params.push(model); sets.push(`model_used = $${params.length}`); }
+        if (instruction) { params.push(instruction); sets.push(`instruction = $${params.length}`); }
+        if (skills) { params.push(JSON.stringify(skills)); sets.push(`skill_hints = $${params.length}`); }
+        if (tools) { params.push(tools); sets.push(`tools_used = $${params.length}`); }
+        if (sets.length) {
+          params.push(wfDbId, worker_id);
+          await pgQuery(`UPDATE workflow_workers SET ${sets.join(', ')} WHERE workflow_id = $${params.length - 1} AND worker_id = $${params.length}`, params);
+        }
+        return sendJson(res, 200, { action: 'worker_updated' });
+      }
+      if (action === 'remove_worker') {
+        const { worker_id } = payload || {};
+        if (!worker_id) return sendJson(res, 400, { error: 'payload.worker_id is required' });
+        await pgQuery('DELETE FROM workflow_workers WHERE workflow_id = $1 AND worker_id = $2', [wfDbId, worker_id]);
+        return sendJson(res, 200, { action: 'worker_removed' });
+      }
+      if (action === 'update_plan') {
+        const { plan } = payload || {};
+        if (!plan) return sendJson(res, 400, { error: 'payload.plan is required' });
+        await pgQuery('UPDATE workflows SET plan_json = $1 WHERE id = $2', [JSON.stringify(plan), wfDbId]);
+        return sendJson(res, 200, { action: 'plan_updated' });
+      }
+      return sendJson(res, 400, { error: `unknown action: ${action}` });
+    }
+
+    // ── Workflow templates API ────────────────────────────────────────────
+    if (req.method === 'GET' && p === '/api/workflow-templates') {
+      return sendJson(res, 200, { templates: [
+        { key: 'full_pentest', name: 'Full pentest', description: 'Recon, auth bypass, exploit chaining, and final report in one pipeline.', icon: 'radar', workers: [
+          { name: 'Recon Scanner', role: 'recon', instruction: 'Enumerate subdomains, ports, services, and technologies on the target.', model: 'auto' },
+          { name: 'Auth Tester', role: 'authz', instruction: 'Test authentication mechanisms: JWT, session management, OAuth, brute force protections.', model: 'auto', depends_on: ['Recon Scanner'] },
+          { name: 'Exploit Chainer', role: 'exploit', instruction: 'Chain discovered vulnerabilities into multi-step exploitation paths.', model: 'auto', depends_on: ['Auth Tester'] },
+          { name: 'Report Writer', role: 'reporter', instruction: 'Compile all findings into a structured pentest report with severity ratings and remediation.', model: 'auto', depends_on: ['Exploit Chainer'] },
+        ]},
+        { key: 'api_audit', name: 'API audit', description: 'Map endpoints, fuzz parameters, test auth and BOLA/IDOR.', icon: 'globe', workers: [
+          { name: 'API Mapper', role: 'recon', instruction: 'Crawl and map all API endpoints, parameters, and authentication patterns.', model: 'auto' },
+          { name: 'IDOR Hunter', role: 'exploit', instruction: 'Test for IDOR/BOLA vulnerabilities across all object references.', model: 'auto', depends_on: ['API Mapper'] },
+          { name: 'Fuzzer', role: 'fuzz', instruction: 'Fuzz all input parameters for injection, overflow, and logic flaws.', model: 'auto', depends_on: ['API Mapper'] },
+          { name: 'Auth Validator', role: 'authz', instruction: 'Verify access controls, role separation, and privilege escalation paths.', model: 'auto', depends_on: ['API Mapper'] },
+        ]},
+        { key: 'auth_deep', name: 'Auth deep-dive', description: 'JWT, session, OAuth, CSRF — specialist workers per auth surface.', icon: 'shield', workers: [
+          { name: 'JWT Analyst', role: 'authz', instruction: 'Analyze JWT implementation: signing algorithms, claim validation, key management, token forgery.', model: 'auto' },
+          { name: 'Session Tester', role: 'authz', instruction: 'Test session management: fixation, hijacking, timeout, concurrent sessions, cookie security.', model: 'auto' },
+          { name: 'OAuth Inspector', role: 'authz', instruction: 'Audit OAuth/OIDC flow: redirect URI validation, state parameter, scope escalation, token leakage.', model: 'auto' },
+          { name: 'CSRF Checker', role: 'validate', instruction: 'Verify CSRF protections across all state-changing operations.', model: 'auto' },
+        ]},
+        { key: 'web_app', name: 'Web app scan', description: 'Spider, passive scan, active scan, XSS/SQLi/SSRF checks.', icon: 'app', workers: [
+          { name: 'Spider', role: 'recon', instruction: 'Crawl the entire web application, discover all pages, forms, and dynamic content.', model: 'auto' },
+          { name: 'XSS Hunter', role: 'exploit', instruction: 'Test for reflected, stored, and DOM-based XSS across all injection points.', model: 'auto', depends_on: ['Spider'] },
+          { name: 'SQLi Prober', role: 'exploit', instruction: 'Test for SQL injection in all parameters, headers, and cookies.', model: 'auto', depends_on: ['Spider'] },
+          { name: 'SSRF Scanner', role: 'exploit', instruction: 'Probe for SSRF via URL parameters, file uploads, and webhook-like features.', model: 'auto', depends_on: ['Spider'] },
+        ]},
+        { key: 'recon_only', name: 'Recon only', description: 'Subdomain enum, port scan, tech fingerprint, no exploitation.', icon: 'search', workers: [
+          { name: 'Subdomain Enumerator', role: 'recon', instruction: 'Enumerate subdomains using passive and active techniques.', model: 'auto' },
+          { name: 'Port Scanner', role: 'recon', instruction: 'Scan discovered hosts for open ports and running services.', model: 'auto', depends_on: ['Subdomain Enumerator'] },
+          { name: 'Tech Fingerprinter', role: 'recon', instruction: 'Identify technologies, frameworks, versions, and known CVEs.', model: 'auto', depends_on: ['Port Scanner'] },
+        ]},
+      ]});
+    }
+
+    // ── Learning API (PG-backed technique library) ──────────────────────
+    if (req.method === 'GET' && p === '/api/learning/techniques') {
+      const minConf = parseFloat(u.searchParams.get('min_confidence') || '0');
+      const category = u.searchParams.get('category');
+      const limit = Math.min(parseInt(u.searchParams.get('limit') || '100'), 500);
+      let sql = 'SELECT id, category, trigger_pattern, technique, success_count, fail_count, confidence, source_run, source_target, tags, last_used_at, created_at FROM learned_techniques WHERE confidence >= $1';
+      const params = [minConf];
+      if (category) { params.push(category); sql += ` AND category = $${params.length}`; }
+      sql += ` ORDER BY confidence DESC, success_count DESC LIMIT $${params.length + 1}`;
+      params.push(limit);
+      const res2 = await pgQuery(sql, params);
+      return sendJson(res, 200, { techniques: res2?.rows || [] });
+    }
+
+    if (req.method === 'POST' && p === '/api/learning/techniques') {
+      const body = await readBody(req);
+      const { category, trigger_pattern, technique, source_run, source_target, source_worker, tags } = body;
+      if (!category || !technique) return sendJson(res, 400, { error: 'category and technique are required' });
+      const res2 = await pgQuery(
+        `INSERT INTO learned_techniques (category, trigger_pattern, technique, source_run, source_target, source_worker, tags)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (category, md5(trigger_pattern), md5(technique))
+         DO UPDATE SET success_count = learned_techniques.success_count + 1, last_used_at = now()
+         RETURNING id, category, technique, success_count, fail_count, confidence`,
+        [category, trigger_pattern || '', technique, source_run || null, source_target || null, source_worker || null, tags || []]
+      );
+      return sendJson(res, 201, res2?.rows?.[0] || { ok: true });
+    }
+
+    if (req.method === 'POST' && /^\/api\/learning\/techniques\/(\d+)\/feedback$/.test(p)) {
+      const techId = RegExp.$1;
+      const body = await readBody(req);
+      const success = body.success === true;
+      await pgQuery(
+        `UPDATE learned_techniques SET
+           success_count = success_count + CASE WHEN $2 THEN 1 ELSE 0 END,
+           fail_count = fail_count + CASE WHEN $2 THEN 0 ELSE 1 END,
+           confidence = (success_count + CASE WHEN $2 THEN 1 ELSE 0 END)::real
+                      / NULLIF(success_count + fail_count + 1, 0),
+           last_used_at = now()
+         WHERE id = $1`,
+        [techId, success]
+      );
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Cross-run memory API ────────────────────────────────────────────
+    if (req.method === 'GET' && p === '/api/memory') {
+      const scope = u.searchParams.get('scope') || 'global';
+      const scopeId = u.searchParams.get('scope_id') || '';
+      const res2 = await pgQuery(
+        'SELECT id, scope, scope_id, content, created_at, updated_at FROM memory_docs WHERE scope = $1 AND COALESCE(scope_id, \'\') = $2',
+        [scope, scopeId]
+      );
+      return sendJson(res, 200, { memory: res2?.rows?.[0] || null });
+    }
+
+    if (req.method === 'PUT' && p === '/api/memory') {
+      const body = await readBody(req);
+      const { scope, scope_id, content } = body;
+      if (!scope || content == null) return sendJson(res, 400, { error: 'scope and content are required' });
+      const res2 = await pgQuery(
+        `INSERT INTO memory_docs (scope, scope_id, content) VALUES ($1, $2, $3)
+         ON CONFLICT (scope, COALESCE(scope_id, '')) DO UPDATE SET content = $3
+         RETURNING id, scope, scope_id, updated_at`,
+        [scope, scope_id || null, content]
+      );
+      return sendJson(res, 200, res2?.rows?.[0] || { ok: true });
+    }
+
+    // ── Lessons API (operator corrections) ──────────────────────────────
+    if (req.method === 'GET' && p === '/api/lessons') {
+      const scope = u.searchParams.get('scope') || 'global';
+      const status = u.searchParams.get('status') || 'active';
+      const res2 = await pgQuery(
+        'SELECT * FROM lessons WHERE scope = $1 AND status = $2 ORDER BY created_at DESC',
+        [scope, status]
+      );
+      return sendJson(res, 200, { lessons: res2?.rows || [] });
+    }
+
+    if (req.method === 'POST' && p === '/api/lessons') {
+      const body = await readBody(req);
+      const { text, scope, scope_id, why, source_run } = body;
+      if (!text) return sendJson(res, 400, { error: 'text is required' });
+      const res2 = await pgQuery(
+        'INSERT INTO lessons (scope, scope_id, text, why, source_run) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+        [scope || 'global', scope_id || null, text, why || null, source_run || null]
+      );
+      return sendJson(res, 201, res2?.rows?.[0] || { ok: true });
+    }
+
+    if (req.method === 'PUT' && /^\/api\/lessons\/(\d+)$/.test(p)) {
+      const lessonId = RegExp.$1;
+      const body = await readBody(req);
+      if (body.status) await pgQuery('UPDATE lessons SET status = $1 WHERE id = $2', [body.status, lessonId]);
+      if (body.text) await pgQuery('UPDATE lessons SET text = $1 WHERE id = $2', [body.text, lessonId]);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Board API (inter-worker coordination) ───────────────────────────
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/board\/tasks$/.test(p)) {
+      const wfDbId = RegExp.$1;
+      const body = await readBody(req);
+      if (!body.title) return sendJson(res, 400, { error: 'title is required' });
+      const res2 = await pgQuery(
+        'INSERT INTO board_tasks (workflow_id, title) VALUES ($1, $2) RETURNING *',
+        [wfDbId, body.title]
+      );
+      return sendJson(res, 201, res2?.rows?.[0] || { ok: true });
+    }
+
+    if (req.method === 'PUT' && /^\/api\/workflows\/(\d+)\/board\/tasks\/(\d+)$/.test(p)) {
+      const [, wfDbId, taskId] = p.match(/^\/api\/workflows\/(\d+)\/board\/tasks\/(\d+)$/);
+      const body = await readBody(req);
+      const sets = []; const params = [];
+      if (body.state) { params.push(body.state); sets.push(`state = $${params.length}`); }
+      if (body.claimed_by) { params.push(body.claimed_by); sets.push(`claimed_by = $${params.length}`); }
+      if (body.result) { params.push(body.result); sets.push(`result = $${params.length}`); }
+      if (sets.length) {
+        params.push(taskId, wfDbId);
+        await pgQuery(`UPDATE board_tasks SET ${sets.join(', ')} WHERE id = $${params.length - 1} AND workflow_id = $${params.length}`, params);
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/board\/notes$/.test(p)) {
+      const wfDbId = RegExp.$1;
+      const body = await readBody(req);
+      if (!body.text || !body.worker_id) return sendJson(res, 400, { error: 'text and worker_id are required' });
+      const res2 = await pgQuery(
+        'INSERT INTO board_notes (workflow_id, worker_id, worker_name, text, to_worker) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+        [wfDbId, body.worker_id, body.worker_name || null, body.text, body.to_worker || null]
+      );
+      return sendJson(res, 201, res2?.rows?.[0] || { ok: true });
+    }
+
     sendJson(res, 404, { error: 'not found' });
   } catch (err) {
     if (res.writableEnded || res.destroyed) return;
@@ -5865,7 +6948,7 @@ function startServer({ port = PORT, host = process.env.NEUROSPLOIT_WEB_HOST } = 
     console.log(`  binary : ${BIN || '(not found — build neurosploit-rs first)'}`);
     console.log(`  agents : ${AGENTS_DIR}`);
     console.log(`  runs   : ${RUNS_DIR}`);
-    console.log(`  db     : ${pgPool ? 'PostgreSQL connected' : 'file storage (no PostgreSQL)'}`);
+    console.log(`  db     : PostgreSQL`);
     const resumable = [...jobs.values()].filter((j) => j.interrupted && j.resumable).length;
     if (resumable) console.log(`  jobs   : ${resumable} interrupted run(s) can be resumed`);
     const scheduler = setInterval(contPoll, 60000);

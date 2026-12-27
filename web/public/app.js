@@ -150,7 +150,7 @@ function clearFieldErrors() { $$('.field-error').forEach((el) => { el.textConten
 // view navigation
 // ---------------------------------------------------------------------------
 
-const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','pentestsView','prreviewsView','issuesView','reposView','projectsView','domainsView','networksView','vaultView','guardrailsView','integrationsView','settingsView','c2View','phishView','mcpView','toolboxView','chatView'];
+const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','pentestsView','prreviewsView','issuesView','reposView','projectsView','domainsView','networksView','vaultView','guardrailsView','integrationsView','providersView','mcpserversView','workflowsView','settingsView','c2View','phishView','mcpView','toolboxView','chatView','playbooksView'];
 
 // Every view has an address. Without one the console is a single page that
 // forgets where you were on reload, cannot be linked to, and turns the back
@@ -161,9 +161,11 @@ const ALL_VIEWS = ['homeView','dashView','wizardView','liveView','detailView','p
 const ROUTES = {
   home: '/', dash: '/dashboard', wizard: '/new', live: '/live', detail: '/run',
   pentests: '/pentests', issues: '/findings', prreviews: '/pr-reviews', chat: '/chat',
+  playbooks: '/playbooks', workflows: '/workflows',
   projects: '/projects', domains: '/assets', networks: '/assets/networks',
   repos: '/assets/repos', guardrails: '/scope', vault: '/credentials',
-  integrations: '/integrations', settings: '/settings', toolbox: '/toolbox',
+  integrations: '/integrations', providers: '/providers', mcpservers: '/mcp-servers',
+  settings: '/settings', toolbox: '/toolbox',
   c2: '/c2', phish: '/phishing', mcp: '/mcp',
 };
 const VIEW_BY_PATH = Object.fromEntries(Object.entries(ROUTES).map(([v, p]) => [p, v]));
@@ -215,9 +217,13 @@ function switchView(viewName, nav = 'push') {
   if (viewName === 'domains') loadDomains();
   if (viewName === 'networks') loadNetworks();
   if (viewName === 'integrations') loadIntegrations();
+  if (viewName === 'providers') loadProvidersView();
+  if (viewName === 'mcpservers') loadMcpServersView();
+  if (viewName === 'workflows') loadWorkflowsView();
   if (viewName === 'settings') loadSettings();
   if (viewName === 'prreviews') loadPrReviews();
   if (viewName === 'chat') loadChat();
+  if (viewName === 'playbooks') loadPlaybooks();
   if (viewName === 'vault') loadVault();
   if (viewName === 'guardrails') loadGuardrails();
   if (viewName === 'c2') loadC2();
@@ -4951,6 +4957,19 @@ window.matchMedia(NARROW).addEventListener('change', (m) => { if (!m.matches) se
 
 var chat = { id: null, list: [], refs: [], streaming: false, picker: null, activePlan: null, planningMsg: '', planningWorkers: [], selectedWorkerId: null, wfTab: 'workflow', queue: [], queueBusy: false, queueSeq: 0, stopPromise: null, abortCtrl: null, openSeq: 0 };
 
+// Playbooks panel state. It lives here, not with the panel's code at the end of
+// this file, because boot() restores the view the address names — landing on
+// /playbooks reaches loadPlaybooks() before a `const` declared further down has
+// been evaluated, and a temporal-dead-zone throw there kills the whole boot.
+var pb = {
+  list: [], id: null, doc: null, notes: [], versions: 0,
+  reply: '', status: '', streaming: false,
+  preview: null, previewError: '', previewing: false,
+  ack: false, authRef: '', busy: false,
+};
+var PB_CATEGORIES = ['recon', 'initial-access', 'credential-access', 'privesc', 'lateral', 'data-access', 'persistence', 'impact', 'custom'];
+var PB_SURFACES = ['web', 'cloud', 'container', 'network', 'ad', 'host'];
+
 async function boot() {
   applyTheme();
   // Land on whatever the address says, so a reload and a shared link both
@@ -7365,11 +7384,19 @@ $('#btnAddRepo')?.addEventListener('click', () => {
   $('#repoDesc').value = '';
   openModal('#repoModal');
 });
-$('#btnAddDomain')?.addEventListener('click', () => {
+$('#btnAddDomain')?.addEventListener('click', async () => {
   $('#domainName').value = '';
   $('#domainDesc').value = '';
   if ($('#domainType')) $('#domainType').value = 'web';
   if ($('#domainScope')) $('#domainScope').value = 'in-scope';
+  const sel = $('#domainProject');
+  if (sel) {
+    sel.innerHTML = '<option value="">— No project —</option>';
+    try {
+      const projects = await api('/api/projects').catch(() => []);
+      projects.forEach(p => { const o = document.createElement('option'); o.value = p.id || p.name; o.textContent = p.name; sel.appendChild(o); });
+    } catch {}
+  }
   openModal('#domainModal');
 });
 $('#btnAddNetwork')?.addEventListener('click', () => {
@@ -7405,6 +7432,7 @@ $('#btnDomainSubmit')?.addEventListener('click', async () => {
       type: $('#domainType')?.value || 'web',
       description: $('#domainDesc')?.value?.trim() || '',
       scope: $('#domainScope')?.value || 'in-scope',
+      project: $('#domainProject')?.value || '',
     })});
     closeModal('#domainModal');
     toast('Domain added', 'ok');
@@ -7736,9 +7764,7 @@ async function renderOnboarding(force) {
   }));
 }
 $('#btnSetupGuide')?.addEventListener('click', () => {
-  try { localStorage.removeItem(ONBOARD_KEY); } catch { /* storage off */ }
-  switchView('home');
-  renderOnboarding(true);
+  switchView('settings');
 });
 // Home renders onboarding alongside the recent list.
 const _renderHome = renderHome;
@@ -7953,6 +7979,593 @@ async function detectAndSaveKey() {
   }
 }
 
+// ---- shared SVG icon maps (module scope) ------------------------------------
+const pvSvg = {
+  anthropic: `<svg viewBox="0 0 46 32" fill="currentColor"><path d="M26.4 0L46 32H34.9L26.4 18.5 17.9 32H0l13.2-20.8L6.8 0h11.1l6.5 10.5L30.9 0h-4.5zm-6.5 0H8.7l6.4 10.5L26.4 0h-6.5z"/></svg>`,
+  openai: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>`,
+  google: `<svg viewBox="0 0 24 24" fill="none"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18A10.96 10.96 0 0 0 1 12c0 1.77.42 3.45 1.18 4.93l3.66-2.84z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>`,
+  opencode: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+  copilot: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16A8 8 0 0 1 12 4zm-1.5 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm3 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM8 13s1.5 3 4 3 4-3 4-3"/></svg>`,
+  grok: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>`,
+  deepseek: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>`,
+  ollama: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3c-2.5 0-4.5 1.6-5.2 3.8A4.5 4.5 0 0 0 3 11.3c0 2 1.3 3.7 3.2 4.3.4 2.3 2.4 4.1 4.8 4.1s4.4-1.8 4.8-4.1A4.5 4.5 0 0 0 19 11.3c0-2-1.3-3.7-3.2-4.3A5.3 5.3 0 0 0 12 3z"/><circle cx="10" cy="11" r="1" fill="currentColor"/><circle cx="14" cy="11" r="1" fill="currentColor"/></svg>`,
+};
+const mcpSvg = {
+  Playwright: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9l3 3-3 3"/><line x1="14" y1="15" x2="18" y2="15"/></svg>`,
+  GitHub: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>`,
+  'Burp Suite': `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4M12 16h.01"/></svg>`,
+  Nuclei: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>`,
+  Shodan: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>`,
+  Nmap: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>`,
+  Caido: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>`,
+  SQLMap: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>`,
+  'OWASP ZAP': `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>`,
+  Metasploit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>`,
+  Slack: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zm1.271 0a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z"/></svg>`,
+  Jira: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.577 24V12.518a1.005 1.005 0 0 0-1.006-1.005z"/></svg>`,
+  Notion: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466z"/></svg>`,
+  Linear: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.357 14.642a.3.3 0 0 1-.082-.298 9.036 9.036 0 0 1 6.381-6.38.3.3 0 0 1 .298.081l6.001 6.001a.3.3 0 0 1 .081.298 9.036 9.036 0 0 1-6.38 6.381.3.3 0 0 1-.298-.082l-6.001-6.001z"/></svg>`,
+  Subfinder: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`,
+  Amass: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>`,
+};
+
+// ---- providers view (top-level) ---------------------------------------------
+async function loadProvidersView() {
+  const body = $('#providersBody');
+  if (!body) return;
+  body.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const [providers, keys] = await Promise.all([
+      state.providers?.length ? state.providers : api('/api/providers').catch(() => []),
+      api('/api/keys').catch(() => []),
+    ]);
+    state.providers = providers;
+    const keyed = new Set(keys.filter(k => k.set).map(k => k.provider));
+    // pvSvg and mcpSvg are at module scope
+    const subClis = [
+      { name: 'Claude Code', key: 'anthropic', desc: 'Claude Pro / Max / Team / Enterprise via \'claude -p\'', color: '#d97706' },
+      { name: 'Codex CLI', key: 'openai', desc: 'ChatGPT Plus / Pro / Business via \'codex exec\'', color: '#10b981' },
+      { name: 'Gemini CLI', key: 'google', desc: 'Google account / Gemini Code Assist via \'gemini -p\'', color: '#3b82f6' },
+      { name: 'OpenCode', key: 'opencode', desc: 'OpenCode Zen or any provider configured in OpenCode', color: '#6366f1' },
+      { name: 'GitHub Copilot', key: 'copilot', desc: 'Copilot subscription via \'copilot -p\'', color: '#8b5cf6' },
+      { name: 'Grok CLI', key: 'grok', desc: 'Grok via \'grok -p\' (uses the CLI\'s own login / key)', color: '#ef4444' },
+      { name: 'DeepSeek', key: 'deepseek', desc: 'DeepSeek API — reasoning and coding models', color: '#06b6d4' },
+      { name: 'Ollama', key: 'ollama', desc: 'Run local models — Llama, Mistral, Qwen, CodeLlama and more', color: '#f59e0b' },
+    ];
+    const connected = keys.filter(k => k.set);
+    const foundCount = subClis.filter(s => keyed.has(s.key)).length;
+    body.innerHTML = `
+      <div class="pv-page">
+        <div class="pv-header">
+          <div>
+            <h1 class="pv-title">Providers &amp; models</h1>
+            <p class="pv-subtitle">Use your own subscriptions through their official CLIs, or connect any API.<br>Keys are encrypted at rest (AES-256-GCM) and never sent back to the browser.</p>
+          </div>
+          <div class="pv-header-actions">
+            <button class="btn btn-ghost" id="btnPvRescan"><svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7M21 12a9 9 0 0 1-15 6.7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 3v6h6M21 21v-6h-6" fill="none" stroke="currentColor" stroke-width="2"/></svg> Re-scan</button>
+            <button class="btn btn-primary" id="btnPvAddKey"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2"/></svg> Add provider</button>
+          </div>
+        </div>
+        <div class="pv-section">
+          <div class="pv-section-label">BRING YOUR OWN SUBSCRIPTION</div>
+          <p class="pv-section-hint">NeuroSploit can drive the official CLIs you already pay for — so agents run on your plan instead of an API key. <strong>${foundCount} of ${subClis.length}</strong> found on this machine.</p>
+        </div>
+        <div class="pv-grid">${subClis.map(s => {
+          const isConnected = keyed.has(s.key);
+          const p = providers.find(x => x.key === s.key);
+          const models = isConnected && p ? (p.models?.length || 0) : 0;
+          return `<div class="pv-card${isConnected ? ' connected' : ''}">
+            <div class="pv-card-header">
+              <div class="pv-card-icon" style="--pv-c:${s.color}">${pvSvg[s.key] || esc(s.name[0])}</div>
+              <div class="pv-card-info">
+                <div class="pv-card-name">${esc(s.name)}</div>
+                <span class="pv-card-badge ${isConnected ? 'ok' : 'off'}">${isConnected ? 'Connected' : 'Not installed'}</span>
+              </div>
+            </div>
+            <p class="pv-card-desc">${esc(s.desc)}</p>
+            <div class="pv-card-footer">
+              ${isConnected ? `<span class="pv-card-models">${models} model${models !== 1 ? 's' : ''}</span>` : `<a class="pv-card-link" href="#" onclick="return false">Docs <svg class="ico-xs" viewBox="0 0 24 24"><path d="M7 17L17 7M7 7h10v10" fill="none" stroke="currentColor" stroke-width="2"/></svg></a>`}
+            </div>
+          </div>`;
+        }).join('')}</div>
+        ${connected.length ? `
+        <div class="pv-section" style="margin-top:32px">
+          <div class="pv-section-label">CONNECTED PROVIDERS</div>
+        </div>
+        <div class="pv-connected-list">${connected.map(k => {
+          const p = providers.find(x => x.key === k.provider);
+          const isSub = subClis.some(s => s.key === k.provider);
+          const sc = subClis.find(s => s.key === k.provider);
+          const models = p?.models?.length || 0;
+          return `<div class="pv-connected-row">
+            <div class="pv-card-icon sm" style="--pv-c:${sc?.color || 'var(--accent)'}">${pvSvg[sc?.key] || esc(k.provider[0].toUpperCase())}</div>
+            <div class="pv-connected-info">
+              <span class="pv-connected-name">${esc(p?.label || k.provider)}</span>
+              <span class="pv-connected-type ${isSub ? 'sub' : 'api'}">${isSub ? 'SUBSCRIPTION' : 'API KEY'}</span>
+            </div>
+            <span class="pv-connected-models">${models} model${models !== 1 ? 's' : ''}</span>
+            <div class="pv-connected-actions">
+              <button class="icon-btn" title="Refresh"><svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7M21 12a9 9 0 0 1-15 6.7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 3v6h6M21 21v-6h-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button class="icon-btn" title="Remove"><svg class="ico" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2M10 11v5M14 11v5M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            </div>
+          </div>`;
+        }).join('')}</div>` : ''}
+      </div>
+    `;
+    $('#btnPvAddKey')?.addEventListener('click', () => openProviderKeysModal());
+    $('#btnPvRescan')?.addEventListener('click', async () => { toast('Scanning for CLIs…', 'info'); await api('/api/keys/scan', { method: 'POST' }).catch(() => {}); loadProvidersView(); });
+  } catch { body.innerHTML = '<div class="empty-state">Failed to load providers.</div>'; }
+}
+
+// ---- MCP servers view (top-level) -------------------------------------------
+async function loadMcpServersView() {
+  const body = $('#mcpserversBody');
+  if (!body) return;
+  body.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const mcpRes = await api('/api/mcp/servers').catch(() => ({ servers: [] }));
+    const servers = mcpRes.servers || mcpRes || [];
+    const catalog = [
+      { name: 'Playwright', desc: 'Browser automation for web application testing. Headless Chrome, screenshots, form interaction.', tags: ['stdio', 'Browser'], color: '#2EAD33' },
+      { name: 'GitHub', desc: 'Repositories, issues, pull requests and Actions via GitHub\'s hosted MCP server.', tags: ['Streamable HTTP', 'Token'], color: '#f0f6fc' },
+      { name: 'Burp Suite', desc: 'Proxy traffic through Burp, scan with the active scanner, import/export findings.', tags: ['stdio', 'API'], color: '#ff6633' },
+      { name: 'Nuclei', desc: 'Run Nuclei templates against targets. Thousands of built-in checks for CVEs and misconfigs.', tags: ['stdio'], color: '#a855f7' },
+      { name: 'Shodan', desc: 'Internet-wide scanning data. Host lookup, search, DNS, exploits.', tags: ['Streamable HTTP', 'API Key'], color: '#c02942' },
+      { name: 'Nmap', desc: 'Network discovery and security auditing. Port scans, service detection, OS fingerprinting.', tags: ['stdio'], color: '#3b82f6' },
+      { name: 'Caido', desc: 'Modern web security proxy. Intercept, replay, automate HTTP requests.', tags: ['Streamable HTTP', 'Token'], color: '#06b6d4' },
+      { name: 'SQLMap', desc: 'Automatic SQL injection detection and exploitation tool.', tags: ['stdio'], color: '#ef4444' },
+      { name: 'OWASP ZAP', desc: 'Web app security scanner. Active and passive scanning, spidering, fuzzing.', tags: ['stdio', 'API'], color: '#f59e0b' },
+      { name: 'Metasploit', desc: 'Exploitation framework. Modules, payloads, encoders, post-exploitation.', tags: ['stdio', 'RPC'], color: '#2563eb' },
+      { name: 'Slack', desc: 'Send messages, read channels, manage threads for reporting and collaboration.', tags: ['Streamable HTTP', 'OAuth'], color: '#e01e5a' },
+      { name: 'Jira', desc: 'Create and manage issues, boards, sprints for vulnerability tracking.', tags: ['Streamable HTTP', 'OAuth'], color: '#2684ff' },
+      { name: 'Notion', desc: 'Search, read and write pages and databases in your Notion workspace.', tags: ['Streamable HTTP', 'OAuth'], color: '#f7f6f3' },
+      { name: 'Linear', desc: 'Issues, projects and cycles in Linear.', tags: ['Streamable HTTP', 'OAuth'], color: '#5e6ad2' },
+      { name: 'Subfinder', desc: 'Fast passive subdomain enumeration tool.', tags: ['stdio'], color: '#10b981' },
+      { name: 'Amass', desc: 'In-depth attack surface mapping and asset discovery.', tags: ['stdio'], color: '#6366f1' },
+    ];
+    body.innerHTML = `
+      <div class="pv-page">
+        <div class="pv-header">
+          <div>
+            <h1 class="pv-title">MCP servers</h1>
+            <p class="pv-subtitle">Give agents the tools of Model Context Protocol servers — remote or local.<br>API models call them through native tool calling; CLI models through NeuroSploit's tool protocol.</p>
+          </div>
+          <div class="pv-header-actions">
+            <button class="btn btn-primary" id="btnMcpAddSrv"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2"/></svg> Add server</button>
+          </div>
+        </div>
+        ${servers.length ? `
+        <div class="pv-section">
+          <div class="pv-section-label">CONNECTED SERVERS</div>
+        </div>
+        ${servers.map(s => `<div class="mcp-server-row">
+          <div class="mcp-server-status-dot"></div>
+          <div class="mcp-server-info">
+            <span class="mcp-server-name">${esc(s.name || s.id)}</span>
+            ${s.tools ? `<span class="mcp-server-tools">${s.tools} tools</span>` : ''}
+          </div>
+          <span class="mcp-server-transport">${esc(s.transport || 'stdio')}</span>
+          <span class="mcp-server-url">${esc(s.url || s.command || '')}</span>
+          <div class="mcp-server-actions">
+            <button class="icon-btn" title="Reload"><svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7M21 12a9 9 0 0 1-15 6.7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 3v6h6M21 21v-6h-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button class="icon-btn" title="Edit"><svg class="ico" viewBox="0 0 24 24"><path d="M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button class="icon-btn" title="Delete"><svg class="ico" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2M10 11v5M14 11v5M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+          </div>
+        </div>`).join('')}` : `<div class="mcp-empty-hint">No MCP servers connected yet. Add one or pick from the catalog below.</div>`}
+        <div class="pv-section" style="margin-top:32px">
+          <div class="pv-section-label">READY-MADE SERVERS</div>
+          <p class="pv-section-hint">Services NeuroSploit already knows how to connect. Click one, then sign in or paste its key.</p>
+        </div>
+        <div class="mcp-catalog">${catalog.map(c => `<div class="mcp-catalog-card">
+          <div class="mcp-catalog-header">
+            <div class="mcp-catalog-icon" style="--mcp-c:${c.color}">${mcpSvg[c.name] || esc(c.name[0])}</div>
+            <span class="mcp-catalog-name">${esc(c.name)}</span>
+          </div>
+          <p class="mcp-catalog-desc">${esc(c.desc)}</p>
+          <div class="mcp-catalog-tags">${c.tags.map(t => `<span class="mcp-tag">${esc(t)}</span>`).join('')}</div>
+        </div>`).join('')}</div>
+      </div>
+    `;
+    $('#btnMcpAddSrv')?.addEventListener('click', () => toast('MCP server configuration coming soon', 'info'));
+  } catch { body.innerHTML = '<div class="empty-state">Failed to load MCP servers.</div>'; }
+}
+
+// ---- Workflows view (full page) ---------------------------------------------
+async function loadWorkflowsView() {
+  const body = $('#workflowsBody');
+  if (!body) return;
+  body.innerHTML = '<div class="empty-state">Loading…</div>';
+  const templates = [
+    { key: 'full_pentest', name: 'Full pentest', desc: 'Recon, auth bypass, exploit chaining, and final report in one pipeline.', icon: 'radar', color: '#58a6ff' },
+    { key: 'api_audit', name: 'API audit', desc: 'Map endpoints, fuzz parameters, test auth and BOLA/IDOR.', icon: 'globe', color: '#f97583' },
+    { key: 'auth_deep', name: 'Auth deep-dive', desc: 'JWT, session, OAuth, CSRF — specialist workers per auth surface.', icon: 'shield', color: '#d2a8ff' },
+    { key: 'web_app', name: 'Web app scan', desc: 'Spider, passive scan, active scan, XSS/SQLi/SSRF checks.', icon: 'app', color: '#5ce08e' },
+    { key: 'recon_only', name: 'Recon only', desc: 'Subdomain enum, port scan, tech fingerprint, no exploitation.', icon: 'search', color: '#e0c95c' },
+  ];
+  const tplIcons = {
+    radar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 12l5.6-5.6"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
+    globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+    shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    app: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>',
+  };
+  try {
+    const [wfRes, tplRes] = await Promise.all([
+      api('/api/workflows').catch(() => ({ workflows: [] })),
+      api('/api/workflow-templates').catch(() => ({ templates: [] }))
+    ]);
+    const workflows = wfRes.workflows || wfRes || [];
+    const apiTemplates = tplRes.templates || [];
+    if (apiTemplates.length) {
+      templates.length = 0;
+      apiTemplates.forEach(t => templates.push({ key: t.key, name: t.name, desc: t.description, icon: t.icon, color: { radar: '#58a6ff', globe: '#f97583', shield: '#d2a8ff', app: '#5ce08e', pen: '#e0c95c', search: '#e0c95c' }[t.icon] || '#58a6ff' }));
+    }
+    body.innerHTML = `
+      <div class="pv-page">
+        <div class="pv-header">
+          <div>
+            <h1 class="pv-title">Workflows</h1>
+            <p class="pv-subtitle">Multi-agent pipelines. Each worker has its own prompt, model, tools and skills.</p>
+          </div>
+          <div class="pv-header-actions">
+            <button class="btn btn-ghost" id="btnWkfImport"><svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2"/><polyline points="17 8 12 3 7 8" fill="none" stroke="currentColor" stroke-width="2"/><line x1="12" y1="3" x2="12" y2="15" fill="none" stroke="currentColor" stroke-width="2"/></svg> Import</button>
+            <button class="btn btn-primary" id="btnWkfNew"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2"/></svg> New workflow</button>
+          </div>
+        </div>
+        <div class="pv-section-label">Start from a template</div>
+        <div class="wkf-tpl-grid">${templates.map(t => `
+          <button class="wkf-tpl-card" data-tpl="${t.key}">
+            <div class="wkf-tpl-icon" style="--tpl-c:${t.color}">${tplIcons[t.icon] || ''}</div>
+            <div class="wkf-tpl-name">${esc(t.name)}</div>
+            <div class="wkf-tpl-desc">${esc(t.desc)}</div>
+          </button>
+        `).join('')}</div>
+
+        <div class="pv-section-label" style="margin-top:32px">Your workflows</div>
+        ${workflows.length ? `
+          <div class="wkf-card-grid">${workflows.map(w => {
+            const workers = w.workers || [];
+            const st = w.status || 'idle';
+            const stLabel = { running: 'Running', done: 'Completed', completed: 'Completed', error: 'Failed', failed: 'Failed', idle: 'Idle', queued: 'Queued' }[st] || st;
+            return `<div class="wkf-card" data-wkf-id="${esc(w.workflow_id || w.id || '')}">
+              <div class="wkf-card-preview">${wkfMiniGraph(workers)}</div>
+              <div class="wkf-card-body">
+                <div class="wkf-card-top">
+                  <div class="wkf-card-info">
+                    <div class="wkf-card-name">${esc(w.name || 'Untitled workflow')}</div>
+                    <div class="wkf-card-meta">${workers.length} agent${workers.length !== 1 ? 's' : ''} · ${workers.filter(x => x.status === 'done' || x.status === 'completed').length} done</div>
+                  </div>
+                  <button class="icon-btn wkf-card-menu" title="More"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="19" r="1" fill="currentColor"/></svg></button>
+                </div>
+                <div class="wkf-card-footer">
+                  <span class="wkf-card-trigger"><svg class="ico-xs" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" fill="none" stroke="currentColor" stroke-width="2"/></svg> manual</span>
+                  <span class="wkf-run-status ${st}">${esc(stLabel)}</span>
+                  <span class="wkf-card-time">${timeAgo(w.created_at)}</span>
+                </div>
+              </div>
+            </div>`;
+          }).join('')}</div>
+        ` : `
+          <div class="wkf-empty-panel">
+            <div class="wkf-empty-icon">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <circle cx="5" cy="12" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><circle cx="19" cy="12" r="2"/>
+                <path d="M7 12h3M14 6l3 4M14 18l3-4"/>
+              </svg>
+            </div>
+            <h3 class="wkf-empty-title">No workflows yet</h3>
+            <p class="wkf-empty-desc">Create one from scratch, pick a template, or describe what you want in Chat.</p>
+          </div>
+        `}
+      </div>
+    `;
+    body.querySelectorAll('.wkf-tpl-card').forEach(btn => btn.addEventListener('click', async () => {
+      const tpl = btn.dataset.tpl;
+      btn.disabled = true;
+      btn.style.opacity = '0.5';
+      try {
+        const tplData = await api('/api/workflow-templates');
+        const tmpl = (tplData.templates || []).find(t => t.key === tpl);
+        if (!tmpl) { toast('Template not found', 'error'); return; }
+        const wf = await api('/api/workflows', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: tmpl.name, plan: { workers: tmpl.workers.map((w, i) => ({
+            id: `w-${i}`, name: w.name, role: w.role, instruction: w.instruction,
+            model: w.model, depends_on: w.depends_on || [], tools: w.tools || []
+          })) } })
+        });
+        toast(`Workflow "${tmpl.name}" created`, 'ok');
+        switchView('chat');
+        window.history.pushState(null, '', '/chat');
+      } catch (e) { toast(e.message || 'Failed to create workflow', 'error'); }
+      finally { btn.disabled = false; btn.style.opacity = ''; }
+    }));
+    $('#btnWkfNew')?.addEventListener('click', () => {
+      showWkfNewModal(async (name) => {
+        const wf = await api('/api/workflows', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: name || 'Untitled workflow', plan: { workers: [] } })
+        });
+        toast(`Workflow "${name}" created`, 'ok');
+        loadWorkflowsView();
+      });
+    });
+    $('#btnWkfImport')?.addEventListener('click', () => toast('Import coming soon', 'info'));
+    body.querySelectorAll('.wkf-card').forEach(card => card.addEventListener('click', (e) => {
+      if (e.target.closest('.wkf-card-menu')) return;
+      const wfId = card.dataset.wkfId;
+      switchView('chat');
+      window.history.pushState(null, '', '/chat');
+    }));
+  } catch { body.innerHTML = '<div class="empty-state">Failed to load workflows.</div>'; }
+}
+
+function showWkfNewModal(onCreate) {
+  let existing = $('#wkfNewModal');
+  if (existing) existing.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'wkfNewModal';
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:420px">
+      <div class="modal-header">
+        <h3 class="modal-title">New workflow</h3>
+        <button class="modal-close" id="wkfNewClose">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">Name</label>
+        <input type="text" id="wkfNewName" class="field" placeholder="e.g. Weekly security sweep" autofocus style="margin-top:6px" />
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="wkfNewCancel">Cancel</button>
+        <button class="btn btn-primary" id="wkfNewCreate">Create</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  $('#wkfNewClose').onclick = close;
+  $('#wkfNewCancel').onclick = close;
+  const submit = async () => {
+    const name = $('#wkfNewName').value.trim();
+    if (!name) { $('#wkfNewName').focus(); return; }
+    const btn = $('#wkfNewCreate');
+    btn.disabled = true; btn.textContent = 'Creating…';
+    try { await onCreate(name); close(); }
+    catch (e) { toast(e.message, 'error'); btn.disabled = false; btn.textContent = 'Create'; }
+  };
+  $('#wkfNewCreate').onclick = submit;
+  $('#wkfNewName').addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+  requestAnimationFrame(() => $('#wkfNewName')?.focus());
+}
+
+function wkfMiniGraph(workers) {
+  if (!workers.length) return '<div class="wkf-mini-empty"></div>';
+  const roleColors = { recon: '#58a6ff', exploit: '#f97583', authz: '#d2a8ff', validate: '#5ce08e', reporter: '#79c0ff', fuzz: '#e0c95c', chain: '#bc8cff', worker: '#8b949e' };
+  const nodes = workers.map((w, i) => ({ x: (w.wave || Math.floor(i / 2)) * 180 + 40, y: (i % 2) * 100 + 30, role: w.role || 'worker', name: w.name || w.skill || 'Worker' }));
+  const xs = nodes.map(n => n.x);
+  const ys = nodes.map(n => n.y);
+  const vw = Math.max(...xs) - Math.min(...xs) + 240;
+  const vh = Math.max(...ys) - Math.min(...ys) + 100;
+  let svg = `<svg viewBox="${Math.min(...xs) - 20} ${Math.min(...ys) - 10} ${vw + 40} ${vh + 20}" preserveAspectRatio="xMidYMid meet" class="wkf-mini-svg">`;
+  const sorted = [...nodes].sort((a, b) => a.x - b.x);
+  sorted.slice(1).forEach((n, i) => {
+    const prev = sorted.filter(q => q.x < n.x).sort((a, b) => b.x - a.x)[0] || sorted[i];
+    svg += `<path d="M ${prev.x + 160} ${prev.y + 30} C ${prev.x + 200} ${prev.y + 30}, ${n.x - 40} ${n.y + 30}, ${n.x} ${n.y + 30}" stroke="${roleColors[n.role] || '#888'}" stroke-opacity=".35" stroke-width="3" fill="none"/>`;
+  });
+  nodes.forEach(n => {
+    const c = roleColors[n.role] || '#888';
+    svg += `<rect x="${n.x}" y="${n.y}" width="160" height="60" rx="12" fill="var(--ink-750)" stroke="rgba(255,255,255,.08)" stroke-width="1.5"/>`;
+    svg += `<rect x="${n.x + 10}" y="${n.y + 14}" width="20" height="20" rx="5" fill="${c}" opacity=".2"/>`;
+    svg += `<rect x="${n.x + 38}" y="${n.y + 20}" width="90" height="8" rx="4" fill="rgba(255,255,255,.1)"/>`;
+    svg += `<rect x="${n.x + 10}" y="${n.y + 42}" width="120" height="6" rx="3" fill="rgba(255,255,255,.05)"/>`;
+  });
+  svg += '</svg>';
+  return svg;
+}
+
+// ---- settings: sidebar tab switching ----------------------------------------
+(function initSettingsTabs() {
+  $$('.st-nav').forEach(btn => {
+    btn.addEventListener('click', () => {
+      $$('.st-nav').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const target = btn.dataset.st;
+      $$('.st-panel').forEach(p => { p.classList.toggle('active', p.dataset.panel === target); p.hidden = p.dataset.panel !== target; });
+      if (target === 'providers') loadProvidersPanel();
+      else if (target === 'mcp') loadMcpPanel();
+      else if (target === 'network') loadNetworkPanel();
+      else if (target === 'graph') loadGraphPanel();
+      else if (target === 'danger') loadDangerPanel();
+    });
+  });
+})();
+
+async function loadProvidersPanel() {
+  const el = $('#stProviders');
+  if (!el || el.dataset.loaded) return;
+  el.dataset.loaded = '1';
+  try {
+    const [providers, keys] = await Promise.all([
+      state.providers?.length ? state.providers : api('/api/providers').catch(() => []),
+      api('/api/keys').catch(() => []),
+    ]);
+    state.providers = providers;
+    const keyed = new Set(keys.filter(k => k.set).map(k => k.provider));
+    const subClis = [
+      { name: 'Claude Code', key: 'anthropic', desc: 'Claude Pro / Max / Team / Enterprise via \'claude -p\'', cmd: 'claude', icon: 'C', color: '#d97706' },
+      { name: 'Codex CLI', key: 'openai', desc: 'ChatGPT Plus / Pro / Business via \'codex exec\'', cmd: 'codex', icon: 'O', color: '#10b981' },
+      { name: 'Gemini CLI', key: 'google', desc: 'Google account / Gemini Code Assist via \'gemini -p\'', cmd: 'gemini', icon: 'G', color: '#3b82f6' },
+      { name: 'OpenCode', key: 'opencode', desc: 'OpenCode Zen or any provider configured in OpenCode', cmd: 'opencode', icon: 'OC', color: '#6366f1' },
+      { name: 'GitHub Copilot', key: 'copilot', desc: 'Copilot subscription via \'copilot -p\'', cmd: 'npm i -g @github/copilot', icon: 'GH', color: '#8b5cf6' },
+      { name: 'Grok CLI', key: 'grok', desc: 'Grok via \'grok -p\' (uses the CLI\'s own login / key)', cmd: 'npm i -g @vibe-kit/grok-cli', icon: 'X', color: '#ef4444' },
+    ];
+    const connected = keys.filter(k => k.set);
+    el.innerHTML = `
+      <div class="st-panel-title">Providers &amp; models</div>
+      <div class="st-panel-desc">Use your own subscriptions through their official CLIs, or connect any API. Keys are encrypted at rest (AES-256-GCM) and never sent back to the browser.</div>
+      <div style="display:flex;justify-content:flex-end;margin-bottom:16px"><button class="btn btn-sm" id="btnPvAddProvider">+ Add provider</button></div>
+      <div class="pv-section-title">BRING YOUR OWN SUBSCRIPTION</div>
+      <div class="st-panel-desc" style="margin-bottom:12px">NeuroSploit can drive the official CLIs you already pay for — Claude Code, Codex, Gemini CLI and more — so agents run on your plan instead of an API key.</div>
+      <div class="pv-grid">${subClis.map(s => {
+        const isConnected = keyed.has(s.key);
+        return `<div class="pv-card${isConnected ? ' connected' : ''}">
+          <div class="pv-card-top">
+            <div class="pv-card-icon" style="background:${s.color}22;color:${s.color}">${esc(s.icon)}</div>
+            <div class="pv-card-name">${esc(s.name)}</div>
+            <span class="pv-card-status ${isConnected ? 'ok' : 'off'}">${isConnected ? '✓ Connected' : '○ Not installed'}</span>
+          </div>
+          <div class="pv-card-desc">${esc(s.desc)}</div>
+          ${!isConnected ? `<div class="pv-card-install">⟩_ ${esc(s.cmd)}</div>` : `<div class="pv-card-meta"><span class="pv-card-tag">${(providers.find(p => p.key === s.key)?.models?.length || 0)} models available</span></div>`}
+        </div>`;
+      }).join('')}</div>
+      ${connected.length ? `
+      <div class="pv-section-title">CONNECTED PROVIDERS</div>
+      <div class="pv-connected-list">${connected.map(k => {
+        const p = providers.find(x => x.key === k.provider);
+        const isSub = subClis.some(s => s.key === k.provider);
+        const sc = subClis.find(s => s.key === k.provider);
+        return `<div class="pv-connected-row">
+          <div class="pv-card-icon" style="${sc ? `background:${sc.color}22;color:${sc.color}` : ''}">${esc(sc?.icon || k.provider[0].toUpperCase())}</div>
+          <div><div class="pv-connected-name">${esc(p?.label || k.provider)}</div>
+          <div style="font-size:11px;color:var(--text-faint)">${esc(k.hint || '')}</div></div>
+          <span class="pv-connected-type${isSub ? ' sub' : ''}">${isSub ? 'SUBSCRIPTION' : 'API KEY'}</span>
+          <span class="pv-connected-models">${p?.models?.length || 0} models</span>
+          <div class="pv-connected-actions">
+            <button class="icon-btn" title="Refresh"><svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7M21 12a9 9 0 0 1-15 6.7"/><path d="M3 3v6h6M21 21v-6h-6"/></svg></button>
+            <button class="icon-btn" title="Remove"><svg class="ico" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2M10 11v5M14 11v5M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12"/></svg></button>
+          </div>
+        </div>`;
+      }).join('')}</div>` : ''}
+    `;
+    $('#btnPvAddProvider')?.addEventListener('click', () => openProviderKeysModal());
+  } catch { el.innerHTML = '<div class="empty-state">Failed to load providers.</div>'; }
+}
+
+async function loadMcpPanel() {
+  const el = $('#stMcp');
+  if (!el || el.dataset.loaded) return;
+  el.dataset.loaded = '1';
+  try {
+    const mcpRes = await api('/api/mcp/servers').catch(() => ({ servers: [] }));
+    const servers = mcpRes.servers || mcpRes || [];
+    const catalog = [
+      { name: 'Playwright', desc: 'Browser automation for web application testing. Headless Chrome, screenshots, form interaction.', transport: 'stdio', tags: ['stdio', 'Browser'] },
+      { name: 'GitHub', desc: 'Repositories, issues, pull requests and Actions via GitHub\'s hosted MCP server.', transport: 'Streamable HTTP', tags: ['Streamable HTTP', 'Token'] },
+      { name: 'Burp Suite', desc: 'Proxy traffic through Burp, scan with the active scanner, import/export findings.', transport: 'stdio', tags: ['stdio', 'API'] },
+      { name: 'Nuclei', desc: 'Run Nuclei templates against targets. Thousands of built-in checks for CVEs and misconfigs.', transport: 'stdio', tags: ['stdio'] },
+      { name: 'Shodan', desc: 'Internet-wide scanning data. Host lookup, search, DNS, exploits.', transport: 'Streamable HTTP', tags: ['Streamable HTTP', 'API Key'] },
+      { name: 'Nmap', desc: 'Network discovery and security auditing. Port scans, service detection, OS fingerprinting.', transport: 'stdio', tags: ['stdio'] },
+      { name: 'Caido', desc: 'Modern web security proxy. Intercept, replay, automate HTTP requests.', transport: 'Streamable HTTP', tags: ['Streamable HTTP', 'Token'] },
+      { name: 'SQLMap', desc: 'Automatic SQL injection detection and exploitation tool.', transport: 'stdio', tags: ['stdio'] },
+      { name: 'OWASP ZAP', desc: 'Web app security scanner. Active and passive scanning, spidering, fuzzing.', transport: 'stdio', tags: ['stdio', 'API'] },
+      { name: 'Metasploit', desc: 'Exploitation framework. Modules, payloads, encoders, post-exploitation.', transport: 'stdio', tags: ['stdio', 'RPC'] },
+      { name: 'Slack', desc: 'Send messages, read channels, manage threads for reporting and collaboration.', transport: 'Streamable HTTP', tags: ['Streamable HTTP', 'OAuth'] },
+      { name: 'Jira', desc: 'Create and manage issues, boards, sprints for vulnerability tracking.', transport: 'Streamable HTTP', tags: ['Streamable HTTP', 'OAuth'] },
+    ];
+    el.innerHTML = `
+      <div class="st-panel-title">MCP servers</div>
+      <div class="st-panel-desc">Give agents the tools of Model Context Protocol servers — remote (Streamable HTTP or SSE, with OAuth or a token) or local programs over stdio. Agents call them through native tool calling.</div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:16px">
+        <button class="btn btn-sm" id="btnMcpAdd">+ Add server</button>
+      </div>
+      ${servers.length ? `
+        ${servers.map(s => `<div class="mcp-server-card active">
+          <div class="mcp-server-top">
+            <div class="mcp-server-icon" style="background:rgba(92,224,142,.12);color:#5ce08e">${esc(s.name?.[0]?.toUpperCase() || 'M')}</div>
+            <div class="mcp-server-name">${esc(s.name || s.id)}</div>
+            ${s.tools ? `<span class="mcp-server-tools">✓ ${s.tools} tools</span>` : ''}
+            <span class="mcp-server-transport">${esc(s.transport || 'stdio')}</span>
+            <span class="mcp-server-url">${esc(s.url || s.command || '')}</span>
+            <div class="mcp-server-actions">
+              <button class="btn btn-sm">Reload</button>
+              <button class="icon-btn" title="Edit"><svg class="ico" viewBox="0 0 24 24"><path d="M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg></button>
+              <button class="icon-btn" title="Delete"><svg class="ico" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2M10 11v5M14 11v5M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12"/></svg></button>
+            </div>
+          </div>
+        </div>`).join('')}
+      ` : ''}
+      <div class="pv-section-title">READY-MADE SERVERS</div>
+      <div class="st-panel-desc" style="margin-bottom:12px">Services NeuroSploit already knows how to connect: pick one, then sign in or paste its key.</div>
+      <div class="mcp-catalog">${catalog.map(c => `<div class="mcp-catalog-card">
+        <div class="mcp-catalog-top">
+          <div class="mcp-catalog-icon" style="background:var(--surface-2);color:var(--accent)">${esc(c.name[0])}</div>
+          <div class="mcp-catalog-name">${esc(c.name)}</div>
+        </div>
+        <div class="mcp-catalog-desc">${esc(c.desc)}</div>
+        <div class="mcp-catalog-tags">${c.tags.map(t => `<span class="mcp-catalog-tag">${esc(t)}</span>`).join('')}</div>
+      </div>`).join('')}</div>
+    `;
+    $('#btnMcpAdd')?.addEventListener('click', () => toast('MCP server configuration coming soon', 'info'));
+  } catch { el.innerHTML = '<div class="empty-state">Failed to load MCP servers.</div>'; }
+}
+
+async function loadNetworkPanel() {
+  const el = $('#stNetwork');
+  if (!el || el.dataset.loaded) return;
+  el.dataset.loaded = '1';
+  try {
+    const cfg = await api('/api/config/settings');
+    el.innerHTML = `
+      <div class="st-panel-title">Network</div>
+      <div class="st-panel-desc">Configure how NeuroSploit routes traffic during pentests.</div>
+      <section class="card" style="max-width:700px">
+        <div class="form-group"><label for="stTransport">Route traffic through</label><input type="text" id="stTransport" spellcheck="false" value="${esc(cfg.transport || '')}" placeholder="direct · socks5://127.0.0.1:1080" /></div>
+        <div class="field-row">
+          <div class="form-group"><label for="stOob">Callback domain</label><input type="text" id="stOob" spellcheck="false" value="${esc(cfg.oobDomain || '')}" placeholder="oob.example.com" /></div>
+          <div class="form-group"><label for="stProxy">Proxy</label><input type="text" id="stProxy" spellcheck="false" value="${esc(cfg.intercept || '')}" placeholder="burp · caido · http://127.0.0.1:8080" /></div>
+        </div>
+        <div class="page-actions"><button class="btn btn-primary" id="btnNetSave">Save network settings</button></div>
+      </section>
+    `;
+    $('#btnNetSave')?.addEventListener('click', async () => {
+      try {
+        await api('/api/config/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transport: $('#stTransport')?.value, oobDomain: $('#stOob')?.value, intercept: $('#stProxy')?.value }) });
+        toast('Network settings saved', 'ok');
+      } catch { toast('Failed to save', 'error'); }
+    });
+  } catch { el.innerHTML = '<div class="empty-state">Failed to load network settings.</div>'; }
+}
+
+async function loadGraphPanel() {
+  const el = $('#stGraph');
+  if (!el || el.dataset.loaded) return;
+  el.dataset.loaded = '1';
+  el.innerHTML = `
+    <div class="st-panel-title">Graph database</div>
+    <div class="st-panel-desc">Neo4j stores attack graphs across runs. Connect once and every run writes its path to the graph.</div>
+    <section class="card" style="max-width:500px">
+      <div class="card-head"><div><div class="card-title">Neo4j</div></div><span class="status-pill off" id="stNeo4jPill">Checking…</span></div>
+      <div class="kv-list" id="stNeo4jInfo"></div>
+      <div class="btn-row"><button class="btn" id="btnStNeo4jUp">Start</button><button class="btn btn-ghost" id="btnStNeo4jDown">Stop</button></div>
+    </section>
+  `;
+  try {
+    const st = await api('/api/neo4j/status');
+    const pill = $('#stNeo4jPill'); const info = $('#stNeo4jInfo');
+    if (pill) { pill.className = `status-pill ${st.ready ? 'ok' : 'off'}`; pill.textContent = st.ready ? 'Running' : st.state || 'Not set up'; }
+    if (info && st.ready) info.innerHTML = `<div class="kv"><span>URI</span><span>${esc(st.uri || '')}</span></div><div class="kv"><span>Nodes</span><span>${st.nodeCount || 0}</span></div>`;
+  } catch { /* silent */ }
+  $('#btnStNeo4jUp')?.addEventListener('click', (e) => neo4jAction(e.currentTarget, 'up'));
+  $('#btnStNeo4jDown')?.addEventListener('click', (e) => neo4jAction(e.currentTarget, 'down'));
+}
+
+function loadDangerPanel() {
+  const el = $('#stDanger');
+  if (!el || el.dataset.loaded) return;
+  el.dataset.loaded = '1';
+  el.innerHTML = `
+    <div class="st-panel-title">Danger zone</div>
+    <div class="st-panel-desc">Destructive actions. These cannot be undone.</div>
+    <section class="card danger-card" style="max-width:500px">
+      <div class="card-head"><div><div class="card-title">Delete all runs</div><div class="card-desc">Delete every run, finding, PoC and report on this machine.</div></div></div>
+      <button class="btn btn-danger" id="btnStDeleteAll">Delete all runs</button>
+    </section>
+  `;
+  $('#btnStDeleteAll')?.addEventListener('click', deleteAllRuns);
+}
+
 // ---- settings: built from the server's catalog ------------------------------
 // eslint-disable-next-line no-func-assign
 loadSettings = async function loadSettingsV5() {
@@ -8002,12 +8615,6 @@ loadSettings = async function loadSettingsV5() {
             ${opt('auto', cfg.typesafe || 'auto', 'Auto')}${opt('on', cfg.typesafe, 'On')}${opt('off', cfg.typesafe, 'Off')}
           </select></div>
         </div>
-        <div class="form-section-title" style="margin-top:6px">Network</div>
-        <div class="form-group"><label for="settingTransport">Route traffic through</label><input type="text" id="settingTransport" spellcheck="false" value="${esc(cfg.transport || '')}" placeholder="direct · socks5://127.0.0.1:1080" /></div>
-        <div class="field-row">
-          <div class="form-group"><label for="settingOob">Callback domain</label><input type="text" id="settingOob" spellcheck="false" value="${esc(cfg.oobDomain || '')}" placeholder="oob.example.com" /></div>
-          <div class="form-group"><label for="settingIntercept">Proxy</label><input type="text" id="settingIntercept" spellcheck="false" value="${esc(cfg.intercept || '')}" placeholder="burp · caido · http://127.0.0.1:8080" /></div>
-        </div>
         <div class="page-actions"><button class="btn btn-primary" id="btnSettingsSave">Save defaults</button></div>
       </section>
 
@@ -8045,39 +8652,12 @@ loadSettings = async function loadSettingsV5() {
         </div>
       </section>
 
-      <section class="card" id="customProvidersCard">
-        <div class="card-head">
-          <div>
-            <div class="card-title">Custom LLM providers</div>
-            <div class="card-desc">Any OpenAI- or Anthropic-compatible endpoint — a private gateway, vLLM, LM Studio, Ollama, a router. Registered here it becomes selectable everywhere, as <code>name:model</code>.</div>
-          </div>
-          <button class="btn btn-sm" id="btnCpNew">Add provider</button>
-        </div>
-        <div id="cpList"><div class="field-help">Loading…</div></div>
-        <form class="cp-form" id="cpForm" hidden></form>
+      <section class="card">
+        <div class="card-head"><div><div class="card-title">Model keys</div><div class="card-desc">${connected ? `${connected} provider${connected === 1 ? '' : 's'} connected` : 'No provider connected yet'}</div></div>
+          <span class="status-pill ${connected ? 'ok' : 'off'}">${connected ? 'Ready' : 'Needed'}</span></div>
+        <button class="btn" id="btnOpenProviderKeys">Manage keys</button>
       </section>
-
-      <div class="settings-side">
-        <section class="card">
-          <div class="card-head"><div><div class="card-title">Model keys</div><div class="card-desc">${connected ? `${connected} provider${connected === 1 ? '' : 's'} connected` : 'No provider connected yet'}</div></div>
-            <span class="status-pill ${connected ? 'ok' : 'off'}">${connected ? 'Ready' : 'Needed'}</span></div>
-          <button class="btn" id="btnOpenProviderKeys">Manage keys</button>
-        </section>
-
-        <section class="card" id="neo4jCard">
-          <div class="card-head"><div><div class="card-title">Graph database</div><div class="card-desc">Neo4j stores attack graphs across runs.</div></div>
-            <span class="status-pill off" id="neo4jPill">Checking…</span></div>
-          <div class="kv-list" id="neo4jInfo"></div>
-          <div class="btn-row"><button class="btn" id="btnNeo4jUp">Start</button><button class="btn btn-ghost" id="btnNeo4jDown">Stop</button></div>
-        </section>
-
-        <section class="card danger-card">
-          <div class="card-head"><div><div class="card-title">Danger zone</div><div class="card-desc">Delete every run, finding, PoC and report on this machine.</div></div></div>
-          <button class="btn btn-danger" id="btnDeleteAllRuns">Delete all runs</button>
-        </section>
-      </div>
     </div>`;
-    renderCustomProviders();
     // Two-step picker: provider → model, with the live catalog when available.
     {
       const provSel = $('#settingProvider');
@@ -8115,12 +8695,8 @@ loadSettings = async function loadSettingsV5() {
         loadCatalog(key);
       });
     }
-    $('#btnSettingsSave').addEventListener('click', () => saveSettings());
-    $('#btnOpenProviderKeys').addEventListener('click', async () => { await openProviderKeysModal(); });
-    $('#btnNeo4jUp').addEventListener('click', (e) => neo4jAction(e.currentTarget, 'up'));
-    $('#btnNeo4jDown').addEventListener('click', (e) => neo4jAction(e.currentTarget, 'down'));
-    $('#btnDeleteAllRuns').addEventListener('click', deleteAllRuns);
-    refreshNeo4j();
+    $('#btnSettingsSave')?.addEventListener('click', () => saveSettings());
+    $('#btnOpenProviderKeys')?.addEventListener('click', async () => { await openProviderKeysModal(); });
   } catch { body.innerHTML = '<div class="empty-state"><b>Couldn’t load settings</b>Check that the server is running.</div>'; }
 };
 
@@ -11519,7 +12095,7 @@ function renderChatWorkflow() {
           const active = sel && sel.id === w.id ? ' selected' : '';
           const toolN = w.tools?.length || 0;
           const progLine = w.progress && st === 'running' ? `<div style="font-size:10px;color:var(--text-dim);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><i class="spin" style="font-size:9px"></i> ${esc(w.progress)}</div>` : '';
-          return `<button type="button" class="wf-node status-${esc(st)}${active}" data-wf-worker="${esc(w.id)}" style="animation-delay:${wi * 0.08 + wave.indexOf(w) * 0.04}s">
+          return `<button type="button" class="wf-node status-${esc(st)}${active}" data-role="${esc(w.role || 'worker')}" data-wf-worker="${esc(w.id)}" style="animation-delay:${wi * 0.08 + wave.indexOf(w) * 0.04}s">
             <div class="wf-node-top">
               <span class="wf-node-dot status-${esc(st)}"></span>
               <span class="wf-node-name">${esc(w.name)}</span>
@@ -11536,6 +12112,10 @@ function renderChatWorkflow() {
   </div>`;
 
   const selSt = sel?.status || 'queued';
+  const availModels = (window._nsModels || ['auto','claude-sonnet-4-20250514','claude-opus-4-20250514','gpt-4o','deepseek-chat','llama-3.1-70b']).map(m => typeof m === 'string' ? m : m.id || m.name);
+  const availSkills = (chat.activePlan?.availableSkills || ['recon','exploit','auth_bypass','web_scan','api_audit','fuzzing','port_scan','subdomain_enum','reporting','chain_exploit']).map(s => typeof s === 'string' ? s : s.name || s);
+  const selSkills = sel?.skills || sel?.skill_hints || [];
+
   const inspHtml = sel ? `<div class="wf-inspector">
     <div class="wf-insp-head">
       <div>
@@ -11544,7 +12124,27 @@ function renderChatWorkflow() {
       </div>
       <span class="chat-worker-status status-${esc(selSt)}">${selSt === 'running' ? '<i class="spin"></i> ' : ''}${esc(selSt)}</span>
     </div>
-    ${sel.instruction ? `<div class="wf-insp-inst">${esc(sel.instruction)}</div>` : ''}
+
+    <div class="wf-insp-config">
+      <div class="wkr-field">
+        <label class="wkr-label">Model</label>
+        <select class="wkr-input wkr-select" id="wkrModel">
+          ${availModels.map(m => `<option value="${esc(m)}" ${(sel.model || sel.model_used || 'auto') === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="wkr-field">
+        <label class="wkr-label">Instructions</label>
+        <textarea class="wkr-input wkr-textarea" id="wkrInstruction" placeholder="Custom instructions for this worker...">${esc(sel.instruction || '')}</textarea>
+      </div>
+      <div class="wkr-field">
+        <label class="wkr-label">Skills</label>
+        <div class="wkr-skills-grid" id="wkrSkills">
+          ${availSkills.map(s => `<button type="button" class="wkr-skill-tag${selSkills.includes(s) ? ' selected' : ''}" data-skill="${esc(s)}">${esc(s)}</button>`).join('')}
+        </div>
+      </div>
+      <button class="btn btn-primary btn-sm" id="wkrSaveConfig" style="margin-top:8px;align-self:flex-start">Save config</button>
+    </div>
+
     ${sel.progress ? `<div class="wf-insp-progress"><svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg> ${esc(sel.progress)}</div>` : ''}
     ${chatToolCards(sel.tools)}
     ${sel.error ? `<div class="chat-worker-err">${esc(sel.error)}</div>` : ''}
@@ -11556,13 +12156,659 @@ function renderChatWorkflow() {
     chat.selectedWorkerId = btn.dataset.wfWorker;
     renderChatWorkflow();
   }));
+  $$('.wkr-skill-tag', body).forEach(tag => tag.addEventListener('click', () => tag.classList.toggle('selected')));
+  $('#wkrSaveConfig')?.addEventListener('click', () => {
+    if (!sel) return;
+    sel.model = $('#wkrModel')?.value || 'auto';
+    sel.model_used = sel.model;
+    sel.instruction = $('#wkrInstruction')?.value || '';
+    sel.skills = Array.from($$('.wkr-skill-tag.selected', body)).map(t => t.dataset.skill);
+    sel.skill_hints = sel.skills;
+    toast(`${sel.name} config saved`, 'ok');
+    renderChatWorkflow();
+  });
 }
 
 $$('[data-wf-tab]').forEach((btn) => btn.addEventListener('click', () => {
   chat.wfTab = btn.dataset.wfTab || 'workflow';
   $$('[data-wf-tab]').forEach((b) => b.classList.toggle('active', b === btn));
-  renderChatWorkflow();
+  if (chat.wfTab === 'canvas') renderCanvasTab();
+  else if (chat.wfTab === 'learning') renderLearningTab();
+  else if (chat.wfTab === 'results') renderResultsTab();
+  else renderChatWorkflow();
 }));
+
+// ── Resizable workflow panel ──────────────────────────────────────────
+(function initWfResize() {
+  const pane = document.querySelector('.chat-wf-pane');
+  if (!pane) return;
+  pane.style.position = 'relative';
+  const handle = document.createElement('div');
+  handle.className = 'wf-resize-handle';
+  pane.prepend(handle);
+  let startX = 0, startW = 0, active = false;
+  handle.addEventListener('pointerdown', (e) => {
+    active = true;
+    startX = e.clientX;
+    startW = pane.offsetWidth;
+    handle.classList.add('active');
+    handle.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!active) return;
+    const diff = startX - e.clientX;
+    const parent = pane.parentElement;
+    const maxW = parent ? Math.floor(parent.offsetWidth * 0.6) : 900;
+    const newW = Math.max(320, Math.min(maxW, startW + diff));
+    pane.style.setProperty('--wf-w', newW + 'px');
+    pane.style.width = 'var(--wf-w)';
+    pane.style.flex = '0 0 var(--wf-w)';
+  });
+  handle.addEventListener('pointerup', () => {
+    active = false;
+    handle.classList.remove('active');
+  });
+  handle.addEventListener('lostpointercapture', () => {
+    active = false;
+    handle.classList.remove('active');
+  });
+})();
+
+// ── Canvas tab (visual DAG workflow editor) ────────────────────────────
+var cvState = {
+  nodes: [],
+  edges: [],
+  pan: { x: 60, y: 40 },
+  zoom: 1,
+  selected: null,
+  dragging: null,
+  dragOffset: { x: 0, y: 0 },
+  connecting: null,
+  idCounter: 0,
+};
+
+const CV_NODE_W = 220, CV_NODE_H = 70, CV_PORT_R = 5;
+const CV_TYPES = [
+  { type: 'recon',    label: 'Recon',    color: '#58a6ff', icon: '\u{1F50D}' },
+  { type: 'exploit',  label: 'Exploit',  color: '#f97583', icon: '\u26A1'    },
+  { type: 'validate', label: 'Validate', color: '#5ce08e', icon: '\u2713'    },
+  { type: 'chain',    label: 'Chain',    color: '#d2a8ff', icon: '\u{1F517}' },
+  { type: 'fuzz',     label: 'Fuzz',     color: '#e0c95c', icon: '\u{1F300}' },
+  { type: 'report',   label: 'Report',   color: '#79c0ff', icon: '\u{1F4CB}' },
+];
+
+function cvId() { return `cv-${++cvState.idCounter}`; }
+
+function cvAddNode(type, x, y, name) {
+  const meta = CV_TYPES.find(t => t.type === type) || CV_TYPES[0];
+  const node = {
+    id: cvId(),
+    type,
+    x: x || 100,
+    y: y || 100,
+    name: name || meta.label,
+    role: type,
+    status: 'queued',
+    color: meta.color,
+    icon: meta.icon,
+    instruction: '',
+    tools: [],
+    output: '',
+  };
+  cvState.nodes.push(node);
+  return node;
+}
+
+function cvAddEdge(from, to) {
+  if (from === to) return;
+  if (cvState.edges.find(e => e.from === from && e.to === to)) return;
+  cvState.edges.push({ id: cvId(), from, to });
+}
+
+function cvRemoveNode(id) {
+  cvState.nodes = cvState.nodes.filter(n => n.id !== id);
+  cvState.edges = cvState.edges.filter(e => e.from !== id && e.to !== id);
+  if (cvState.selected === id) cvState.selected = null;
+}
+
+function cvAutoLayout() {
+  const nodes = cvState.nodes;
+  const edges = cvState.edges;
+  if (!nodes.length) return;
+  const inDeg = {};
+  const adj = {};
+  nodes.forEach(n => { inDeg[n.id] = 0; adj[n.id] = []; });
+  edges.forEach(e => { if (inDeg[e.to] !== undefined) inDeg[e.to]++; if (adj[e.from]) adj[e.from].push(e.to); });
+  const layers = [];
+  const placed = new Set();
+  let queue = nodes.filter(n => inDeg[n.id] === 0).map(n => n.id);
+  if (!queue.length) queue = [nodes[0].id];
+  while (queue.length) {
+    layers.push([...queue]);
+    queue.forEach(id => placed.add(id));
+    const next = [];
+    queue.forEach(id => {
+      (adj[id] || []).forEach(to => {
+        inDeg[to]--;
+        if (inDeg[to] <= 0 && !placed.has(to)) { next.push(to); placed.add(to); }
+      });
+    });
+    queue = next;
+  }
+  nodes.filter(n => !placed.has(n.id)).forEach(n => { layers.push([n.id]); });
+  const xGap = 300, yGap = 100;
+  layers.forEach((layer, li) => {
+    const totalH = layer.length * CV_NODE_H + (layer.length - 1) * (yGap - CV_NODE_H);
+    const startY = Math.max(40, 200 - totalH / 2);
+    layer.forEach((id, yi) => {
+      const n = nodes.find(n => n.id === id);
+      if (n) { n.x = 60 + li * xGap; n.y = startY + yi * yGap; }
+    });
+  });
+}
+
+function cvBezierPath(x1, y1, x2, y2) {
+  const dx = Math.abs(x2 - x1) * 0.45;
+  return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+}
+
+function renderCanvasTab() {
+  const body = $('#chatWfBody');
+  if (!body) return;
+
+  if (!cvState.nodes.length && chat.activePlan?.workers?.length) {
+    cvState.nodes = [];
+    cvState.edges = [];
+    cvState.idCounter = 0;
+    const idMap = {};
+    chat.activePlan.workers.forEach(w => {
+      const type = (w.role || 'recon').toLowerCase().replace(/[^a-z]/g, '');
+      const matched = CV_TYPES.find(t => type.includes(t.type)) || CV_TYPES[0];
+      const n = cvAddNode(matched.type, 0, 0, w.name);
+      idMap[w.id || w.name] = n.id;
+      n.status = w.status || 'queued';
+      n.instruction = w.instruction || '';
+    });
+    chat.activePlan.workers.forEach(w => {
+      (w.after || w.depends_on || []).forEach(dep => {
+        const from = idMap[dep];
+        const to = idMap[w.id || w.name];
+        if (from && to) cvAddEdge(from, to);
+      });
+    });
+    cvAutoLayout();
+  }
+
+  const paletteHtml = `<div class="canvas-palette">${CV_TYPES.map(t =>
+    `<button class="cv-pal-btn" data-cv-type="${t.type}" draggable="true"><span class="cv-pal-dot" style="background:${t.color}"></span>${t.icon} ${t.label}</button>`
+  ).join('')}</div>`;
+
+  const controlsHtml = `<div class="canvas-controls">
+    <button class="cv-ctrl-btn" data-cv-action="layout" title="Auto-layout">&#x2B50;</button>
+    <button class="cv-ctrl-btn" data-cv-action="fit" title="Fit view">&#x2B1C;</button>
+    <button class="cv-ctrl-btn" data-cv-action="zoomin" title="Zoom in">+</button>
+    <button class="cv-ctrl-btn" data-cv-action="zoomout" title="Zoom out">&minus;</button>
+  </div>`;
+
+  const chatHtml = `<div class="canvas-chat">
+    <input class="canvas-chat-input" placeholder="Describe what to test, e.g. 'Full pentest on login + API auth + file uploads'" data-cv-chat />
+  </div>`;
+
+  body.innerHTML = `<div class="canvas-wrap">
+    <svg class="canvas-svg" id="cvSvg">
+      <defs>
+        <marker id="cv-arrow" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 4 L0 8 z" class="cv-edge-arrow" />
+        </marker>
+      </defs>
+      <g id="cvWorld"></g>
+    </svg>
+    ${paletteHtml}
+    ${controlsHtml}
+    ${chatHtml}
+  </div>`;
+
+  const svg = $('#cvSvg');
+  const world = $('#cvWorld');
+  if (!svg || !world) return;
+
+  function render() {
+    let html = '';
+    cvState.edges.forEach(e => {
+      const from = cvState.nodes.find(n => n.id === e.from);
+      const to = cvState.nodes.find(n => n.id === e.to);
+      if (!from || !to) return;
+      const x1 = from.x + CV_NODE_W, y1 = from.y + CV_NODE_H / 2;
+      const x2 = to.x, y2 = to.y + CV_NODE_H / 2;
+      const st = from.status === 'done' && to.status !== 'queued' ? 'done' : from.status === 'done' || to.status === 'running' ? 'active' : '';
+      html += `<path class="cv-edge ${st}" d="${cvBezierPath(x1, y1, x2, y2)}" marker-end="url(#cv-arrow)" />`;
+    });
+    cvState.nodes.forEach(n => {
+      const sel = cvState.selected === n.id ? ' selected' : '';
+      const st = n.status || 'queued';
+      html += `<g class="cv-node st-${esc(st)}${sel}" data-cv-node="${esc(n.id)}" transform="translate(${n.x},${n.y})">
+        <rect class="cv-node-bg" width="${CV_NODE_W}" height="${CV_NODE_H}" />
+        <text class="cv-node-icon" x="14" y="24">${n.icon}</text>
+        <text class="cv-node-title" x="34" y="24">${esc(n.name)}</text>
+        <text class="cv-node-role" x="34" y="42">${esc(n.role)} ${n.tools.length ? '· ' + n.tools.length + ' tools' : ''}</text>
+        <text class="cv-node-status st-${esc(st)}" x="34" y="56">${esc(st.toUpperCase())}</text>
+        <circle class="cv-port${cvState.edges.some(e => e.to === n.id) ? ' connected' : ''}" cx="0" cy="${CV_NODE_H / 2}" data-cv-port-in="${esc(n.id)}" />
+        <circle class="cv-port${cvState.edges.some(e => e.from === n.id) ? ' connected' : ''}" cx="${CV_NODE_W}" cy="${CV_NODE_H / 2}" data-cv-port-out="${esc(n.id)}" />
+      </g>`;
+    });
+    world.innerHTML = html;
+    world.setAttribute('transform', `translate(${cvState.pan.x},${cvState.pan.y}) scale(${cvState.zoom})`);
+  }
+  render();
+
+  // Node interactions
+  svg.addEventListener('pointerdown', (e) => {
+    const nodeEl = e.target.closest('[data-cv-node]');
+    const portOut = e.target.closest('[data-cv-port-out]');
+    if (portOut) {
+      cvState.connecting = portOut.dataset.cvPortOut;
+      e.preventDefault();
+      return;
+    }
+    if (nodeEl) {
+      cvState.selected = nodeEl.dataset.cvNode;
+      const n = cvState.nodes.find(n => n.id === cvState.selected);
+      if (n) {
+        cvState.dragging = n.id;
+        svg.setPointerCapture(e.pointerId);
+        svg.classList.add('grabbing');
+        const ctm = world.getScreenCTM();
+        if (ctm) {
+          const pt = svg.createSVGPoint();
+          pt.x = e.clientX; pt.y = e.clientY;
+          const svgPt = pt.matrixTransform(ctm.inverse());
+          cvState.dragOffset = { x: svgPt.x - n.x, y: svgPt.y - n.y };
+        }
+      }
+      render();
+      e.preventDefault();
+      return;
+    }
+    cvState.selected = null;
+    render();
+  });
+
+  svg.addEventListener('pointermove', (e) => {
+    if (cvState.dragging) {
+      const n = cvState.nodes.find(n => n.id === cvState.dragging);
+      if (n) {
+        const ctm = world.getScreenCTM();
+        if (!ctm) return;
+        const pt = svg.createSVGPoint();
+        pt.x = e.clientX; pt.y = e.clientY;
+        const svgPt = pt.matrixTransform(ctm.inverse());
+        n.x = svgPt.x - cvState.dragOffset.x;
+        n.y = svgPt.y - cvState.dragOffset.y;
+        const nodeEl = world.querySelector(`[data-cv-node="${n.id}"]`);
+        if (nodeEl) {
+          nodeEl.setAttribute('transform', `translate(${n.x},${n.y})`);
+          cvState.edges.forEach(edge => {
+            const from = cvState.nodes.find(nd => nd.id === edge.from);
+            const to = cvState.nodes.find(nd => nd.id === edge.to);
+            if (!from || !to) return;
+            const x1 = from.x + CV_NODE_W, y1 = from.y + CV_NODE_H / 2;
+            const x2 = to.x, y2 = to.y + CV_NODE_H / 2;
+            const pathEl = world.querySelectorAll('.cv-edge');
+            pathEl.forEach(p => {
+              const edgeIdx = cvState.edges.indexOf(edge);
+              if (p === pathEl[edgeIdx]) p.setAttribute('d', cvBezierPath(x1, y1, x2, y2));
+            });
+          });
+        } else {
+          render();
+        }
+      }
+    }
+  });
+
+  svg.addEventListener('pointerup', (e) => {
+    if (cvState.connecting) {
+      const portIn = e.target.closest('[data-cv-port-in]');
+      if (portIn) {
+        cvAddEdge(cvState.connecting, portIn.dataset.cvPortIn);
+      }
+      cvState.connecting = null;
+    }
+    if (cvState.dragging) {
+      cvState.dragging = null;
+      try { svg.releasePointerCapture(e.pointerId); } catch {}
+    }
+    svg.classList.remove('grabbing');
+    render();
+  });
+
+  // Pan with middle mouse or shift+drag
+  let panning = false, panStart = { x: 0, y: 0 };
+  svg.addEventListener('mousedown', (e) => {
+    if (e.button === 1 || (e.shiftKey && e.button === 0)) {
+      panning = true;
+      panStart = { x: e.clientX - cvState.pan.x, y: e.clientY - cvState.pan.y };
+      svg.classList.add('grabbing');
+      e.preventDefault();
+    }
+  });
+  svg.addEventListener('mousemove', (e) => {
+    if (panning) {
+      cvState.pan.x = e.clientX - panStart.x;
+      cvState.pan.y = e.clientY - panStart.y;
+      world.setAttribute('transform', `translate(${cvState.pan.x},${cvState.pan.y}) scale(${cvState.zoom})`);
+    }
+  });
+  svg.addEventListener('mouseup', () => { panning = false; svg.classList.remove('grabbing'); });
+
+  // Zoom
+  svg.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? 0.9 : 1.1;
+    cvState.zoom = Math.max(0.2, Math.min(3, cvState.zoom * delta));
+    world.setAttribute('transform', `translate(${cvState.pan.x},${cvState.pan.y}) scale(${cvState.zoom})`);
+  }, { passive: false });
+
+  // Delete selected node with Backspace/Delete
+  document.addEventListener('keydown', function cvKeyHandler(e) {
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      if (cvState.selected && document.activeElement?.tagName !== 'INPUT') {
+        cvRemoveNode(cvState.selected);
+        render();
+        e.preventDefault();
+      }
+    }
+  });
+
+  // Palette drag-to-create
+  $$('.cv-pal-btn', body).forEach(btn => {
+    btn.addEventListener('dragstart', (e) => {
+      e.dataTransfer.setData('text/plain', btn.dataset.cvType);
+      e.dataTransfer.effectAllowed = 'copy';
+    });
+  });
+  svg.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  svg.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const type = e.dataTransfer.getData('text/plain');
+    if (!type) return;
+    const ctm = world.getScreenCTM();
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const svgPt = pt.matrixTransform(ctm.inverse());
+    cvAddNode(type, svgPt.x - CV_NODE_W / 2, svgPt.y - CV_NODE_H / 2);
+    render();
+  });
+
+  // Control buttons
+  $$('[data-cv-action]', body).forEach(btn => btn.addEventListener('click', () => {
+    const action = btn.dataset.cvAction;
+    if (action === 'layout') { cvAutoLayout(); render(); }
+    if (action === 'fit') { cvState.pan = { x: 60, y: 40 }; cvState.zoom = 1; render(); }
+    if (action === 'zoomin') { cvState.zoom = Math.min(3, cvState.zoom * 1.2); render(); }
+    if (action === 'zoomout') { cvState.zoom = Math.max(0.2, cvState.zoom / 1.2); render(); }
+  }));
+
+  // EditorChat: generate workflow from text description
+  const chatInput = body.querySelector('[data-cv-chat]');
+  if (chatInput) chatInput.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter' || !chatInput.value.trim()) return;
+    const desc = chatInput.value.trim();
+    chatInput.value = '';
+    chatInput.placeholder = 'Generating workflow...';
+    chatInput.disabled = true;
+    try {
+      const resp = await api('/api/chat', { method: 'POST', body: JSON.stringify({
+        messages: [{ role: 'user', content: `Generate a pentest workflow DAG for: ${desc}\n\nReturn ONLY a JSON object with this format:\n{"workers": [{"name": "...", "type": "recon|exploit|validate|chain|fuzz|report", "depends_on": ["name of dependency"]}]}\n\nNo explanation, just the JSON.` }],
+      })});
+      const text = resp.reply || resp.content || '';
+      const jsonMatch = text.match(/\{[\s\S]*"workers"[\s\S]*\}/);
+      if (jsonMatch) {
+        const plan = JSON.parse(jsonMatch[0]);
+        if (plan.workers?.length) {
+          cvState.nodes = [];
+          cvState.edges = [];
+          cvState.idCounter = 0;
+          const idMap = {};
+          plan.workers.forEach(w => {
+            const n = cvAddNode(w.type || 'recon', 0, 0, w.name);
+            idMap[w.name] = n.id;
+          });
+          plan.workers.forEach(w => {
+            (w.depends_on || []).forEach(dep => {
+              if (idMap[dep] && idMap[w.name]) cvAddEdge(idMap[dep], idMap[w.name]);
+            });
+          });
+          cvAutoLayout();
+          render();
+        }
+      }
+    } catch (err) {
+      console.error('Canvas chat error:', err);
+    }
+    chatInput.disabled = false;
+    chatInput.placeholder = "Describe what to test, e.g. 'Full pentest on login + API auth + file uploads'";
+  });
+}
+
+// ── Board tab (shared task coordination between parallel workers) ──────
+function renderResultsTab() {
+  const body = $('#chatWfBody');
+  if (!body) return;
+  const plan = chat.activePlan;
+  if (!plan || !plan.workers?.length) {
+    body.innerHTML = `<div class="wf-empty">
+      <div class="wf-empty-ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+      <div class="wf-empty-title">Results</div>
+      <div class="wf-empty-sub">When workers find vulnerabilities, they appear here grouped by severity.</div>
+    </div>`;
+    return;
+  }
+  const workers = plan.workers;
+  const doneWorkers = workers.filter(w => w.output);
+  const sevColors = { critical: '#ff4757', high: '#ff6b6b', medium: '#ffa502', low: '#5ce08e', info: '#58a6ff' };
+  const findings = [];
+  doneWorkers.forEach(w => {
+    const output = w.output || '';
+    const sections = output.split(/(?=\d+\.\s|#{1,3}\s|\*\*[A-Z])/);
+    sections.forEach(sec => {
+      const sevMatch = sec.match(/\b(CRITICAL|HIGH|MEDIUM|LOW|INFO)\b/i);
+      const titleMatch = sec.match(/^(?:\d+\.\s+|#{1,3}\s+|\*\*)(.*?)(?:\*\*)?$/m);
+      if (sevMatch || titleMatch) {
+        const title = (titleMatch?.[1] || sec.split('\n')[0] || '').replace(/\*\*/g, '').trim().slice(0, 100);
+        const detail = sec.trim();
+        if (title && title.length > 5) {
+          findings.push({ severity: (sevMatch?.[1] || 'info').toLowerCase(), title, detail, worker: w.name, role: w.role });
+        }
+      }
+    });
+  });
+  const sevOrder = ['critical', 'high', 'medium', 'low', 'info'];
+  findings.sort((a, b) => sevOrder.indexOf(a.severity) - sevOrder.indexOf(b.severity));
+  const stats = {};
+  findings.forEach(f => { stats[f.severity] = (stats[f.severity] || 0) + 1; });
+  const allDone = workers.every(w => w.status === 'done');
+
+  body.innerHTML = `
+    <div class="results-header">
+      <div class="results-stat-row">
+        ${Object.entries(sevColors).map(([sev, color]) => `
+          <div class="results-stat" style="--rs-c:${color}">
+            <span class="results-stat-n">${stats[sev] || 0}</span>
+            <span class="results-stat-l">${sev}</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+    <div class="results-list">
+      ${findings.length ? findings.map((f, i) => `
+        <div class="results-finding" data-idx="${i}">
+          <div class="results-finding-head">
+            <span class="results-sev" style="background:${sevColors[f.severity] || '#888'}">${esc(f.severity.toUpperCase())}</span>
+            <span class="results-finding-title">${esc(f.title)}</span>
+            <span class="results-finding-worker">${esc(f.worker)}</span>
+            <svg class="results-finding-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+          </div>
+          <div class="results-finding-detail">
+            <div class="results-finding-desc">${esc(f.detail)}</div>
+            <div class="results-finding-tags">
+              <span class="results-finding-tag">${esc(f.role || 'worker')}</span>
+              <span class="results-finding-tag">${esc(f.worker)}</span>
+            </div>
+          </div>
+        </div>
+      `).join('') : `
+        <div class="wf-empty" style="padding:30px 10px">
+          <div class="wf-empty-sub">${doneWorkers.length ? 'No findings extracted yet.' : 'Workers haven\'t produced output yet.'}</div>
+        </div>
+      `}
+    </div>
+    ${allDone ? `
+      <div class="attack-graph-wrap">
+        <h3 style="font-size:13px;font-weight:600;color:var(--ink-100);margin:0 0 10px">Attack Graph</h3>
+        ${renderAttackGraph(workers, findings)}
+      </div>
+    ` : ''}
+  `;
+  body.querySelectorAll('.results-finding').forEach(el => {
+    el.querySelector('.results-finding-head')?.addEventListener('click', () => el.classList.toggle('open'));
+  });
+}
+
+function renderAttackGraph(workers, findings) {
+  const sevColors = { critical: '#ff4757', high: '#ff6b6b', medium: '#ffa502', low: '#5ce08e', info: '#58a6ff' };
+  const roleColors = { recon: '#58a6ff', exploit: '#f97583', authz: '#d2a8ff', validate: '#5ce08e', reporter: '#79c0ff', fuzz: '#e0c95c', chain: '#bc8cff', worker: '#8b949e' };
+  const nodes = [];
+  const targetNode = { id: 'target', label: 'Target', x: 40, y: 120, color: '#58a6ff', type: 'target' };
+  nodes.push(targetNode);
+  const waves = {};
+  workers.forEach((w, i) => {
+    const wave = w.wave || Math.floor(i / 2);
+    if (!waves[wave]) waves[wave] = [];
+    waves[wave].push(w);
+  });
+  const waveKeys = Object.keys(waves).sort((a, b) => a - b);
+  waveKeys.forEach((wk, wi) => {
+    const ws = waves[wk];
+    ws.forEach((w, wi2) => {
+      nodes.push({
+        id: w.id || w.name, label: w.name, x: (wi + 1) * 200 + 40,
+        y: wi2 * 80 + 40 + (ws.length === 1 ? 80 : 0),
+        color: roleColors[w.role] || '#8b949e', type: 'worker',
+        findings: findings.filter(f => f.worker === w.name).length,
+        maxSev: findings.filter(f => f.worker === w.name).sort((a, b) =>
+          ['critical','high','medium','low','info'].indexOf(a.severity) -
+          ['critical','high','medium','low','info'].indexOf(b.severity)
+        )[0]?.severity || null,
+      });
+    });
+  });
+  const vw = Math.max(...nodes.map(n => n.x)) + 200;
+  const vh = Math.max(...nodes.map(n => n.y)) + 80;
+
+  let svg = `<svg viewBox="0 0 ${vw} ${vh}" class="attack-graph-svg" preserveAspectRatio="xMidYMid meet">`;
+  // edges: target → wave0, wave0 → wave1, etc.
+  const firstWave = waves[waveKeys[0]] || [];
+  firstWave.forEach(w => {
+    const to = nodes.find(n => n.id === (w.id || w.name));
+    if (to) svg += `<path d="M ${targetNode.x + 100} ${targetNode.y + 20} C ${targetNode.x + 160} ${targetNode.y + 20}, ${to.x - 40} ${to.y + 20}, ${to.x} ${to.y + 20}" stroke="${to.color}" stroke-opacity=".4" stroke-width="2" fill="none"/>`;
+  });
+  for (let i = 1; i < waveKeys.length; i++) {
+    const prev = waves[waveKeys[i - 1]] || [];
+    const curr = waves[waveKeys[i]] || [];
+    curr.forEach(cw => {
+      const toN = nodes.find(n => n.id === (cw.id || cw.name));
+      const fromW = prev[0];
+      const fromN = nodes.find(n => n.id === (fromW?.id || fromW?.name));
+      if (toN && fromN) svg += `<path d="M ${fromN.x + 140} ${fromN.y + 20} C ${fromN.x + 180} ${fromN.y + 20}, ${toN.x - 40} ${toN.y + 20}, ${toN.x} ${toN.y + 20}" stroke="${toN.color}" stroke-opacity=".4" stroke-width="2" fill="none"/>`;
+    });
+  }
+  // nodes
+  nodes.forEach(n => {
+    const w = 140, h = 44, r = 10;
+    if (n.type === 'target') {
+      svg += `<rect x="${n.x}" y="${n.y}" width="${w}" height="${h}" rx="${r}" fill="var(--ink-800)" stroke="${n.color}" stroke-width="1.5" stroke-opacity=".5"/>`;
+      svg += `<text x="${n.x + w/2}" y="${n.y + h/2 + 4}" text-anchor="middle" font-size="11" font-weight="600" fill="${n.color}">${esc(n.label)}</text>`;
+    } else {
+      const findCount = n.findings || 0;
+      const border = n.maxSev ? sevColors[n.maxSev] : n.color;
+      svg += `<rect x="${n.x}" y="${n.y}" width="${w}" height="${h}" rx="${r}" fill="var(--ink-800)" stroke="${border}" stroke-width="${findCount ? 2 : 1}" stroke-opacity="${findCount ? .7 : .3}"/>`;
+      svg += `<text x="${n.x + 10}" y="${n.y + 18}" font-size="10.5" font-weight="600" fill="var(--ink-50)">${esc(n.label.slice(0, 16))}</text>`;
+      if (findCount) {
+        svg += `<text x="${n.x + 10}" y="${n.y + 34}" font-size="9.5" fill="${sevColors[n.maxSev] || '#888'}">${findCount} finding${findCount > 1 ? 's' : ''}</text>`;
+      } else {
+        svg += `<text x="${n.x + 10}" y="${n.y + 34}" font-size="9.5" fill="var(--ink-400)">clean</text>`;
+      }
+    }
+  });
+  svg += '</svg>';
+  return svg;
+}
+
+// ── Learning tab (self-improving technique library) ──────
+var learningCache = null;
+async function renderLearningTab() {
+  const body = $('#chatWfBody');
+  if (!body) return;
+  body.innerHTML = `<div class="wf-empty"><div class="wf-pulse"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="color:var(--accent);animation:chatSpin 2s linear infinite"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></div><div class="wf-empty-title">Loading techniques...</div></div>`;
+  try {
+    let data = learningCache;
+    if (!data) {
+      const pgData = await api('/api/learning/techniques');
+      const techniques = (pgData.techniques || []).map(t => ({
+        id: t.id, category: t.category, technique: t.technique,
+        trigger_pattern: t.trigger_pattern, works: t.success_count,
+        total: t.success_count + t.fail_count,
+        hit: t.confidence, tags: t.tags || [],
+        source_run: t.source_run, source_target: t.source_target,
+      }));
+      data = { techniques };
+      if (!techniques.length) {
+        const legacy = await api('/api/campaign').catch(() => null);
+        if (legacy?.techniques?.length) data = legacy;
+      }
+    }
+    learningCache = data;
+    setTimeout(() => { learningCache = null; }, 15000);
+    const techniques = data.techniques || [];
+    if (!techniques.length) {
+      body.innerHTML = `<div class="wf-empty">
+        <div class="wf-empty-ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 2a7 7 0 0 1 7 7c0 2.4-1.2 4-3 5.5V17a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-2.5C6.2 13 5 11.4 5 9a7 7 0 0 1 7-7z"/><path d="M9 21h6M10 17v1M14 17v1"/></svg></div>
+        <div class="wf-empty-title">No techniques learned yet</div>
+        <div class="wf-empty-sub">When workers discover new bypasses, exploits, or patterns, they're saved here with confidence scores. Future engagements use high-confidence techniques automatically.</div>
+      </div>`;
+      return;
+    }
+    const cards = techniques.map(t => {
+      const pct = Math.round((t.hit || 0) * 100);
+      const barColor = pct >= 70 ? '#5ce08e' : pct >= 40 ? '#e0c95c' : '#ff7b72';
+      const category = t.category || (() => { const m = (t.technique || '').match(/^\[([^\]]+)\]/); return m ? m[1] : 'other'; })();
+      const desc = t.category ? (t.technique || '') : (() => { const m = (t.technique || '').match(/^\[([^\]]+)\]/); return m ? t.technique.slice(m[0].length).trim() : (t.technique || ''); })();
+      const tagsHtml = (t.tags || []).length ? `<div class="lt-tags">${t.tags.map(tg => `<span class="lt-tag">${esc(tg)}</span>`).join('')}</div>` : '';
+      return `<div class="lt-card" data-tech-id="${t.id || ''}">
+        <div class="lt-head">
+          <span class="lt-category">${esc(category)}</span>
+          <span class="lt-confidence" style="color:${barColor}">${pct}%</span>
+        </div>
+        <div class="lt-technique">${esc(desc)}</div>
+        ${t.trigger_pattern ? `<div class="lt-trigger">${esc(t.trigger_pattern)}</div>` : ''}
+        ${tagsHtml}
+        <div class="lt-stats">
+          <div class="lt-bar"><div class="lt-bar-fill" style="width:${pct}%;background:${barColor}"></div></div>
+          <span class="lt-stat">${t.works}/${t.total} successful</span>
+        </div>
+      </div>`;
+    }).join('');
+    body.innerHTML = `<div class="lt-header">
+      <div class="lt-header-title">Learned Techniques</div>
+      <div class="lt-header-sub">${techniques.length} technique${techniques.length !== 1 ? 's' : ''} across engagements</div>
+    </div>
+    <div class="lt-list">${cards}</div>`;
+  } catch (e) {
+    body.innerHTML = `<div class="wf-empty"><div class="wf-empty-title">Could not load</div><div class="wf-empty-sub">${esc(e.message)}</div></div>`;
+  }
+}
 
 /// What the assistant actually ran. Collapsed, because the command matters more
 /// often than the output, and open on a non-zero exit, because that is when it
@@ -11951,4 +13197,646 @@ $('#chatForm')?.addEventListener('submit', async (e) => {
 
   await chatSendMessage(message, refs, options);
   if (chat.queue.some((q) => q.chatId === chat.id)) await chatProcessQueue();
+});
+
+// ---------------------------------------------------------------------------
+// Playbooks — plan an engagement in chat, edit it, confirm it, then run it.
+//
+// The panel is a planning surface, not a second launcher. Everything it does
+// ends in one of three places: the planner route (which only ever writes a
+// proposal), PUT (the operator's own edit), or POST /api/exploit with a
+// playbookId — the same launch the wizard posts. Nothing here runs anything,
+// and the Run button is the only control that starts an engagement.
+//
+// Two rules the UI must not blur, because the harness enforces them whatever
+// this file does: target and scope are the operator's to type, never the
+// planner's to propose; and a Playbook can only narrow the authorized
+// boundary, so a document naming a host the grant does not cover is refused at
+// compile time, before a packet is sent.
+// ---------------------------------------------------------------------------
+
+async function loadPlaybooks() {
+  if (state.activeView !== 'playbooks') return;
+  try {
+    pb.list = await api('/api/playbooks');
+  } catch (e) {
+    pb.list = [];
+    toast(`Could not load playbooks — ${e.message}`, 'error');
+  }
+  // The authorization reference lives in Scope & safety and is what the harness
+  // actually checks. The panel only reports whether one is set.
+  try {
+    const cfg = await api('/api/config/guardrails');
+    pb.authRef = cfg.authRef || (cfg.authLetter ? 'signed letter on file' : '');
+  } catch { pb.authRef = ''; }
+  if (pb.id && !pb.list.some((x) => x.id === pb.id)) pb.id = null;
+  if (pb.id && !pb.doc) await pbOpen(pb.id);
+  renderPlaybooks();
+}
+
+async function pbOpen(id) {
+  try {
+    const got = await api(`/api/playbooks/${encodeURIComponent(id)}`);
+    pb.id = id;
+    pb.doc = got.playbook || null;
+    pb.notes = got.notes || [];
+    pb.versions = (got.versions || []).length;
+    pb.reply = '';
+    pb.preview = null;
+    pb.previewError = '';
+  } catch (e) {
+    toast(e.message, 'error');
+    pb.id = null;
+    pb.doc = null;
+  }
+  renderPlaybooks();
+}
+
+function pbPhaseIds(doc) {
+  return (doc?.phases || []).map((x) => x.id);
+}
+
+
+/// Persist the operator's edit.
+///
+/// This is the one route that may set target and scope — it is the operator
+/// typing, not a model proposing — and every call pushes a version, so Undo
+/// steps back through them. A rejected edit (a dependency cycle) leaves the
+/// saved document exactly as it was; the panel reloads from the server rather
+/// than keeping a local copy the server refused.
+async function pbSave(doc) {
+  if (!pb.id) return false;
+  pb.busy = true;
+  renderPlaybooks();
+  try {
+    const out = await api(`/api/playbooks/${encodeURIComponent(pb.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playbook: doc }),
+    });
+    pb.doc = out.playbook;
+    pb.notes = out.notes || [];
+    pb.versions = out.version || 0;
+    // The document changed, so the last preview describes a plan that no longer
+    // exists. Drop it rather than let the operator confirm a stale compile.
+    pb.preview = null;
+    pb.previewError = '';
+    return true;
+  } catch (e) {
+    toast(e.message, 'error', 8000);
+    await pbOpen(pb.id);
+    return false;
+  } finally {
+    pb.busy = false;
+    renderPlaybooks();
+  }
+}
+
+/// Edit the document in place and save. `mutate` receives a deep copy, so a
+/// refused save cannot leave a half-applied change on screen.
+async function pbEdit(mutate) {
+  if (!pb.doc) return;
+  const next = JSON.parse(JSON.stringify(pb.doc));
+  mutate(next);
+  await pbSave(next);
+}
+
+async function pbUndo() {
+  if (!pb.id) return;
+  try {
+    const out = await api(`/api/playbooks/${encodeURIComponent(pb.id)}/undo`, { method: 'POST' });
+    pb.doc = out.playbook;
+    pb.versions = out.version || 0;
+    pb.preview = null;
+    pb.previewError = '';
+    toast('Reverted to the previous version', 'info');
+  } catch (e) {
+    toast(e.message, 'info');
+  }
+  renderPlaybooks();
+}
+
+async function pbDelete(id) {
+  if (!confirm('Delete this playbook? Runs already started are not affected.')) return;
+  try {
+    await api(`/api/playbooks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (pb.id === id) { pb.id = null; pb.doc = null; pb.preview = null; }
+    await loadPlaybooks();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// --- the planner -----------------------------------------------------------
+
+/// Ask the planner for a plan, or — with a document already open — for a delta
+/// that touches only the phases the operator named.
+async function pbAsk(message) {
+  if (pb.streaming || !message.trim()) return;
+  pb.streaming = true;
+  pb.reply = '';
+  pb.status = 'Sending…';
+  renderPlaybooks();
+  try {
+    const res = await apiFetch('/api/playbook/plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, id: pb.id || undefined, mcpProfiles: [] }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error || `planner → ${res.status}`);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const frame = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const line = frame.split('\n').find((l) => l.startsWith('data: '));
+        if (!line) continue;
+        let ev;
+        try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+        if (ev.type === 'status') {
+          pb.status = ev.message || '';
+          renderPlaybooks();
+        } else if (ev.type === 'result') {
+          pb.reply = ev.reply || '';
+          pb.notes = ev.notes || [];
+          pb.status = '';
+          // A question with no plan leaves the document alone — that is the
+          // planner answering, not proposing.
+          if (ev.playbook) {
+            pb.doc = ev.playbook;
+            pb.preview = null;
+            pb.previewError = '';
+          }
+          renderPlaybooks();
+        } else if (ev.type === 'saved') {
+          pb.id = ev.id;
+          pb.versions = ev.version || pb.versions;
+          renderPlaybooks();
+        } else if (ev.type === 'error') {
+          toast(ev.message, 'error', 9000);
+          pb.status = '';
+        }
+      }
+    }
+  } catch (e) {
+    toast(e.message, 'error', 9000);
+  } finally {
+    pb.streaming = false;
+    pb.status = '';
+    // Pick up the saved copy (and its version count) for a brand-new plan.
+    if (pb.id) {
+      try {
+        pb.list = await api('/api/playbooks');
+        const got = await api(`/api/playbooks/${encodeURIComponent(pb.id)}`);
+        pb.doc = got.playbook || pb.doc;
+        pb.versions = (got.versions || []).length;
+      } catch { /* keep what the stream gave us */ }
+    }
+    renderPlaybooks();
+  }
+}
+
+// --- preview and run -------------------------------------------------------
+
+/// Compile the saved document against the grant this Run would use, and show
+/// the result. The compile happens in the harness; this only displays it.
+async function pbPreviewNow() {
+  if (!pb.id || !pb.doc) return;
+  pb.previewing = true;
+  pb.previewError = '';
+  renderPlaybooks();
+  try {
+    // Re-read the authorization reference here, not just on entering the view:
+    // this is the moment the operator is checking whether the run would go, and
+    // a badge saying "Authorization set" for one cleared in another tab would
+    // be the one thing on this screen that is not true.
+    try {
+      const cfg = await api('/api/config/guardrails');
+      pb.authRef = cfg.authRef || (cfg.authLetter ? 'signed letter on file' : '');
+    } catch { /* keep what the view loaded with */ }
+    const grant = pbGrant();
+    const res = await apiFetch(`/api/playbooks/${encodeURIComponent(pb.id)}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(grant),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      pb.preview = null;
+      pb.previewError = out.error || `preview → ${res.status}`;
+    } else {
+      pb.preview = out;
+    }
+  } catch (e) {
+    pb.preview = null;
+    pb.previewError = e.message;
+  } finally {
+    pb.previewing = false;
+    renderPlaybooks();
+  }
+}
+
+/// The grant a Run from this panel would launch with. The document's own
+/// `target` and `scope.in_scope` are the operator's fields — they were typed
+/// here, through PUT — so they are what seeds it. Egress, sandbox and C2 are
+/// left to Scope & safety, where they belong.
+function pbGrant() {
+  const doc = pb.doc || {};
+  const inScope = Array.isArray(doc.scope?.in_scope) ? doc.scope.in_scope : [];
+  return {
+    target: String(doc.target || '').trim(),
+    inScope,
+    capability: state.authz.capability || undefined,
+    environment: state.authz.environment || undefined,
+    policyProfile: state.authz.policyProfile || undefined,
+  };
+}
+
+function pbRunBlockers() {
+  const doc = pb.doc || {};
+  const out = [];
+  if (!doc.phases?.length) out.push('the plan has no phases');
+  if (!String(doc.target || '').trim()) out.push('set the target');
+  if (!(doc.scope?.in_scope || []).length) out.push('set at least one in-scope entry');
+  if (!pb.authRef) out.push('set an authorization reference in Scope & safety');
+  if (!pb.ack) out.push('confirm you are authorized to test these targets');
+  return out;
+}
+
+async function pbRun() {
+  const blockers = pbRunBlockers();
+  if (blockers.length) { toast(blockers[0], 'error'); return; }
+  const doc = pb.doc;
+  const grant = pbGrant();
+  pb.busy = true;
+  renderPlaybooks();
+  try {
+    const res = await apiFetch('/api/exploit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({
+        mode: doc.mode === 'whitebox' || doc.mode === 'greybox' ? doc.mode : 'run',
+        name: doc.name || 'Playbook run',
+        target: grant.target,
+        inScope: grant.inScope,
+        capability: grant.capability,
+        environment: grant.environment,
+        policyProfile: grant.policyProfile,
+        outOfScope: doc.scope?.out_of_scope || undefined,
+        models: Array.isArray(doc.models) ? doc.models : [],
+        mcpProfile: doc.mcp_profile || undefined,
+        playbookId: pb.id,
+      }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok && !(res.status === 409 && out.id)) throw new Error(out.error || `/api/exploit → ${res.status}`);
+    attachLiveJob(out.id, grant.target, doc.name || 'Playbook run', []);
+  } catch (e) {
+    toast(`Failed to start: ${e.message}`, 'error', 9000);
+  } finally {
+    pb.busy = false;
+    renderPlaybooks();
+  }
+}
+
+// --- rendering -------------------------------------------------------------
+
+function renderPlaybooks() {
+  // Every edit saves, and a save re-renders. Without this, filling in the
+  // target and tabbing to the next field would drop focus mid-form on every
+  // commit — the panel would fight the operator typing into it.
+  const active = document.activeElement;
+  const keep = active && active.id && $('#pbMain')?.contains(active)
+    ? { id: active.id, start: active.selectionStart, end: active.selectionEnd }
+    : null;
+
+  const list = $('#pbList');
+  if (list) {
+    list.innerHTML = pb.list.length
+      ? pb.list.map((x) => `
+        <div class="pb-item ${x.id === pb.id ? 'active' : ''}" data-pb="${esc(x.id)}">
+          <div class="pb-item-name">${esc(x.name || 'Untitled playbook')}</div>
+          <div class="pb-item-meta">${x.phases} phase${x.phases === 1 ? '' : 's'}${x.gated ? ` · ${x.gated} gated` : ''} · armed</div>
+        </div>`).join('')
+      : '<div class="empty-state">No playbooks yet. Describe the engagement below and the planner will draft one.</div>';
+    $$('.pb-item', list).forEach((el) => el.addEventListener('click', () => pbOpen(el.dataset.pb)));
+  }
+
+  const main = $('#pbMain');
+  if (!main) return;
+  main.innerHTML = `${pbChatCard()}${pb.doc ? pbPlanCard() + pbOperatorCard() + pbPreviewCard() + pbRunCard() : ''}`;
+  pbBind(main);
+
+  if (keep) {
+    const el = document.getElementById(keep.id);
+    if (el) {
+      el.focus();
+      try { if (keep.start != null) el.setSelectionRange(keep.start, keep.end); } catch { /* not a text input */ }
+    }
+  }
+}
+
+function pbChatCard() {
+  const follow = !!pb.doc;
+  return `
+  <section class="card pb-chat">
+    <div class="card-head">
+      <div>
+        <div class="card-title">${follow ? 'Revise the plan' : 'Describe the engagement'}</div>
+        <div class="card-desc">${follow
+          ? 'Ask for a change and only the phases you name are touched — every other phase is kept exactly as it is. Each change saves a version.'
+          : 'In your own words: what is being tested and what would count as proving it. The planner proposes phases only — it cannot set a target, a scope or an authorization.'}</div>
+      </div>
+      ${pb.versions ? `<button class="btn btn-ghost btn-sm" type="button" id="pbUndoBtn">Undo (${pb.versions})</button>` : ''}
+    </div>
+    ${pb.reply ? `<div class="pb-reply">${esc(pb.reply)}</div>` : ''}
+    ${pb.notes?.length ? `<ul class="pb-notes">${pb.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    <div class="pb-ask">
+      <textarea id="pbBox" rows="2" placeholder="${follow ? 'e.g. add a phase for the admin API, gated' : 'e.g. review the checkout flow end to end and try to reach another tenant\u2019s order'}" ${pb.streaming ? 'disabled' : ''}></textarea>
+      <button class="btn btn-primary" type="button" id="pbAskBtn" ${pb.streaming ? 'disabled' : ''}>${pb.streaming ? 'Planning…' : (follow ? 'Revise' : 'Draft plan')}</button>
+    </div>
+    ${pb.status ? `<div class="pb-status">${esc(pb.status)}</div>` : ''}
+  </section>`;
+}
+
+function pbPlanCard() {
+  const doc = pb.doc;
+  const ids = pbPhaseIds(doc);
+  const gated = new Set(doc.checkpoints || []);
+  const rows = (doc.phases || []).map((ph, i) => `
+    <div class="pb-phase ${gated.has(ph.id) ? 'gated' : ''}">
+      <div class="pb-phase-top">
+        <span class="pb-phase-id">${esc(ph.id)}</span>
+        <input type="text" class="pb-phase-label" id="pb-label-${esc(ph.id)}" data-phase="${esc(ph.id)}" value="${esc(ph.label || '')}" aria-label="Phase label" />
+        <select class="pb-phase-cat" id="pb-cat-${esc(ph.id)}" data-phase="${esc(ph.id)}" aria-label="Goal category">
+          ${PB_CATEGORIES.map((c) => `<option value="${c}" ${c === ph.goal_category ? 'selected' : ''}>${c}</option>`).join('')}
+        </select>
+        <div class="pb-phase-btns">
+          <button class="btn btn-ghost btn-sm" type="button" data-move="up" data-phase="${esc(ph.id)}" ${i === 0 ? 'disabled' : ''} title="Move up">↑</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-move="down" data-phase="${esc(ph.id)}" ${i === (doc.phases.length - 1) ? 'disabled' : ''} title="Move down">↓</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-drop="${esc(ph.id)}" title="Remove phase">✕</button>
+        </div>
+      </div>
+      <div class="pb-phase-row">
+        <div class="pb-chips" role="group" aria-label="Recipe surfaces">
+          <span class="pb-chips-label">Surfaces</span>
+          ${PB_SURFACES.map((sc) => `<label class="pb-chip ${(ph.recipe_scopes || []).includes(sc) ? 'on' : ''}"><input type="checkbox" data-surface="${sc}" data-phase="${esc(ph.id)}" ${(ph.recipe_scopes || []).includes(sc) ? 'checked' : ''}><span>${sc}</span></label>`).join('')}
+        </div>
+      </div>
+      <div class="pb-phase-row">
+        <div class="pb-chips" role="group" aria-label="Depends on">
+          <span class="pb-chips-label">After</span>
+          ${ids.filter((x) => x !== ph.id).map((x) => `<label class="pb-chip ${(ph.after || []).includes(x) ? 'on' : ''}"><input type="checkbox" data-after="${esc(x)}" data-phase="${esc(ph.id)}" ${(ph.after || []).includes(x) ? 'checked' : ''}><span>${esc(x)}</span></label>`).join('')}
+          ${ids.length < 2 ? '<span class="pb-chips-label">—</span>' : ''}
+        </div>
+        <label class="pb-gate"><input type="checkbox" data-gate="${esc(ph.id)}" ${gated.has(ph.id) ? 'checked' : ''}><span>Gate high-impact steps</span></label>
+      </div>
+    </div>`).join('');
+
+  return `
+  <section class="card pb-plan">
+    <div class="card-head">
+      <div>
+        <div class="card-title">Phases</div>
+        <div class="card-desc">Order here is the document's order. The order a run actually takes comes from <b>After</b>, which the harness resolves — the preview below shows the result. A gated phase holds its high-impact steps for an explicit allow.</div>
+      </div>
+      <button class="btn btn-sm" type="button" id="pbAddPhase">+ Phase</button>
+    </div>
+    ${rows || '<div class="empty-state">No phases.</div>'}
+  </section>`;
+}
+
+function pbOperatorCard() {
+  const doc = pb.doc;
+  const inScope = Array.isArray(doc.scope?.in_scope) ? doc.scope.in_scope.join(', ') : '';
+  return `
+  <section class="card pb-operator">
+    <div class="card-head">
+      <div>
+        <div class="card-title">Target and scope</div>
+        <div class="card-desc">Yours to set, never the planner's. These build the grant the run is authorized by; the Playbook is checked <b>against</b> them and can only narrow them. A document naming anything outside this is refused before a packet is sent.</div>
+      </div>
+      <span class="status-pill ${pb.authRef ? 'ok' : 'off'}">${pb.authRef ? 'Authorization set' : 'No authorization'}</span>
+    </div>
+    <div class="field-row">
+      <div class="form-group"><label for="pbTarget">Target</label>
+        <input id="pbTarget" type="text" placeholder="https://app.example.com" value="${esc(doc.target || '')}" /></div>
+      <div class="form-group"><label for="pbMode">Mode</label>
+        <select id="pbMode">
+          ${['run', 'whitebox', 'greybox'].map((m) => `<option value="${m}" ${m === doc.mode ? 'selected' : ''}>${m}</option>`).join('')}
+        </select></div>
+    </div>
+    <div class="field-row">
+      <div class="form-group"><label for="pbInScope">In scope</label>
+        <input id="pbInScope" type="text" placeholder="app.example.com, api.example.com" value="${esc(inScope)}" />
+        <div class="field-help">Hosts, wildcards or CIDRs, comma separated. This is the allowlist.</div></div>
+      <div class="form-group"><label for="pbOutScope">Out of scope</label>
+        <input id="pbOutScope" type="text" placeholder="payments.example.com" value="${esc(doc.scope?.out_of_scope || '')}" />
+        <div class="field-help">Always wins over the allowlist.</div></div>
+    </div>
+    <div class="field-row">
+      <div class="form-group"><label for="pbObjective">Objective</label>
+        <input id="pbObjective" type="text" placeholder="prove any path to unauthorized order access" value="${esc(doc.objective || '')}" /></div>
+      <div class="form-group"><label for="pbModels">Models <span class="req">optional</span></label>
+        <input id="pbModels" type="text" placeholder="anthropic:claude-opus-4-8" value="${esc((doc.models || []).join(', '))}" />
+        <div class="field-help">Advisory. The run takes its models from the launcher.</div></div>
+    </div>
+    ${pb.authRef ? '' : '<div class="fm-caveat">No authorization reference is set. A Playbook run is refused without one — set it in <b>Scope &amp; safety</b>.</div>'}
+  </section>`;
+}
+
+function pbPreviewCard() {
+  const p = pb.preview;
+  const doc = pb.doc;
+  const docOrder = pbPhaseIds(doc);
+  const resolved = p?.phase_order || [];
+  const reordered = p && resolved.length === docOrder.length && resolved.join() !== docOrder.join();
+  return `
+  <section class="card pb-preview">
+    <div class="card-head">
+      <div>
+        <div class="card-title">What this would do</div>
+        <div class="card-desc">The harness compiles the document against the grant above and reports the result. Nothing runs: no agent, no request, no model call.</div>
+      </div>
+      <button class="btn btn-sm" type="button" id="pbPreviewBtn" ${pb.previewing ? 'disabled' : ''}>${pb.previewing ? 'Compiling…' : 'Compile preview'}</button>
+    </div>
+    ${pb.previewError ? `<div class="fm-caveat"><b>Refused.</b> ${esc(pb.previewError)}</div>` : ''}
+    ${!p ? `<div class="empty-state">${pb.previewError ? 'Fix the document or the grant, then compile again.' : 'Compile the preview to see the goals, the boundary and which phases are gated.'}</div>` : `
+      <div class="pb-prev-grid">
+        <div>
+          <div class="pb-prev-h">Goals seeded (${p.goal_count ?? (p.goals || []).length})</div>
+          <ul class="pb-prev-list">${(p.goals || []).map((g) => `<li>${esc(g.title)} <span class="pb-dim">${esc(g.category || '')}</span></li>`).join('') || '<li class="pb-dim">none</li>'}</ul>
+        </div>
+        <div>
+          <div class="pb-prev-h">Boundary</div>
+          <ul class="pb-prev-list">
+            ${(p.scope?.allow || []).map((x) => `<li><span class="badge badge-ok">allow</span> ${esc(x)}</li>`).join('')}
+            ${(p.scope?.deny || []).map((x) => `<li><span class="badge badge-muted">deny</span> ${esc(x)}</li>`).join('')}
+          </ul>
+        </div>
+        <div>
+          <div class="pb-prev-h">Phase order${reordered ? ' <span class="pb-dim">(resolved from After)</span>' : ''}</div>
+          <ol class="pb-prev-list">${(p.phase_lines || resolved).map((l) => `<li>${esc(l)}</li>`).join('')}</ol>
+          ${reordered ? '<div class="field-help">The run takes this order, not the order of the list above.</div>' : ''}
+        </div>
+        <div>
+          <div class="pb-prev-h">Gates</div>
+          <ul class="pb-prev-list">
+            <li>Checkpoints raised to <b>${esc(p.checkpoints_at_least || 'record')}</b></li>
+            ${(p.gated_steps || []).length ? `<li>${(p.gated_steps || []).length} high-impact step(s) gated</li>` : '<li class="pb-dim">no high-impact steps in a gated phase</li>'}
+            ${(p.unenforceable_steps || []).length ? `<li class="pb-warn">Held by the plan and the first-active checkpoint only, with no command-level rule: ${esc((p.unenforceable_steps || []).join(', '))}</li>` : ''}
+          </ul>
+        </div>
+      </div>
+      ${(p.notes || []).length ? `<ul class="pb-notes">${p.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}`}
+  </section>`;
+}
+
+function pbRunCard() {
+  const blockers = pbRunBlockers();
+  return `
+  <section class="card pb-run">
+    <label class="pb-ack">
+      <input type="checkbox" id="pbAck" ${pb.ack ? 'checked' : ''}>
+      <span>I am authorized to test the targets above, and the scope here matches that authorization.</span>
+    </label>
+    <div class="field-help">This confirmation is a prompt, not the control. The harness refuses the run without an authorization reference, and refuses any target outside the grant, whatever this box says.</div>
+    ${blockers.length ? `<ul class="pb-notes">${blockers.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+    <div class="page-actions">
+      <button class="btn btn-ghost" type="button" id="pbDeleteBtn">Delete</button>
+      <button class="btn btn-primary" type="button" id="pbRunBtn" ${blockers.length || pb.busy ? 'disabled' : ''}>${pb.busy ? 'Starting…' : 'Run engagement →'}</button>
+    </div>
+  </section>`;
+}
+
+// --- bindings --------------------------------------------------------------
+
+function pbBind(root) {
+  const box = $('#pbBox', root);
+  const ask = () => {
+    const message = (box?.value || '').trim();
+    if (!message) return;
+    box.value = '';
+    pbAsk(message);
+  };
+  $('#pbAskBtn', root)?.addEventListener('click', ask);
+  box?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask(); }
+  });
+  $('#pbUndoBtn', root)?.addEventListener('click', pbUndo);
+  $('#pbPreviewBtn', root)?.addEventListener('click', pbPreviewNow);
+  $('#pbRunBtn', root)?.addEventListener('click', pbRun);
+  $('#pbDeleteBtn', root)?.addEventListener('click', () => pbDelete(pb.id));
+  $('#pbAck', root)?.addEventListener('change', (e) => {
+    pb.ack = e.target.checked;
+    // Re-render only the run card's disabled state; a full re-render here would
+    // steal focus from the checkbox the operator just ticked.
+    const btn = $('#pbRunBtn', root);
+    if (btn) btn.disabled = pbRunBlockers().length > 0 || pb.busy;
+  });
+
+  // Operator fields commit on change (blur or Enter), not per keystroke: each
+  // save pushes a version, and a version per character would bury the real ones.
+  const commit = async () => {
+    const models = ($('#pbModels', root)?.value || '').split(/[,;\s]+/).filter(Boolean);
+    await pbEdit((d) => {
+      d.target = ($('#pbTarget', root)?.value || '').trim();
+      d.mode = $('#pbMode', root)?.value || 'run';
+      d.objective = ($('#pbObjective', root)?.value || '').trim();
+      d.models = models;
+      d.scope = {
+        in_scope: ($('#pbInScope', root)?.value || '').split(/[,;\s]+/).filter(Boolean),
+        out_of_scope: ($('#pbOutScope', root)?.value || '').trim(),
+      };
+    });
+  };
+  ['#pbTarget', '#pbInScope', '#pbOutScope', '#pbObjective', '#pbModels', '#pbMode'].forEach((sel) => {
+    $(sel, root)?.addEventListener('change', commit);
+  });
+
+  // Phase edits.
+  $$('.pb-phase-label', root).forEach((el) => el.addEventListener('change', () => {
+    const id = el.dataset.phase;
+    pbEdit((d) => { const ph = d.phases.find((x) => x.id === id); if (ph) ph.label = el.value.trim(); });
+  }));
+  $$('.pb-phase-cat', root).forEach((el) => el.addEventListener('change', () => {
+    const id = el.dataset.phase;
+    pbEdit((d) => { const ph = d.phases.find((x) => x.id === id); if (ph) ph.goal_category = el.value; });
+  }));
+  $$('[data-surface]', root).forEach((el) => el.addEventListener('change', () => {
+    const { phase, surface } = el.dataset;
+    pbEdit((d) => {
+      const ph = d.phases.find((x) => x.id === phase);
+      if (!ph) return;
+      const set = new Set(ph.recipe_scopes || []);
+      if (el.checked) set.add(surface); else set.delete(surface);
+      ph.recipe_scopes = [...set];
+    });
+  }));
+  $$('[data-after]', root).forEach((el) => el.addEventListener('change', () => {
+    const { phase } = el.dataset;
+    const dep = el.dataset.after;
+    pbEdit((d) => {
+      const ph = d.phases.find((x) => x.id === phase);
+      if (!ph) return;
+      const set = new Set(ph.after || []);
+      if (el.checked) set.add(dep); else set.delete(dep);
+      ph.after = [...set];
+    });
+  }));
+  $$('[data-gate]', root).forEach((el) => el.addEventListener('change', () => {
+    const id = el.dataset.gate;
+    pbEdit((d) => {
+      const set = new Set(d.checkpoints || []);
+      if (el.checked) set.add(id); else set.delete(id);
+      d.checkpoints = [...set];
+    });
+  }));
+  $$('[data-move]', root).forEach((el) => el.addEventListener('click', () => {
+    const id = el.dataset.phase;
+    const dir = el.dataset.move === 'up' ? -1 : 1;
+    pbEdit((d) => {
+      const i = d.phases.findIndex((x) => x.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= d.phases.length) return;
+      [d.phases[i], d.phases[j]] = [d.phases[j], d.phases[i]];
+    });
+  }));
+  $$('[data-drop]', root).forEach((el) => el.addEventListener('click', () => {
+    const id = el.dataset.drop;
+    pbEdit((d) => {
+      d.phases = d.phases.filter((x) => x.id !== id);
+      // Leave nothing dangling: a dependency on a phase that no longer exists,
+      // or a gate on one, would be dropped by validation with a note — doing it
+      // here means the operator sees the result rather than a surprise note.
+      for (const ph of d.phases) ph.after = (ph.after || []).filter((x) => x !== id);
+      d.checkpoints = (d.checkpoints || []).filter((x) => x !== id);
+    });
+  }));
+  $('#pbAddPhase', root)?.addEventListener('click', () => {
+    pbEdit((d) => {
+      const n = (d.phases || []).length + 1;
+      d.phases = [...(d.phases || []), { id: `phase-${n}`, label: `Phase ${n}`, goal_category: 'recon', recipe_scopes: ['web'], after: [] }];
+    });
+  });
+}
+
+$('#pbNew')?.addEventListener('click', () => {
+  pb.id = null;
+  pb.doc = null;
+  pb.notes = [];
+  pb.reply = '';
+  pb.versions = 0;
+  pb.preview = null;
+  pb.previewError = '';
+  pb.ack = false;
+  renderPlaybooks();
+  $('#pbBox')?.focus();
 });
