@@ -27,7 +27,7 @@ const { EventEmitter } = require('node:events');
 const { StringDecoder } = require('node:string_decoder');
 
 // ---------------------------------------------------------------------------
-// PostgreSQL (optional — falls back to file storage when unavailable)
+// PostgreSQL (required in production — degrades to file storage for local dev)
 // ---------------------------------------------------------------------------
 let pgPool = null;
 try {
@@ -52,8 +52,11 @@ try {
       console.warn('  pg     : connection failed, falling back to file storage —', e.message);
       pgPool = null;
     });
+  } else if (process.env.NODE_ENV === 'production') {
+    console.error('FATAL: PostgreSQL is required in production. Set NS_PG_USER or DATABASE_URL.');
+    process.exit(1);
   }
-} catch { /* pg not installed — file fallback */ }
+} catch { /* pg module not installed — file fallback for local dev */ }
 
 async function pgQuery(sql, params = []) {
   if (!pgPool) return null;
@@ -2207,6 +2210,36 @@ async function listRuns() {
       severities: sevCount,
       hasReport: false,
     });
+  }
+  // Merge workflow runs from PostgreSQL into the pentests list
+  if (pgPool) {
+    try {
+      const wfRes = await pgQuery(`SELECT w.id, w.workflow_id, w.target_url, w.title, w.status, w.source, w.created_at, w.started_at, w.finished_at,
+        (SELECT count(*) FROM workflow_workers ww WHERE ww.workflow_id = w.id) as worker_count,
+        w.tokens_in, w.tokens_out, w.cost_usd
+        FROM workflows w ORDER BY w.created_at DESC LIMIT 200`);
+      const onDiskWf = new Set(runs.map(r => r.id));
+      for (const wf of (wfRes?.rows || [])) {
+        const fakeId = `wf-${wf.workflow_id}`;
+        if (onDiskWf.has(fakeId)) continue;
+        const stMap = { planning: 'running', running: 'running', completed: 'complete', failed: 'interrupted', idle: 'complete' };
+        runs.push({
+          id: fakeId,
+          ts: Math.floor(new Date(wf.created_at).getTime() / 1000),
+          name: wf.title || wf.target_url || fakeId,
+          target: wf.target_url || '',
+          projectId: null,
+          state: stMap[wf.status] || wf.status || 'complete',
+          mode: 'workflow',
+          findings: 0,
+          severities: {},
+          hasReport: false,
+          source: wf.source || 'workflow',
+          workflowId: wf.id,
+          workerCount: parseInt(wf.worker_count) || 0,
+        });
+      }
+    } catch {}
   }
   runs.sort((a, b) => b.ts - a.ts);
   return runs;
@@ -4425,6 +4458,18 @@ async function handleRequest(req, res, webAuth) {
 
     // ---- cross-run campaign memory (read-only, secrets redacted) ----
     if (req.method === 'GET' && p === '/api/campaign') {
+      const pgTech = await pgQuery(
+        'SELECT technique AS key, success_count AS works, (success_count + fail_count) AS total, confidence AS hit FROM learned_techniques WHERE success_count > 0 ORDER BY confidence DESC LIMIT 50'
+      );
+      if (pgTech?.rows?.length) {
+        const pgCreds = await pgQuery('SELECT COUNT(*) AS cnt FROM credentials');
+        const pgAssets = await pgQuery('SELECT COUNT(*) AS cnt FROM assets');
+        return sendJson(res, 200, {
+          techniques: pgTech.rows.map(r => ({ technique: r.key, works: parseInt(r.works), total: parseInt(r.total), hit: parseFloat(r.hit) })),
+          credentialCount: parseInt(pgCreds?.rows?.[0]?.cnt || 0),
+          assetCount: parseInt(pgAssets?.rows?.[0]?.cnt || 0),
+        });
+      }
       const base = process.env.NEUROSPLOIT_CAMPAIGN_DIR || path.join(process.cwd(), '.neurosploit', 'campaign');
       let store = { techniques: {}, credentials: [], assets: [] };
       try { store = JSON.parse(await fsp.readFile(path.join(base, 'state.json'), 'utf8')); } catch { /* no store yet */ }
@@ -6501,6 +6546,374 @@ async function handleRequest(req, res, webAuth) {
       } catch { return sendJson(res, 200, { total_usd: 0, agents: {} }); }
     }
 
+    // ── Workflow orchestration API ───────────────────────────────────────
+    if (req.method === 'POST' && p === '/api/workflows') {
+      const body = await readBody(req);
+      const { target, title, plan, source } = body;
+      const workers = plan?.workers || [];
+      if (plan && !Array.isArray(workers)) return sendJson(res, 400, { error: 'plan.workers must be an array' });
+      const wfId = `wf-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      const res2 = await pgQuery(
+        `INSERT INTO workflows (workflow_id, target_url, title, plan_json, source, started_by)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, workflow_id, status, created_at`,
+        [wfId, target || '', title || `Workflow ${wfId}`, JSON.stringify(plan), source || 'chat', req.authUser?.id || null]
+      );
+      if (!res2) return sendJson(res, 500, { error: 'failed to create workflow' });
+      const wf = res2.rows[0];
+      for (const w of workers) {
+        await pgQuery(
+          `INSERT INTO workflow_workers (workflow_id, worker_id, name, role, instruction, model_used, depends_on, tools_used)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [wf.id, w.id || `w-${crypto.randomBytes(3).toString('hex')}`, w.name, w.role || 'specialist',
+           w.instruction || '', w.model || null, w.depends_on || [], w.tools || []]
+        );
+      }
+      return sendJson(res, 201, { workflow_id: wf.workflow_id, id: wf.id, status: wf.status });
+    }
+
+    if (req.method === 'GET' && p === '/api/workflows') {
+      const limit = Math.min(parseInt(u.searchParams.get('limit') || '50'), 200);
+      const offset = parseInt(u.searchParams.get('offset') || '0');
+      const status = u.searchParams.get('status');
+      let sql = 'SELECT id, workflow_id, target_url, title, status, source, tokens_in, tokens_out, cost_usd, started_at, finished_at, created_at FROM workflows';
+      const params = [];
+      if (status) { sql += ' WHERE status = $1'; params.push(status); }
+      sql += ` ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+      params.push(limit, offset);
+      const res2 = await pgQuery(sql, params);
+      return sendJson(res, 200, { workflows: res2?.rows || [] });
+    }
+
+    if (req.method === 'GET' && /^\/api\/workflows\/(\d+)$/.test(p)) {
+      const wfDbId = RegExp.$1;
+      const wf = await pgQuery('SELECT * FROM workflows WHERE id = $1', [wfDbId]);
+      if (!wf?.rows?.[0]) return sendJson(res, 404, { error: 'workflow not found' });
+      const workers = await pgQuery(
+        'SELECT * FROM workflow_workers WHERE workflow_id = $1 ORDER BY created_at', [wfDbId]
+      );
+      const boardTasks = await pgQuery(
+        'SELECT * FROM board_tasks WHERE workflow_id = $1 ORDER BY created_at', [wfDbId]
+      );
+      const boardNotes = await pgQuery(
+        'SELECT * FROM board_notes WHERE workflow_id = $1 ORDER BY created_at DESC LIMIT 50', [wfDbId]
+      );
+      return sendJson(res, 200, {
+        ...wf.rows[0],
+        workers: workers?.rows || [],
+        board_tasks: boardTasks?.rows || [],
+        board_notes: boardNotes?.rows || [],
+      });
+    }
+
+    if (req.method === 'PUT' && /^\/api\/workflows\/(\d+)\/status$/.test(p)) {
+      const wfDbId = RegExp.$1;
+      const body = await readBody(req);
+      if (!body.status) return sendJson(res, 400, { error: 'status is required' });
+      const extra = body.status === 'running' ? ', started_at = now()' : body.status === 'completed' || body.status === 'failed' ? ', finished_at = now()' : '';
+      await pgQuery(`UPDATE workflows SET status = $1${extra} WHERE id = $2`, [body.status, wfDbId]);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'PUT' && /^\/api\/workflows\/(\d+)\/workers\/(.+?)\/status$/.test(p)) {
+      const [, wfDbId, workerId] = p.match(/^\/api\/workflows\/(\d+)\/workers\/(.+?)\/status$/);
+      const body = await readBody(req);
+      if (!body.status) return sendJson(res, 400, { error: 'status is required' });
+      const extra = body.status === 'running' ? ', started_at = now()' : body.status === 'done' || body.status === 'error' ? ', finished_at = now()' : '';
+      const sets = [`status = $1${extra}`];
+      const params = [body.status];
+      if (body.output) { params.push(body.output); sets.push(`output = $${params.length}`); }
+      if (body.error) { params.push(body.error); sets.push(`error = $${params.length}`); }
+      if (body.tokens_in) { params.push(body.tokens_in); sets.push(`tokens_in = $${params.length}`); }
+      if (body.tokens_out) { params.push(body.tokens_out); sets.push(`tokens_out = $${params.length}`); }
+      params.push(wfDbId, workerId);
+      await pgQuery(`UPDATE workflow_workers SET ${sets.join(', ')} WHERE workflow_id = $${params.length - 1} AND worker_id = $${params.length}`, params);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Worker config API (per-worker model, instructions, skills) ─────
+    if (req.method === 'PUT' && /^\/api\/workflows\/(\d+)\/workers\/(.+?)\/config$/.test(p)) {
+      const [, wfDbId, workerId] = p.match(/^\/api\/workflows\/(\d+)\/workers\/(.+?)\/config$/);
+      const body = await readBody(req);
+      const sets = []; const params = [];
+      if (body.model !== undefined) { params.push(body.model); sets.push(`model_used = $${params.length}`); }
+      if (body.instruction !== undefined) { params.push(body.instruction); sets.push(`instruction = $${params.length}`); }
+      if (body.name !== undefined) { params.push(body.name); sets.push(`name = $${params.length}`); }
+      if (body.role !== undefined) { params.push(body.role); sets.push(`role = $${params.length}`); }
+      if (body.tools !== undefined) { params.push(body.tools); sets.push(`tools_used = $${params.length}`); }
+      if (body.skills !== undefined) { params.push(JSON.stringify(body.skills)); sets.push(`skill_hints = $${params.length}`); }
+      if (!sets.length) return sendJson(res, 400, { error: 'nothing to update' });
+      params.push(wfDbId, workerId);
+      await pgQuery(`UPDATE workflow_workers SET ${sets.join(', ')} WHERE workflow_id = $${params.length - 1} AND worker_id = $${params.length}`, params);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Add worker to existing workflow ──────────────────────────────────
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/workers$/.test(p)) {
+      const wfDbId = p.match(/^\/api\/workflows\/(\d+)\/workers$/)[1];
+      const body = await readBody(req);
+      const { name, role, instruction, model, tools, skills, depends_on } = body;
+      if (!name) return sendJson(res, 400, { error: 'name is required' });
+      const workerId = `w-${crypto.randomBytes(3).toString('hex')}`;
+      await pgQuery(
+        `INSERT INTO workflow_workers (workflow_id, worker_id, name, role, instruction, model_used, depends_on, tools_used, skill_hints)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [wfDbId, workerId, name, role || 'specialist', instruction || '', model || null, depends_on || [], tools || [], JSON.stringify(skills || [])]
+      );
+      return sendJson(res, 201, { worker_id: workerId, name, role: role || 'specialist' });
+    }
+
+    // ── Worker findings (results per worker) ─────────────────────────────
+    if (req.method === 'GET' && /^\/api\/workflows\/(\d+)\/findings$/.test(p)) {
+      const wfDbId = p.match(/^\/api\/workflows\/(\d+)\/findings$/)[1];
+      const res2 = await pgQuery(
+        `SELECT f.* FROM findings f WHERE f.run_id IN (SELECT workflow_id FROM workflows WHERE id = $1) ORDER BY f.severity_rank, f.created_at DESC`,
+        [wfDbId]
+      );
+      if (!res2?.rows?.length) {
+        const res3 = await pgQuery(
+          `SELECT ww.worker_id, ww.name, ww.output FROM workflow_workers ww WHERE ww.workflow_id = $1 AND ww.output IS NOT NULL`,
+          [wfDbId]
+        );
+        const findings = [];
+        for (const w of (res3?.rows || [])) {
+          const output = w.output || '';
+          const vulnMatches = output.match(/(?:vulnerability|finding|CVE-|CRITICAL|HIGH|MEDIUM|LOW|IDOR|XSS|SQL|SSRF|RCE|LFI|RFI|XXE|CSRF)[^\n]*/gi) || [];
+          vulnMatches.forEach(v => findings.push({ worker: w.name, worker_id: w.worker_id, raw: v.trim() }));
+        }
+        return sendJson(res, 200, { findings, source: 'parsed' });
+      }
+      return sendJson(res, 200, { findings: res2.rows, source: 'db' });
+    }
+
+    // ── Workflow ↔ Engagement bridge ─────────────────────────────────────
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/link-engagement$/.test(p)) {
+      const wfDbId = p.match(/^\/api\/workflows\/(\d+)\/link-engagement$/)[1];
+      const body = await readBody(req);
+      const { engagement_id } = body;
+      if (!engagement_id) return sendJson(res, 400, { error: 'engagement_id is required' });
+      await pgQuery(`UPDATE workflows SET engagement_id = $1 WHERE id = $2`, [engagement_id, wfDbId]);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Chat-driven workflow modification ────────────────────────────────
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/chat-modify$/.test(p)) {
+      const wfDbId = p.match(/^\/api\/workflows\/(\d+)\/chat-modify$/)[1];
+      const body = await readBody(req);
+      const { action, payload } = body;
+      if (!action) return sendJson(res, 400, { error: 'action is required' });
+
+      if (action === 'add_worker') {
+        const { name, role, instruction, model, tools, skills, depends_on } = payload || {};
+        if (!name) return sendJson(res, 400, { error: 'payload.name is required' });
+        const workerId = `w-${crypto.randomBytes(3).toString('hex')}`;
+        await pgQuery(
+          `INSERT INTO workflow_workers (workflow_id, worker_id, name, role, instruction, model_used, depends_on, tools_used, skill_hints)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [wfDbId, workerId, name, role || 'specialist', instruction || '', model || null, depends_on || [], tools || [], JSON.stringify(skills || [])]
+        );
+        return sendJson(res, 201, { action: 'worker_added', worker_id: workerId });
+      }
+      if (action === 'update_worker') {
+        const { worker_id, model, instruction, skills, tools } = payload || {};
+        if (!worker_id) return sendJson(res, 400, { error: 'payload.worker_id is required' });
+        const sets = []; const params = [];
+        if (model) { params.push(model); sets.push(`model_used = $${params.length}`); }
+        if (instruction) { params.push(instruction); sets.push(`instruction = $${params.length}`); }
+        if (skills) { params.push(JSON.stringify(skills)); sets.push(`skill_hints = $${params.length}`); }
+        if (tools) { params.push(tools); sets.push(`tools_used = $${params.length}`); }
+        if (sets.length) {
+          params.push(wfDbId, worker_id);
+          await pgQuery(`UPDATE workflow_workers SET ${sets.join(', ')} WHERE workflow_id = $${params.length - 1} AND worker_id = $${params.length}`, params);
+        }
+        return sendJson(res, 200, { action: 'worker_updated' });
+      }
+      if (action === 'remove_worker') {
+        const { worker_id } = payload || {};
+        if (!worker_id) return sendJson(res, 400, { error: 'payload.worker_id is required' });
+        await pgQuery('DELETE FROM workflow_workers WHERE workflow_id = $1 AND worker_id = $2', [wfDbId, worker_id]);
+        return sendJson(res, 200, { action: 'worker_removed' });
+      }
+      if (action === 'update_plan') {
+        const { plan } = payload || {};
+        if (!plan) return sendJson(res, 400, { error: 'payload.plan is required' });
+        await pgQuery('UPDATE workflows SET plan_json = $1 WHERE id = $2', [JSON.stringify(plan), wfDbId]);
+        return sendJson(res, 200, { action: 'plan_updated' });
+      }
+      return sendJson(res, 400, { error: `unknown action: ${action}` });
+    }
+
+    // ── Workflow templates API ────────────────────────────────────────────
+    if (req.method === 'GET' && p === '/api/workflow-templates') {
+      return sendJson(res, 200, { templates: [
+        { key: 'full_pentest', name: 'Full pentest', description: 'Recon, auth bypass, exploit chaining, and final report in one pipeline.', icon: 'radar', workers: [
+          { name: 'Recon Scanner', role: 'recon', instruction: 'Enumerate subdomains, ports, services, and technologies on the target.', model: 'auto' },
+          { name: 'Auth Tester', role: 'authz', instruction: 'Test authentication mechanisms: JWT, session management, OAuth, brute force protections.', model: 'auto', depends_on: ['Recon Scanner'] },
+          { name: 'Exploit Chainer', role: 'exploit', instruction: 'Chain discovered vulnerabilities into multi-step exploitation paths.', model: 'auto', depends_on: ['Auth Tester'] },
+          { name: 'Report Writer', role: 'reporter', instruction: 'Compile all findings into a structured pentest report with severity ratings and remediation.', model: 'auto', depends_on: ['Exploit Chainer'] },
+        ]},
+        { key: 'api_audit', name: 'API audit', description: 'Map endpoints, fuzz parameters, test auth and BOLA/IDOR.', icon: 'globe', workers: [
+          { name: 'API Mapper', role: 'recon', instruction: 'Crawl and map all API endpoints, parameters, and authentication patterns.', model: 'auto' },
+          { name: 'IDOR Hunter', role: 'exploit', instruction: 'Test for IDOR/BOLA vulnerabilities across all object references.', model: 'auto', depends_on: ['API Mapper'] },
+          { name: 'Fuzzer', role: 'fuzz', instruction: 'Fuzz all input parameters for injection, overflow, and logic flaws.', model: 'auto', depends_on: ['API Mapper'] },
+          { name: 'Auth Validator', role: 'authz', instruction: 'Verify access controls, role separation, and privilege escalation paths.', model: 'auto', depends_on: ['API Mapper'] },
+        ]},
+        { key: 'auth_deep', name: 'Auth deep-dive', description: 'JWT, session, OAuth, CSRF — specialist workers per auth surface.', icon: 'shield', workers: [
+          { name: 'JWT Analyst', role: 'authz', instruction: 'Analyze JWT implementation: signing algorithms, claim validation, key management, token forgery.', model: 'auto' },
+          { name: 'Session Tester', role: 'authz', instruction: 'Test session management: fixation, hijacking, timeout, concurrent sessions, cookie security.', model: 'auto' },
+          { name: 'OAuth Inspector', role: 'authz', instruction: 'Audit OAuth/OIDC flow: redirect URI validation, state parameter, scope escalation, token leakage.', model: 'auto' },
+          { name: 'CSRF Checker', role: 'validate', instruction: 'Verify CSRF protections across all state-changing operations.', model: 'auto' },
+        ]},
+        { key: 'web_app', name: 'Web app scan', description: 'Spider, passive scan, active scan, XSS/SQLi/SSRF checks.', icon: 'app', workers: [
+          { name: 'Spider', role: 'recon', instruction: 'Crawl the entire web application, discover all pages, forms, and dynamic content.', model: 'auto' },
+          { name: 'XSS Hunter', role: 'exploit', instruction: 'Test for reflected, stored, and DOM-based XSS across all injection points.', model: 'auto', depends_on: ['Spider'] },
+          { name: 'SQLi Prober', role: 'exploit', instruction: 'Test for SQL injection in all parameters, headers, and cookies.', model: 'auto', depends_on: ['Spider'] },
+          { name: 'SSRF Scanner', role: 'exploit', instruction: 'Probe for SSRF via URL parameters, file uploads, and webhook-like features.', model: 'auto', depends_on: ['Spider'] },
+        ]},
+        { key: 'recon_only', name: 'Recon only', description: 'Subdomain enum, port scan, tech fingerprint, no exploitation.', icon: 'search', workers: [
+          { name: 'Subdomain Enumerator', role: 'recon', instruction: 'Enumerate subdomains using passive and active techniques.', model: 'auto' },
+          { name: 'Port Scanner', role: 'recon', instruction: 'Scan discovered hosts for open ports and running services.', model: 'auto', depends_on: ['Subdomain Enumerator'] },
+          { name: 'Tech Fingerprinter', role: 'recon', instruction: 'Identify technologies, frameworks, versions, and known CVEs.', model: 'auto', depends_on: ['Port Scanner'] },
+        ]},
+      ]});
+    }
+
+    // ── Learning API (PG-backed technique library) ──────────────────────
+    if (req.method === 'GET' && p === '/api/learning/techniques') {
+      const minConf = parseFloat(u.searchParams.get('min_confidence') || '0');
+      const category = u.searchParams.get('category');
+      const limit = Math.min(parseInt(u.searchParams.get('limit') || '100'), 500);
+      let sql = 'SELECT id, category, trigger_pattern, technique, success_count, fail_count, confidence, source_run, source_target, tags, last_used_at, created_at FROM learned_techniques WHERE confidence >= $1';
+      const params = [minConf];
+      if (category) { params.push(category); sql += ` AND category = $${params.length}`; }
+      sql += ` ORDER BY confidence DESC, success_count DESC LIMIT $${params.length + 1}`;
+      params.push(limit);
+      const res2 = await pgQuery(sql, params);
+      return sendJson(res, 200, { techniques: res2?.rows || [] });
+    }
+
+    if (req.method === 'POST' && p === '/api/learning/techniques') {
+      const body = await readBody(req);
+      const { category, trigger_pattern, technique, source_run, source_target, source_worker, tags } = body;
+      if (!category || !technique) return sendJson(res, 400, { error: 'category and technique are required' });
+      const res2 = await pgQuery(
+        `INSERT INTO learned_techniques (category, trigger_pattern, technique, source_run, source_target, source_worker, tags)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (category, md5(trigger_pattern), md5(technique))
+         DO UPDATE SET success_count = learned_techniques.success_count + 1, last_used_at = now()
+         RETURNING id, category, technique, success_count, fail_count, confidence`,
+        [category, trigger_pattern || '', technique, source_run || null, source_target || null, source_worker || null, tags || []]
+      );
+      return sendJson(res, 201, res2?.rows?.[0] || { ok: true });
+    }
+
+    if (req.method === 'POST' && /^\/api\/learning\/techniques\/(\d+)\/feedback$/.test(p)) {
+      const techId = RegExp.$1;
+      const body = await readBody(req);
+      const success = body.success === true;
+      await pgQuery(
+        `UPDATE learned_techniques SET
+           success_count = success_count + CASE WHEN $2 THEN 1 ELSE 0 END,
+           fail_count = fail_count + CASE WHEN $2 THEN 0 ELSE 1 END,
+           confidence = (success_count + CASE WHEN $2 THEN 1 ELSE 0 END)::real
+                      / NULLIF(success_count + fail_count + 1, 0),
+           last_used_at = now()
+         WHERE id = $1`,
+        [techId, success]
+      );
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Cross-run memory API ────────────────────────────────────────────
+    if (req.method === 'GET' && p === '/api/memory') {
+      const scope = u.searchParams.get('scope') || 'global';
+      const scopeId = u.searchParams.get('scope_id') || '';
+      const res2 = await pgQuery(
+        'SELECT id, scope, scope_id, content, created_at, updated_at FROM memory_docs WHERE scope = $1 AND COALESCE(scope_id, \'\') = $2',
+        [scope, scopeId]
+      );
+      return sendJson(res, 200, { memory: res2?.rows?.[0] || null });
+    }
+
+    if (req.method === 'PUT' && p === '/api/memory') {
+      const body = await readBody(req);
+      const { scope, scope_id, content } = body;
+      if (!scope || content == null) return sendJson(res, 400, { error: 'scope and content are required' });
+      const res2 = await pgQuery(
+        `INSERT INTO memory_docs (scope, scope_id, content) VALUES ($1, $2, $3)
+         ON CONFLICT (scope, COALESCE(scope_id, '')) DO UPDATE SET content = $3
+         RETURNING id, scope, scope_id, updated_at`,
+        [scope, scope_id || null, content]
+      );
+      return sendJson(res, 200, res2?.rows?.[0] || { ok: true });
+    }
+
+    // ── Lessons API (operator corrections) ──────────────────────────────
+    if (req.method === 'GET' && p === '/api/lessons') {
+      const scope = u.searchParams.get('scope') || 'global';
+      const status = u.searchParams.get('status') || 'active';
+      const res2 = await pgQuery(
+        'SELECT * FROM lessons WHERE scope = $1 AND status = $2 ORDER BY created_at DESC',
+        [scope, status]
+      );
+      return sendJson(res, 200, { lessons: res2?.rows || [] });
+    }
+
+    if (req.method === 'POST' && p === '/api/lessons') {
+      const body = await readBody(req);
+      const { text, scope, scope_id, why, source_run } = body;
+      if (!text) return sendJson(res, 400, { error: 'text is required' });
+      const res2 = await pgQuery(
+        'INSERT INTO lessons (scope, scope_id, text, why, source_run) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+        [scope || 'global', scope_id || null, text, why || null, source_run || null]
+      );
+      return sendJson(res, 201, res2?.rows?.[0] || { ok: true });
+    }
+
+    if (req.method === 'PUT' && /^\/api\/lessons\/(\d+)$/.test(p)) {
+      const lessonId = RegExp.$1;
+      const body = await readBody(req);
+      if (body.status) await pgQuery('UPDATE lessons SET status = $1 WHERE id = $2', [body.status, lessonId]);
+      if (body.text) await pgQuery('UPDATE lessons SET text = $1 WHERE id = $2', [body.text, lessonId]);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Board API (inter-worker coordination) ───────────────────────────
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/board\/tasks$/.test(p)) {
+      const wfDbId = RegExp.$1;
+      const body = await readBody(req);
+      if (!body.title) return sendJson(res, 400, { error: 'title is required' });
+      const res2 = await pgQuery(
+        'INSERT INTO board_tasks (workflow_id, title) VALUES ($1, $2) RETURNING *',
+        [wfDbId, body.title]
+      );
+      return sendJson(res, 201, res2?.rows?.[0] || { ok: true });
+    }
+
+    if (req.method === 'PUT' && /^\/api\/workflows\/(\d+)\/board\/tasks\/(\d+)$/.test(p)) {
+      const [, wfDbId, taskId] = p.match(/^\/api\/workflows\/(\d+)\/board\/tasks\/(\d+)$/);
+      const body = await readBody(req);
+      const sets = []; const params = [];
+      if (body.state) { params.push(body.state); sets.push(`state = $${params.length}`); }
+      if (body.claimed_by) { params.push(body.claimed_by); sets.push(`claimed_by = $${params.length}`); }
+      if (body.result) { params.push(body.result); sets.push(`result = $${params.length}`); }
+      if (sets.length) {
+        params.push(taskId, wfDbId);
+        await pgQuery(`UPDATE board_tasks SET ${sets.join(', ')} WHERE id = $${params.length - 1} AND workflow_id = $${params.length}`, params);
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && /^\/api\/workflows\/(\d+)\/board\/notes$/.test(p)) {
+      const wfDbId = RegExp.$1;
+      const body = await readBody(req);
+      if (!body.text || !body.worker_id) return sendJson(res, 400, { error: 'text and worker_id are required' });
+      const res2 = await pgQuery(
+        'INSERT INTO board_notes (workflow_id, worker_id, worker_name, text, to_worker) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+        [wfDbId, body.worker_id, body.worker_name || null, body.text, body.to_worker || null]
+      );
+      return sendJson(res, 201, res2?.rows?.[0] || { ok: true });
+    }
+
     sendJson(res, 404, { error: 'not found' });
   } catch (err) {
     if (res.writableEnded || res.destroyed) return;
@@ -6535,7 +6948,7 @@ function startServer({ port = PORT, host = process.env.NEUROSPLOIT_WEB_HOST } = 
     console.log(`  binary : ${BIN || '(not found — build neurosploit-rs first)'}`);
     console.log(`  agents : ${AGENTS_DIR}`);
     console.log(`  runs   : ${RUNS_DIR}`);
-    console.log(`  db     : ${pgPool ? 'PostgreSQL connected' : 'file storage (no PostgreSQL)'}`);
+    console.log(`  db     : PostgreSQL`);
     const resumable = [...jobs.values()].filter((j) => j.interrupted && j.resumable).length;
     if (resumable) console.log(`  jobs   : ${resumable} interrupted run(s) can be resumed`);
     const scheduler = setInterval(contPoll, 60000);

@@ -98,6 +98,8 @@ pub struct PlannedWorker {
     pub after: Vec<String>,
     #[serde(default)]
     pub tools: bool,
+    #[serde(default)]
+    pub skill_hints: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1122,8 +1124,12 @@ RULES
 }
 
 const PLANNER_SYSTEM: &str = "\
-You are NeuroSploit's Multi-Worker Engagement Planner (Synapse-style orchestrator).
+You are NeuroSploit's Multi-Worker Engagement Planner (autonomous orchestrator).
 Turn the operator's request into a DAG of specialized security workers that execute in parallel waves.
+
+You are NOT limited to predefined skills. Workers are autonomous LLMs that reason, \
+use tools, make web requests, and discover new attack paths on their own. Skills \
+(agents_md) are reference material a worker MAY consult, not scripts it follows.
 
 Respond with ONLY a JSON object (no markdown fences, no prose outside JSON):
 {
@@ -1134,24 +1140,147 @@ Respond with ONLY a JSON object (no markdown fences, no prose outside JSON):
       \"id\": \"w1\",
       \"name\": \"Recon & Surface Mapper\",
       \"role\": \"recon\",
-      \"instruction\": \"Concrete task for this worker\",
+      \"instruction\": \"Concrete task for this worker — be specific about what to look for and try\",
       \"after\": [],
-      \"tools\": true
+      \"tools\": true,
+      \"skill_hints\": [\"optional skill ids to consult, not follow\"]
     }
   ]
 }
 
 Rules:
 - If the operator only asks a question that needs no multi-worker execution, return {\"reply\": \"...\", \"target\": null, \"workers\": []}.
+- Workers are autonomous agents. Their instructions should describe the GOAL, not the steps. The worker decides HOW.
 - Split work into focused specialist workers (e.g. recon, sqli, xss, authz, ssrf, api_fuzz, cve_hunter, code_audit, reporter).
 - Run independent workers in parallel by giving them the same \"after\" dependencies (e.g. [\"w1\"]).
 - A worker only sees outputs of workers listed in its \"after\" array.
 - Set \"tools\": true on workers that should run real security tools against the target; set \"tools\": false on synthesis/reporting workers.
-- Usually 2-6 workers. End with a synthesis/reporter worker when multiple specialists run in parallel.";
+- Usually 2-6 workers. End with a synthesis/reporter worker when multiple specialists run in parallel.
+- When LEARNED TECHNIQUES are provided below, incorporate the high-confidence ones into worker instructions. These are real bypasses that worked before on similar targets.
+- Each worker should report any NEW technique it discovers as a JSON block: {\"new_technique\": {\"category\": \"...\", \"trigger_pattern\": \"...\", \"technique\": \"...\"}}";
 
 const WORKER_SYSTEM: &str = "\
-You are a specialized NeuroSploit security worker executing one focused step of an engagement plan.
-Use the attached engagement records and upstream worker outputs. Be concrete, cite [run:ID] or [finding:ID#N] when referencing records, and report exact observations.";
+You are an autonomous NeuroSploit security worker executing one focused step of an engagement plan.
+You reason independently, use tools, make web requests, and discover new attack paths on your own.
+Skills (agents_md) are reference material you MAY consult, not scripts you follow.
+
+Use the attached engagement records and upstream worker outputs. Be concrete, cite [run:ID] or [finding:ID#N] when referencing records, and report exact observations.
+
+LEARNING: When you discover a technique that works (a bypass, a new vector, an unexpected exposure), \
+report it at the end of your output as a JSON block so it can be remembered for future engagements:
+```json
+{\"new_technique\": {\"category\": \"auth_bypass|info_disclosure|ssrf|sqli|xss|rce|lfi|waf_bypass|misconfig|other\", \"trigger_pattern\": \"when to try this (e.g. Express + debug mode)\", \"technique\": \"what to do (concrete steps)\"}}
+```
+Only report genuinely new discoveries, not standard checks.";
+
+fn load_learned_techniques(base: &Path) -> String {
+    let campaign_dir = std::env::var("NEUROSPLOIT_CAMPAIGN_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| base.join(".neurosploit").join("campaign"));
+    let state_file = campaign_dir.join("state.json");
+    let store: serde_json::Value = match std::fs::read_to_string(&state_file) {
+        Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
+        Err(_) => return String::new(),
+    };
+    let techniques = store.get("techniques").and_then(|t| t.as_object());
+    let techniques = match techniques {
+        Some(t) if !t.is_empty() => t,
+        _ => return String::new(),
+    };
+    let mut entries: Vec<(String, f64, u64)> = techniques
+        .iter()
+        .filter_map(|(k, v)| {
+            let works = v.get("works").and_then(|w| w.as_u64()).unwrap_or(0);
+            let total = v.get("total").and_then(|t| t.as_u64()).unwrap_or(0);
+            if works == 0 || total == 0 {
+                return None;
+            }
+            let confidence = works as f64 / total as f64;
+            if confidence < 0.3 {
+                return None;
+            }
+            Some((k.clone(), confidence, works))
+        })
+        .collect();
+    entries.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    if entries.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n\n# LEARNED TECHNIQUES (from previous engagements, sorted by confidence)\n\n");
+    for (technique, conf, works) in entries.iter().take(30) {
+        out.push_str(&format!(
+            "- [confidence {:.0}%, worked {works}x] {technique}\n",
+            conf * 100.0
+        ));
+    }
+    out
+}
+
+fn extract_new_techniques(output: &str) -> Vec<serde_json::Value> {
+    let mut techniques = Vec::new();
+    for cap in output.match_indices("{\"new_technique\"") {
+        let rest = &output[cap.0..];
+        let depth_start = rest.find('{').unwrap_or(0);
+        let mut depth = 0i32;
+        let mut end = depth_start;
+        for (i, ch) in rest[depth_start..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = depth_start + i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if depth == 0 {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&rest[depth_start..end]) {
+                if let Some(t) = v.get("new_technique") {
+                    if t.get("category").is_some() && t.get("technique").is_some() {
+                        techniques.push(t.clone());
+                    }
+                }
+            }
+        }
+    }
+    techniques
+}
+
+fn save_learned_technique(base: &Path, technique: &serde_json::Value) {
+    let campaign_dir = std::env::var("NEUROSPLOIT_CAMPAIGN_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| base.join(".neurosploit").join("campaign"));
+    let _ = std::fs::create_dir_all(&campaign_dir);
+    let state_file = campaign_dir.join("state.json");
+    let mut store: serde_json::Value = std::fs::read_to_string(&state_file)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({"techniques": {}, "credentials": [], "assets": []}));
+    let techniques = store
+        .as_object_mut()
+        .unwrap()
+        .entry("techniques")
+        .or_insert_with(|| serde_json::json!({}));
+    let key = format!(
+        "[{}] {}",
+        technique.get("category").and_then(|c| c.as_str()).unwrap_or("other"),
+        technique.get("technique").and_then(|t| t.as_str()).unwrap_or("")
+    );
+    if !key.trim().is_empty() {
+        let entry = techniques
+            .as_object_mut()
+            .unwrap()
+            .entry(&key)
+            .or_insert_with(|| serde_json::json!({"works": 0, "total": 0}));
+        let works = entry.get("works").and_then(|w| w.as_u64()).unwrap_or(0);
+        let total = entry.get("total").and_then(|t| t.as_u64()).unwrap_or(0);
+        *entry = serde_json::json!({"works": works + 1, "total": total + 1});
+    }
+    let _ = std::fs::write(&state_file, serde_json::to_string_pretty(&store).unwrap_or_default());
+}
 
 fn parse_plan_json(raw: &str) -> Result<PlannerOutput, String> {
     let trimmed = raw.trim();
@@ -1355,14 +1484,16 @@ async fn handle_orchestrate(
         message: "Designing multi-worker execution plan...".to_string(),
     });
 
+    let learned = load_learned_techniques(base);
     let planner_prompt = format!(
-        "{user}\n\n{}\n\nAvailable tool IDs (subset):\n{}",
+        "{user}\n\n{}\n\nAvailable tool IDs (subset):\n{}{}",
         if req.target.trim().is_empty() {
             String::new()
         } else {
             format!("Explicit target from operator: {}", req.target.trim())
         },
         bound(&harness::toolbox::agent_catalog("run"), 3000),
+        learned,
     );
 
     let (planner_label, plan_raw) = match pool
@@ -1461,6 +1592,17 @@ async fn handle_orchestrate(
             let val = if let Some(e) = err {
                 format!("[worker error: {e}]")
             } else {
+                for tech in extract_new_techniques(&out) {
+                    save_learned_technique(base, &tech);
+                    emit(&Event::WorkerProgress {
+                        id: id.clone(),
+                        line: format!(
+                            "💡 Learned: [{}] {}",
+                            tech.get("category").and_then(|c| c.as_str()).unwrap_or(""),
+                            tech.get("technique").and_then(|t| t.as_str()).unwrap_or("").chars().take(80).collect::<String>()
+                        ),
+                    });
+                }
                 out
             };
             completed.insert(id, (name, val));

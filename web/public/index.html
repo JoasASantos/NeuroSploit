@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="/vendor/xterm.css" />
-<link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/style.css?v=5.4" />
 <script>
   // Paint the right theme before the first frame — no light flash on a dark setup.
   (function () {
@@ -62,6 +62,7 @@
       <button class="sb-nav-item" data-view="issues"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 21V4M5 4.5h12l-2.2 3.5L17 11.5H5"/></svg></span> Findings</button>
       <button class="sb-nav-item" data-view="prreviews"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="6" cy="5.5" r="2"/><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7.5v9M18 10c0 4-6 3-11 7"/></svg></span> PR reviews</button>
       <button class="sb-nav-item" data-view="playbooks"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M11 4h7.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H11"/><path d="M14 9h3M14 13h3"/></svg></span> Playbooks</button>
+      <button class="sb-nav-item" data-view="workflows"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><circle cx="19" cy="12" r="2"/><path d="M7 12h3M14 6l3 4M14 18l3-4"/></svg></span> Workflows</button>
       <button class="sb-nav-item" data-view="chat"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.9 8.9 0 0 1-3.8-.9L3 20.5l1.6-4.8A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4Z"/></svg></span> Chat</button>
 
       <div class="sb-section">Assets</div>
@@ -72,6 +73,8 @@
       <button class="sb-nav-item" data-view="guardrails"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.2 19.5 6v5.6c0 4.4-3.1 7.5-7.5 9.2-4.4-1.7-7.5-4.8-7.5-9.2V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg></span> Scope &amp; safety</button>
       <button class="sb-nav-item" data-view="vault"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="3.8"/><path d="m10.7 12.3 8.8-8.8M16 7l3 3M13.5 9.5l2 2"/></svg></span> Credentials</button>
       <button class="sb-nav-item" data-view="integrations"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"/></svg></span> Integrations</button>
+      <button class="sb-nav-item" data-view="providers"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></span> Providers</button>
+      <button class="sb-nav-item" data-view="mcpservers"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3v5M15 3v5"/><path d="M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0z"/><path d="M12 17v4"/></svg></span> MCP servers</button>
       <button class="sb-nav-item" data-view="settings"><span class="sb-nav-icon"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></span> Settings</button>
 
       <details class="sb-adv" id="sbAdv">
@@ -206,17 +209,9 @@
                 <div class="chat-mode-tabs">
                   <button type="button" class="chat-mode-tab active" data-chat-mode="orchestrate">Orchestrate</button>
                   <button type="button" class="chat-mode-tab" data-chat-mode="ask">Ask</button>
+                  <button type="button" class="chat-mode-tab" data-chat-mode="running">Running</button>
                 </div>
-                <input type="text" id="chatTarget" class="chat-target-pill" placeholder="Target URL / IP" title="Optional target scope for workers">
-                <label class="chat-tools-toggle" id="chatToolsWrap" hidden title="Let Q&amp;A chat run real tools. Needs an attached run: its target is what scopes them.">
-                  <input type="checkbox" id="chatTools">
-                  <span>Tools</span>
-                </label>
-                <div class="chat-model-pill" id="chatModelPill" title="Model">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/></svg>
-                  <span id="chatModelLabel">Default</span>
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
-                </div>
+                <input type="text" id="chatTarget" class="chat-target-pill" placeholder="Target URL / IP" title="Optional target scope for workers" hidden>
                 <select id="chatModel" class="chat-model-hidden" title="Model"></select>
                 <button type="button" class="chat-stop-btn" id="chatStopBtn" title="Stop current run">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
@@ -249,7 +244,10 @@
             </div>
             <div class="wf-tabs" id="wfTabs">
               <button type="button" class="wf-tab active" data-wf-tab="workflow">Workflow</button>
-              <button type="button" class="wf-tab" data-wf-tab="loop">Execution Loop</button>
+              <button type="button" class="wf-tab" data-wf-tab="canvas">Canvas</button>
+              <button type="button" class="wf-tab" data-wf-tab="loop">Execution</button>
+              <button type="button" class="wf-tab" data-wf-tab="results">Results</button>
+              <button type="button" class="wf-tab" data-wf-tab="learning">Learning</button>
             </div>
           </div>
           <div class="wf-body" id="chatWfBody"></div>
@@ -624,16 +622,38 @@
       <div class="page-body" id="integrationsBody"><div class="empty-state">Loading…</div></div>
     </section>
 
+    <!-- ============ PROVIDERS ============ -->
+    <section class="page-view" id="providersView" hidden>
+      <div class="page-body" id="providersBody"><div class="empty-state">Loading…</div></div>
+    </section>
+
+    <!-- ============ MCP SERVERS ============ -->
+    <section class="page-view" id="mcpserversView" hidden>
+      <div class="page-body" id="mcpserversBody"><div class="empty-state">Loading…</div></div>
+    </section>
+
+    <!-- ============ WORKFLOWS ============ -->
+    <section class="page-view" id="workflowsView" hidden>
+      <div class="page-body" id="workflowsBody"><div class="empty-state">Loading…</div></div>
+    </section>
+
     <!-- ============ SETTINGS ============ -->
     <section class="page-view" id="settingsView" hidden>
-      <header class="topbar">
-        <div>
-          <div class="topbar-title">Settings</div>
-          <div class="topbar-sub">Model providers and console preferences</div>
+      <div class="st-layout">
+        <nav class="st-sidebar">
+          <div class="st-sidebar-title">SETTINGS</div>
+          <button class="st-nav active" data-st="general"><svg class="ico" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg> General</button>
+          <button class="st-nav" data-st="network"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 2.6 3 14.4 0 17M12 3.5c-3 2.6-3 14.4 0 17"/></svg> Network</button>
+          <button class="st-nav" data-st="graph"><svg class="ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l2.5 8M16 7.5l-2.5 8M8.5 6h7"/></svg> Graph database</button>
+          <button class="st-nav" data-st="danger"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 22h20L12 2z"/><path d="M12 10v4M12 17v.5"/></svg> Danger zone</button>
+        </nav>
+        <div class="st-content">
+          <div class="st-panel active" data-panel="general" id="settingsBody"><div class="empty-state">Loading…</div></div>
+          <div class="st-panel" data-panel="network" id="stNetwork" hidden></div>
+          <div class="st-panel" data-panel="graph" id="stGraph" hidden></div>
+          <div class="st-panel" data-panel="danger" id="stDanger" hidden></div>
         </div>
-        <div class="topbar-spacer"></div>
-      </header>
-      <div class="page-body" id="settingsBody"><div class="empty-state">Loading…</div></div>
+      </div>
     </section>
 
     <!-- ============ WIZARD (new engagement) ============ -->
@@ -1555,6 +1575,13 @@
         </div>
       </div>
       <div class="field-group">
+        <label class="field-label" for="domainProject">Project <span class="req">optional</span></label>
+        <select id="domainProject">
+          <option value="">— No project —</option>
+        </select>
+        <div class="field-help">Link this asset to a project for grouped reporting.</div>
+      </div>
+      <div class="field-group">
         <label class="field-label" for="domainDesc">Description <span class="req">optional</span></label>
         <input id="domainDesc" type="text" placeholder="Customer portal" />
       </div>
@@ -1810,6 +1837,6 @@
 
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/xterm-addon-fit.js"></script>
-<script src="/app.js"></script>
+<script src="/app.js?v=5.4"></script>
 </body>
 </html>
