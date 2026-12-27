@@ -781,7 +781,7 @@ const PROVIDERS = [
   { key: 'nodecode', label: 'Nodecode', kind: 'api', envKey: 'NODECODE_API_KEY',
     models: ['nodecode-cyber-v1'] },
   { key: 'scrokroad', label: 'Scrokroad', kind: 'api', envKey: 'SCROKROAD_API_KEY',
-    models: ['deepseek-v4.1-flash-uncensored', 'deepseek-v4.1-flash-uncensored-turbo', 'glm-5.3-uncensored', 'glm-5.3-flash-uncensored', 'kimi-k3.1-pro-uncensored', 'qwen4-35b-uncensored'] },
+    models: ['deepseek-v4.1-flash-uncensored', 'deepseek-v4.1-flash-uncensored-turbo', 'glm-5.3-uncensored', 'glm-5.3-flash-uncensored', 'glm-5.4-uncensored', 'kimi-k3.1-pro-uncensored', 'qwen4-35b-uncensored'] },
   { key: 'azure', label: 'Azure OpenAI', kind: 'api', envKey: 'AZURE_OPENAI_API_KEY',
     models: ['gpt-4o', 'gpt-4o-mini', 'gpt-5.1', 'o4-mini'] },
   { key: 'bedrock', label: 'AWS Bedrock', kind: 'api', envKey: 'AWS_ACCESS_KEY_ID',

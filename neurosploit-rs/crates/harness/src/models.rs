@@ -117,7 +117,7 @@ pub fn providers() -> Vec<Provider> {
         // Scrokroad — OpenAI-compatible API for open-weight models, uncensored variants
         // included (https://scrokroad.com/docs). Keys start with `sk_sr_`.
         Provider { key: "scrokroad", label: "Scrokroad", base_url: "https://api.scrokroad.com/v1", env_key: "SCROKROAD_API_KEY", kind: "api",
-            models: vec!["deepseek-v4.1-flash-uncensored", "deepseek-v4.1-flash-uncensored-turbo", "glm-5.3-uncensored", "glm-5.3-flash-uncensored", "kimi-k3.1-pro-uncensored", "qwen4-35b-uncensored"] },
+            models: vec!["deepseek-v4.1-flash-uncensored", "deepseek-v4.1-flash-uncensored-turbo", "glm-5.3-uncensored", "glm-5.3-flash-uncensored", "glm-5.4-uncensored", "kimi-k3.1-pro-uncensored", "qwen4-35b-uncensored"] },
         Provider { key: "ollama", label: "Ollama (local)", base_url: "http://localhost:11434/v1", env_key: "OLLAMA_API_KEY", kind: "api",
             models: vec!["qwen2.5-coder:32b", "qwq:32b", "deepseek-r1:32b", "llama3.3:70b"] },
         // llama.cpp server (`llama-server`, OpenAI-compatible). Runs CPU-only or
