@@ -1,0 +1,13 @@
+{
+  "name": "workflows-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Client and command line for the workflow API: create workflows, run them and read results with proof.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "bin": { "wf": "./dist/cli.js" },
+  "files": ["dist"],
+  "scripts": { "build": "tsc -p ." }
+}

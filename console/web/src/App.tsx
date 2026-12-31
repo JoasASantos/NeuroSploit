@@ -1,0 +1,84 @@
+import { ActivityPage } from '@/pages/Activity';
+import { useEffect } from 'react';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { setUnauthorizedHandler } from './lib/api';
+import { useApp } from './lib/store';
+import { Shell } from './components/Shell';
+import { Toaster, Spinner } from './components/ui';
+import { LoginPage } from './pages/Login';
+import { DocsPage } from './pages/Docs';
+import { ChatPage } from './pages/Chat';
+import { WorkflowsPage } from './pages/Workflows';
+import { EditorPage } from './pages/Editor';
+import { RunsPage, RunDetailPage } from './pages/Runs';
+import { ProvidersPage } from './pages/Providers';
+import { UsagePage } from './pages/Usage';
+import { SkillsPage } from './pages/Skills';
+import { SchedulesPage } from '@/pages/Schedules';
+import { ScheduleDetailPage } from '@/pages/ScheduleDetail';
+import { ProjectPage } from '@/pages/Project';
+import { OrganizationPage } from './pages/Organization';
+import { JoinPage } from './pages/Join';
+import { SettingsPage } from './pages/Settings';
+import { McpServersPage } from './pages/McpServers';
+
+function Protected() {
+  const { user, booted } = useApp();
+  const nav = useNavigate();
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      useApp.getState().logout();
+      nav('/login');
+    });
+  }, [nav]);
+  if (!booted)
+    return (
+      <div className="h-full grid place-items-center">
+        <Spinner className="size-5 text-lav-400" />
+      </div>
+    );
+  if (!user) return <Navigate to="/login" replace />;
+  return (
+    <Shell>
+      <Outlet />
+    </Shell>
+  );
+}
+
+export function App() {
+  const boot = useApp((s) => s.boot);
+  useEffect(() => {
+    boot();
+  }, [boot]);
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/join" element={<JoinPage />} />
+        <Route path="/docs" element={<DocsPage />} />
+        <Route path="/docs/:page" element={<DocsPage />} />
+        <Route element={<Protected />}>
+          <Route path="/" element={<Navigate to="/chat" replace />} />
+          <Route path="/chat" element={<ChatPage />} />
+          <Route path="/chat/:sessionId" element={<ChatPage />} />
+          <Route path="/workflows" element={<WorkflowsPage />} />
+          <Route path="/workflows/:id" element={<EditorPage />} />
+          <Route path="/runs" element={<RunsPage />} />
+          <Route path="/runs/:id" element={<RunDetailPage />} />
+          <Route path="/providers" element={<ProvidersPage />} />
+          <Route path="/mcp" element={<McpServersPage />} />
+          <Route path="/activity" element={<ActivityPage />} />
+          <Route path="/usage" element={<UsagePage />} />
+          <Route path="/skills" element={<SkillsPage />} />
+          <Route path="/schedules" element={<SchedulesPage />} />
+          <Route path="/schedules/:id" element={<ScheduleDetailPage />} />
+          <Route path="/projects/:projectId" element={<ProjectPage />} />
+          <Route path="/organization" element={<OrganizationPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/chat" replace />} />
+        </Route>
+      </Routes>
+      <Toaster />
+    </BrowserRouter>
+  );
+}

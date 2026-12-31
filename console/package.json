@@ -1,0 +1,33 @@
+{
+  "name": "neurosploit",
+  "private": true,
+  "version": "5.0.0",
+  "license": "AGPL-3.0-only",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c magenta,cyan \"npm:dev -w server\" \"npm:dev -w web\"",
+    "build": "npm run build -w web",
+    "build:sdk": "tsc -p sdk",
+    "start": "npm run start -w server",
+    "test": "npm test -w server",
+    "typecheck": "npm run typecheck -w server && tsc --noEmit -p web && tsc --noEmit -p sdk"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "dependencies": {
+    "@types/ws": "^8.18.2"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    },
+    "monaco-editor": {
+      "dompurify": "^3.5.2"
+    }
+  }
+}
