@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>NeuroSploit task</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      background: #0f0f14; color: #e4e4eb; padding: 12px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .top { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #9ca3af; min-height: 22px; }
+    .top svg { width: 16px; height: 16px; flex-shrink: 0; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 60%; padding: 3px 8px; border-radius: 999px; background: rgba(183,156,255,.1); color: #d6c8ff; }
+    .chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .chip button { background: none; border: 0; color: inherit; cursor: pointer; font-size: 13px; line-height: 1; opacity: .7; }
+    .spacer { flex: 1; }
+    .link { color: #9ca3af; cursor: pointer; text-decoration: none; }
+    .link:hover { color: #e4e4eb; }
+    .bar { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px; border-radius: 16px; background: #1b1b22; border: 1px solid rgba(255,255,255,.08); }
+    .bar:focus-within { border-color: rgba(183,156,255,.55); }
+    textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: inherit; font: 14px/1.45 inherit; max-height: 96px; padding: 5px 0; }
+    textarea::placeholder { color: #6b7280; }
+    .send { width: 32px; height: 32px; border-radius: 10px; border: 0; background: #b79cff; color: #0f0f14; cursor: pointer; display: grid; place-items: center; flex-shrink: 0; }
+    .send:disabled { opacity: .35; cursor: default; }
+    .row { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: #6b7280; }
+    .row label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+    #ask { border: 1px solid rgba(245,158,11,.35); background: rgba(245,158,11,.08); border-radius: 10px; padding: 10px; font-size: 12.5px; }
+    #askText { white-space: pre-wrap; color: #f4f4f5; max-height: 180px; overflow: auto; word-break: break-word; }
+    #askChoices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    #askChoices:empty { display: none; }
+    .askRow { display: flex; gap: 6px; margin-top: 8px; }
+    .askRow input { flex: 1; min-width: 0; border-radius: 8px; border: 1px solid #33333b; background: #17171c; color: #f4f4f5; padding: 6px 8px; font: inherit; }
+    #ask button { border-radius: 8px; border: 1px solid #33333b; background: #1f1f26; color: #e4e4eb; padding: 6px 10px; font: inherit; cursor: pointer; }
+    #ask #askYes { background: #b79cff; color: #0f0f14; border-color: #b79cff; font-weight: 600; }
+    #stop { background: none; border: 0; color: #fca5a5; font: inherit; font-size: 11.5px; cursor: pointer; }
+    #log { flex: 1; overflow: auto; font-size: 12.5px; line-height: 1.5; color: #c4c4cc; white-space: pre-wrap; }
+    #log .line { padding: 2px 0; }
+    #log .done { color: #86efac; }
+    #log .error { color: #fca5a5; }
+    #log .dim { color: #6b7280; }
+    .tool { background: none; border: 1px solid #33333b; border-radius: 8px; color: #c4c4cc; font: inherit; padding: 4px 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    .tool:hover { color: #f4f4f5; border-color: #4b4b55; }
+    .tool.on { color: #fca5a5; border-color: rgba(239,68,68,.5); }
+    .tool i { width: 7px; height: 7px; border-radius: 50%; background: #ef4444; }
+    select { max-width: 210px; background: #17171c; color: #c4c4cc; border: 1px solid #33333b; border-radius: 8px; font: inherit; padding: 4px 6px; }
+    .tool:focus-visible, select:focus-visible { outline: 2px solid #b79cff; outline-offset: 1px; }
+    #steps { font-size: 12px; color: #9ca3af; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #6b7280; display: inline-block; }
+    .dot.run { background: #b79cff; animation: pulse 1.2s infinite; }
+    .dot.ok { background: #22c55e; }
+    .dot.bad { background: #ef4444; }
+    @keyframes pulse { 50% { opacity: .3; } }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="#b79cff" stroke-width="1.6"/><path d="M8 12h8M12 8v8" stroke="#b79cff" stroke-width="1.6" stroke-linecap="round"/></svg>
+    <span id="chip" class="chip" style="display:none"><span id="chipText"></span><button id="chipX" title="Don't use this tab">×</button></span>
+    <span id="noTab" style="display:none">No page attached</span>
+    <span class="spacer"></span>
+    <span class="dot" id="dot"></span>
+    <button id="stop" style="display:none">Stop</button>
+    <a class="link" id="open" style="display:none">Open in NeuroSploit ↗</a>
+  </div>
+  <div class="bar">
+    <textarea id="prompt" rows="1" placeholder="What should NeuroSploit do on this page?" autofocus></textarea>
+    <button class="send" id="send" title="Send (Enter)" disabled>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+  <div class="row">
+    <button class="tool" id="record" title="Do the task once; NeuroSploit makes a workflow of it"><i></i><span id="recordText">Record a task</span></button>
+    <select id="saved" aria-label="Run a saved workflow"><option value="">Run a saved workflow…</option></select>
+    <span id="steps" style="display:none"></span>
+  </div>
+  <div class="row">
+    <label id="followRow" style="display:none"><input type="checkbox" id="follow" checked> Continue the last task's chat</label>
+    <span class="spacer"></span>
+    <span>Enter to send · Shift+Enter new line</span>
+  </div>
+  <div id="ask" style="display:none">
+    <div id="askText"></div>
+    <div id="askChoices"></div>
+    <div class="askRow"><input id="askReply" placeholder="Answer or add instructions (optional)"><button id="askNo">Reject</button><button id="askYes">Approve</button></div>
+  </div>
+  <div id="log"></div>
+  <script src="task.js"></script>
+</body>
+</html>

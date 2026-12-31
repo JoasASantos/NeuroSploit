@@ -1,0 +1,488 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/JoasASantos/NeuroSploit/main/docs/schema/neurosploit-workflow.v1.json",
+  "title": "NeuroSploit workflow file",
+  "description": "A whole NeuroSploit workflow, portable between installations. See docs/workflow-format.md.",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "name",
+    "steps"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "const": "neurosploit.workflow"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "description": {
+      "type": "string"
+    },
+    "exportedAt": {
+      "type": "string"
+    },
+    "generator": {
+      "type": "string"
+    },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/model"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallbacks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model"
+          }
+        },
+        "access": {
+          "enum": [
+            "project",
+            "full"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "manual",
+            "auto"
+          ]
+        }
+      }
+    },
+    "requires": {
+      "type": "object",
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mcp": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "instructions"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "category": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    }
+  },
+  "$defs": {
+    "model": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "model"
+          ],
+          "properties": {
+            "provider": {
+              "type": "string",
+              "description": "Provider kind, e.g. anthropic, openai, cli-claude, cli-codex"
+            },
+            "model": {
+              "type": "string"
+            },
+            "providerName": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "string",
+          "pattern": "^[^/]+/.+$",
+          "description": "provider/model"
+        }
+      ]
+    },
+    "effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "schedule": {
+      "type": "object",
+      "required": [
+        "every"
+      ],
+      "properties": {
+        "every": {
+          "enum": [
+            "once",
+            "interval",
+            "hourly",
+            "daily",
+            "weekdays",
+            "weekly",
+            "monthly"
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "time": {
+          "type": "string",
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "Mon",
+              "Tue",
+              "Wed",
+              "Thu",
+              "Fri",
+              "Sat",
+              "Sun"
+            ]
+          }
+        },
+        "dayOfMonth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 31
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "trigger",
+            "agent",
+            "tool",
+            "condition",
+            "approval",
+            "output"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ids this step waits for; \"<conditionId>:true\" / \":false\" for a condition's branch"
+        },
+        "position": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          }
+        },
+        "mode": {
+          "type": "string",
+          "description": "trigger: manual | schedule | event | webhook · condition: llm"
+        },
+        "schedule": {
+          "$ref": "#/$defs/schedule"
+        },
+        "input": {
+          "type": "string"
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "maxMinutes": {
+              "type": "number"
+            },
+            "maxTokens": {
+              "type": "number"
+            },
+            "maxUsd": {
+              "type": "number"
+            }
+          }
+        },
+        "agentName": {
+          "type": "string"
+        },
+        "instruction": {
+          "type": "string"
+        },
+        "model": {
+          "$ref": "#/$defs/model"
+        },
+        "effort": {
+          "$ref": "#/$defs/effort"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "outputFormat": {
+          "enum": [
+            "markdown",
+            "html",
+            "json",
+            "code",
+            "text"
+          ]
+        },
+        "maxSteps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "continueOnError": {
+          "type": "boolean"
+        },
+        "deep": {
+          "type": "object",
+          "properties": {
+            "rounds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        },
+        "workers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "instruction"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "instruction": {
+                "type": "string"
+              },
+              "effort": {
+                "$ref": "#/$defs/effort"
+              },
+              "model": {
+                "$ref": "#/$defs/model"
+              }
+            }
+          }
+        },
+        "tool": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object"
+        },
+        "value": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "enum": [
+            "preview",
+            "report",
+            "notification",
+            "webhook"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "event": {
+          "$ref": "#/$defs/event"
+        },
+        "contract": {
+          "type": "array",
+          "maxItems": 30,
+          "items": {
+            "$ref": "#/$defs/deliverable"
+          },
+          "description": "trigger: what the workflow must hand over, checked at the end of each run"
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "web",
+            "folder",
+            "tool"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object"
+        },
+        "everyMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "maxPerDay": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      }
+    },
+    "deliverable": {
+      "type": "object",
+      "required": [
+        "title"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "code",
+            "research",
+            "data",
+            "document",
+            "action",
+            "other"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "step": {
+          "type": "string",
+          "description": "id of the step that makes it"
+        },
+        "optional": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
