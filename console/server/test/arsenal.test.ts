@@ -173,7 +173,7 @@ test('every kind tells an agent what it is for', async () => {
   }
 });
 
-test('a VPN profile tells the agent not to bring the tunnel up', async () => {
+test('a VPN profile tells the agent how to raise it, and that a person decides', async () => {
   const { referenceBlock } = await import('../src/offensive/arsenal.ts');
   const block = referenceBlock({
     artefacts: [{
@@ -182,10 +182,13 @@ test('a VPN profile tells the agent not to bring the tunnel up', async () => {
     } as any],
     secrets: [],
   });
-  // A tunnel changes what the whole machine can reach, for every run on it. No engagement's scope
-  // says that is allowed, so it is never an agent's call.
-  assert.match(block, /Do not bring a tunnel up/);
-  assert.match(block, /the person connects it themselves/);
+  // Raising it is allowed now, and the agent is told the shape of it: ask once, wait, and do not
+  // read a tunnel as permission.
+  assert.match(block, /vpn_connect/);
+  assert.match(block, /A person is asked every time/);
+  assert.match(block, /ask once and wait rather than trying another way/);
+  // The thing that must never drift: reachable is not the same as in scope.
+  assert.match(block, /it does not make them in scope/);
 });
 
 test('a mobile app is described as something to unpack, not to run', async () => {
@@ -199,4 +202,45 @@ test('the size limit fits the artefacts engagements actually carry', async () =>
   // A real product's IPA is routinely past 200 MB; a limit that rejects the thing the engagement is
   // about is the wrong limit.
   assert.ok(MAX_ARTEFACT >= 256 * 1024 * 1024);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Editing one.
+
+q("INSERT INTO users (id,email,name,password_hash,created_at) VALUES (?,?,?,'x',0)", 'u_edit', 'edit@example.com', 'Edit');
+
+test('the name, the kind and the note can change', async () => {
+  const { addArtefact, editArtefact } = await import('../src/offensive/arsenal.ts');
+  const a = addArtefact({ userId: 'u_edit', name: 'art-3', kind: 'other', bytes: Buffer.from('x'), note: '' });
+  const b = editArtefact({ userId: 'u_edit', id: a.id, name: 'client vpn', kind: 'vpn-profile', note: 'lab' });
+  // The name is cleaned the same way it is on the way in, so @client-vpn is what an agent types.
+  assert.equal(b.name, 'client-vpn');
+  assert.equal(b.kind, 'vpn-profile');
+  assert.equal(b.note, 'lab');
+});
+
+test('the bytes and the hash do not change with an edit', async () => {
+  const { addArtefact, editArtefact } = await import('../src/offensive/arsenal.ts');
+  const a = addArtefact({ userId: 'u_edit', name: 'payload-a', kind: 'payload', bytes: Buffer.from('the real bytes') });
+  const b = editArtefact({ userId: 'u_edit', id: a.id, name: 'payload-b' });
+  // A report cites the hash to say which build was used. An edit that changed it under a stable
+  // name would let that report quietly stop being true.
+  assert.equal(b.sha256, a.sha256);
+  assert.equal(b.size, a.size);
+  assert.equal(b.path, a.path);
+});
+
+test('renaming onto a name already taken is refused, not merged', async () => {
+  const { addArtefact, editArtefact } = await import('../src/offensive/arsenal.ts');
+  addArtefact({ userId: 'u_edit', name: 'taken', kind: 'binary', bytes: Buffer.from('a') });
+  const other = addArtefact({ userId: 'u_edit', name: 'mine', kind: 'binary', bytes: Buffer.from('b') });
+  // Two artefacts quietly becoming one is how the wrong payload gets delivered.
+  assert.throws(() => editArtefact({ userId: 'u_edit', id: other.id, name: 'taken' }), /already in the arsenal/);
+});
+
+test('an edit cannot invent a kind, and cannot touch somebody else’s artefact', async () => {
+  const { addArtefact, editArtefact } = await import('../src/offensive/arsenal.ts');
+  const a = addArtefact({ userId: 'u_edit', name: 'kinds', kind: 'binary', bytes: Buffer.from('a') });
+  assert.throws(() => editArtefact({ userId: 'u_edit', id: a.id, kind: 'nonsense' as any }), /not a kind/);
+  assert.throws(() => editArtefact({ userId: 'somebody_else', id: a.id, name: 'theirs' }), /No such artefact/);
 });

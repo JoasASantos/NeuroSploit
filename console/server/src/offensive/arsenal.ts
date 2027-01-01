@@ -112,7 +112,7 @@ export const KIND_USE: Record<ArtefactKind, string> = {
   script: 'a script to read or to run against the target, as the step says',
   wordlist: 'input for fuzzing or spraying',
   certificate: 'a certificate or key store, for TLS or for signing',
-  'vpn-profile': 'a network profile. It reaches a network; connecting is a person\'s decision, never an agent\'s',
+  'vpn-profile': 'a network profile. Raise it with vpn_connect when the engagement is inside a network this machine cannot reach; a person is asked first and sees the routes',
   capture: 'recorded traffic to read: requests, responses, credentials in flight',
   other: 'the operator did not say; ask before assuming',
 };
@@ -173,6 +173,38 @@ export function addArtefact(o: { userId: string; name: string; kind: ArtefactKin
       id, o.userId, name, o.kind, o.note ?? '', file, o.mime ?? 'application/octet-stream', o.bytes.length, sha256, now(),
     );
   }
+  return artefactByName(o.userId, name)!;
+}
+
+/**
+ * Change what an artefact is called, what it is, and the note — not its bytes.
+ *
+ * The bytes are deliberately not editable. An artefact's hash is what a report cites to say exactly
+ * which build was used, and letting the file change under a stable `@name` means a report that says
+ * "payload @implant, sha256 abc…" can quietly stop being true. To change the file, add it again:
+ * addArtefact replaces by name and writes the new hash, which is a visible event rather than a
+ * silent one.
+ *
+ * Renaming is allowed and is the reason this exists: `@file-3` tells an agent nothing, and the name
+ * is what a person types in a chat. A name already taken is refused rather than merged — two
+ * artefacts quietly becoming one is how the wrong payload gets delivered.
+ */
+export function editArtefact(o: { userId: string; id: string; name?: string; kind?: ArtefactKind; note?: string }): Artefact {
+  const r = get('SELECT * FROM arsenal WHERE id=? AND user_id=?', o.id, o.userId);
+  if (!r) throw new Error('No such artefact.');
+
+  let name = r.name as string;
+  if (o.name !== undefined) {
+    name = cleanName(o.name);
+    if (!name) throw new Error('Give the artefact a name: letters, digits, dots, dashes.');
+    const clash = artefactByName(o.userId, name);
+    if (clash && clash.id !== o.id) throw new Error(`@${name} is already in the arsenal. Pick another name, or remove that one first.`);
+  }
+
+  const kind = o.kind ?? (r.kind as ArtefactKind);
+  if (!ARTEFACT_KINDS.includes(kind)) throw new Error(`${kind} is not a kind of artefact.`);
+
+  sqlRun('UPDATE arsenal SET name=?, kind=?, note=? WHERE id=?', name, kind, o.note ?? r.note, o.id);
   return artefactByName(o.userId, name)!;
 }
 
@@ -290,7 +322,7 @@ export function referenceBlock(r: Referenced): string {
         .map((a) => `- @${a.name} — ${a.kind}: ${KIND_USE[a.kind] ?? ''}${a.note ? `. ${a.note}` : ''}\n  ${a.path}  [${a.size} bytes, sha256 ${a.sha256.slice(0, 16)}…]`)
         .join('\n')}${
         r.artefacts.some((a) => a.kind === 'vpn-profile')
-          ? '\n\nOne of these is a network profile. Do not bring a tunnel up. A VPN changes what this whole machine can reach, for every run and every person on it, and nothing in an engagement\'s scope says it is allowed — the person connects it themselves and tells you when it is up. Read it if you need the gateway or the routes it names; say plainly that you need the tunnel if you do.'
+          ? '\n\nOne of these is a network profile. If the engagement is inside a network this machine cannot reach, raise it with vpn_connect and say in `why` what you need to reach. A person is asked every time and sees the gateway and the routes before answering, so ask once and wait rather than trying another way. It comes down when this run ends, and the scope rules are unchanged: a tunnel makes hosts reachable, it does not make them in scope.'
           : ''
       }`,
     );

@@ -8,7 +8,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Binary, Copy, FileCode2, FileUp, KeyRound, Lock, Package, Plus, Shield, Terminal, Trash2, Upload, Smartphone, Library, Network, Radio } from 'lucide-react';
+import { Binary, Copy, FileCode2, FileUp, KeyRound, Lock, Package, Pencil, Plus, Shield, Terminal, Trash2, Upload, Smartphone, Library, Network, Radio } from 'lucide-react';
 import { api, auth } from '@/lib/api';
 import { PageHeader } from '@/components/Shell';
 import { Button, Modal, Select, toast } from '@/components/ui';
@@ -83,7 +83,7 @@ const KIND_USE: Record<string, string> = {
   script: 'Read, or run against the target where a step says so.',
   wordlist: 'Input for fuzzing or spraying.',
   certificate: 'A certificate or key store, for TLS or signing.',
-  'vpn-profile': 'A network profile. Agents read it; only you connect it — a tunnel changes what this whole machine can reach.',
+  'vpn-profile': 'A network profile. An agent can raise it with vpn_connect, if you allow that in Settings → Local Toolbox — and you are asked each time, with the gateway and the routes shown.',
   capture: 'Recorded traffic to read: requests, responses, credentials in flight.',
   other: 'Say in the note what it is for, or an agent has to guess.',
 };
@@ -105,6 +105,141 @@ function Ref({ text }: { text: string }) {
     </button>
   );
 }
+
+/**
+ * Change what an artefact is called, what it is, and the note.
+ *
+ * Not its bytes. The hash is what a report cites to say exactly which build was used, and letting
+ * the file change under a stable `@name` would let a report that names a hash quietly stop being
+ * true. Adding the file again replaces it and writes a new hash, which is a visible act; editing
+ * would have been a silent one.
+ *
+ * Renaming is the reason this exists: `@art-3` tells an agent nothing, and the name is what a
+ * person types in a chat.
+ */
+function EditModal({ artefact, onClose, onDone, kinds }: { artefact: Artefact | null; onClose: () => void; onDone: () => void; kinds: string[] }) {
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState('other');
+  const [note, setNote] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!artefact) return;
+    setName(artefact.name);
+    setKind(artefact.kind);
+    setNote(artefact.note ?? '');
+    setFile(null);
+  }, [artefact]);
+
+  if (!artefact) return null;
+
+  /*
+   * Rename first, then the bytes.
+   *
+   * Uploading replaces by name, so doing it the other way round with a new name would leave the
+   * old artefact behind and create a second one — two entries where the person asked for one
+   * change. Renaming first means the upload lands on the row they were editing.
+   */
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.patch(`/arsenal/${artefact.id}`, { name, kind, note });
+      if (file) {
+        const q = new URLSearchParams({ name: cleanRef(name), kind, note, mime: file.type || 'application/octet-stream' });
+        const res = await fetch(`/api/arsenal?${q}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/octet-stream', ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}) },
+          body: file,
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Upload failed (${res.status})`);
+      }
+      toast(file ? `@${cleanRef(name)} saved, with the new file` : `@${cleanRef(name)} saved`, 'ok');
+      onDone();
+      onClose();
+    } catch (e: any) {
+      toast(String(e.message || e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Edit the artefact"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button onClick={save} disabled={busy || !name.trim()}>{busy ? 'Saving…' : 'Save'}</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div>
+          <div className="label mb-1">Reference</div>
+          <input className="field w-full" value={name} onChange={(e) => setName(e.target.value)} />
+          <p className="mt-1 text-[11px] text-ink-500">
+            Agents reach it as <span className="font-mono text-ink-300">@{cleanRef(name)}</span>. Renaming it breaks a chat that already said the old name.
+          </p>
+        </div>
+        <div>
+          <div className="label mb-1">What it is</div>
+          <Select value={kind} onChange={setKind} options={kinds.map((k) => ({ value: k, label: k }))} />
+          {KIND_USE[kind] && <p className="mt-1 text-[11px] leading-snug text-ink-500">{KIND_USE[kind]}</p>}
+        </div>
+        <div>
+          <div className="label mb-1">Note (optional)</div>
+          <input className="field w-full" value={note} onChange={(e) => setNote(e.target.value)} placeholder="staged, sleeps 60s, for the Windows host" />
+        </div>
+        <div>
+          <div className="label mb-1">The file</div>
+          <input ref={input} type="file" hidden onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" icon={<Upload className="size-3.5" />} onClick={() => input.current?.click()}>
+              {file ? 'Choose another' : 'Replace the file'}
+            </Button>
+            {file && (
+              <button className="text-[11px] text-ink-400 transition hover:text-ink-100" onClick={() => setFile(null)}>
+                keep the current one
+              </button>
+            )}
+          </div>
+          {/*
+            * The hash changes, and it is said here rather than after the fact.
+            *
+            * A report cites the hash to say exactly which build was used. Replacing the bytes under
+            * the same @name is a reasonable thing to want — a lab reissues a profile, a payload is
+            * rebuilt — but a report written before the swap now names bytes that are gone. Saying so
+            * at the moment of choosing is the difference between a decision and a surprise.
+            */}
+          <div className="mt-2 rounded-md border border-edge/[0.07] bg-edge/[0.02] px-3 py-2.5 text-[11.5px] leading-snug text-ink-400">
+            {file ? (
+              <>
+                <span className="text-warn">The hash changes.</span> Anything already written that cites the old one — a report, a note, an earlier run — refers to bytes this artefact no longer holds.
+                <div className="mt-1.5 font-mono text-[10.5px] text-ink-500">
+                  now: {size(artefact.size)} · sha256 {artefact.sha256.slice(0, 20)}…
+                  <br />
+                  new: {size(file.size)} · {file.name}
+                </div>
+              </>
+            ) : (
+              <>
+                Replacing it keeps the same <span className="font-mono text-ink-300">@{cleanRef(name) || artefact.name}</span> and writes a new hash.
+                <div className="mt-1.5 font-mono text-[10.5px] text-ink-500">{size(artefact.size)} · sha256 {artefact.sha256.slice(0, 24)}…</div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** The name the server will store, shown while you type so a rename holds no surprise. */
+const cleanRef = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
 
 function UploadModal({ open, onClose, onDone, kinds }: { open: boolean; onClose: () => void; onDone: () => void; kinds: string[] }) {
   const [file, setFile] = useState<File | null>(null);
@@ -435,6 +570,7 @@ export function ArsenalPage() {
   const [vaultDenied, setVaultDenied] = useState(false);
   const [pane, setPane] = useState<'files' | 'vault'>('files');
   const [adding, setAdding] = useState<'file' | 'secret' | null>(null);
+  const [editing, setEditing] = useState<Artefact | null>(null);
 
   const loadFiles = () =>
     api
@@ -522,6 +658,9 @@ export function ArsenalPage() {
                         </div>
                       </div>
                       <div className="hidden shrink-0 text-end text-[11px] text-ink-500 sm:block">used {when(a.usedAt)}</div>
+                      <button onClick={() => setEditing(a)} title="Edit" className="shrink-0 rounded-md p-1.5 text-ink-500 opacity-0 transition hover:bg-edge/[0.06] hover:text-ink-100 group-hover:opacity-100">
+                        <Pencil className="size-4" />
+                      </button>
                       <button onClick={() => del('arsenal', a.id, a.name)} title="Remove" className="shrink-0 rounded-md p-1.5 text-ink-500 opacity-0 transition hover:bg-bad/10 hover:text-bad group-hover:opacity-100">
                         <Trash2 className="size-4" />
                       </button>
@@ -611,6 +750,7 @@ export function ArsenalPage() {
 
       <UploadModal open={adding === 'file'} onClose={() => setAdding(null)} onDone={loadFiles} kinds={kinds} />
       <SecretModal open={adding === 'secret'} onClose={() => setAdding(null)} onDone={loadVault} kinds={secretKinds} />
+      <EditModal artefact={editing} onClose={() => setEditing(null)} onDone={loadFiles} kinds={kinds} />
     </div>
   );
 }

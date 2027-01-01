@@ -24,6 +24,7 @@ import {
   removeSecret,
   SECRET_KINDS,
   type SecretKind,
+  editArtefact,
 } from '../offensive/arsenal.ts';
 
 export const arsenal = Router();
@@ -56,6 +57,19 @@ arsenal.post('/arsenal', express.raw({ type: () => true, limit: MAX_ARTEFACT }),
   } catch (e: any) {
     res.status(400).json({ error: String(e?.message || e) });
   }
+});
+
+arsenal.patch('/arsenal/:id', express.json(), (req, res) => {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  res.json(
+    editArtefact({
+      userId: spaceOf(req),
+      id: req.params.id,
+      ...(typeof b.name === 'string' ? { name: b.name } : {}),
+      ...(typeof b.kind === 'string' ? { kind: b.kind as any } : {}),
+      ...(typeof b.note === 'string' ? { note: b.note } : {}),
+    }),
+  );
 });
 
 arsenal.delete('/arsenal/:id', (req, res) => {
