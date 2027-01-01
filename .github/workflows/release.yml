@@ -112,10 +112,21 @@ jobs:
           [ "${{ runner.os }}" = "Windows" ] && BIN="$DIR/neurosploit.exe"
           export NEUROSPLOIT_BASE="$PWD/$DIR"
           "$BIN" --version
-          # `tools check` is what issue #165 was about: on a host with no `which`
-          # and no `sh` it used to report every tool missing. git is on every
-          # runner, so a zero here means the PATH lookup has regressed.
-          "$BIN" tools check git
+
+          # Issue #165's tripwire. On a host with no `which` and no `sh` the
+          # catalogue reported every one of its 240 tools missing, and said
+          # nothing about why. `curl` is a catalogue id and is on every runner,
+          # so "not installed" here means the PATH lookup has regressed.
+          #
+          # It greps the JSON rather than asking for an exit code, because
+          # `tools check` exits 0 whether or not the tool is found — which is
+          # itself correct, and is why the original bug was silent.
+          "$BIN" tools check curl --json | tee check.json
+          grep -q '"installed": true' check.json || {
+            echo "::error::tools check says curl is missing. PATH lookup is broken (see #165)."
+            exit 1
+          }
+
           "$BIN" doctor || true
 
       - name: Checksum
