@@ -17,6 +17,14 @@ export function McpServersPage() {
   const [presets, setPresets] = useState<McpPreset[]>([]);
   const [groups, setGroups] = useState<PresetGroup[]>([]);
   const [hostExec, setHostExec] = useState(false);
+  /*
+   * What this machine already has.
+   *
+   * A catalogue of forty servers is forty guesses until something looks. The answer only marks a card and
+   * never changes one: an operator who wants Burp configured before Burp is running should be able to
+   * say so, and a detector that decided for them would be wrong the first time they set one up.
+   */
+  const [detected, setDetected] = useState<Record<string, { where?: string }>>({});
   const [editing, setEditing] = useState<{ preset?: McpPreset; server?: McpServer } | null>(null);
   const [making, setMaking] = useState(false);
   const refreshTools = useApp((s) => s.refreshTools);
@@ -27,6 +35,10 @@ export function McpServersPage() {
     setPresets(meta.presets);
     setGroups(meta.groups || []);
     setHostExec(meta.hostExec);
+    void api
+      .get<{ detected: Record<string, { where?: string }> }>('/mcp/presets/detect')
+      .then((d) => setDetected(d.detected || {}))
+      .catch(() => setDetected({}));
   }, []);
   useEffect(() => {
     load().catch((e) => toast(e.message, 'error'));
@@ -84,7 +96,7 @@ export function McpServersPage() {
               <div className="text-[12.5px] font-medium text-ink-100">{g.label}</div>
               <div className="text-[12px] text-ink-400 mt-0.5 mb-2.5">{g.blurb}</div>
               <div className="grid grid-cols-3 gap-2.5">
-                {items.map((p) => <PresetCard key={p.key} p={p} hostExec={hostExec} onPick={() => setEditing({ preset: p })} />)}
+                {items.map((p) => <PresetCard key={p.key} p={p} hostExec={hostExec} found={detected[p.key]} onPick={() => setEditing({ preset: p })} />)}
               </div>
             </div>
           );
@@ -135,18 +147,26 @@ export function McpServersPage() {
   );
 }
 
-function PresetCard({ p, hostExec, onPick }: { p: McpPreset; hostExec: boolean; onPick: () => void }) {
+function PresetCard({ p, hostExec, found, onPick }: { p: McpPreset; hostExec: boolean; found?: { where?: string }; onPick: () => void }) {
   const blocked = p.transport === 'stdio' && !hostExec;
   return (
     <button
       disabled={blocked}
       onClick={onPick}
-      title={blocked ? 'Local (stdio) servers run programs on the NeuroSploit host: only the instance owner can add them' : undefined}
-      className={clsx('text-left rounded-xl border p-3.5 transition', blocked ? 'border-edge/[0.04] opacity-50 cursor-not-allowed' : 'border-edge/[0.07] bg-ink-800/60 hover:border-edge/[0.14]')}
+      title={blocked ? 'Local (stdio) servers run programs on the NeuroSploit host: only the instance owner can add them' : found?.where}
+      className={clsx(
+        'text-left rounded-xl border p-3.5 transition',
+        blocked ? 'border-edge/[0.04] opacity-50 cursor-not-allowed' : found ? 'border-ok/25 bg-ok/[0.04] hover:border-ok/40' : 'border-edge/[0.07] bg-ink-800/60 hover:border-edge/[0.14]',
+      )}
     >
       <div className="flex items-center gap-2">
-        <McpLogo icon={p.logo} name={p.custom ? p.label.replace(/^Custom\s*/, '') || 'MCP' : p.label} color={p.color} />
+        <McpLogo icon={p.logo} glyph={p.icon} name={p.custom ? p.label.replace(/^Custom\s*/, '') || 'MCP' : p.label} color={p.color} />
         <span className="text-[13.5px] font-medium text-ink-50">{p.label}</span>
+        {found && (
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded bg-ok/10 px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] text-ok">
+            <Check className="size-2.5" /> here
+          </span>
+        )}
       </div>
       <div className="text-[11.5px] text-ink-300 mt-2 leading-snug line-clamp-2 min-h-[30px]">{p.blurb}</div>
       <div className="mt-2 flex gap-1">
@@ -241,7 +261,7 @@ function ServerCard({ s, preset, onChange, onEdit, onDelete }: { s: McpServer; p
     <div className={clsx('rounded-xl border bg-ink-800/50', s.enabled ? 'border-edge/[0.07]' : 'border-edge/[0.04] opacity-70')}>
       <div className="flex items-center gap-3 p-3.5">
         <div className="size-10 rounded-xl grid place-items-center border border-edge/[0.06] bg-edge/[0.04] shrink-0">
-          <McpLogo logo={s.logo} icon={preset?.logo} name={s.name} color={preset?.color} size={40} />
+          <McpLogo logo={s.logo} icon={preset?.logo} glyph={preset?.icon} name={s.name} color={preset?.color} size={40} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
@@ -414,7 +434,7 @@ function ServerForm({ preset, server, hostExec, onClose, onSaved }: { preset?: M
         <div>
           <label className="label">Logo <span className="text-ink-500 normal-case tracking-normal">(optional)</span></label>
           <div className="mt-1.5 flex items-center gap-2.5">
-            <McpLogo logo={logo} icon={preset?.logo} name={name || preset?.label || 'MCP'} color={preset?.color} size={36} />
+            <McpLogo logo={logo} icon={preset?.logo} glyph={preset?.icon} name={name || preset?.label || 'MCP'} color={preset?.color} size={36} />
             <Button size="sm" onClick={() => logoInput.current?.click()}>Upload image</Button>
             <input
               className="field flex-1 !text-[12px]"

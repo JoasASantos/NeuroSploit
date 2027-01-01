@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { Bug, Network, PackageSearch, Radar, ShieldAlert, Smartphone, Syringe, TerminalSquare, type LucideIcon } from 'lucide-react';
 
 /**
  * Provider and model-family logos from @lobehub/icons-static-svg, bundled as raw SVG.
@@ -69,11 +70,51 @@ export function Logo({ name, fallbackColor = '#8d9cab', className, title }: { na
  * An MCP server's logo: the image the user added, else the preset's bundled icon, else the first letter of its
  * name in the preset's color.
  */
-export function McpLogo({ logo, icon, name, color = '#45b4ff', size = 28 }: { logo?: string | null; icon?: string; name: string; color?: string; size?: number }) {
+/**
+ * Icons for the presets that are a capability rather than a product.
+ *
+ * A brand gets its wordmark; AFL++ and "Android emulator" have none, and a grid of coloured initials is a
+ * grid you have to read. An icon is picked per preset in the catalogue, so the shape says what the server
+ * is for before the label does.
+ */
+const GLYPHS: Record<string, LucideIcon> = {
+  bug: Bug,
+  'shield-alert': ShieldAlert,
+  smartphone: Smartphone,
+  'package-search': PackageSearch,
+  syringe: Syringe,
+  radar: Radar,
+  terminal: TerminalSquare,
+  network: Network,
+};
+
+export function McpLogo({
+  logo,
+  icon,
+  glyph,
+  name,
+  color = '#45b4ff',
+  size = 28,
+}: {
+  logo?: string | null;
+  icon?: string;
+  /** A lucide name from the catalogue, used when there is no brand logo. */
+  glyph?: string;
+  name: string;
+  color?: string;
+  size?: number;
+}) {
   const box = { width: size, height: size, background: color + '1f' };
   const cls = 'rounded-lg grid place-items-center border border-edge/[0.06] shrink-0 overflow-hidden';
   if (logo) return <span className={cls} style={{ width: size, height: size, background: '#ffffff0d' }}><img src={logo} alt="" className="size-full object-contain" /></span>;
   if (icon && LOGOS[icon]) return <span className={clsx(cls, 'text-ink-50')} style={box}><Logo name={icon} className="!size-[55%]" /></span>;
+  const G = glyph ? GLYPHS[glyph] : undefined;
+  if (G)
+    return (
+      <span className={cls} style={{ ...box, color }}>
+        <G style={{ width: size * 0.52, height: size * 0.52 }} />
+      </span>
+    );
   return (
     <span className={cls} style={{ ...box, color }}>
       <span className="font-semibold" style={{ fontSize: size * 0.45 }}>{(name.trim()[0] || '?').toUpperCase()}</span>

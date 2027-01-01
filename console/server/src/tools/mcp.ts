@@ -91,16 +91,25 @@ export interface McpPreset {
   color: string;
   /** Built-in logo (a bundled icon name); presets without one show a letter in their color. */
   logo?: string;
+  /**
+   * A lucide icon name, for a preset with no logo of its own.
+   *
+   * A brand gets its logo; a capability gets an icon, because "AFL++" in a grid of wordmarks is a name
+   * you have to read, and a bug is one you do not.
+   */
+  icon?: string;
   /** Custom presets: the "add your own server" section. */
   custom?: boolean;
   /** Which section of the page it sits in. Without one it is grouped with the tools. */
-  group?: 'c2' | 'tools' | 'research';
+  group?: 'c2' | 'tools' | 'fuzz' | 'mobile' | 'research';
 }
 
 /** The sections of the ready-made list, in the order an engagement actually uses them. */
-export const PRESET_GROUPS: { key: 'tools' | 'c2' | 'research'; label: string; blurb: string }[] = [
+export const PRESET_GROUPS: { key: 'tools' | 'c2' | 'fuzz' | 'mobile' | 'research'; label: string; blurb: string }[] = [
   { key: 'tools', label: 'Offensive tooling', blurb: 'Scanners, browsers and the NeuroSploit engine itself.' },
   { key: 'c2', label: 'Command and control', blurb: 'Team servers, for post-exploitation inside an engagement. Every call through one is intrusive and is gated by the engagement scope.' },
+  { key: 'fuzz', label: 'Fuzzing and crash triage', blurb: 'Finding memory bugs in code you have, and telling a real one from a crash. These run on your own machine against your own build — nothing here reaches a target.' },
+  { key: 'mobile', label: 'Mobile and emulators', blurb: 'Android and iOS packages, and a device to run them on. The emulator is yours; the app under test is the target.' },
   { key: 'research', label: 'Research and code', blurb: 'Reading material: source, documentation, pages. No target is touched.' },
 ];
 
@@ -126,6 +135,18 @@ export const MCP_PRESETS: McpPreset[] = [
   { key: 'fetch', label: 'Fetch', group: 'research', transport: 'stdio', auth: 'none', color: '#60a5fa', blurb: 'Fetch web pages as markdown (runs locally with uvx).', docs: 'https://github.com/modelcontextprotocol/servers/tree/main/src/fetch', config: { command: 'uvx', args: ['mcp-server-fetch'] } },
   { key: 'filesystem', label: 'Filesystem', group: 'research', transport: 'stdio', auth: 'none', color: '#f0b429', blurb: 'Read and write files in folders you choose — loot, wordlists, reports.', docs: 'https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem', config: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '~/loot'] } },
   { key: 'memory', label: 'Memory', group: 'research', transport: 'stdio', auth: 'none', color: '#f472b6', blurb: 'A persistent knowledge graph agents can read and add to across runs.', docs: 'https://github.com/modelcontextprotocol/servers/tree/main/src/memory', config: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory'] } },
+
+  // Fuzzing. These do not touch a target: they run a build you have, on your own machine, and the thing
+  // they produce is a crash to triage rather than a finding to report.
+  { key: 'aflplusplus', label: 'AFL++', group: 'fuzz', icon: 'bug', transport: 'stdio', auth: 'none', color: '#f97316', blurb: 'Coverage-guided fuzzing of a target you can build: instrument, run a campaign, keep the corpus, hand back crashes with the input that caused each.', docs: 'https://aflplus.plus', config: { command: 'neurosploit', args: ['mcp', '--profile', 'fuzz-afl'], env: { AFL_PATH: '/usr/local/bin', AFL_SKIP_CPUFREQ: '1' } }, needs: [{ key: 'AFL_TARGET', label: 'Binary to fuzz (absolute path)', target: 'env' }, { key: 'AFL_INPUT_DIR', label: 'Seed corpus folder', target: 'env' }, { key: 'AFL_OUTPUT_DIR', label: 'Findings folder', target: 'env' }] },
+  { key: 'kasan', label: 'KASAN triage', group: 'fuzz', icon: 'shield-alert', transport: 'stdio', auth: 'none', color: '#ef4444', blurb: 'Reads KASAN, UBSAN and ASAN reports from a kernel or a sanitiser build: what kind of bug, which allocation, which line, and whether two crashes are the same one.', docs: 'https://www.kernel.org/doc/html/latest/dev-tools/kasan.html', config: { command: 'neurosploit', args: ['mcp', '--profile', 'fuzz-kasan'] }, needs: [{ key: 'KASAN_LOG', label: 'Log or dmesg file', target: 'env' }, { key: 'KASAN_VMLINUX', label: 'vmlinux for symbols (optional)', target: 'env' }] },
+  { key: 'syzkaller', label: 'syzkaller', group: 'fuzz', icon: 'bug', transport: 'stdio', auth: 'none', color: '#eab308', blurb: 'Kernel syscall fuzzing: run a campaign against a VM image and read back reproducers. Pairs with KASAN triage.', docs: 'https://github.com/google/syzkaller', config: { command: 'neurosploit', args: ['mcp', '--profile', 'fuzz-syzkaller'] }, needs: [{ key: 'SYZ_MANAGER_CFG', label: 'Manager config (.cfg)', target: 'env' }] },
+
+  // Mobile. The emulator is a machine you own; the package running on it is what is being tested.
+  { key: 'android-emulator', label: 'Android emulator', group: 'mobile', icon: 'smartphone', transport: 'stdio', auth: 'none', color: '#3ddc84', blurb: 'Drive an AVD over adb: boot it, install an APK, tap and type, read logcat, pull files, take screenshots. The emulator runs on this machine.', docs: 'https://developer.android.com/studio/run/emulator-commandline', config: { command: 'npx', args: ['-y', '@landicefu/android-adb-mcp-server'], env: { ANDROID_SDK_ROOT: '~/Library/Android/sdk' } }, needs: [{ key: 'ANDROID_SERIAL', label: 'Device serial (blank: the only one attached)', target: 'env' }] },
+  { key: 'rea-android', label: 'APK analysis (REA)', group: 'mobile', icon: 'package-search', transport: 'stdio', auth: 'none', color: '#22c55e', blurb: 'Static analysis of an APK: manifest, components, secrets, native libraries and what the app talks to. The same engine profile the CLI uses.', docs: 'https://github.com/JoasASantos/NeuroSploit', config: { command: 'rea', args: ['--mode', 'android'] } },
+  { key: 'rea-ios', label: 'IPA analysis (REA)', group: 'mobile', icon: 'package-search', transport: 'stdio', auth: 'none', color: '#a1a1aa', blurb: 'Static analysis of an IPA: entitlements, binary protections, embedded keys and endpoints.', docs: 'https://github.com/JoasASantos/NeuroSploit', config: { command: 'rea', args: ['--mode', 'ios'] } },
+  { key: 'frida', label: 'Frida', group: 'mobile', icon: 'syringe', transport: 'stdio', auth: 'none', color: '#8b5cf6', blurb: 'Instrument a running app: hook functions, bypass pinning and root checks, read what crosses a boundary at runtime.', docs: 'https://frida.re', config: { command: 'uvx', args: ['frida-mcp'] }, needs: [{ key: 'FRIDA_DEVICE', label: 'Device id (blank: USB)', target: 'env' }] },
 
   { key: 'custom-http', custom: true, logo: 'mcp', label: 'Custom (Streamable HTTP)', transport: 'http', auth: 'none', color: '#a1a1aa', blurb: 'Any remote MCP server URL — no auth, a bearer token / headers, or OAuth.', config: { url: '' } },
   { key: 'custom-sse', custom: true, logo: 'mcp', label: 'Custom (HTTP + SSE, legacy)', transport: 'sse', auth: 'none', color: '#a1a1aa', blurb: 'Older remote servers that use a GET /sse event stream.', config: { url: '' } },

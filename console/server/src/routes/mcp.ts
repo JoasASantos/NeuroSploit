@@ -119,6 +119,72 @@ const ServerBody = z.object({
   logo: z.string().max(300_000).regex(/^(data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+|https:\/\/\S+)$/, 'The logo must be an image upload or an https:// image URL').nullish(),
 });
 
+/**
+ * Which presets this machine could actually run.
+ *
+ * A catalogue of forty servers is a catalogue of guesses until something looks. This checks two cheap
+ * things and nothing else: whether a stdio preset's command is on PATH, and whether an http preset's
+ * address answers on loopback. It never starts a server, never sends a preset's credentials anywhere, and
+ * only probes addresses that are already in the catalogue — the operator's own typed URLs are not touched.
+ *
+ * Owner only, because "which" runs a program on this machine, and a member of an organization is not
+ * entitled to learn what the instance owner has installed.
+ */
+mcpRoutes.get('/mcp/presets/detect', async (req, res) => {
+  const uid = userIdOf(req);
+  if (!hostExecAllowed(uid)) return res.json({ detected: {}, why: 'Only the instance owner can look at what is installed on this machine.' });
+
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const run = promisify(execFile);
+  const finder = process.platform === 'win32' ? 'where' : 'which';
+
+  /** Is this program on PATH? A name from our own catalogue, never anything the user typed. */
+  const onPath = async (cmd: string): Promise<string | null> => {
+    if (!/^[a-zA-Z0-9._+-]{1,60}$/.test(cmd)) return null;
+    try {
+      const { stdout } = await run(finder, [cmd], { timeout: 2500, windowsHide: true });
+      return stdout.split(/\r?\n/).find((l) => l.trim())?.trim() ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** Does something answer here? Loopback only: a catalogue entry pointing elsewhere is not probed. */
+  const answers = async (url: string): Promise<boolean> => {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      return false;
+    }
+    if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(u.hostname)) return false;
+    const stop = AbortSignal.timeout(1500);
+    try {
+      await fetch(u, { method: 'GET', signal: stop });
+      return true;
+    } catch (e: any) {
+      // A server that refuses the request is still a server that is there; only a refused connection is a no.
+      return !/ECONNREFUSED|fetch failed|ENOTFOUND/i.test(String(e?.cause?.code || e?.message || e));
+    }
+  };
+
+  const detected: Record<string, { found: boolean; where?: string }> = {};
+  await Promise.all(
+    MCP_PRESETS.filter((p) => !p.custom).map(async (p) => {
+      if (p.transport === 'stdio' && p.config.command) {
+        // A launcher says nothing about the server behind it, so npx/uvx/docker are not evidence of anything.
+        if (['npx', 'uvx', 'docker', 'node', 'python3', 'uv'].includes(p.config.command)) return;
+        const where = await onPath(p.config.command);
+        if (where) detected[p.key] = { found: true, where };
+      } else if (p.config.url) {
+        if (await answers(p.config.url)) detected[p.key] = { found: true, where: p.config.url };
+      }
+    }),
+  );
+  res.json({ detected });
+});
+
 mcpRoutes.get('/mcp/presets', (req, res) => res.json({ presets: MCP_PRESETS, groups: PRESET_GROUPS, hostExec: hostExecAllowed(userIdOf(req)) }));
 /** Addresses and arguments often carry a key of their own: only admins of an organization see them. */
 const hideConfig = (c: { url?: string }) => ({ url: c.url && URL.canParse(c.url) ? new URL(c.url).origin : undefined });

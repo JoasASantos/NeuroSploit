@@ -153,6 +153,8 @@ export interface McpPreset {
   color: string;
   /** Bundled icon name. */
   logo?: string;
+  /** A lucide glyph, for a preset that is a capability rather than a product. */
+  icon?: string;
   custom?: boolean;
   /** Which section of the ready-made list it belongs to. */
   group?: 'c2' | 'tools' | 'research';
