@@ -7,37 +7,37 @@
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
 
-  --color-ink-950: #08080a;
-  --color-ink-900: #0c0c0e;
-  --color-ink-850: #111113;
-  --color-ink-800: #161618;
-  --color-ink-750: #1b1b1e;
-  --color-ink-700: #212125;
-  --color-ink-650: #28282d;
-  --color-ink-600: #313137;
-  --color-ink-500: #45454d;
-  --color-ink-400: #6b6b75;
-  --color-ink-300: #8e8e98;
-  --color-ink-200: #b6b6bf;
-  --color-ink-100: #dedee3;
-  --color-ink-50: #f2f2f4;
+  --color-ink-950: #07090b;
+  --color-ink-900: #0b0e12;
+  --color-ink-850: #101419;
+  --color-ink-800: #151a20;
+  --color-ink-750: #1a2027;
+  --color-ink-700: #20272f;
+  --color-ink-650: #27303a;
+  --color-ink-600: #303a45;
+  --color-ink-500: #44505d;
+  --color-ink-400: #69788a;
+  --color-ink-300: #8d9cab;
+  --color-ink-200: #b4c0cb;
+  --color-ink-100: #dce3e9;
+  --color-ink-50: #f0f4f7;
 
-  --color-lav-200: #e3d9ff;
-  --color-lav-300: #cdbcff;
-  --color-lav-400: #b79cff;
-  --color-lav-500: #9d7bff;
-  --color-lav-600: #7c5cf0;
+  --color-acc-200: #cbe9ff;
+  --color-acc-300: #93d4ff;
+  --color-acc-400: #45b4ff;
+  --color-acc-500: #1f9dfa;
+  --color-acc-600: #0b7ed0;
 
-  --color-ok: #5ee08f;
-  --color-warn: #f5a524;
-  --color-bad: #ff6b6b;
+  --color-ok: #35d39a;
+  --color-warn: #f0a92e;
+  --color-bad: #ff5d5d;
 
   --animate-spin-slow: spin 2.4s linear infinite;
 }
 
 :root {
   color-scheme: dark;
-  --dots: rgba(255, 255, 255, 0.075);
+  --dots: rgba(255, 255, 255, 0.055);
 }
 
 html,
@@ -48,52 +48,52 @@ body,
 
 body {
   @apply bg-ink-950 text-ink-100 font-sans antialiased;
-  font-feature-settings: 'cv11', 'ss01', 'ss03';
-  letter-spacing: -0.005em;
+  font-feature-settings: 'tnum', 'zero', 'ss02';
+  letter-spacing: 0;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2c2c32 transparent;
+  scrollbar-color: #27303a transparent;
 }
 
 ::selection {
-  background: #b79cff44;
+  background: #45b4ff44;
 }
 
 /* ---------- primitives ---------- */
 .panel {
-  @apply bg-ink-850 border border-white/[0.06] rounded-2xl;
+  @apply bg-ink-850 border border-white/[0.07] rounded-lg;
 }
 .field {
-  @apply w-full bg-ink-750 border border-white/[0.07] rounded-lg px-3 py-2 text-[13px] text-ink-50 placeholder:text-ink-400 outline-none transition;
+  @apply w-full bg-ink-750 border border-white/[0.09] rounded-md px-3 py-2 text-[13px] text-ink-50 placeholder:text-ink-400 outline-none transition;
 }
 .field:focus {
-  @apply border-lav-400/50 ring-2 ring-lav-400/15;
+  @apply border-acc-400/50 ring-2 ring-acc-400/15;
 }
 textarea.field {
   @apply leading-relaxed resize-none;
 }
 .label {
-  @apply text-[11px] font-medium uppercase tracking-[0.06em] text-ink-300;
+  @apply font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-ink-400;
 }
 .kbd {
-  @apply font-mono text-[10px] px-1.5 py-0.5 rounded border border-white/10 bg-white/5 text-ink-300;
+  @apply font-mono text-[10px] px-1.5 py-0.5 rounded-sm border border-white/10 bg-white/5 text-ink-300;
 }
 
 /* ---------- React Flow skin ---------- */
 .react-flow {
   --xy-background-color: transparent;
-  --xy-edge-stroke: #3a3a42;
-  --xy-edge-stroke-selected: #cdbcff;
-  --xy-connectionline-stroke: #b79cff;
-  --xy-selection-background-color: rgba(183, 156, 255, 0.06);
-  --xy-selection-border: 1px dashed rgba(183, 156, 255, 0.45);
-  --xy-controls-button-background-color: #161618;
-  --xy-controls-button-background-color-hover: #212125;
-  --xy-controls-button-color: #b6b6bf;
+  --xy-edge-stroke: #35414d;
+  --xy-edge-stroke-selected: #93d4ff;
+  --xy-connectionline-stroke: #45b4ff;
+  --xy-selection-background-color: rgba(69, 180, 255, 0.06);
+  --xy-selection-border: 1px dashed rgba(69, 180, 255, 0.45);
+  --xy-controls-button-background-color: #151a20;
+  --xy-controls-button-background-color-hover: #20272f;
+  --xy-controls-button-color: #b4c0cb;
   --xy-controls-button-border-color: rgba(255, 255, 255, 0.06);
-  --xy-minimap-background-color: #0e0e10;
+  --xy-minimap-background-color: #0b0e12;
   --xy-attribution-background-color: transparent;
 }
 .react-flow__attribution {
@@ -101,7 +101,7 @@ textarea.field {
   font-size: 9px;
 }
 .react-flow__attribution a {
-  color: #8e8e98 !important;
+  color: #8d9cab !important;
 }
 .react-flow__controls {
   @apply rounded-xl overflow-hidden border border-white/[0.06] shadow-2xl;
@@ -131,28 +131,28 @@ textarea.field {
   cursor: grabbing;
 }
 
-.syn-handle {
+.ns-handle {
   width: 22px !important;
   height: 22px !important;
   border-radius: 999px !important;
-  background: #1b1b1e !important;
+  background: #1a2027 !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
   display: grid;
   place-items: center;
   font-size: 9px;
   font-weight: 600;
-  color: #8e8e98;
+  color: #8d9cab;
   transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
 }
-.syn-handle:hover,
-.react-flow__handle-connecting.syn-handle {
-  border-color: #b79cff !important;
-  box-shadow: 0 0 0 4px rgba(183, 156, 255, 0.12);
+.ns-handle:hover,
+.react-flow__handle-connecting.ns-handle {
+  border-color: #45b4ff !important;
+  box-shadow: 0 0 0 4px rgba(69, 180, 255, 0.12);
 }
-.syn-handle.left {
+.ns-handle.left {
   left: -11px !important;
 }
-.syn-handle.right {
+.ns-handle.right {
   right: -11px !important;
 }
 
@@ -169,9 +169,9 @@ textarea.field {
   content: '';
   position: absolute;
   inset: -1.5px;
-  border-radius: 18px;
+  border-radius: 11px;
   padding: 1.5px;
-  background: conic-gradient(from var(--angle), transparent 0deg, #e3d9ff 60deg, #b79cff 120deg, transparent 200deg, transparent 360deg);
+  background: conic-gradient(from var(--angle), transparent 0deg, #cbe9ff 60deg, #45b4ff 120deg, transparent 200deg, transparent 360deg);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
@@ -182,8 +182,8 @@ textarea.field {
   content: '';
   position: absolute;
   inset: -1px;
-  border-radius: 18px;
-  box-shadow: 0 0 36px -4px rgba(183, 156, 255, 0.45);
+  border-radius: 11px;
+  box-shadow: 0 0 36px -4px rgba(69, 180, 255, 0.45);
   pointer-events: none;
 }
 @keyframes spin-angle {
@@ -230,7 +230,7 @@ textarea.field {
 }
 
 .shimmer {
-  background: linear-gradient(90deg, transparent, rgba(183, 156, 255, 0.18), transparent);
+  background: linear-gradient(90deg, transparent, rgba(69, 180, 255, 0.18), transparent);
   background-size: 200% 100%;
   animation: shimmer 1.4s linear infinite;
 }
@@ -246,7 +246,7 @@ textarea.field {
 .caret::after {
   content: '▍';
   margin-left: 1px;
-  color: #b79cff;
+  color: #45b4ff;
   animation: blink 1s steps(1) infinite;
 }
 @keyframes blink {
@@ -257,7 +257,7 @@ textarea.field {
 
 .dots-bg {
   background-image: radial-gradient(var(--dots) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-size: 26px 26px;
 }
 
 /* ---------- markdown ---------- */
@@ -284,10 +284,10 @@ textarea.field {
   @apply list-decimal pl-5 my-2 space-y-1;
 }
 .md a {
-  @apply text-lav-300 underline decoration-lav-400/40 underline-offset-2;
+  @apply text-acc-300 underline decoration-acc-400/40 underline-offset-2;
 }
 .md code {
-  @apply font-mono text-[12px] bg-white/[0.06] border border-white/[0.06] rounded px-1 py-px text-lav-200;
+  @apply font-mono text-[12px] bg-white/[0.06] border border-white/[0.06] rounded px-1 py-px text-acc-200;
 }
 .md pre {
   @apply bg-ink-900 border border-white/[0.06] rounded-xl p-3 my-3 overflow-auto max-h-[420px];
@@ -308,7 +308,7 @@ textarea.field {
   @apply bg-white/[0.03];
 }
 .md blockquote {
-  @apply border-l-2 border-lav-400/50 pl-3 text-ink-300 my-2;
+  @apply border-l-2 border-acc-400/50 pl-3 text-ink-300 my-2;
 }
 .md hr {
   @apply border-white/10 my-4;

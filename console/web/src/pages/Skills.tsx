@@ -10,7 +10,7 @@ import { Button, Modal, toast } from '@/components/ui';
 import { toolChipLabel, toolIcon } from '@/canvas/meta';
 import { ToolPicker } from '@/components/ToolPicker';
 
-const COLORS = ['#b79cff', '#7cc7ff', '#5fd4a0', '#ffc66d', '#ff8a7a', '#f472b6', '#a1a1aa'];
+const COLORS = ['#45b4ff', '#7cc7ff', '#5fd4a0', '#ffc66d', '#ff8a7a', '#f472b6', '#a1a1aa'];
 const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
 
 async function uploadSkill(file: File, category?: string): Promise<{ skill?: Skill; imported?: Skill[]; updated?: boolean }> {
@@ -34,7 +34,7 @@ function SkillCard({ s, onClick, i }: { s: Skill; onClick: () => void; i: number
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: i * 0.03 }}
       onClick={onClick}
-      className="group relative text-left rounded-2xl border border-white/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-white/[0.12] p-4 transition overflow-hidden flex flex-col"
+      className="group relative text-left rounded-xl border border-white/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-white/[0.12] p-4 transition overflow-hidden flex flex-col"
     >
       <div className="pointer-events-none absolute -right-8 -top-8 size-24 rounded-full blur-2xl opacity-20 group-hover:opacity-35 transition" style={{ background: s.color }} />
       <div className="flex items-center gap-2.5">
@@ -156,7 +156,7 @@ export function SkillsPage() {
 
   return (
     <div
-      className={clsx('h-full overflow-auto', dragging && 'ring-2 ring-inset ring-lav-400/50 bg-lav-400/[0.03]')}
+      className={clsx('h-full overflow-auto', dragging && 'ring-2 ring-inset ring-acc-400/50 bg-acc-400/[0.03]')}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); }
       }}
@@ -196,7 +196,7 @@ export function SkillsPage() {
                   onClick={() => setActiveCategory(null)}
                   className={clsx(
                     'h-7 px-3 rounded-lg text-[12px] font-medium transition',
-                    activeCategory === null ? 'bg-lav-500 text-white' : 'bg-white/[0.04] text-ink-300 hover:text-ink-100 hover:bg-white/[0.08]'
+                    activeCategory === null ? 'bg-acc-500 text-white' : 'bg-white/[0.04] text-ink-300 hover:text-ink-100 hover:bg-white/[0.08]'
                   )}
                 >
                   All ({skills.length})
@@ -207,7 +207,7 @@ export function SkillsPage() {
                     onClick={() => setActiveCategory(cat)}
                     className={clsx(
                       'h-7 px-3 rounded-lg text-[12px] font-medium transition inline-flex items-center gap-1.5',
-                      activeCategory === cat ? 'bg-lav-500 text-white' : 'bg-white/[0.04] text-ink-300 hover:text-ink-100 hover:bg-white/[0.08]'
+                      activeCategory === cat ? 'bg-acc-500 text-white' : 'bg-white/[0.04] text-ink-300 hover:text-ink-100 hover:bg-white/[0.08]'
                     )}
                   >
                     {cat ? (
@@ -225,12 +225,12 @@ export function SkillsPage() {
 
         {!skills.length ? (
           <div className="panel p-10 text-center">
-            <div className="size-12 rounded-2xl bg-lav-400/10 grid place-items-center mx-auto mb-4">
-              <Sparkles className="size-5 text-lav-300" />
+            <div className="size-12 rounded-xl bg-acc-400/10 grid place-items-center mx-auto mb-4">
+              <Sparkles className="size-5 text-acc-300" />
             </div>
             <div className="text-[15px] text-ink-50 font-medium">Build your skill library</div>
             <div className="text-[13px] text-ink-300 mt-1.5 max-w-[460px] mx-auto">
-              A skill is a named set of instructions — a brand voice, an audit checklist, a report format — that any agent can apply. Write it once, reuse it everywhere with <span className="font-mono text-lav-300">/name</span>.
+              A skill is a named set of instructions — a brand voice, an audit checklist, a report format — that any agent can apply. Write it once, reuse it everywhere with <span className="font-mono text-acc-300">/name</span>.
             </div>
             <div className="mt-5 flex justify-center gap-3">
               <Button onClick={starters} icon={<Wand2 className="size-3.5" />}>Add starter skills</Button>
@@ -263,7 +263,7 @@ export function SkillsPage() {
                     <ChevronRight className={clsx('size-4 transition-transform', !folded.has(cat) && 'rotate-90')} />
                   </button>
                   <button onClick={() => setActiveCategory(cat)} title="Show only this category" className="flex items-center gap-2 group cursor-pointer">
-                    <Layers className="size-4 text-lav-400" />
+                    <Layers className="size-4 text-acc-400" />
                     <span className="text-[14px] font-semibold text-ink-100 group-hover:text-ink-50 transition">
                       {cat || 'Uncategorized'}
                     </span>
@@ -278,7 +278,7 @@ export function SkillsPage() {
                   {items.length > 6 && (
                     <button
                       onClick={() => setActiveCategory(cat)}
-                      className="rounded-2xl border border-dashed border-white/[0.08] hover:border-lav-400/40 hover:bg-lav-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition"
+                      className="rounded-xl border border-dashed border-white/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition"
                     >
                       <span className="inline-flex items-center gap-2">
                         +{items.length - 6} more <ChevronRight className="size-4" />
@@ -289,7 +289,7 @@ export function SkillsPage() {
                 )}
               </div>
             ))}
-            <button onClick={() => setEditing('new')} className="rounded-2xl border border-dashed border-white/[0.08] hover:border-lav-400/40 hover:bg-lav-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[80px] transition w-full">
+            <button onClick={() => setEditing('new')} className="rounded-xl border border-dashed border-white/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[80px] transition w-full">
               <span className="inline-flex items-center gap-2">
                 <Plus className="size-4" /> New skill
               </span>
@@ -300,7 +300,7 @@ export function SkillsPage() {
             {shown.map((s, i) => (
               <SkillCard key={s.id} s={s} onClick={() => setEditing(s)} i={i} />
             ))}
-            <button onClick={() => setEditing('new')} className="rounded-2xl border border-dashed border-white/[0.08] hover:border-lav-400/40 hover:bg-lav-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition">
+            <button onClick={() => setEditing('new')} className="rounded-xl border border-dashed border-white/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition">
               <span className="inline-flex items-center gap-2">
                 <Plus className="size-4" /> New skill
               </span>
@@ -404,7 +404,7 @@ function SkillEditor({ value, onClose, onSaved, categories }: { value: Skill | '
           <div>
             <label className="label">Command</label>
             <div className="field mt-1.5 !flex items-center gap-0.5 font-mono !text-[12.5px]">
-              <span className="text-lav-300">/</span>
+              <span className="text-acc-300">/</span>
               <input
                 className="bg-transparent outline-none flex-1 min-w-0"
                 value={nameTouched ? name : finalName}
@@ -440,7 +440,7 @@ function SkillEditor({ value, onClose, onSaved, categories }: { value: Skill | '
             <ToolPicker value={picked} onChange={setPicked} accent="lav" />
           </div>
         </div>
-        <div className="rounded-xl border border-lav-400/15 bg-lav-400/[0.03] p-3 space-y-3">
+        <div className="rounded-xl border border-acc-400/15 bg-acc-400/[0.03] p-3 space-y-3">
           <div>
             <label className="label">Adapt this skill</label>
             <div className="text-[11.5px] text-ink-400 mt-1">Your changes win over the skill's text and survive reloading the SKILL.md.</div>
@@ -458,7 +458,7 @@ function SkillEditor({ value, onClose, onSaved, categories }: { value: Skill | '
                   </button>
                 </div>
               ))}
-              <button onClick={() => setReps([...reps, { from: '', to: '' }])} className="text-[11.5px] text-lav-300 hover:text-lav-200 inline-flex items-center gap-1">
+              <button onClick={() => setReps([...reps, { from: '', to: '' }])} className="text-[11.5px] text-acc-300 hover:text-acc-200 inline-flex items-center gap-1">
                 <Plus className="size-3" /> Add replacement
               </button>
             </div>
@@ -603,7 +603,7 @@ function CategoryPicker({ value, onChange, categories, placeholder }: { value: s
               onClick={() => pick(r.value)}
               className={clsx('w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px]', i === hi ? 'bg-white/[0.06] text-ink-50' : 'text-ink-200')}
             >
-              {r.create ? <Plus className="size-3.5 text-lav-300" /> : <Layers className="size-3.5 text-ink-400" />}
+              {r.create ? <Plus className="size-3.5 text-acc-300" /> : <Layers className="size-3.5 text-ink-400" />}
               <span className="truncate flex-1">{r.create ? <>Create category <b className="font-medium">“{r.label}”</b></> : r.label}</span>
               {!r.create && r.value === value && <Check className="size-3.5 text-ok" />}
             </button>

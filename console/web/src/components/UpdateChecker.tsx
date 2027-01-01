@@ -189,11 +189,11 @@ export function UpdateChecker() {
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={handleSnooze} />
 
       {/* modal */}
-      <div className="relative w-[460px] rounded-2xl border border-white/[0.08] bg-[#13131a] shadow-2xl shadow-black/50 overflow-hidden animate-in fade-in zoom-in-95 duration-300">
+      <div className="relative w-[460px] rounded-xl border border-white/[0.08] bg-[#13131a] shadow-2xl shadow-black/50 overflow-hidden animate-in fade-in zoom-in-95 duration-300">
         {/* glow header */}
         <div className="relative overflow-hidden px-7 pt-7 pb-5">
-          <div className="absolute -top-20 -right-20 size-40 rounded-full bg-lav-500/20 blur-3xl" />
-          <div className="absolute -top-10 -left-10 size-28 rounded-full bg-lav-400/10 blur-2xl" />
+          <div className="absolute -top-20 -right-20 size-40 rounded-full bg-acc-500/20 blur-3xl" />
+          <div className="absolute -top-10 -left-10 size-28 rounded-full bg-acc-400/10 blur-2xl" />
 
           <button
             onClick={handleSnooze}
@@ -203,7 +203,7 @@ export function UpdateChecker() {
           </button>
 
           <div className="relative flex items-center gap-3 mb-4">
-            <div className="size-11 rounded-xl bg-gradient-to-br from-lav-400 to-lav-600 grid place-items-center shadow-lg shadow-lav-500/25">
+            <div className="size-11 rounded-xl bg-gradient-to-br from-acc-400 to-acc-600 grid place-items-center shadow-lg shadow-acc-500/25">
               <Sparkles className="size-5 text-white" />
             </div>
             <div>
@@ -220,9 +220,9 @@ export function UpdateChecker() {
               {update.current === update.latest.version && !!update.behindBy && <span className="text-[11px] text-ink-500">{update.behindBy} commit{update.behindBy > 1 ? 's' : ''} behind</span>}
             </div>
             <svg className="size-4 text-ink-500" viewBox="0 0 16 16" fill="none"><path d="M3 8h10m0 0L9 4m4 4L9 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            <div className="flex items-center gap-2 rounded-lg bg-lav-500/10 border border-lav-400/20 px-3 py-1.5">
-              <span className="text-[12px] text-lav-300">Latest</span>
-              <span className="text-[13px] font-mono font-semibold text-lav-200">v{update.latest.version}</span>
+            <div className="flex items-center gap-2 rounded-lg bg-acc-500/10 border border-acc-400/20 px-3 py-1.5">
+              <span className="text-[12px] text-acc-300">Latest</span>
+              <span className="text-[13px] font-mono font-semibold text-acc-200">v{update.latest.version}</span>
             </div>
           </div>
         </div>
@@ -234,7 +234,7 @@ export function UpdateChecker() {
             <ul className="space-y-1.5">
               {changes.map((c, i) => (
                 <li key={i} className="flex items-start gap-2 text-[12.5px] text-ink-200 leading-snug">
-                  <span className="size-1.5 rounded-full bg-lav-400/60 mt-1.5 shrink-0" />
+                  <span className="size-1.5 rounded-full bg-acc-400/60 mt-1.5 shrink-0" />
                   {c}
                 </li>
               ))}
@@ -260,7 +260,7 @@ export function UpdateChecker() {
           <button
             onClick={handleUpdate}
             disabled={applying || (applyResult?.ok && applyResult.status === 'updated')}
-            className="flex-1 flex items-center justify-center gap-2 h-10 rounded-xl bg-lav-500 hover:bg-lav-400 text-white text-[13.5px] font-semibold shadow-lg shadow-lav-500/25 transition disabled:opacity-60 disabled:cursor-not-allowed"
+            className="flex-1 flex items-center justify-center gap-2 h-10 rounded-xl bg-acc-500 hover:bg-acc-400 text-white text-[13.5px] font-semibold shadow-lg shadow-acc-500/25 transition disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {applying ? (
               <><Loader2 className="size-4 animate-spin" /> Updating…</>
@@ -358,10 +358,10 @@ export function UpdateCheckButton() {
       )}
 
       {hasUpdate && result?.latest && (
-        <div className="rounded-xl border border-lav-400/20 bg-lav-500/[0.06] p-4 space-y-3">
+        <div className="rounded-xl border border-acc-400/20 bg-acc-500/[0.06] p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <div className="text-[13.5px] font-medium text-lav-200">
+              <div className="text-[13.5px] font-medium text-acc-200">
                 v{result.latest.version} available
               </div>
               {result.latest.publishedAt && (
@@ -374,7 +374,7 @@ export function UpdateCheckButton() {
               <button
                 onClick={applyUpdate}
                 disabled={applying || (applyResult?.ok && applyResult.status === 'updated')}
-                className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-lav-500 hover:bg-lav-400 text-white text-[12.5px] font-semibold transition disabled:opacity-60"
+                className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-acc-500 hover:bg-acc-400 text-white text-[12.5px] font-semibold transition disabled:opacity-60"
               >
                 {applying ? (
                   <><Loader2 className="size-3.5 animate-spin" /> Updating…</>
@@ -399,7 +399,7 @@ export function UpdateCheckButton() {
             <ul className="space-y-1">
               {parseChangelog(result.latest.body).map((c, i) => (
                 <li key={i} className="flex items-start gap-2 text-[12px] text-ink-200">
-                  <span className="size-1.5 rounded-full bg-lav-400/60 mt-1.5 shrink-0" />
+                  <span className="size-1.5 rounded-full bg-acc-400/60 mt-1.5 shrink-0" />
                   {c}
                 </li>
               ))}

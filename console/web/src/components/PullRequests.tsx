@@ -31,7 +31,7 @@ export function PullRequests({ projectId, remoteUrl, branch, hasToken }: { proje
   return (
     <div className="mb-8">
       <div className="flex items-center gap-2 mb-3">
-        <GitPullRequest className="size-4 text-lav-300" />
+        <GitPullRequest className="size-4 text-acc-300" />
         <h2 className="text-[14px] font-semibold text-ink-50">Pull requests</h2>
         <div className="flex-1" />
         {isGithub && <button type="button" aria-label="Refresh pull requests" onClick={load} className="size-8 grid place-items-center rounded-lg text-ink-400 hover:bg-white/[0.05]"><RefreshCw className="size-3.5" /></button>}
@@ -46,7 +46,7 @@ export function PullRequests({ projectId, remoteUrl, branch, hasToken }: { proje
             {list.map((p) => (
               <li key={p.number}>
                 <button type="button" onClick={() => setOpen(p.number)} className="w-full text-left flex items-center gap-3 px-3.5 py-2.5 hover:bg-white/[0.03]">
-                  <span className="font-mono text-[11px] text-lav-300 shrink-0">#{p.number}</span>
+                  <span className="font-mono text-[11px] text-acc-300 shrink-0">#{p.number}</span>
                   <span className="text-[12.5px] text-ink-100 truncate flex-1">{p.title}{p.draft && <span className="ml-2 text-ink-400">Draft</span>}</span>
                   <span className="text-[11px] text-ink-400 truncate max-w-[220px]">{p.head} → {p.base}</span>
                   <span className="text-[10.5px] text-ink-500 shrink-0 w-16 text-right">{timeAgo(p.updatedAt)}</span>
@@ -183,7 +183,7 @@ function PullDialog({ projectId, number, canWrite, onClose, onChanged }: { proje
         <div className="space-y-5 text-[13px]">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-300">
             <span>{p.author}</span><span className="font-mono">{p.head} → {p.base}</span>
-            <a href={p.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-lav-300 hover:underline">Open on GitHub <ExternalLink className="size-3" /></a>
+            <a href={p.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-acc-300 hover:underline">Open on GitHub <ExternalLink className="size-3" /></a>
           </div>
           {p.body && <div className="max-h-60 overflow-auto rounded-lg bg-ink-800/50 px-4 py-3"><Markdown>{p.body}</Markdown></div>}
           <section>
@@ -229,7 +229,7 @@ function PullDialog({ projectId, number, canWrite, onClose, onChanged }: { proje
             <div className="rounded-lg border border-white/[0.07] divide-y divide-white/[0.05]">{p.files.map((f) => (
               <details key={f.path}>
                 <summary className="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-white/[0.03]"><span className="font-mono text-[12px] text-ink-100 truncate flex-1">{f.path}</span><span className="text-[11px] text-ink-400">{f.status}</span><Counts add={f.add} del={f.del} /></summary>
-                {f.patch ? <pre className="overflow-auto max-h-96 bg-ink-950/60 py-2 text-[11.5px] leading-[1.6] font-mono">{f.patch.split('\n').map((l, i) => <div key={i} className={clsx('px-3 whitespace-pre', l.startsWith('+') ? 'bg-ok/10 text-ok' : l.startsWith('-') ? 'bg-bad/10 text-bad' : l.startsWith('@@') ? 'text-lav-300' : 'text-ink-300')}>{l || ' '}</div>)}</pre> : <p className="px-3 pb-2 text-ink-400">Binary or too large to show here.</p>}
+                {f.patch ? <pre className="overflow-auto max-h-96 bg-ink-950/60 py-2 text-[11.5px] leading-[1.6] font-mono">{f.patch.split('\n').map((l, i) => <div key={i} className={clsx('px-3 whitespace-pre', l.startsWith('+') ? 'bg-ok/10 text-ok' : l.startsWith('-') ? 'bg-bad/10 text-bad' : l.startsWith('@@') ? 'text-acc-300' : 'text-ink-300')}>{l || ' '}</div>)}</pre> : <p className="px-3 pb-2 text-ink-400">Binary or too large to show here.</p>}
               </details>
             ))}</div>
           </section>

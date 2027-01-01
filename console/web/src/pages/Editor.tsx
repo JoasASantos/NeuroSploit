@@ -231,7 +231,7 @@ function Editor() {
     return () => window.removeEventListener('keydown', k);
   });
 
-  if (!wf) return <div className="h-full grid place-items-center"><Loader2 className="size-5 animate-spin text-lav-400" /></div>;
+  if (!wf) return <div className="h-full grid place-items-center"><Loader2 className="size-5 animate-spin text-acc-400" /></div>;
 
   return (
     <div className="h-full flex flex-col">

@@ -3,6 +3,7 @@ import { applyChecks, CHECK_SYSTEM, closeRound, deepLog, HARVEST_SYSTEM, harvest
 import { actionPolicy, actionQuestion, browserQuestion, classifyBrowser, type ActionRecord, type BrowserTarget, allowAlways, allowedActions, ALWAYS, classifyAction, closeInterruptedActions, finishAction, recordAction, type ActionKind } from './actions.ts';
 import { agentsByName } from '../offensive/agent-pack.ts';
 import { engagementQuestion, graphProblem, resolveNode } from '../offensive/nodes.ts';
+import { closeBrowserFor } from '../browser/native.ts';
 import { offensiveSettings } from '../offensive/settings.ts';
 import { authorizationInForce, engagementBlocked, getEngagement, ScopeError } from '../offensive/engagement.ts';
 import { append as auditAppend } from '../offensive/audit.ts';
@@ -219,6 +220,12 @@ function persist(runId: string, s: RunState) {
     `UPDATE runs SET status=?, state_json=?, tokens_in=?, tokens_out=?, error=?, finished_at=? WHERE id=?`,
     s.status, JSON.stringify(s), s.usage.input, s.usage.output, s.error ?? null, s.finishedAt ?? null, runId,
   );
+  /*
+   * The run is over, so its browser goes with it. That browser may hold a session taken on the target, and a
+   * session outliving the run that was authorized to take it is exactly what the engagement boundary is for.
+   * A paused run keeps its browser: `finishedAt` is only set once the run has actually ended.
+   */
+  if (s.finishedAt) void closeBrowserFor(`run:${runId}`);
 }
 
 /** Automatic resumes of the same step before a run stops instead of starting the step over again. */

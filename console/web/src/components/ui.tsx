@@ -33,7 +33,7 @@ export const Button = forwardRef<HTMLButtonElement, BtnProps>(function Button(
         size === 'md' && 'h-8.5 px-3.5 text-[13px]',
         size === 'lg' && 'h-10 px-5 text-[14px]',
         variant === 'primary' && 'bg-ink-50 text-ink-950 hover:bg-white shadow-[0_1px_0_0_rgba(255,255,255,.4)_inset]',
-        variant === 'accent' && 'bg-lav-400 text-ink-950 hover:bg-lav-300 shadow-[0_0_24px_-6px_rgba(183,156,255,.7)]',
+        variant === 'accent' && 'bg-acc-400 text-ink-950 hover:bg-acc-300 shadow-[0_0_24px_-6px_rgba(69,180,255,.7)]',
         variant === 'secondary' && 'bg-ink-750 text-ink-100 border border-white/[0.08] hover:bg-ink-700 hover:border-white/[0.12]',
         variant === 'ghost' && 'text-ink-200 hover:bg-white/[0.05] hover:text-ink-50',
         variant === 'danger' && 'bg-bad/10 text-bad border border-bad/20 hover:bg-bad/20',
@@ -65,7 +65,7 @@ export function IconButton({ className, active, ...rest }: ButtonHTMLAttributes<
 const STATUS: Record<string, { label: string; cls: string; dot: string }> = {
   idle: { label: 'Idle', cls: 'text-ink-300 bg-white/[0.04] border-white/[0.06]', dot: 'bg-ink-400' },
   queued: { label: 'Queued', cls: 'text-ink-300 bg-white/[0.04] border-white/[0.06]', dot: 'bg-ink-400' },
-  running: { label: 'Running', cls: 'text-lav-300 bg-lav-400/10 border-lav-400/20', dot: 'bg-lav-400 animate-pulse' },
+  running: { label: 'Running', cls: 'text-acc-300 bg-acc-400/10 border-acc-400/20', dot: 'bg-acc-400 animate-pulse' },
   waiting: { label: 'Waiting', cls: 'text-warn bg-warn/10 border-warn/20', dot: 'bg-warn animate-pulse' },
   done: { label: 'Done', cls: 'text-ok bg-ok/10 border-ok/20', dot: 'bg-ok' },
   completed: { label: 'Completed', cls: 'text-ok bg-ok/10 border-ok/20', dot: 'bg-ok' },
@@ -253,7 +253,7 @@ export function ModelPicker({
                   close();
                 }}
               >
-                <ProviderGlyph color="#8e8e98" /> Default model
+                <ProviderGlyph color="#8d9cab" /> Default model
               </PickRow>
             )}
             {groups.map(({ p, models }) => (
@@ -331,7 +331,7 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
           ) : labels.length === 1 ? (
             <ProviderGlyph color={labels[0].color} logo={labels[0].logo} />
           ) : (
-            <ProviderGlyph color="#8e8e98" />
+            <ProviderGlyph color="#8d9cab" />
           )}
           <span className="truncate">{labels[0]?.name || 'Default model'}</span>
           {labels.length > 1 && <span className="shrink-0">+{labels.length - 1}</span>}
@@ -357,7 +357,7 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
                   <span key={l.key} className="inline-flex items-center gap-1 rounded-md bg-white/[0.05] border border-white/[0.07] pl-1.5 pr-1 py-0.5 text-[11px] text-ink-100">
                     <ProviderGlyph color={l.color} logo={l.logo} className="!size-3" />
                     {l.name}
-                    {l.key === labels[0].key && labels.length > 1 && <span className="text-[9.5px] uppercase tracking-wide text-lav-300">plans</span>}
+                    {l.key === labels[0].key && labels.length > 1 && <span className="text-[9.5px] uppercase tracking-wide text-acc-300">plans</span>}
                     <button className="text-ink-400 hover:text-ink-50" onClick={() => { const [pid, mid] = [l.key.split('::')[0], l.key.slice(l.key.indexOf('::') + 2)]; toggle(pid, mid); }}>
                       <X className="size-3" />
                     </button>
@@ -405,7 +405,7 @@ function PickRow({ active, children, onClick }: { active?: boolean; children: Re
   return (
     <button onClick={onClick} className={clsx('w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-left hover:bg-white/[0.06]', active ? 'text-ink-50' : 'text-ink-200')}>
       {children}
-      {active && <Check className="size-3.5 text-lav-400 shrink-0 ml-1" />}
+      {active && <Check className="size-3.5 text-acc-400 shrink-0 ml-1" />}
     </button>
   );
 }
@@ -450,7 +450,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
 
 export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <button onClick={() => onChange(!checked)} className={clsx('relative shrink-0 w-8 h-[18px] rounded-full transition', checked ? 'bg-lav-400' : 'bg-ink-600')}>
+    <button onClick={() => onChange(!checked)} className={clsx('relative shrink-0 w-8 h-[18px] rounded-full transition', checked ? 'bg-acc-400' : 'bg-ink-600')}>
       <span className={clsx('absolute top-0.5 size-3.5 rounded-full bg-white transition-all shadow', checked ? 'left-[16px]' : 'left-0.5')} />
     </button>
   );
@@ -477,7 +477,7 @@ export function Markdown({ children, className }: { children: string; className?
 export function Empty({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center text-center py-16 px-6">
-      {icon && <div className="size-12 rounded-2xl bg-ink-750 border border-white/[0.06] grid place-items-center text-ink-300 mb-4">{icon}</div>}
+      {icon && <div className="size-12 rounded-xl bg-ink-750 border border-white/[0.06] grid place-items-center text-ink-300 mb-4">{icon}</div>}
       <div className="text-[15px] font-semibold text-ink-50">{title}</div>
       {children && <div className="text-[13px] text-ink-300 mt-1.5 max-w-sm">{children}</div>}
       {action && <div className="mt-5">{action}</div>}

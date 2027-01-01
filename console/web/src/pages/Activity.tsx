@@ -11,7 +11,7 @@ interface ActionRecord {
   outcome: 'running' | 'done' | 'failed' | 'unknown' | 'not_run'; detail: string; createdAt: number;
 }
 const KIND = { change: 'Changed', send: 'Sent', pay: 'Paid', delete: 'Deleted' };
-const KIND_COLOR = { change: 'text-ink-200', send: 'text-lav-200', pay: 'text-warn', delete: 'text-bad' };
+const KIND_COLOR = { change: 'text-ink-200', send: 'text-acc-200', pay: 'text-warn', delete: 'text-bad' };
 const DECISION = { allowed: 'allowed by your rules', approved: 'approved by you', auto: 'approved by auto mode', declined: 'you declined it', blocked: 'blocked by your rules' };
 const OUTCOME = { running: 'Running', done: 'Done', failed: 'Failed', unknown: 'Unknown result', not_run: 'Did not run' };
 
@@ -35,7 +35,7 @@ export function ActivityPage() {
     <div className="h-full overflow-auto">
       <div className="max-w-[920px] mx-auto px-8 py-8">
         <h1 className="text-[22px] font-semibold text-ink-50">Activity</h1>
-        <p className="text-[13px] text-ink-400 mt-1 mb-5">What your agents did outside NeuroSploit, and what was stopped before it happened. Rules are in <Link to="/settings" className="text-lav-300 hover:underline">Settings → Actions</Link>.</p>
+        <p className="text-[13px] text-ink-400 mt-1 mb-5">What your agents did outside NeuroSploit, and what was stopped before it happened. Rules are in <Link to="/settings" className="text-acc-300 hover:underline">Settings → Actions</Link>.</p>
         <Segmented value={kind} onChange={(v) => setKind(v as any)} options={[{ value: 'all', label: 'All' }, { value: 'send', label: 'Sent' }, { value: 'change', label: 'Changed' }, { value: 'pay', label: 'Paid' }, { value: 'delete', label: 'Deleted' }]} />
         <div className="mt-5">
           {!list ? <div className="text-[13px] text-ink-400 py-10">Loading…</div> : !list.length ? (
@@ -57,7 +57,7 @@ export function ActivityPage() {
                     <div className="pb-4 pl-[76px] space-y-2">
                       <pre className="text-[11.5px] font-mono text-ink-200 bg-ink-900 rounded-lg p-3 overflow-auto max-h-72 whitespace-pre-wrap break-words">{JSON.stringify(a.args, null, 2)}</pre>
                       {a.detail && <pre className="text-[11.5px] font-mono text-ink-400 whitespace-pre-wrap break-words max-h-48 overflow-auto">{a.detail}</pre>}
-                      <Link to={`/runs/${a.runId}`} className="text-[12px] text-lav-300 hover:underline">Open the run</Link>
+                      <Link to={`/runs/${a.runId}`} className="text-[12px] text-acc-300 hover:underline">Open the run</Link>
                     </div>
                   </details>
                 </li>

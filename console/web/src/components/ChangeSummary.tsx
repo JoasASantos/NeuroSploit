@@ -14,7 +14,7 @@ export function ChangeSummary({ changes, followUp, versionId, undo, onUndo, onAp
   const [undone, setUndone] = useState(false);
   const rows: { tag: string; cls: string; text: string }[] = [
     ...(followUp?.done || []).map((text) => ({ tag: 'ready', cls: 'text-ok bg-ok/10', text: `${text} · not made again` })),
-    ...changes.changed.map((c) => ({ tag: 'changed', cls: 'text-lav-300 bg-lav-400/10', text: `${c.label}${c.fields.length ? ` · ${c.fields.join(', ')}` : ''}` })),
+    ...changes.changed.map((c) => ({ tag: 'changed', cls: 'text-acc-300 bg-acc-400/10', text: `${c.label}${c.fields.length ? ` · ${c.fields.join(', ')}` : ''}` })),
     ...changes.added.map((c) => ({ tag: 'added', cls: 'text-ok bg-ok/10', text: c.label })),
     ...changes.removed.map((c) => ({ tag: 'removed', cls: 'text-bad bg-bad/10', text: c.label })),
     ...changes.rewired.filter((r) => !changes.added.some((a) => a.label === r.label)).map((c) => ({ tag: 'rewired', cls: 'text-warn bg-warn/10', text: c.label })),
@@ -49,7 +49,7 @@ export function ChangeSummary({ changes, followUp, versionId, undo, onUndo, onAp
       </div>
       {note && <div className="text-[11.5px] text-ink-400">{note}</div>}
       {onApplyNow && followUp?.later && !followUp.done?.length && !followUp.runId && (
-        <button onClick={onApplyNow} title="Stop the run now and apply these changes — finished steps are kept" className="h-7 px-2.5 rounded-lg bg-lav-400/10 text-lav-200 text-[12px] font-medium hover:bg-lav-400/20 inline-flex items-center gap-1">
+        <button onClick={onApplyNow} title="Stop the run now and apply these changes — finished steps are kept" className="h-7 px-2.5 rounded-lg bg-acc-400/10 text-acc-200 text-[12px] font-medium hover:bg-acc-400/20 inline-flex items-center gap-1">
           <Zap className="size-3" /> Apply now — don't wait for the run
         </button>
       )}

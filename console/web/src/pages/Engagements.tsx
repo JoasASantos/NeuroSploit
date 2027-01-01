@@ -74,7 +74,7 @@ const RuleList = ({ title, rules, tone }: { title: string; rules: string[]; tone
     {rules.length ? (
       <div className="flex flex-wrap gap-1.5">
         {rules.map((r) => (
-          <span key={r} className={clsx('rounded-lg px-2 py-1 text-[12px] font-mono break-all max-w-full', tone === 'in' ? 'bg-lav-400/10 text-lav-200' : 'bg-bad/10 text-bad')}>
+          <span key={r} className={clsx('rounded-lg px-2 py-1 text-[12px] font-mono break-all max-w-full', tone === 'in' ? 'bg-acc-400/10 text-acc-200' : 'bg-bad/10 text-bad')}>
             {r}
           </span>
         ))}
@@ -124,7 +124,7 @@ export function EngagementsPage() {
             <button
               key={e.id}
               onClick={() => api.get<Engagement>(`/engagements/${e.id}`).then(setOpen).catch((x) => toast(x.message, 'error'))}
-              className="text-left rounded-2xl border border-white/[0.07] bg-ink-800/60 hover:bg-ink-800 p-4 transition"
+              className="text-left rounded-xl border border-white/[0.07] bg-ink-800/60 hover:bg-ink-800 p-4 transition"
             >
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
@@ -134,7 +134,7 @@ export function EngagementsPage() {
                 <StateChip e={e} />
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-[12px] text-ink-400 min-w-0">
-                <span className="font-mono text-lav-200 break-all">{e.scope.inScope.join(', ')}</span>
+                <span className="font-mono text-acc-200 break-all">{e.scope.inScope.join(', ')}</span>
                 {e.scope.outOfScope.length > 0 && <span className="font-mono text-bad/80 break-all">except {e.scope.outOfScope.join(', ')}</span>}
                 {e.authorization && <span>{e.authorization.ref} · until {day(e.authorization.untilAt)}</span>}
                 <span>opened {timeAgo(e.createdAt)}</span>
@@ -304,7 +304,7 @@ function EngagementModal({ e, onClose, onChange }: { e: Engagement; onClose: () 
                     <div key={l.seq} className="rounded-xl border border-white/[0.06] bg-ink-800/50 px-3 py-2">
                       <div className="flex items-center justify-between gap-3 text-[12.5px]">
                         <span className="text-ink-100 truncate">
-                          <span className="font-mono text-lav-200">{l.tool}</span>
+                          <span className="font-mono text-acc-200">{l.tool}</span>
                           {l.target && <span className="text-ink-300"> → {l.target}</span>}
                         </span>
                         <span className={clsx('shrink-0 font-medium', l.decision === 'blocked' ? 'text-bad' : l.decision === 'declined' ? 'text-warn' : 'text-ok')}>{l.decision}</span>

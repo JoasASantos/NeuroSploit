@@ -31,7 +31,7 @@ export function SpaceSwitcher() {
         width={236}
         trigger={(open) => (
           <button aria-label="Switch space" className={clsx('w-[199px] flex items-center gap-2.5 h-10 px-2.5 rounded-lg border border-white/[0.07] text-left transition hover:bg-white/[0.04]', open && 'bg-white/[0.05]')}>
-            {user.org ? <Building2 className="size-4 text-lav-300 shrink-0" /> : <UserIcon className="size-4 text-ink-300 shrink-0" />}
+            {user.org ? <Building2 className="size-4 text-acc-300 shrink-0" /> : <UserIcon className="size-4 text-ink-300 shrink-0" />}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[12.5px] font-medium text-ink-50">{user.org?.name || 'Personal'}</span>
               {user.org && <span className="block text-[10.5px] text-ink-400 capitalize leading-tight">{user.org.role}</span>}
@@ -43,11 +43,11 @@ export function SpaceSwitcher() {
         {(close) => (
           <div className="p-1">
             <button className={row} onClick={() => (user.org ? enterSpace(null) : close())}>
-              <UserIcon className="size-3.5 text-ink-400" /> <span className="flex-1">Personal</span> {!user.org && <Check className="size-3.5 text-lav-300" />}
+              <UserIcon className="size-3.5 text-ink-400" /> <span className="flex-1">Personal</span> {!user.org && <Check className="size-3.5 text-acc-300" />}
             </button>
             {spaces.orgs.map((o) => (
               <button key={o.id} className={row} onClick={() => (o.id === user.org?.id ? close() : enterSpace(o.id))}>
-                <Building2 className="size-3.5 text-ink-400" /> <span className="flex-1 truncate">{o.name}</span> {o.id === user.org?.id && <Check className="size-3.5 text-lav-300" />}
+                <Building2 className="size-3.5 text-ink-400" /> <span className="flex-1 truncate">{o.name}</span> {o.id === user.org?.id && <Check className="size-3.5 text-acc-300" />}
               </button>
             ))}
             {(user.org || spaces.canCreate) && <div className="my-1 border-t border-white/[0.06]" />}

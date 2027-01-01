@@ -1,9 +1,8 @@
 import { IMAGE } from './tool-images.ts';
 import type { ToolImpl } from './index.ts';
-import { browserConnected, sendBrowserCommand } from '../browser-bridge.ts';
+import { browserFor, nativeBrowserAvailable } from '../browser/native.ts';
 import fs from 'node:fs';
 import path from 'node:path';
-import { get } from '../db.ts';
 import { mimeOf } from '../engine/artifacts.ts';
 
 const MAX_ATTACH = 20_000_000;
@@ -28,11 +27,11 @@ export function browserToolImpl(): ToolImpl | null {
     def: {
       name: 'browser_control',
       description:
-        'Control a browser tab via the NeuroSploit Browser Control extension. ' +
+        "Control NeuroSploit's own browser: a headless browser this server starts for your run, with an empty profile. It holds none of the operator's sign-ins, cookies or history, so nothing of theirs can leak to a target — and anything it picks up belongs to this run and dies with it. "
+        + "Reaching a target with it is an intrusive action: it goes through the engagement's boundary like any other. "
+        + "Set NEUROSPLOIT_BROWSER_PROXY where the server runs to send everything it does through an intercepting proxy. " + +
         'Open a page with navigate and read it with get_page_text. To act, list what can be used with elements (each has a ref, a role and its name), then click, type, form_input, press or scroll with that ref; target (the text a button or field shows) works too, and selector for anything else. Pages change: after an action, list the elements again. An element you name may take up to 4 seconds to appear: that is waited for. Embedded frames are included (their refs look like f12.e3). fill_form fills several fields in one call: prefer it to typing one by one. attach_file puts a file of this run in a file field. extract returns tables, or repeated items, as data. If a click opens a new tab, it becomes the current tab. If the page asks for confirmation, the answer is no and you are told the question; repeat the action with accept_dialog to say yes. wait_for waits for text or a selector to appear. form_input replaces a field, picks an option of a select by its text, and sets a checkbox (true/false). ' +
-        "This run works in its own background tabs, kept in a tab group named after the workflow: without tabId, commands use the run's current tab (navigate opens one if there is none), never the tab the person is using. " +
-        'tabs_create opens another background tab in the group. tabs_list shows the run\'s tabs (all: true for every open tab). ' +
-        "To work on a page the person already has open (e.g. a site they are signed in to), find it with tabs_find (text: part of its title or address) and call use_tab with its tabId: it becomes this run's tab and stays where it is (never close it). navigate to a page that is already open in a tab uses that tab instead of opening another. " +
+        "Without tabId, commands use this run's current tab; navigate opens one if there is none. tabs_create opens another, tabs_list shows them, tabs_find matches a title or address and use_tab switches. navigate to an address already open uses that tab instead of opening another. " +
         'screenshot shows you the page as a picture. When something has no name to click (maps, canvas, images, custom widgets) or a click by name did nothing, use the real mouse: click, hover or drag with x and y, in pixels of the last screenshot, then take another one to see the result. ' +
         'When the task gives a link, open it with navigate and read it before acting. ' +
         'If a site shows a CAPTCHA or "are you human" check, do not try to solve it: say so and ask the person to do it in that tab.',
@@ -45,7 +44,6 @@ export function browserToolImpl(): ToolImpl | null {
             description: 'The browser command to execute',
           },
           tabId: { type: 'number', description: "Target tab id (optional; defaults to this run's current tab)" },
-          all: { type: 'boolean', description: 'For tabs_list: list every open tab, not just this run\'s tabs' },
           url: { type: 'string', description: 'URL for navigate/tabs_create' },
           ref: { type: 'string', description: 'Element ref from elements or find, e.g. "e12"' },
           target: { type: 'string', description: 'The text a button, link or field shows, e.g. "Sign in"' },
@@ -79,26 +77,27 @@ export function browserToolImpl(): ToolImpl | null {
       },
     },
     async run(args, _signal, opts) {
-      if (browserConnected() && opts?.userId && !browserConnected(opts.userId)) {
-        throw new Error('The connected browser extension belongs to another NeuroSploit account. Connect your own with your pairing key (Settings → Browser Extension).');
-      }
-      if (!browserConnected()) {
+      if (!nativeBrowserAvailable())
         throw new Error(
-          'Browser extension is not connected. Install the NeuroSploit Browser Control extension, ' +
-          'open the popup, and connect to this server at ws://127.0.0.1:8787/ws/browser with your pairing key (Settings → Browser Extension)'
+          'No browser was found on this machine. NeuroSploit drives a Chrome, Chromium, Edge or Brave installed here, ' +
+          'headless and with an empty profile. Install one, or point NEUROSPLOIT_CHROME at it.',
         );
-      }
+
       const { command, ...rest } = args;
       const cleanArgs: Record<string, any> = {};
-      for (const [k, v] of Object.entries(rest)) {
-        if (v !== undefined && v !== null && v !== '') cleanArgs[k] = v;
-      }
+      for (const [k, v] of Object.entries(rest)) if (v !== undefined && v !== null && v !== '') cleanArgs[k] = v;
       if (command === 'attach_file') Object.assign(cleanArgs, await runFile(opts?.runId, opts?.userId, String(args.file || '')));
       if (command === 'extract' && args.columns) cleanArgs.fields = args.columns;
-      const timeout = ({ screenshot: 20000, navigate: 40000, wait_for: 30000, tabs_create: 40000, fill_form: 90000, attach_file: 60000 } as Record<string, number>)[command] || 45000;
-      const runId = opts?.runId;
-      const title = runId ? String(get('SELECT workflow_name FROM runs WHERE id=?', runId)?.workflow_name || 'NeuroSploit') : 'NeuroSploit';
-      const out: any = await sendBrowserCommand(command, cleanArgs, timeout, runId ? { id: runId, title } : undefined);
+
+      /*
+       * One browser per run, so two runs never share a cookie jar: a session taken on one engagement must
+       * not be sitting in the browser another engagement points at its own target. A chat with no run gets
+       * one of its own, by account, for the same reason.
+       */
+      const key = opts?.runId ? `run:${opts.runId}` : `user:${opts?.userId || 'anon'}`;
+      const browser = await browserFor(key, { proxy: process.env.NEUROSPLOIT_BROWSER_PROXY });
+      const out: any = await browser.run(command, cleanArgs);
+
       const pic = typeof out?.dataUrl === 'string' ? out.dataUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/) : null;
       if (!pic) return out;
       const { dataUrl: _picture, ...about } = out;

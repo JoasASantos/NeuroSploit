@@ -274,7 +274,7 @@ export function saveImport(userId: string, input: unknown, opts: { canFull: bool
     sqlRun(
       'INSERT INTO skills (id,user_id,name,title,description,instructions,tools_json,color,category,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       newId('sk_'), userId, name, String(s.title || name).slice(0, 120), String(s.description || '').slice(0, 500), String(s.instructions).slice(0, 200_000),
-      JSON.stringify((s.tools || []).filter((t) => typeof t === 'string' && isToolName(userId, t))), typeof s.color === 'string' ? s.color : '#b79cff', String(s.category || '').slice(0, 60), now(), now(),
+      JSON.stringify((s.tools || []).filter((t) => typeof t === 'string' && isToolName(userId, t))), typeof s.color === 'string' ? s.color : '#45b4ff', String(s.category || '').slice(0, 60), now(), now(),
     );
   }
   if (report.access === 'full' && !opts.canFull) {

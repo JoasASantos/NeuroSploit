@@ -1,7 +1,7 @@
 import { useCan } from '@/lib/store';
 import { TextReviser } from './Revise';
 import clsx from 'clsx';
-import { Bot, ChartNoAxesGantt, Code2, FolderOpen, Check, ChevronRight, Copy, Download, FileText, Globe, ListTree, Loader2, Square, Terminal, SquareTerminal, Coins, X, Hand, KanbanSquare, ListChecks, Pencil } from 'lucide-react';
+import { Bot, ChartNoAxesGantt, Code2, FolderOpen, Check, ChevronRight, Copy, Download, FileText, Globe, ListTree, Loader2, Square, Terminal, SquareTerminal, Coins, X, Hand, KanbanSquare, ListChecks, Pencil, ShieldAlert, Route } from 'lucide-react';
 import { BoardTab } from './BoardTab';
 import { TraceTab } from './TraceTab';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -14,6 +14,8 @@ import type { Graph, GraphNode, NodeRunState, RunState } from '@/lib/types';
 import { NODE_META } from '@/canvas/meta';
 import { BrowserPreview } from './BrowserPreview';
 import { FilesTab } from './FilesTab';
+import { FindingsTab } from './FindingsTab';
+import { AttackPathTab } from './AttackPathTab';
 import { ToolCalls } from './ToolCalls';
 import { DeliveryTab } from './Contract';
 import { TerminalTab } from './TerminalTab';
@@ -21,7 +23,7 @@ import { AppPreview, looksLikePage, useDevServers } from './AppPreview';
 import { useArtifacts } from './code/MediaPanel';
 import { Button, Markdown, StatusBadge, runStatus, toast } from './ui';
 
-export type RunTab = 'output' | 'delivery' | 'preview' | 'files' | 'code' | 'agents' | 'board' | 'logs' | 'trace' | 'tokens' | 'terminal';
+export type RunTab = 'output' | 'delivery' | 'findings' | 'attack' | 'preview' | 'files' | 'code' | 'agents' | 'board' | 'logs' | 'trace' | 'tokens' | 'terminal';
 
 export function useNow(active: boolean) {
   const [now, setNow] = useState(Date.now());
@@ -109,11 +111,19 @@ export function RunPanel({
   const servers = useDevServers(runId);
   const hasPreview = !!htmlFiles.length || servers.servers.length > 0 || looksLikePage(live.html) || live.streaming || graph?.nodes.some((n) => n.data?.outputFormat === 'html' || n.data?.kind === 'preview');
   const waiting = run && graph ? graph.nodes.filter((n) => run.nodes[n.id]?.status === 'waiting') : [];
+  /*
+   * The boundary this run was authorized under, taken from its trigger — the same place the server reads it,
+   * so a resumed or retried run shows the path of the engagement it actually ran under.
+   */
+  const engagementId: string | null = (graph?.nodes.find((n) => n.type === 'trigger')?.data?.engagementId as string) || null;
+  const running = !!run && ['running', 'waiting'].includes(run.status);
 
   const tabs: { key: RunTab; label: string; icon: any; hidden?: boolean; badge?: ReactNode }[] = [
     { key: 'output', label: 'Output', icon: FileText },
+    { key: 'findings', label: 'Findings', icon: ShieldAlert },
+    { key: 'attack', label: 'Attack path', icon: Route, hidden: !engagementId },
     { key: 'delivery', label: 'Delivery', icon: ListChecks, hidden: !run?.contract?.length, badge: run?.contract?.length ? <DeliveryBadge items={run.contract} /> : null },
-    { key: 'preview', label: 'Preview', icon: Globe, hidden: !hasPreview, badge: live.streaming ? <span className="size-1.5 rounded-full bg-lav-400 animate-pulse" /> : null },
+    { key: 'preview', label: 'Preview', icon: Globe, hidden: !hasPreview, badge: live.streaming ? <span className="size-1.5 rounded-full bg-acc-400 animate-pulse" /> : null },
     { key: 'files', label: 'Files', icon: FolderOpen },
     {
       key: 'code',
@@ -168,6 +178,10 @@ export function RunPanel({
           <div className="h-full grid place-items-center text-[13px] text-ink-400">No run selected</div>
         ) : tab === 'output' ? (
           <OutputTab run={run} graph={graph} runId={runId} />
+        ) : tab === 'findings' ? (
+          <FindingsTab runId={runId} live={running} />
+        ) : tab === 'attack' ? (
+          <AttackPathTab engagementId={engagementId} live={running} />
         ) : tab === 'delivery' ? (
           <DeliveryTab run={run} graph={graph} onOpenFiles={() => onTab('files')} />
         ) : tab === 'preview' ? (
@@ -251,7 +265,7 @@ function OutputTab({ run, graph, runId }: { run: RunState; graph: Graph; runId: 
     <div className="p-5">
       <div className="flex items-center gap-2 mb-3">
         <span className="text-[11px] uppercase tracking-wider text-ink-400">{current.from}</span>
-        {current.streaming && <Loader2 className="size-3 animate-spin text-lav-300" />}
+        {current.streaming && <Loader2 className="size-3 animate-spin text-acc-300" />}
         {current.text && (
           <div className="ml-auto flex gap-1">
             {!live && run.output && (
@@ -332,7 +346,7 @@ function StepRow({ node, st, open, onToggle }: { node: GraphNode; st?: NodeRunSt
               {Object.entries(st.workers).map(([wid, w]) => (
                 <details key={wid} className="rounded-lg bg-ink-750 border border-white/[0.05]">
                   <summary className="cursor-pointer px-3 py-2 text-[12.5px] flex items-center gap-2">
-                    <Bot className="size-3.5 text-lav-300" />
+                    <Bot className="size-3.5 text-acc-300" />
                     {w.name}
                     <span className="font-mono text-[10.5px] text-ink-400">{w.model}</span>
                     <span className="ml-auto font-mono text-[10.5px] text-ink-400">↑{fmtTokens(w.usage.input)} ↓{fmtTokens(w.usage.output)}</span>
@@ -372,7 +386,7 @@ function LogsTab({ run, graph }: { run: RunState; graph: Graph }) {
         <div key={i} className="flex gap-3 px-2 py-1 rounded hover:bg-white/[0.03]">
           <span className="text-ink-500 shrink-0">{new Date(l.ts).toLocaleTimeString(undefined, { hour12: false })}</span>
           <span className={clsx('shrink-0 w-10', l.level === 'error' ? 'text-bad' : l.level === 'warn' ? 'text-warn' : 'text-ink-400')}>{l.level}</span>
-          {l.nodeId && <span className="text-lav-300 shrink-0">[{label(l.nodeId)}]</span>}
+          {l.nodeId && <span className="text-acc-300 shrink-0">[{label(l.nodeId)}]</span>}
           <span className="text-ink-200 break-all">{l.message}</span>
         </div>
       ))}
@@ -417,8 +431,8 @@ function TokensTab({ run, graph }: { run: RunState; graph: Graph }) {
               </span>
             </div>
             <div className="h-2 rounded-full bg-white/[0.04] overflow-hidden flex">
-              <div className="h-full bg-lav-500/70" style={{ width: `${(st!.usage.input / max) * 100}%` }} />
-              <div className="h-full bg-lav-300" style={{ width: `${(st!.usage.output / max) * 100}%` }} />
+              <div className="h-full bg-acc-500/70" style={{ width: `${(st!.usage.input / max) * 100}%` }} />
+              <div className="h-full bg-acc-300" style={{ width: `${(st!.usage.output / max) * 100}%` }} />
             </div>
             {Object.values(st!.workers).map((w) => (
               <div key={w.name} className="flex justify-between text-[11px] text-ink-400 pl-3 mt-1">
@@ -431,8 +445,8 @@ function TokensTab({ run, graph }: { run: RunState; graph: Graph }) {
         {!rows.length && <div className="text-[13px] text-ink-400 text-center py-8">No tokens used yet</div>}
       </div>
       <div className="flex gap-4 mt-5 text-[11px] text-ink-400">
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm bg-lav-500/70" /> input</span>
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm bg-lav-300" /> output</span>
+        <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm bg-acc-500/70" /> input</span>
+        <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm bg-acc-300" /> output</span>
       </div>
     </div>
   );
@@ -468,7 +482,7 @@ export function ApprovalPrompt({ question, choices, onDecide, compact }: { quest
       {!!choices?.length && (
         <div className={clsx('flex flex-wrap gap-1.5', !compact && 'pl-7')}>
           {choices.map((c) => (
-            <button key={c} disabled={sent} onClick={() => decide(true, c)} className="rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-[12.5px] text-ink-100 hover:bg-lav-400/15 hover:border-lav-400/40 disabled:opacity-50">
+            <button key={c} disabled={sent} onClick={() => decide(true, c)} className="rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-[12.5px] text-ink-100 hover:bg-acc-400/15 hover:border-acc-400/40 disabled:opacity-50">
               {c}
             </button>
           ))}

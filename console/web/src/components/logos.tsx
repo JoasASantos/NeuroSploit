@@ -44,7 +44,7 @@ export function modelLogo(modelId?: string): string | undefined {
   return rules.find(([re]) => re.test(id))?.[1];
 }
 
-export function Logo({ name, fallbackColor = '#8e8e98', className, title }: { name?: string; fallbackColor?: string; className?: string; title?: string }) {
+export function Logo({ name, fallbackColor = '#8d9cab', className, title }: { name?: string; fallbackColor?: string; className?: string; title?: string }) {
   const svg = name ? LOGOS[name] : undefined;
   if (!svg) {
     return (
@@ -69,7 +69,7 @@ export function Logo({ name, fallbackColor = '#8e8e98', className, title }: { na
  * An MCP server's logo: the image the user added, else the preset's bundled icon, else the first letter of its
  * name in the preset's color.
  */
-export function McpLogo({ logo, icon, name, color = '#b79cff', size = 28 }: { logo?: string | null; icon?: string; name: string; color?: string; size?: number }) {
+export function McpLogo({ logo, icon, name, color = '#45b4ff', size = 28 }: { logo?: string | null; icon?: string; name: string; color?: string; size?: number }) {
   const box = { width: size, height: size, background: color + '1f' };
   const cls = 'rounded-lg grid place-items-center border border-white/[0.06] shrink-0 overflow-hidden';
   if (logo) return <span className={cls} style={{ width: size, height: size, background: '#ffffff0d' }}><img src={logo} alt="" className="size-full object-contain" /></span>;

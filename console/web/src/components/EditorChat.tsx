@@ -100,7 +100,7 @@ export function EditorChat({ workflowId, blank, beforeSend, onBusy, onGraph }: {
     <div data-editor-chat className="absolute bottom-3 left-1/2 -translate-x-1/2 w-[min(680px,calc(100%-120px))] z-10 panel shadow-2xl shadow-black/60 flex flex-col">
       {(msgs.length > 0 || busy) && (
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="h-8 shrink-0 px-3 flex items-center gap-2 text-[11.5px] text-ink-400 hover:text-ink-100">
-          {busy ? <Loader2 className="size-3 animate-spin text-lav-400" /> : <Sparkles className="size-3 text-lav-400" />}
+          {busy ? <Loader2 className="size-3 animate-spin text-acc-400" /> : <Sparkles className="size-3 text-acc-400" />}
           <span className="flex-1 text-left truncate">{busy ? (blank ? 'Building the workflow…' : 'Changing the workflow…') : 'Workflow chat'}</span>
           {open ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
         </button>
@@ -148,7 +148,7 @@ export function EditorChat({ workflowId, blank, beforeSend, onBusy, onGraph }: {
           {chat.busy ? (
             <button type="button" title="Stop" aria-label="Stop" onClick={() => api.post(`/workflows/${workflowId}/chat/stop`).catch(() => {})} className="size-8 grid place-items-center rounded-lg bg-white/[0.08] text-ink-50 hover:bg-white/[0.14]"><Square className="size-3 fill-current" /></button>
           ) : (
-            <button type="button" title="Send" aria-label="Send" disabled={!text.trim() || busy} onClick={send} className="size-8 grid place-items-center rounded-lg bg-lav-400 text-ink-950 hover:bg-lav-300 disabled:opacity-30">{sending ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-4" />}</button>
+            <button type="button" title="Send" aria-label="Send" disabled={!text.trim() || busy} onClick={send} className="size-8 grid place-items-center rounded-lg bg-acc-400 text-ink-950 hover:bg-acc-300 disabled:opacity-30">{sending ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-4" />}</button>
           )}
         </div>
       </div>

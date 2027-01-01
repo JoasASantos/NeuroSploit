@@ -21,7 +21,7 @@ export function StatusMark({ status }: { status: ContractItem['status'] }) {
   if (status === 'met') return <Check className="size-3.5 text-ok" aria-label="Approved" />;
   if (status === 'not_met') return <X className="size-3.5 text-bad" aria-label="Failed" />;
   if (status === 'unverified') return <AlertTriangle className="size-3.5 text-warn" aria-label="Not verified" />;
-  if (status === 'checking') return <Loader2 className="size-3.5 animate-spin text-lav-300" aria-label="Checking" />;
+  if (status === 'checking') return <Loader2 className="size-3.5 animate-spin text-acc-300" aria-label="Checking" />;
   return <Circle className="size-3.5 text-ink-500" aria-label="Not checked yet" />;
 }
 
@@ -65,7 +65,7 @@ function Shots({ ids, shots, onOpen }: { ids: string[]; shots: Map<string, Pictu
         const label = p.name.replace(/\.png$/, '').replace(/-/g, ' ');
         return (
           <button key={p.id} type="button" onClick={() => onOpen(p)} aria-label={`Open the screenshot: ${label}`} className="group w-28 text-left">
-            <img src={p.url} alt="" loading="lazy" className="h-[70px] w-28 rounded-md border border-white/[0.1] bg-white object-cover object-top group-hover:border-lav-300" />
+            <img src={p.url} alt="" loading="lazy" className="h-[70px] w-28 rounded-md border border-white/[0.1] bg-white object-cover object-top group-hover:border-acc-300" />
             <span className="mt-1 block truncate text-[11px] text-ink-400">{label}</span>
           </button>
         );
@@ -116,7 +116,7 @@ export function DeliveryTab({ run, graph, onOpenFiles }: { run: RunState; graph:
       <p className="mt-1 text-[12px] text-ink-400">An independent check looks at the real files, sources and numbers, not at what the agents say.</p>
       {run.input?.trim() && (
         <div className="mt-3 text-[12.5px] text-ink-300">
-          <button type="button" onClick={() => setAsked(!asked)} aria-expanded={asked} className="text-lav-300 hover:underline">{asked ? 'Hide the request' : 'Show the request'}</button>
+          <button type="button" onClick={() => setAsked(!asked)} aria-expanded={asked} className="text-acc-300 hover:underline">{asked ? 'Hide the request' : 'Show the request'}</button>
           {asked && <div className="mt-1.5 max-h-60 overflow-auto rounded-lg bg-ink-800/60 px-3 py-2 whitespace-pre-wrap break-words">{run.input}</div>}
         </div>
       )}

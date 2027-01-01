@@ -70,10 +70,10 @@ export function WorkflowsPage() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.04 }}
                 onClick={() => create(t)}
-                className="flex flex-col items-start justify-start text-left rounded-2xl border border-white/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-lav-400/25 p-4 transition group"
+                className="flex flex-col items-start justify-start text-left rounded-xl border border-white/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-acc-400/25 p-4 transition group"
               >
-                <div className="size-8 rounded-lg bg-lav-400/10 grid place-items-center mb-3 group-hover:bg-lav-400/20 transition">
-                  <I className="size-4 text-lav-300" />
+                <div className="size-8 rounded-lg bg-acc-400/10 grid place-items-center mb-3 group-hover:bg-acc-400/20 transition">
+                  <I className="size-4 text-acc-300" />
                 </div>
                 <div className="text-[13px] font-medium text-ink-50">{t.name}</div>
                 <div className="text-[11.5px] text-ink-400 mt-1 leading-snug line-clamp-3">{t.description}</div>
@@ -85,7 +85,7 @@ export function WorkflowsPage() {
         <div className="flex items-center mb-3">
           <div className="label">Your workflows</div>
           {patches > 0 && (
-            <button onClick={() => setShowPatches((v) => !v)} className={clsx('ml-auto h-7 px-2.5 rounded-md text-[11.5px] transition', showPatches ? 'bg-lav-400/15 text-lav-200' : 'text-ink-400 hover:text-ink-100 hover:bg-white/[0.05]')} title="One-off workflows that changed a project from a chat follow-up">
+            <button onClick={() => setShowPatches((v) => !v)} className={clsx('ml-auto h-7 px-2.5 rounded-md text-[11.5px] transition', showPatches ? 'bg-acc-400/15 text-acc-200' : 'text-ink-400 hover:text-ink-100 hover:bg-white/[0.05]')} title="One-off workflows that changed a project from a chat follow-up">
               {showPatches ? 'Hide' : 'Show'} {patches} patch workflow{patches === 1 ? '' : 's'}
             </button>
           )}
@@ -139,7 +139,7 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
   const TI = w.trigger?.mode === 'schedule' ? CalendarClock : w.trigger?.mode === 'webhook' ? Webhook : Zap;
   const spaces = useCopyTargets();
   return (
-    <div onClick={onOpen} className="group rounded-2xl border border-white/[0.06] bg-ink-850 hover:border-white/[0.12] transition cursor-pointer overflow-hidden">
+    <div onClick={onOpen} className="group rounded-xl border border-white/[0.06] bg-ink-850 hover:border-white/[0.12] transition cursor-pointer overflow-hidden">
       <MiniGraph preview={w.preview} />
       <div className="p-4 border-t border-white/[0.05]">
         <div className="flex items-start gap-2">
@@ -235,11 +235,11 @@ function MiniGraph({ preview }: { preview: WorkflowSummary['preview'] }) {
       <svg viewBox={`${minX - 60} ${minY - 60} ${maxX - minX + 120} ${maxY - minY + 120}`} className="absolute inset-0 w-full h-full" preserveAspectRatio="xMidYMid meet">
         {sorted.slice(1).map((p, i) => {
           const prev = sorted.filter((q) => q.x < p.x).sort((a, b) => b.x - a.x || Math.abs(a.y - p.y) - Math.abs(b.y - p.y))[0] || sorted[i];
-          return <path key={i} d={`M ${prev.x + 260} ${prev.y + 60} C ${prev.x + 340} ${prev.y + 60}, ${p.x - 80} ${p.y + 60}, ${p.x} ${p.y + 60}`} stroke="#b79cff" strokeOpacity=".35" strokeWidth="5" fill="none" />;
+          return <path key={i} d={`M ${prev.x + 260} ${prev.y + 60} C ${prev.x + 340} ${prev.y + 60}, ${p.x - 80} ${p.y + 60}, ${p.x} ${p.y + 60}`} stroke="#45b4ff" strokeOpacity=".35" strokeWidth="5" fill="none" />;
         })}
         {preview.map((p, i) => (
           <g key={i}>
-            <rect x={p.x} y={p.y} width={260} height={120} rx={22} fill="#1b1b1e" stroke="rgba(255,255,255,.1)" strokeWidth="3" />
+            <rect x={p.x} y={p.y} width={260} height={120} rx={22} fill="#1a2027" stroke="rgba(255,255,255,.1)" strokeWidth="3" />
             <rect x={p.x + 20} y={p.y + 22} width={34} height={34} rx={9} fill={NODE_META[p.type]?.color || '#888'} opacity=".25" />
             <rect x={p.x + 70} y={p.y + 30} width={140} height={14} rx={7} fill="rgba(255,255,255,.14)" />
             <rect x={p.x + 20} y={p.y + 76} width={200} height={12} rx={6} fill="rgba(255,255,255,.06)" />

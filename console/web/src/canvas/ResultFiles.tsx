@@ -31,12 +31,12 @@ function Player({ a }: { a: Artifact }) {
   if (a.kind === 'image') return <img key={a.id} src={a.url} alt={a.name} className="w-full max-h-[320px] object-contain rounded-lg bg-black/40" />;
   if (a.mime === 'text/html' || a.mime === 'application/pdf')
     return (
-      <a href={a.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-[12.5px] text-lav-300 hover:underline">
+      <a href={a.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-[12.5px] text-acc-300 hover:underline">
         <ExternalLink className="size-3.5" /> Open {a.name.split('/').at(-1)}
       </a>
     );
   return (
-    <a href={`${a.url}&download=1`} className="inline-flex items-center gap-1.5 text-[12.5px] text-lav-300 hover:underline">
+    <a href={`${a.url}&download=1`} className="inline-flex items-center gap-1.5 text-[12.5px] text-acc-300 hover:underline">
       <FileText className="size-3.5" /> Download {a.name.split('/').at(-1)}
     </a>
   );
@@ -45,7 +45,7 @@ function Player({ a }: { a: Artifact }) {
 function FileRow({ a, active, onClick }: { a: Artifact; active: boolean; onClick: () => void }) {
   const k = KIND_ICON[a.kind];
   return (
-    <button onClick={onClick} title={a.location} className={`w-full flex items-center gap-1.5 h-[26px] px-2 rounded-md text-[12px] text-left ${active ? 'bg-lav-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]'}`}>
+    <button onClick={onClick} title={a.location} className={`w-full flex items-center gap-1.5 h-[26px] px-2 rounded-md text-[12px] text-left ${active ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]'}`}>
       <k.icon className="size-3.5 shrink-0" style={{ color: k.color }} />
       <span className="truncate">{a.name.split('/').at(-1)}</span>
       <span className="ml-auto text-[10px] text-ink-500 shrink-0">{fmtSize(a.size)}</span>

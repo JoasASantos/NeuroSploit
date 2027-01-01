@@ -40,11 +40,11 @@ export function PermissionsDialog({ open, current, initial, canFull, onClose, on
       onClick={() => setPick(value)}
       className={clsx(
         'w-full text-left rounded-lg border px-3.5 py-3 flex gap-3 transition-colors',
-        pick === value ? (value === 'full' ? 'border-red-400/60 bg-red-500/[0.07]' : 'border-lav-400/60 bg-lav-400/[0.07]') : 'border-white/[0.07] hover:border-white/[0.14]',
+        pick === value ? (value === 'full' ? 'border-red-400/60 bg-red-500/[0.07]' : 'border-acc-400/60 bg-acc-400/[0.07]') : 'border-white/[0.07] hover:border-white/[0.14]',
         disabled && 'opacity-40 cursor-not-allowed',
       )}
     >
-      <Icon className={clsx('size-5 mt-0.5 shrink-0', value === 'full' ? 'text-red-300' : 'text-lav-300')} />
+      <Icon className={clsx('size-5 mt-0.5 shrink-0', value === 'full' ? 'text-red-300' : 'text-acc-300')} />
       <div className="min-w-0">
         <div className="text-[13.5px] font-medium text-ink-50">{title}{current === value && <span className="ml-2 text-[11px] text-ink-400">current</span>}</div>
         <div className="text-[12px] text-ink-300 mt-0.5 leading-relaxed">{text}</div>

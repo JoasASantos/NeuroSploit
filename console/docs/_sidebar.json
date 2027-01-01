@@ -24,6 +24,14 @@
     "title": "Using NeuroSploit",
     "pages": [
       {
+        "file": "engagements.md",
+        "title": "Engagements and scope"
+      },
+      {
+        "file": "findings.md",
+        "title": "Findings and the attack path"
+      },
+      {
         "file": "chat.md",
         "title": "The chat"
       },
@@ -81,8 +89,8 @@
         "title": "MCP servers"
       },
       {
-        "file": "browser-extension.md",
-        "title": "Browser extension"
+        "file": "browser.md",
+        "title": "The browser"
       },
       {
         "file": "remote-and-notifications.md",
@@ -100,10 +108,6 @@
       {
         "file": "permissions-and-security.md",
         "title": "Permissions and security"
-      },
-      {
-        "file": "observability.md",
-        "title": "Traces and observability"
       },
       {
         "file": "backups.md",

@@ -296,7 +296,7 @@ function ServerList({
             Start a server to preview your app, or enter a URL.
             <br />
             {info.source === 'detected' ? 'Detected from the project — ' : ''}
-            <button onClick={onEdit} className="text-lav-300 hover:underline">{info.file ? `Edit this list in ${info.file}` : 'Edit this list in .neurosploit/launch.json'}</button>
+            <button onClick={onEdit} className="text-acc-300 hover:underline">{info.file ? `Edit this list in ${info.file}` : 'Edit this list in .neurosploit/launch.json'}</button>
           </div>
         </div>
       </div>

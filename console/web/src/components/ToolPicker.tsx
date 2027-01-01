@@ -22,7 +22,7 @@ export function ToolPicker({ value, onChange, accent = 'cyan' }: { value: string
   const stale = value.filter((v) => !known.has(v));
   const on = (n: string) => value.includes(n);
   const toggle = (n: string) => onChange(on(n) ? value.filter((x) => x !== n) : [...value, n]);
-  const onCls = accent === 'cyan' ? 'border-cyan-400/30 bg-cyan-400/[0.07] text-cyan-100' : 'border-lav-400/50 bg-lav-400/10 text-ink-50';
+  const onCls = accent === 'cyan' ? 'border-cyan-400/30 bg-cyan-400/[0.07] text-cyan-100' : 'border-acc-400/50 bg-acc-400/10 text-ink-50';
 
   return (
     <div className="space-y-2.5">
@@ -78,7 +78,7 @@ function ServerGroup({ server, value, onChange, onCls }: { server: { slug: strin
       <div className="flex items-center gap-2 px-2.5 py-2">
         <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 min-w-0 flex-1 text-left">
           {open ? <ChevronDown className="size-3 text-ink-400" /> : <ChevronRight className="size-3 text-ink-400" />}
-          <Blocks className="size-3.5 text-lav-300 shrink-0" />
+          <Blocks className="size-3.5 text-acc-300 shrink-0" />
           <span className="text-[12px] text-ink-100 truncate">{server.name}</span>
           <span className="text-[10.5px] text-ink-400 shrink-0">{all ? `all ${server.tools.length}` : picked ? `${picked}/${server.tools.length}` : `${server.tools.length} tools`}</span>
         </button>
@@ -97,7 +97,7 @@ function ServerGroup({ server, value, onChange, onCls }: { server: { slug: strin
               const checked = all || value.includes(t.name);
               return (
                 <label key={t.name} title={t.description} className={clsx('flex items-start gap-2 rounded px-1.5 py-1 text-[11.5px]', all ? 'opacity-60' : 'hover:bg-white/[0.03] cursor-pointer')}>
-                  <input type="checkbox" className="mt-0.5 accent-[#b79cff]" disabled={all} checked={checked} onChange={() => onChange(value.includes(t.name) ? value.filter((x) => x !== t.name) : [...value, t.name])} />
+                  <input type="checkbox" className="mt-0.5 accent-[#45b4ff]" disabled={all} checked={checked} onChange={() => onChange(value.includes(t.name) ? value.filter((x) => x !== t.name) : [...value, t.name])} />
                   <span className="min-w-0">
                     <span className="block font-mono text-ink-100 truncate">{t.label}</span>
                     <span className="block text-ink-400 line-clamp-1">{t.description.replace(/^\[[^\]]*\]\s*/, '')}</span>

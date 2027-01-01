@@ -63,15 +63,15 @@ export function Shell({ children }: { children: ReactNode }) {
 
         <div className="mt-auto p-3 space-y-2">
           {connected === 0 && canManage && (
-            <button onClick={() => nav('/providers')} className="w-full text-left rounded-xl border border-lav-400/20 bg-lav-400/[0.06] p-3 hover:bg-lav-400/10 transition">
-              <div className="flex items-center gap-2 text-[12.5px] font-medium text-lav-200">
+            <button onClick={() => nav('/providers')} className="w-full text-left rounded-xl border border-acc-400/20 bg-acc-400/[0.06] p-3 hover:bg-acc-400/10 transition">
+              <div className="flex items-center gap-2 text-[12.5px] font-medium text-acc-200">
                 <Boxes className="size-3.5" /> Connect a model
               </div>
               <div className="text-[11.5px] text-ink-300 mt-1 leading-snug">You're on the simulated Sandbox. {user?.org ? 'Add a provider with an API key' : 'Connect a subscription (Claude Code, Codex, Gemini…) or an API key'} to run real agents.</div>
             </button>
           )}
           <div className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-white/[0.03] group">
-            <button onClick={() => nav('/settings')} title="Profile & password" className="size-8 rounded-full bg-gradient-to-br from-lav-300 to-lav-600 grid place-items-center text-[12px] font-semibold text-ink-950 hover:ring-2 hover:ring-lav-300/40 transition">
+            <button onClick={() => nav('/settings')} title="Profile & password" className="size-8 rounded-full bg-gradient-to-br from-acc-300 to-acc-600 grid place-items-center text-[12px] font-semibold text-ink-950 hover:ring-2 hover:ring-acc-300/40 transition">
               {user?.name?.[0]?.toUpperCase()}
             </button>
             <div className="min-w-0 flex-1 cursor-pointer" onClick={() => nav('/settings')}>

@@ -49,7 +49,7 @@ function Call({ t, calls, who, nested }: { t: ToolTrace; calls?: ToolTrace[]; wh
         <span className="ml-auto flex items-center gap-2 shrink-0 font-mono text-[10.5px] text-ink-400">
           {who}
           {script && <span>{calls?.length || 0} call{calls?.length === 1 ? '' : 's'}{failed ? <span className="text-bad"> · {failed} failed</span> : ''}</span>}
-          {t.status === 'running' ? <Loader2 className="size-3 animate-spin text-lav-300" /> : t.status === 'error' ? <X className="size-3 text-bad" /> : <Check className="size-3 text-ok" />}
+          {t.status === 'running' ? <Loader2 className="size-3 animate-spin text-acc-300" /> : t.status === 'error' ? <X className="size-3 text-bad" /> : <Check className="size-3 text-ok" />}
         </span>
       </button>
       {open && (
@@ -77,7 +77,7 @@ function CallList({ calls }: { calls: ToolTrace[] }) {
     <div className="space-y-1">
       {calls.slice(0, shown).map((c) => <Call key={c.id} t={c} nested />)}
       {calls.length > shown && (
-        <button onClick={() => setShown((n) => n + PAGE)} className="text-[11.5px] text-lav-300 hover:underline">Show {Math.min(PAGE, calls.length - shown)} more</button>
+        <button onClick={() => setShown((n) => n + PAGE)} className="text-[11.5px] text-acc-300 hover:underline">Show {Math.min(PAGE, calls.length - shown)} more</button>
       )}
     </div>
   );

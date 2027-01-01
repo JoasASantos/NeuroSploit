@@ -28,7 +28,7 @@ export function TerminalTab({ runId, visible }: { runId: string; visible: boolea
       cursorBlink: true,
       scrollback: 5000,
       allowProposedApi: false,
-      theme: { background: '#0b0b0d', foreground: '#e6e6ea', cursor: '#b79cff', selectionBackground: '#b79cff44' },
+      theme: { background: '#0b0b0d', foreground: '#e6e6ea', cursor: '#45b4ff', selectionBackground: '#45b4ff44' },
     });
     const f = new FitAddon();
     t.loadAddon(f);

@@ -77,7 +77,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
           </div>
           <div className="relative">
             <Search className="size-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-ink-500" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="w-full h-7 pl-7 pr-2 rounded-md bg-white/[0.04] border border-white/[0.06] text-[12px] text-ink-100 outline-none focus:border-lav-400/40" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="w-full h-7 pl-7 pr-2 rounded-md bg-white/[0.04] border border-white/[0.06] text-[12px] text-ink-100 outline-none focus:border-acc-400/40" />
           </div>
         </div>
         <div className="flex-1 overflow-auto py-1">
@@ -91,7 +91,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
                   title={dir}
                 >
                   {isClosed ? <ChevronRight className="size-3 text-ink-400 shrink-0" /> : <ChevronDown className="size-3 text-ink-400 shrink-0" />}
-                  {isClosed ? <Folder className="size-3.5 text-lav-300 shrink-0" /> : <FolderOpen className="size-3.5 text-lav-300 shrink-0" />}
+                  {isClosed ? <Folder className="size-3.5 text-acc-300 shrink-0" /> : <FolderOpen className="size-3.5 text-acc-300 shrink-0" />}
                   <span className="truncate">{dir || '.'}</span>
                   <span className="ml-auto text-[10.5px] text-ink-500">{items.length}</span>
                 </button>
@@ -103,7 +103,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
                         key={a.id}
                         onClick={() => setSel(a.id)}
                         title={a.location}
-                        className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 pl-[26px] text-[12px] text-left', sel === a.id ? 'bg-lav-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]', !a.exists && 'opacity-50 line-through')}
+                        className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 pl-[26px] text-[12px] text-left', sel === a.id ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]', !a.exists && 'opacity-50 line-through')}
                       >
                         <k.icon className="size-3.5 shrink-0" style={{ color: k.color }} />
                         <span className="truncate">{a.name.slice(a.name.lastIndexOf('/') + 1)}</span>
@@ -186,7 +186,7 @@ export function DocViewer({ a }: { a: Artifact }) {
         ) : !a.exists ? (
           <div className="p-6 text-[12.5px] text-ink-400">The file is no longer at {a.location}</div>
         ) : !readable ? (
-          <div className="p-6"><a href={`${a.url}&download=1`} className="text-[12.5px] text-lav-300 hover:underline">Download {a.name}</a></div>
+          <div className="p-6"><a href={`${a.url}&download=1`} className="text-[12.5px] text-acc-300 hover:underline">Download {a.name}</a></div>
         ) : err ? (
           <div className="p-6 text-[12.5px] text-bad">{err}</div>
         ) : pretty == null ? (

@@ -23,6 +23,11 @@ const RULES: { when: (method: string) => boolean; path: RegExp; needs: Role | 'p
   // An engagement says who may touch what, and its authorization record says who agreed to it. A member must
   // not open one or move a boundary, and a viewer must not read who authorized the work: both need an admin.
   { when: () => true, path: /^\/engagements(\/|$)/i, needs: 'admin' },
+  // The instance's own rules for offensive work: an admin decision, like the rest of the settings. Reading
+  // them is admin too, because `requireEngagement` tells a reader how much this instance will do unasked.
+  { when: () => true, path: /^\/offensive\/settings(\/|$)/i, needs: 'admin' },
+  // Everything else under /offensive is the work itself: findings and the attack graph. A viewer may read
+  // them (that is what a report reviewer does) and changing one needs the member role, as everywhere else.
   { when: (m) => !reads(m), path: /^\/(sessions|workflows)\/[^/]+\/access\/?$/i, needs: 'admin' },
   { when: (m) => m === 'PUT', path: /^\/projects\/[^/]+\/git\/?$/i, needs: 'admin' },
   { when: (m) => m === 'DELETE', path: /^\/projects\/[^/]+\/?$/i, needs: 'admin' },

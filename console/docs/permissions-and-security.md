@@ -111,7 +111,7 @@ The question also reaches your phone with [remote approvals](remote-and-notifica
 
 ## Browser extension key
 
-The browser extension connects only with your account's pairing key, so a web page cannot pose as your browser. The key is in **Settings → Browser Extension → Pairing key**; **New key** replaces it and disconnects the current extension. The extension socket is accepted only on the main port, not through a tunnel. See [Browser extension](browser-extension.md#pairing-key).
+Agents drive a browser of NeuroSploit's own, not yours: a headless browser started by the server with an empty profile, one per run, killed when the run ends. It holds none of your sign-ins, and reaching a target with it is an intrusive action gated by the engagement's scope like any other. See [The browser](browser.md).
 
 ## Remote requests
 

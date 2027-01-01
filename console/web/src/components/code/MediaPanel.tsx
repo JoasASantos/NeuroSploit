@@ -34,7 +34,7 @@ export function revealArtifact(a: Artifact, target: 'file' | 'root' = 'file') {
   api.post(`/artifacts/${a.id}/reveal`, { target }).catch((e: any) => toast(String(e?.message || e), 'error'));
 }
 
-export const KIND_ICON = { video: { icon: FileVideo, color: '#f472b6' }, audio: { icon: FileAudio, color: '#5ee08f' }, image: { icon: FileImage, color: '#7cc7ff' }, text: { icon: FileText, color: '#8e8e98' }, doc: { icon: FileText, color: '#c4b5fd' } };
+export const KIND_ICON = { video: { icon: FileVideo, color: '#f472b6' }, audio: { icon: FileAudio, color: '#5ee08f' }, image: { icon: FileImage, color: '#7cc7ff' }, text: { icon: FileText, color: '#8d9cab' }, doc: { icon: FileText, color: '#c4b5fd' } };
 export const fmtSize = (n: number) => (n > 1 << 30 ? `${(n / (1 << 30)).toFixed(2)} GB` : n > 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 export function MediaList({ list, active, onOpen }: { list: Artifact[]; active?: string; onOpen: (a: Artifact) => void }) {
@@ -56,7 +56,7 @@ export function MediaList({ list, active, onOpen }: { list: Artifact[]; active?:
               key={a.id}
               onClick={() => onOpen(a)}
               title={a.location}
-              className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 pl-[22px] text-[12.5px] text-left', active === a.id ? 'bg-lav-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]', !a.exists && 'opacity-50 line-through')}
+              className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 pl-[22px] text-[12.5px] text-left', active === a.id ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]', !a.exists && 'opacity-50 line-through')}
             >
               <k.icon className="size-3.5 shrink-0" style={{ color: k.color }} />
               <span className="truncate">{a.name}</span>
@@ -96,7 +96,7 @@ export function MediaViewer({ a, onRemove }: { a: Artifact; onRemove: () => void
           )}
         </div>
       </div>
-      <div className="flex-1 min-h-0 grid place-items-center p-6 bg-[radial-gradient(circle_at_center,#17171b,#0e0e10)] overflow-auto">
+      <div className="flex-1 min-h-0 grid place-items-center p-6 bg-[radial-gradient(circle_at_center,#17171b,#0b0e12)] overflow-auto">
         {!a.exists ? (
           <div className="text-[12.5px] text-ink-400">The file is no longer at {a.location}</div>
         ) : a.kind === 'video' ? (
@@ -110,7 +110,7 @@ export function MediaViewer({ a, onRemove }: { a: Artifact; onRemove: () => void
         ) : a.kind === 'image' ? (
           <img key={a.id} src={a.url} alt={a.name} className="max-w-full max-h-full object-contain rounded-lg shadow-2xl shadow-black/50" />
         ) : (
-          <a href={`${a.url}&download=1`} className="text-[12.5px] text-lav-300 hover:underline">Download {a.name}</a>
+          <a href={`${a.url}&download=1`} className="text-[12.5px] text-acc-300 hover:underline">Download {a.name}</a>
         )}
       </div>
     </div>

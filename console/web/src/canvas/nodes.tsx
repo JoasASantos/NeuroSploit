@@ -46,18 +46,18 @@ function Shell({
       </div>
       <div
         className={clsx(
-          'relative rounded-2xl bg-ink-800/95 backdrop-blur border p-2 shadow-[0_8px_30px_-12px_rgba(0,0,0,.8)] transition-colors',
-          selected ? 'border-lav-400/60' : 'border-white/[0.07] hover:border-white/[0.12]',
+          'relative rounded-xl bg-ink-800/95 backdrop-blur border p-2 shadow-[0_8px_30px_-12px_rgba(0,0,0,.8)] transition-colors',
+          selected ? 'border-acc-400/60' : 'border-white/[0.07] hover:border-white/[0.12]',
           (status === 'running' || status === 'waiting') && 'node-running',
           status === 'error' && 'border-bad/40',
         )}
       >
         {children}
       </div>
-      {handles !== 'source' && <Handle type="target" position={Position.Left} className="syn-handle left" style={{ top: 58 }} />}
-      {handles !== 'target' && !sourceHandles && <Handle type="source" position={Position.Right} className="syn-handle right" style={{ top: 58 }} />}
+      {handles !== 'source' && <Handle type="target" position={Position.Left} className="ns-handle left" style={{ top: 58 }} />}
+      {handles !== 'target' && !sourceHandles && <Handle type="source" position={Position.Right} className="ns-handle right" style={{ top: 58 }} />}
       {sourceHandles?.map((h) => (
-        <Handle key={h.id} id={h.id} type="source" position={Position.Right} className="syn-handle right" style={{ top: h.top, borderColor: h.color + '88', color: h.color }}>
+        <Handle key={h.id} id={h.id} type="source" position={Position.Right} className="ns-handle right" style={{ top: h.top, borderColor: h.color + '88', color: h.color }}>
           <span className="pointer-events-none text-[9px] font-bold">{h.label}</span>
         </Handle>
       ))}
@@ -85,7 +85,7 @@ function StatusBar({ st, idle, done = 'Done', onIdleClick }: { st?: NodeRunState
   }
   const map: Record<string, { cls: string; icon: ReactNode; text: string }> = {
     queued: { cls: 'bg-white/[0.03] text-ink-400', icon: <Hourglass className="size-3.5" />, text: 'Queued' },
-    running: { cls: 'bg-lav-400/10 text-lav-300', icon: <Loader2 className="size-3.5 animate-spin" />, text: 'Running…' },
+    running: { cls: 'bg-acc-400/10 text-acc-300', icon: <Loader2 className="size-3.5 animate-spin" />, text: 'Running…' },
     waiting: { cls: 'bg-warn/10 text-warn', icon: <Hourglass className="size-3.5" />, text: 'Waiting for approval' },
     done: { cls: 'bg-ok/10 text-ok', icon: <Check className="size-3.5" />, text: st?.kept ? 'Kept from previous run' : done },
     error: { cls: 'bg-bad/10 text-bad', icon: <AlertTriangle className="size-3.5" />, text: 'Failed' },
@@ -120,7 +120,7 @@ function ResultBox({ st, placeholder = 'Waiting for upstream…' }: { st?: NodeR
     <Inner className="mt-2">
       <div className="text-[11px] font-medium text-ink-300 mb-1 flex items-center gap-2">
         Result
-        {st.html && <span className="text-[10px] text-lav-300 bg-lav-400/10 rounded px-1.5">HTML preview</span>}
+        {st.html && <span className="text-[10px] text-acc-300 bg-acc-400/10 rounded px-1.5">HTML preview</span>}
         {(st.usage.input > 0 || st.usage.output > 0) && (
           <span className="ml-auto font-mono text-[10px] text-ink-400">
             ↑{st.usage.input.toLocaleString()} ↓{st.usage.output.toLocaleString()}
@@ -270,7 +270,7 @@ export const AgentNode = memo(function AgentNode({ id, data, selected }: NodePro
             <div className="flex flex-wrap gap-1 pt-1">
               {d.skills.map((k: string) => {
                 const sk = skills.find((x) => x.name === k);
-                const c = sk?.color || '#b79cff';
+                const c = sk?.color || '#45b4ff';
                 return (
                   <span key={k} title={sk?.description} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-mono border" style={{ borderColor: c + '44', color: c, background: c + '12' }}>
                     <Sparkles className="size-2.5" /> /{k}
@@ -298,7 +298,7 @@ export const AgentNode = memo(function AgentNode({ id, data, selected }: NodePro
 });
 
 function WorkerDot({ status }: { status?: string }) {
-  if (status === 'running') return <Loader2 className="size-3 text-lav-300 animate-spin shrink-0" />;
+  if (status === 'running') return <Loader2 className="size-3 text-acc-300 animate-spin shrink-0" />;
   if (status === 'done') return <Check className="size-3 text-ok shrink-0" />;
   if (status === 'error') return <X className="size-3 text-bad shrink-0" />;
   return <span className="size-1.5 rounded-full bg-ink-500 shrink-0 mx-[3px]" />;
@@ -405,7 +405,7 @@ export const ApprovalNode = memo(function ApprovalNode({ id, data, selected }: N
       {st?.status === 'waiting' && onApprove && !!st.choices?.length && (
         <div className="mt-2 flex flex-col gap-1 nodrag">
           {st.choices.map((c) => (
-            <button key={c} onClick={() => onApprove(id, true, c)} className="min-h-7 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-left text-[11.5px] text-ink-100 hover:bg-lav-400/15">
+            <button key={c} onClick={() => onApprove(id, true, c)} className="min-h-7 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-left text-[11.5px] text-ink-100 hover:bg-acc-400/15">
               {c}
             </button>
           ))}

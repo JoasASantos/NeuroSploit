@@ -44,7 +44,7 @@ Fetches something the agent needs and keeps it as a file, instead of asking you 
 | `max_height` | Video only: the highest resolution, default 1080. |
 | `save_as` | A relative path in the media output folder. Needs the media pipeline. |
 
-Files go to the media output folder when the [media pipeline](#media-pipeline) is on, otherwise they are kept with the run. Either way they are listed as run files. When a site blocks direct downloads (403 or 429), agents with the [browser extension](browser-extension.md) can fall back to `browser_control`.
+Files go to the media output folder when the [media pipeline](#media-pipeline) is on, otherwise they are kept with the run. Either way they are listed as run files. When a site blocks direct downloads (403 or 429), agents can fall back to `browser_control` in [the browser](browser.md).
 
 ## run_command
 
@@ -173,7 +173,7 @@ When nothing can make images, the doctor shows tips on what to set up.
 
 ## browser_control
 
-With the [browser extension](browser-extension.md) installed and connected, agents can drive browser tabs. Commands:
+Agents drive [NeuroSploit's own headless browser](browser.md) — one per run, with an empty profile. Commands:
 
 | Command | What it does |
 |---|---|

@@ -91,9 +91,9 @@ export function useModelOptions() {
 }
 
 export function modelLabel(providers: Provider[], providerId?: string, model?: string): { text: string; color: string; logo?: string } {
-  if (!providerId) return { text: 'Default model', color: '#8e8e98' };
+  if (!providerId) return { text: 'Default model', color: '#8d9cab' };
   const p = providers.find((x) => x.id === providerId);
-  if (!p) return { text: model || 'Unknown', color: '#8e8e98' };
+  if (!p) return { text: model || 'Unknown', color: '#8d9cab' };
   const m = p.models.find((x) => x.id === model);
   const text = m?.name || model || p.models[0]?.name || p.name;
   return { text: m?.id === 'default' ? `${p.name} · default` : text, color: p.color, logo: p.logo };

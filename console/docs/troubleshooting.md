@@ -67,7 +67,7 @@ The window stopped following the update. Open `data/update-status.json` to see w
 | "Use Chrome or Edge to choose a folder, or download the .zip below." | Your browser has no folder picker and you are not on the NeuroSploit machine. Use Chrome or Edge, or the .zip. |
 | "Writing a folder on this machine is for accounts with host access, from this machine." | Use **Choose a folder…** instead, or install from the NeuroSploit machine with an account that has host access. |
 
-See [Browser extension](browser-extension.md).
+See [The browser](browser.md).
 
 ## Remote access
 

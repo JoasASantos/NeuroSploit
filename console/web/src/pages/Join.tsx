@@ -67,7 +67,7 @@ export function JoinPage() {
           </>
         )}
         {error && <div role="alert" className="mt-4 text-[12.5px] text-bad bg-bad/10 border border-bad/20 rounded-lg px-3 py-2">{error}</div>}
-        {!inv && error && <Link to="/login" className="inline-block mt-4 text-[13px] text-lav-300 hover:text-lav-200">Go to sign in</Link>}
+        {!inv && error && <Link to="/login" className="inline-block mt-4 text-[13px] text-acc-300 hover:text-acc-200">Go to sign in</Link>}
       </form>
     </div>
   );

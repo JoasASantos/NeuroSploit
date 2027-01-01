@@ -85,7 +85,7 @@ export const PRESETS: ProviderPreset[] = [
 
 export const DEMO_PROVIDER_ID = 'sandbox';
 export const DEMO_PRESET: ProviderPreset = {
-  kind: 'sandbox', label: 'Sandbox (simulated)', protocol: 'demo', group: 'custom', baseUrl: '', keyRequired: false, color: '#b79cff',
+  kind: 'sandbox', label: 'Sandbox (simulated)', protocol: 'demo', group: 'custom', baseUrl: '', keyRequired: false, color: '#45b4ff',
 };
 
 export function presetOf(kind: string): ProviderPreset {

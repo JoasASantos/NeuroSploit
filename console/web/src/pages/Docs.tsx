@@ -28,9 +28,9 @@ const textOf = (node: ReactNode): string =>
 function DocLink({ href = '', children }: { href?: string; children?: ReactNode }) {
   // Links between doc pages ("commands.md#mode") stay inside the docs; anything else opens in a new tab.
   const m = href.match(/^(?:\.\/)?([\w-]+)\.md(#[\w-]+)?$/);
-  if (m) return <Link to={`/docs/${m[1]}${m[2] || ''}`} className="text-lav-300 hover:text-lav-200 underline underline-offset-2">{children}</Link>;
-  if (href.startsWith('#')) return <a href={href} className="text-lav-300 hover:text-lav-200 underline underline-offset-2">{children}</a>;
-  return <a href={href} target="_blank" rel="noreferrer" className="text-lav-300 hover:text-lav-200 underline underline-offset-2">{children}</a>;
+  if (m) return <Link to={`/docs/${m[1]}${m[2] || ''}`} className="text-acc-300 hover:text-acc-200 underline underline-offset-2">{children}</Link>;
+  if (href.startsWith('#')) return <a href={href} className="text-acc-300 hover:text-acc-200 underline underline-offset-2">{children}</a>;
+  return <a href={href} target="_blank" rel="noreferrer" className="text-acc-300 hover:text-acc-200 underline underline-offset-2">{children}</a>;
 }
 
 const heading = (Tag: 'h2' | 'h3') => ({ children }: { children?: ReactNode }) => {
@@ -111,7 +111,7 @@ export function DocsPage() {
               {g.pages.map((p) => {
                 const slug = p.file.replace(/\.md$/, '');
                 return (
-                  <Link key={slug} to={`/docs/${slug}`} className={clsx('block rounded-lg px-2 py-1.5 text-[13px] transition', slug === page ? 'bg-lav-500/10 text-lav-200 font-medium' : 'text-ink-300 hover:text-ink-50 hover:bg-white/[0.03]')}>
+                  <Link key={slug} to={`/docs/${slug}`} className={clsx('block rounded-lg px-2 py-1.5 text-[13px] transition', slug === page ? 'bg-acc-500/10 text-acc-200 font-medium' : 'text-ink-300 hover:text-ink-50 hover:bg-white/[0.03]')}>
                     {p.title}
                   </Link>
                 );
@@ -128,12 +128,12 @@ export function DocsPage() {
               </ReactMarkdown>
             </article>
           ) : (
-            <div className="text-ink-300 text-[14px] flex items-center gap-2"><BookOpen className="size-4" /> This page does not exist. <Link to="/docs" className="text-lav-300 underline">Back to the overview</Link></div>
+            <div className="text-ink-300 text-[14px] flex items-center gap-2"><BookOpen className="size-4" /> This page does not exist. <Link to="/docs" className="text-acc-300 underline">Back to the overview</Link></div>
           )}
           {text && (prev || next) && (
             <div className="max-w-[760px] mt-14 pt-6 border-t border-white/[0.06] flex justify-between gap-4">
-              {prev ? <Link to={`/docs/${prev}`} className="rounded-xl border border-white/[0.08] px-4 py-3 hover:border-lav-400/30 transition"><div className="text-[11px] text-ink-500">Previous</div><div className="text-[13.5px] text-ink-100">{titleOf(prev)}</div></Link> : <span />}
-              {next ? <Link to={`/docs/${next}`} className="rounded-xl border border-white/[0.08] px-4 py-3 text-right hover:border-lav-400/30 transition"><div className="text-[11px] text-ink-500">Next</div><div className="text-[13.5px] text-ink-100">{titleOf(next)}</div></Link> : <span />}
+              {prev ? <Link to={`/docs/${prev}`} className="rounded-xl border border-white/[0.08] px-4 py-3 hover:border-acc-400/30 transition"><div className="text-[11px] text-ink-500">Previous</div><div className="text-[13.5px] text-ink-100">{titleOf(prev)}</div></Link> : <span />}
+              {next ? <Link to={`/docs/${next}`} className="rounded-xl border border-white/[0.08] px-4 py-3 text-right hover:border-acc-400/30 transition"><div className="text-[11px] text-ink-500">Next</div><div className="text-[13.5px] text-ink-100">{titleOf(next)}</div></Link> : <span />}
             </div>
           )}
         </main>

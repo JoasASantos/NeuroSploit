@@ -2,18 +2,17 @@ import { LessonManager } from '@/components/Lessons';
 import { TrackRecord } from '@/components/TrackRecord';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Telemetry } from '@/components/Telemetry';
-import { Activity, User as UserIcon, Cpu, Image, Film, Bell, Gauge, Shield, Bot, Download, Globe, Monitor, Plus, Radio, ListChecks, Hand, KeyRound } from 'lucide-react';
+import { User as UserIcon, Cpu, Bell, Gauge, Shield, Bot, Download, Monitor, Plus, Radio, ListChecks, Hand, KeyRound, ScrollText, Microscope, TerminalSquare } from 'lucide-react';
 import { ChangePassword } from '@/components/ChangePassword';
 import { ApiKeys } from '@/components/ApiKeys';
 import { RemoteAccess } from '@/components/RemoteAccess';
-import { ExtensionInstall } from '@/components/ExtensionInstall';
 import { api, auth } from '@/lib/api';
 import { useApp, useCan } from '@/lib/store';
 import type { User } from '@/lib/types';
 import { Button, Modal, ModelPicker, Segmented, Select, TeamPicker, Toggle, toast } from '@/components/ui';
 import { UpdateCheckButton } from '@/components/UpdateChecker';
 import { alertsOn, chime, setAlerts } from '@/lib/alerts';
+import { OffensiveRules } from '@/components/OffensiveRules';
 
 function Section({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   return (
@@ -27,23 +26,22 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
   );
 }
 
-type SettingsTab = 'profile' | 'execution' | 'models' | 'media' | 'notifications' | 'limits' | 'network' | 'image' | 'browser' | 'remote' | 'updates' | 'actions' | 'quality' | 'keys' | 'telemetry';
+type SettingsTab = 'profile' | 'execution' | 'models' | 'notifications' | 'limits' | 'network' | 'remote' | 'updates' | 'actions' | 'quality' | 'keys' | 'engagement' | 'proof' | 'toolbox';
 
 const TABS: { id: SettingsTab; label: string; icon: typeof UserIcon }[] = [
   { id: 'profile', label: 'Profile & Password', icon: UserIcon },
   { id: 'models', label: 'Models', icon: Bot },
   { id: 'execution', label: 'Code Execution', icon: Cpu },
-  { id: 'image', label: 'Image Generation', icon: Image },
-  { id: 'media', label: 'Media Pipeline', icon: Film },
+  { id: 'engagement', label: 'Engagements', icon: ScrollText },
+  { id: 'proof', label: 'Proof', icon: Microscope },
+  { id: 'toolbox', label: 'Local Toolbox', icon: TerminalSquare },
   { id: 'notifications', label: 'Notifications', icon: Bell },
-  { id: 'quality', label: 'Quality', icon: ListChecks },
+  { id: 'quality', label: 'Run Quality', icon: ListChecks },
   { id: 'actions', label: 'Actions', icon: Hand },
   { id: 'limits', label: 'Run Limits', icon: Gauge },
   { id: 'network', label: 'Network Access', icon: Shield },
-  { id: 'browser', label: 'Browser Extension', icon: Globe },
   { id: 'remote', label: 'Remote Access', icon: Radio },
   { id: 'keys', label: 'API Keys', icon: KeyRound },
-  { id: 'telemetry', label: 'Observability', icon: Activity },
   { id: 'updates', label: 'Updates', icon: Download },
 ];
 
@@ -51,7 +49,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
   const { user, setUser } = useApp();
   const admin = useCan('admin');
   // In an organization: its settings are for admins, and what belongs to this machine or to one person's browser is not there.
-  const tabs = TABS.filter((t) => t.id === 'profile' || (admin && !(user?.org && ['browser', 'remote', 'updates'].includes(t.id))));
+  const tabs = TABS.filter((t) => t.id === 'profile' || (admin && !(user?.org && ['remote', 'updates'].includes(t.id))));
   const [tab, setTab] = useState<SettingsTab>(initialTab || 'profile');
   const [name, setName] = useState(user?.name || '');
   const save = async (body: any, msg: string) => {
@@ -97,7 +95,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
             <div className="space-y-8">
               <Section title="Profile">
                 <div className="flex items-center gap-4 mb-2">
-                  <div className="size-14 rounded-full bg-gradient-to-br from-lav-300 to-lav-600 grid place-items-center text-[18px] font-semibold text-ink-950">
+                  <div className="size-14 rounded-full bg-gradient-to-br from-acc-300 to-acc-600 grid place-items-center text-[18px] font-semibold text-ink-950">
                     {user?.name?.[0]?.toUpperCase()}
                   </div>
                   <div>
@@ -182,13 +180,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
             </div>
           )}
 
-          {tab === 'image' && (
-            <ImageGeneration value={(s as any).imageGen || {}} onSave={(v, msg) => save({ settings: { imageGen: v } }, msg)} />
-          )}
-
-          {tab === 'media' && (
-            <MediaPipeline enabled={(s as any).mediaPipeline?.enabled === true} value={(s as any).mediaPipeline || {}} onSave={(v, msg) => save({ settings: { mediaPipeline: v } }, msg)} />
-          )}
+          {(tab === 'engagement' || tab === 'proof' || tab === 'toolbox') && <OffensiveRules only={tab} />}
 
           {tab === 'notifications' && (
             <>
@@ -276,7 +268,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
                   </div>
                 ))}
               </div>
-              <div className="text-[11.5px] text-ink-500">"Ask first" pauses the step and shows exactly what will be done. Auto mode (<span className="font-mono">/mode auto</span>) answers only for "Create and update"; the others always wait for you unless set to "Allow" here or always allowed in the workflow. "Block" always holds. Everything is listed in <a href="/activity" className="text-lav-300 hover:underline">Activity</a>.</div>
+              <div className="text-[11.5px] text-ink-500">"Ask first" pauses the step and shows exactly what will be done. Auto mode (<span className="font-mono">/mode auto</span>) answers only for "Create and update"; the others always wait for you unless set to "Allow" here or always allowed in the workflow. "Block" always holds. Everything is listed in <a href="/activity" className="text-acc-300 hover:underline">Activity</a>.</div>
             </Section>
           )}
 
@@ -350,11 +342,6 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
 
           {tab === 'keys' && <ApiKeys />}
 
-          {tab === 'telemetry' && <Telemetry />}
-
-          {tab === 'browser' && (
-            <BrowserExtensionSettings />
-          )}
 
           {tab === 'updates' && (
             <Section title="Updates" sub="NeuroSploit checks GitHub for new releases every 6 hours, including a release re-published on a newer commit. Later hides the notice for 3 days; Skip hides that release.">
@@ -512,118 +499,6 @@ function Notifications({ appUrl, onAppUrl }: { appUrl?: string; onAppUrl: (v: st
   );
 }
 
-// ---------------------------------------------------------------- media pipeline
-
-interface MediaStatus {
-  enabled: boolean;
-  allowed: boolean;
-  outputDir: string;
-  scriptDirs: string[];
-  timeoutMinutes: number;
-  scripts: string[];
-  programs: Record<string, string | null>;
-  outputExists: boolean;
-}
-
-function MediaPipeline({ enabled, value, onSave }: { enabled: boolean; value: { outputDir?: string; extraOutputDirs?: string[]; scriptDirs?: string[]; readDirs?: string[]; timeoutMinutes?: number }; onSave: (v: any, msg: string) => Promise<boolean> }) {
-  const [st, setSt] = useState<MediaStatus | null>(null);
-  const load = () => api.get<MediaStatus>('/media/status').then(setSt).catch(() => {});
-  const refreshTools = useApp((x) => x.refreshTools);
-  useEffect(() => {
-    load();
-  }, []);
-  const update = async (patch: any, msg: string) => {
-    if (await onSave({ ...value, enabled, ...patch }, msg)) {
-      await load();
-      refreshTools();
-    }
-  };
-  return (
-    <Section title="Media pipeline" sub="The run_media_pipeline tool: agents run allowlisted Python scripts (with uv or python3), ffmpeg/ffprobe and Playwright's browser installer on this machine, writing into an output folder. New video, audio and images show up in the Code tab. Off by default.">
-      {st && !st.allowed ? (
-        <div className="text-[12px] text-ink-400">This account can't run programs on this machine. The instance owner (first account) can allow it in Settings → Host access.</div>
-      ) : (
-        <>
-          <label className="flex items-start justify-between gap-4 cursor-pointer">
-            <span>
-              <span className="block text-[13px] text-ink-100">Enable run_media_pipeline</span>
-              <span className="block text-[11.5px] text-ink-400 mt-0.5">No shell: only the scripts in the folders below, ffmpeg/ffprobe and playwright install; paths must stay inside the output and script folders.</span>
-            </span>
-            <Toggle checked={enabled} onChange={(v) => update({ enabled: v }, v ? 'Media pipeline enabled — add it to an agent\u2019s tools' : 'Media pipeline disabled')} />
-          </label>
-          <div className="grid grid-cols-[1fr_140px] gap-3">
-            <div>
-              <label className="label">Output folder</label>
-              <input className="field mt-1.5 font-mono" defaultValue={value.outputDir || ''} placeholder="~/Videos" onBlur={(e) => e.target.value.trim() !== (value.outputDir || '') && update({ outputDir: e.target.value.trim() || undefined }, 'Output folder saved')} />
-            </div>
-            <div>
-              <label className="label">Timeout (minutes)</label>
-              <input className="field mt-1.5" type="number" min={1} max={720} defaultValue={value.timeoutMinutes ?? ''} placeholder="120" onBlur={(e) => update({ timeoutMinutes: e.target.value ? Number(e.target.value) : undefined }, 'Timeout saved')} />
-            </div>
-          </div>
-          <div>
-            <label className="label">Script folders (one per line, *.py directly inside)</label>
-            <textarea
-              className="field mt-1.5 font-mono !text-[12px]"
-              rows={2}
-              defaultValue={(value.scriptDirs || []).join('\n')}
-              placeholder="~/.claude/skills/canal-dark-cyber/scripts"
-              onBlur={(e) => {
-                const dirs = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean);
-                if (dirs.join('\n') !== (value.scriptDirs || []).join('\n')) update({ scriptDirs: dirs.length ? dirs : undefined }, 'Script folders saved');
-              }}
-            />
-          </div>
-          <div>
-            <label className="label">More output folders (one per line: agents may write and render there too)</label>
-            <textarea
-              className="field mt-1.5 font-mono !text-[12px]"
-              rows={2}
-              defaultValue={(value.extraOutputDirs || []).join('\n')}
-              placeholder="~/Videos"
-              onBlur={(e) => {
-                const dirs = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean);
-                if (dirs.join('\n') !== (value.extraOutputDirs || []).join('\n')) update({ extraOutputDirs: dirs.length ? dirs : undefined }, 'Output folders saved');
-              }}
-            />
-          </div>
-          <div>
-            <label className="label">Read-only folders (one per line: skill config, channel rules, earlier episodes; skill folders are included)</label>
-            <textarea
-              className="field mt-1.5 font-mono !text-[12px]"
-              rows={2}
-              defaultValue={(value.readDirs || []).join('\n')}
-              placeholder="~/papo-de-cyber-studio"
-              onBlur={(e) => {
-                const dirs = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean);
-                if (dirs.join('\n') !== (value.readDirs || []).join('\n')) update({ readDirs: dirs.length ? dirs : undefined }, 'Read-only folders saved');
-              }}
-            />
-          </div>
-          {st && (
-            <div className="rounded-lg border border-white/[0.06] bg-ink-800/50 px-3 py-2 text-[11.5px] space-y-1">
-              <div className="text-ink-300">
-                Output: <span className="font-mono text-ink-100">{st.outputDir}</span> {st.outputExists ? '' : <span className="text-ink-500">(created on first run)</span>}
-              </div>
-              <div className="text-ink-300">
-                Scripts found: {st.scripts.length ? <span className="font-mono text-ink-100">{st.scripts.map((x) => x.split('/').pop()).join(', ')}</span> : <span className="text-warn">none in {st.scriptDirs.join(', ')}</span>}
-              </div>
-              <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-ink-400">
-                {Object.entries(st.programs).map(([k, v]) => (
-                  <span key={k} title={v || 'not found on PATH'}>
-                    <span className={`inline-block size-1.5 rounded-full mr-1 ${v ? 'bg-ok' : 'bg-ink-600'}`} />
-                    {k}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-        </>
-      )}
-    </Section>
-  );
-}
-
 // ---------------------------------------------------------------- sign-ins and sign-ups
 
 function SignIns() {
@@ -635,7 +510,7 @@ function SignIns() {
   return (
     <>
       <div className="border-t border-white/[0.06]" />
-      <Section title="Sign-ins" sub="Signs you out of every other browser and closes open terminals. Changing your password does the same. API keys and the browser extension keep working.">
+      <Section title="Sign-ins" sub="Signs you out of every other browser and closes open terminals. Changing your password does the same. API keys keep working.">
         <Button
           onClick={async () => {
             try {
@@ -708,281 +583,6 @@ function HostAccess() {
   );
 }
 
-// ---------------------------------------------------------------- image generation
-
-function ImageGeneration({ value, onSave }: { value: { off?: boolean; providerId?: string; model?: string; size?: string }; onSave: (v: any, msg: string) => Promise<boolean> }) {
-  type Row = { order: number; providerId: string; name: string; kind: string; model: string; label: string; auto: boolean; status: 'ready' | 'failing' | 'signed-out' | 'not-installed'; detail: string; inUse: boolean };
-  type Doctor = { mode: 'auto' | 'fixed' | 'off'; candidates: Row[]; tips: string[] };
-  type Opts = { providers: { id: string; name: string; kind: string; suggested: string[] }[] };
-  const [doc, setDoc] = useState<Doctor | null>(null);
-  const [opts, setOpts] = useState<Opts | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [testing, setTesting] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ id: string; src: string } | null>(null);
-  const [model, setModel] = useState(value.model || '');
-  const refreshTools = useApp((x) => x.refreshTools);
-  const check = async () => {
-    setChecking(true);
-    try {
-      const [d, o] = await Promise.all([api.get<Doctor>('/image/doctor'), api.get<Opts>('/image/options')]);
-      setDoc(d);
-      setOpts(o);
-    } catch (e: any) {
-      toast(e.message, 'error');
-    } finally {
-      setChecking(false);
-    }
-  };
-  useEffect(() => { check(); }, []);
-  const store = async (v: any, msg: string) => {
-    if (await onSave(v, msg)) {
-      refreshTools();
-      check();
-    }
-  };
-  const mode = doc?.mode || (value.off ? 'off' : value.providerId ? 'fixed' : 'auto');
-  const fixed = opts?.providers.find((p) => p.id === value.providerId);
-  const dot: Record<Row['status'], string> = { ready: 'bg-ok', failing: 'bg-warn', 'signed-out': 'bg-warn', 'not-installed': 'bg-bad' };
-  const test = async (providerId: string) => {
-    setTesting(providerId);
-    try {
-      const r = await api.post<{ preview: string }>('/image/test', { providerId });
-      setPreview({ id: providerId, src: r.preview });
-    } catch (e: any) {
-      toast(e.message, 'error');
-    } finally {
-      setTesting(null);
-      check();
-    }
-  };
-  return (
-    <Section title="Image generation" sub="The generate_image tool: any agent — Claude, Codex and the other CLI models included — creates images. Images are saved with the run (Code tab → Media) and, with the media pipeline on, into its output folder.">
-      <div className="flex items-center gap-3">
-        <Segmented
-          value={mode}
-          onChange={(m) => {
-            if (m === 'auto') store({}, 'Image generation: automatic');
-            else if (m === 'off') store({ off: true }, 'Image generation off');
-            else {
-              const first = doc?.candidates.find((c) => c.status === 'ready') || doc?.candidates[0];
-              if (first) store({ providerId: first.providerId, model: first.model }, `Image model: ${first.label}`);
-              else toast('Nothing can make images yet — see the tips below', 'error');
-            }
-          }}
-          options={[{ value: 'auto', label: 'Automatic' }, { value: 'fixed', label: 'Always use one' }, { value: 'off', label: 'Off' }]}
-        />
-        <Button size="sm" variant="ghost" loading={checking} onClick={check}>Run doctor</Button>
-      </div>
-      <div className="text-[12px] text-ink-400">
-        {mode === 'auto' ? 'NeuroSploit checks what you have set up and uses the first one that works; if it fails during a run, the next one takes over.' : mode === 'fixed' ? 'Every image uses the provider you picked, with no fallback.' : 'Agents do not get generate_image.'}
-      </div>
-      {mode !== 'off' && (
-        <div className="space-y-2">
-          {doc?.candidates.map((c) => (
-            <div key={c.providerId} className={clsx('flex items-center gap-3 rounded-xl border px-3.5 py-2.5', c.inUse ? 'border-lav-400/50 bg-lav-400/[0.05]' : 'border-white/[0.06] bg-white/[0.02]')}>
-              <span className="text-[11px] font-mono text-ink-500 w-4">{c.order}</span>
-              <span className={clsx('size-2 rounded-full shrink-0', dot[c.status])} title={c.status} />
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] text-ink-100">{c.label}{c.inUse && <span className="ml-2 text-[11px] text-lav-300">in use</span>}</div>
-                <div className="text-[11.5px] text-ink-400 truncate" title={c.detail}>{c.detail}</div>
-              </div>
-              {preview?.id === c.providerId && <img src={preview.src} alt="test" className="size-10 rounded-lg object-cover border border-white/[0.08]" />}
-              <Button size="sm" variant="ghost" loading={testing === c.providerId} disabled={c.status === 'not-installed'} onClick={() => test(c.providerId)}>Test</Button>
-              {!(mode === 'fixed' && c.inUse) && (
-                <Button size="sm" variant="secondary" onClick={() => store({ providerId: c.providerId, model: c.model }, `Image model: ${c.label}`)}>Always use</Button>
-              )}
-            </div>
-          ))}
-          {doc && !doc.candidates.length && <div className="text-[12px] text-ink-400">Nothing can make images yet.</div>}
-          {mode === 'fixed' && fixed && fixed.kind !== 'cli-codex' && (
-            <div className="w-72">
-              <label className="label">Model for {fixed.name}</label>
-              <input className="field mt-1.5 font-mono" list="image-models" value={model} onChange={(e) => setModel(e.target.value)} onBlur={() => model.trim() && model !== value.model && store({ providerId: fixed.id, model: model.trim() }, `Image model: ${model.trim()}`)} placeholder="gpt-image-1" />
-              <datalist id="image-models">{fixed.suggested.map((m) => <option key={m} value={m} />)}</datalist>
-            </div>
-          )}
-        </div>
-      )}
-      {!!doc?.tips.length && (
-        <ul className="text-[12px] text-ink-400 space-y-1 list-disc list-inside">
-          {doc.tips.map((t) => <li key={t}>{t}</li>)}
-        </ul>
-      )}
-    </Section>
-  );
-}
-
-// ---------------------------------------------------------------- browser extension
-
-function BrowserExtensionSettings() {
-  const [downloading, setDownloading] = useState(false);
-  const [status, setStatus] = useState<{ connected: boolean } | null>(null);
-  const [checking, setChecking] = useState(false);
-
-  const checkConnection = async () => {
-    setChecking(true);
-    try {
-      const r = await api.get<{ connected: boolean }>('/browser/status');
-      setStatus(r);
-    } catch {
-      setStatus({ connected: false });
-    } finally {
-      setChecking(false);
-    }
-  };
-
-  useEffect(() => { checkConnection(); }, []);
-
-  // The pairing key: only an extension that brings it may take the place of the browser agents control.
-  const [key, setKey] = useState<string | null>(null);
-  const [showKey, setShowKey] = useState(false);
-  const [extFolder, setExtFolder] = useState('');
-  const [ver, setVer] = useState<{ shipped?: string; connected?: string | null }>({});
-  useEffect(() => { api.get<{ key: string; folder?: string; version?: string; connectedVersion?: string | null }>('/browser/extension-key').then((r) => { setKey(r.key); setExtFolder(r.folder || ''); setVer({ shipped: r.version, connected: r.connectedVersion }); }).catch(() => {}); }, []);
-  const rotateKey = async () => {
-    if (!confirm('Make a new pairing key? The connected extension disconnects until it gets the new key.')) return;
-    const r = await api.post<{ key: string }>('/browser/extension-key/rotate');
-    setKey(r.key);
-    setShowKey(true);
-    checkConnection();
-    toast('New pairing key made', 'ok');
-  };
-
-  const serverUrl = import.meta.env.DEV ? 'ws://127.0.0.1:8787/ws/browser' : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/browser`;
-
-  return (
-    <div className="space-y-8">
-      <Section title="Browser Extension" sub="The NeuroSploit Browser Control extension lets workflow agents navigate, read, click, type and screenshot browser tabs. Compatible with Chrome and Firefox.">
-        <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
-          <span className={`size-2.5 rounded-full ${status?.connected ? 'bg-ok' : 'bg-ink-500'}`} />
-          <span className="text-[13px] text-ink-100">
-            {status === null ? 'Checking...' : status.connected ? 'Extension connected' : 'Extension not connected'}
-          </span>
-          <button onClick={checkConnection} disabled={checking} className="ml-auto text-[12px] text-ink-300 hover:text-ink-100 transition disabled:opacity-50">
-            {checking ? 'Checking...' : 'Refresh'}
-          </button>
-        </div>
-      </Section>
-
-      <Section title="Pairing key" sub="The extension connects only with this key, so a web page can't pose as your browser. The downloaded .zip already contains it; for a folder you load by hand, paste it in the extension's popup.">
-        <div className="flex items-center gap-2">
-          <input readOnly value={key ? (showKey ? key : '•'.repeat(28)) : 'Loading…'} className="field font-mono text-[12px] flex-1" onFocus={(e) => showKey && e.currentTarget.select()} />
-          <button onClick={() => setShowKey((v) => !v)} className="h-9 px-3 rounded-lg text-[12px] text-ink-300 hover:text-ink-50 hover:bg-white/[0.06]">{showKey ? 'Hide' : 'Show'}</button>
-          <button disabled={!key} onClick={() => key && navigator.clipboard.writeText(key).then(() => toast('Pairing key copied', 'ok'))} className="h-9 px-3 rounded-lg text-[12px] text-ink-300 hover:text-ink-50 hover:bg-white/[0.06]">Copy</button>
-          <button onClick={rotateKey} className="h-9 px-3 rounded-lg text-[12px] text-bad hover:bg-bad/10">New key</button>
-        </div>
-      </Section>
-
-      <div className="border-t border-white/[0.06]" />
-
-      <Section title="Download">
-        <button
-          disabled={downloading}
-          onClick={async () => {
-            setDownloading(true);
-            try {
-              const res = await fetch('/api/browser/extension.zip', {
-                headers: auth.token ? { authorization: `Bearer ${auth.token}` } : {},
-              });
-              if (!res.ok) {
-                const body = await res.json().catch(() => null);
-                throw new Error(body?.error || `Download failed (HTTP ${res.status})`);
-              }
-              const blob = await res.blob();
-              if (!blob.size || !blob.type.startsWith('application/zip')) throw new Error('The server did not return a ZIP file.');
-              const a = document.createElement('a');
-              a.href = URL.createObjectURL(blob);
-              a.download = 'neurosploit-browser-extension.zip';
-              document.body.appendChild(a);
-              a.click();
-              a.remove();
-              setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-              toast('Extension download started', 'ok');
-            } catch (e: any) {
-              toast(e.message, 'error');
-            } finally {
-              setDownloading(false);
-            }
-          }}
-          className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-lav-500 hover:bg-lav-400 text-white text-[13.5px] font-semibold shadow-lg shadow-lav-500/25 transition cursor-pointer"
-        >
-          <Download className="size-4" />
-          {downloading ? 'Preparing download…' : 'Download Extension (.zip)'}
-        </button>
-        <div className="text-[11.5px] text-ink-400">Download the extension as a .zip, extract it, and load it in your browser following the steps below.</div>
-      </Section>
-
-      <div className="border-t border-white/[0.06]" />
-
-      <Section title="Installation">
-        <div className="space-y-4">
-          <ExtensionInstall shipped={ver.shipped} />
-          {ver.shipped && (
-            <div className={clsx('rounded-lg px-3 py-2 text-[12px] border', ver.connected && ver.connected !== ver.shipped ? 'text-warn bg-warn/[0.06] border-warn/20' : 'text-ink-300 bg-white/[0.02] border-white/[0.06]')}>
-              This NeuroSploit ships extension <b>v{ver.shipped}</b>.{' '}
-              {!ver.connected ? 'No extension connected right now.' : ver.connected === ver.shipped ? <>The connected extension is up to date.</> : <>The connected one is <b>v{ver.connected}</b>: versions before 0.3.0 cannot update themselves — load it once from the folder below (Load unpacked), and it keeps itself up to date from then on.</>}
-            </div>
-          )}
-          <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 space-y-3">
-            <div className="flex items-center gap-2.5">
-              <div className="size-8 rounded-lg bg-gradient-to-br from-blue-400 to-blue-600 grid place-items-center">
-                <Monitor className="size-4 text-white" />
-              </div>
-              <div>
-                <div className="text-[13.5px] font-medium text-ink-50">Chrome / Edge / Brave</div>
-                <div className="text-[11.5px] text-ink-400">Manifest V3</div>
-              </div>
-            </div>
-            <ol className="space-y-1.5 text-[12.5px] text-ink-200 list-decimal list-inside">
-              <li>Open <span className="font-mono text-lav-200 select-all">chrome://extensions</span></li>
-              <li>Enable <span className="font-medium text-ink-100">Developer mode</span> (top right)</li>
-              <li>Click <span className="font-medium text-ink-100">Load unpacked</span></li>
-              <li>Select NeuroSploit's own extension folder{extFolder && <> — <span className="font-mono text-lav-200 select-all text-[11.5px]">{extFolder}</span></>}. <span className="text-ink-400">It updates itself whenever NeuroSploit updates: no reinstall.</span></li>
-              <li>Click the extension icon → Connection, paste your pairing key and connect. <span className="text-ink-400">(The .zip download also works and connects by itself, but does not update itself.)</span></li>
-            </ol>
-          </div>
-
-          <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 space-y-3">
-            <div className="flex items-center gap-2.5">
-              <div className="size-8 rounded-lg bg-gradient-to-br from-orange-400 to-orange-600 grid place-items-center">
-                <Globe className="size-4 text-white" />
-              </div>
-              <div>
-                <div className="text-[13.5px] font-medium text-ink-50">Firefox</div>
-                <div className="text-[11.5px] text-ink-400">Manifest V3</div>
-              </div>
-            </div>
-            <ol className="space-y-1.5 text-[12.5px] text-ink-200 list-decimal list-inside">
-              <li>Open <span className="font-mono text-lav-200 select-all">about:debugging#/runtime/this-firefox</span></li>
-              <li>Click <span className="font-medium text-ink-100">Load Temporary Add-on</span></li>
-              <li>Select <span className="font-mono text-lav-200">manifest.json</span> from the extracted folder</li>
-              <li>The downloaded copy connects by itself; otherwise click the extension icon and paste your pairing key</li>
-            </ol>
-          </div>
-        </div>
-      </Section>
-
-      <div className="border-t border-white/[0.06]" />
-
-      <Section title="Usage in Workflows" sub="Once connected, any workflow agent with the browser_control tool can drive browser tabs.">
-        <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
-          <div className="text-[11.5px] font-mono text-ink-300 space-y-1">
-            <div className="text-ink-500">// Available commands:</div>
-            <div><span className="text-lav-300">navigate</span> <span className="text-ink-500">{'--'} open a URL in a tab</span></div>
-            <div><span className="text-lav-300">read_page</span> <span className="text-ink-500">{'--'} read page content (text + HTML)</span></div>
-            <div><span className="text-lav-300">click</span> <span className="text-ink-500">{'--'} click an element by CSS selector</span></div>
-            <div><span className="text-lav-300">type</span> <span className="text-ink-500">{'--'} type text into an input</span></div>
-            <div><span className="text-lav-300">screenshot</span> <span className="text-ink-500">{'--'} capture the visible tab</span></div>
-            <div><span className="text-lav-300">execute_js</span> <span className="text-ink-500">{'--'} run JavaScript on the page</span></div>
-            <div><span className="text-lav-300">find</span> <span className="text-ink-500">{'--'} search for text on the page</span></div>
-          </div>
-        </div>
-        <div className="text-[11.5px] text-ink-500">Also works as a tab-control backend for Claude Code and OpenCode when configured to connect to this server.</div>
-      </Section>
-    </div>
-  );
-}
-
 type PriceRow = { match: string; input: number; output: number; cached?: number };
 
 /** Model prices in USD per million tokens: the built-in ones, plus the person's own rules (checked first). */
@@ -1028,7 +628,7 @@ function PriceList({ value, onSave }: { value: PriceRow[]; onSave: (v: PriceRow[
           </Fragment>
         ))}
       </div>
-      <button onClick={() => setRows((r) => [...r, { match: '', input: 0, output: 0 }])} className="mt-2 text-[12px] text-lav-300 hover:underline">
+      <button onClick={() => setRows((r) => [...r, { match: '', input: 0, output: 0 }])} className="mt-2 text-[12px] text-acc-300 hover:underline">
         + Add a price
       </button>
       {builtin.length > 0 && (

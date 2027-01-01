@@ -36,7 +36,7 @@ export function ApiKeys() {
       <div className="flex items-start gap-4">
         <div className="flex-1">
           <h2 className="text-[15px] font-medium text-ink-50">API Keys</h2>
-          <p className="text-[12.5px] text-ink-400 mt-1">Let your own programs, and coding agents such as Claude Code and Codex, read and run workflows. A key works only on the public API (<a href="/docs/api" className="text-lav-300 hover:underline">docs</a>), never on your settings, providers or files. Anyone who has it can use it, so keep it like a password.</p>
+          <p className="text-[12.5px] text-ink-400 mt-1">Let your own programs, and coding agents such as Claude Code and Codex, read and run workflows. A key works only on the public API (<a href="/docs/api" className="text-acc-300 hover:underline">docs</a>), never on your settings, providers or files. Anyone who has it can use it, so keep it like a password.</p>
         </div>
         <Button variant="primary" onClick={() => setMaking(true)}><Plus className="size-3.5" /> New key</Button>
       </div>

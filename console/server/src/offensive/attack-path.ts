@@ -15,22 +15,36 @@
  *   3. Severity belongs to the step, not to the finding class. The same bug is worth more at the end of a
  *      chain than at its start, and the chain is what a report is actually about.
  */
-import { all, db, get, id as newId, now, parse, run as sqlRun } from '../db.ts';
+import { id as newId, now } from '../db.ts';
+import { all, bool, json, one, props as readProps, run as sqlRun, schema } from './store.ts';
 import { nodeById, type MemoryNode } from './memory.ts';
 
-db.exec(`
+/*
+ * `src` and `dst` name memory nodes but carry no foreign key to them, and that is deliberate. Forgetting a
+ * host is housekeeping on what exists; a step that was proven happened whether or not anybody still keeps a
+ * record of the thing it ran through. A cascade here would let a cleanup quietly delete evidence.
+ */
+schema(`
 CREATE TABLE IF NOT EXISTS attack_steps (
-  id TEXT PRIMARY KEY, engagement_id TEXT NOT NULL, run_id TEXT NOT NULL DEFAULT '',
+  id TEXT PRIMARY KEY,
+  engagement_id TEXT NOT NULL,
+  run_id TEXT NOT NULL DEFAULT '',
   -- Either end is a memory node: what existed before, and what was reached.
-  src TEXT NOT NULL, dst TEXT NOT NULL,
-  technique TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
-  severity TEXT NOT NULL DEFAULT 'info', proven INTEGER NOT NULL DEFAULT 0,
-  finding_id TEXT, evidence TEXT NOT NULL DEFAULT '', props_json TEXT NOT NULL DEFAULT '{}',
-  created_at INTEGER NOT NULL,
+  src TEXT NOT NULL,
+  dst TEXT NOT NULL,
+  technique TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL DEFAULT 'info',
+  proven BOOLEAN NOT NULL DEFAULT FALSE,
+  finding_id TEXT,
+  evidence TEXT NOT NULL DEFAULT '',
+  props_json JSONB NOT NULL DEFAULT '{}',
+  created_at BIGINT NOT NULL,
   UNIQUE (engagement_id, src, dst, technique)
 );
 CREATE INDEX IF NOT EXISTS idx_attack_steps_eng ON attack_steps(engagement_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_attack_steps_src ON attack_steps(engagement_id, src);
+CREATE INDEX IF NOT EXISTS idx_attack_steps_finding ON attack_steps(finding_id);
 `);
 
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
@@ -57,8 +71,8 @@ export interface AttackStep {
 
 const toStep = (r: Record<string, any>): AttackStep => ({
   id: r.id, engagementId: r.engagement_id, runId: r.run_id, src: r.src, dst: r.dst,
-  technique: r.technique, title: r.title, severity: r.severity, proven: !!r.proven,
-  findingId: r.finding_id ?? null, evidence: r.evidence, props: parse(r.props_json, {}), createdAt: r.created_at,
+  technique: r.technique, title: r.title, severity: r.severity, proven: bool(r.proven),
+  findingId: r.finding_id ?? null, evidence: r.evidence, props: readProps(r.props_json, {}), createdAt: Number(r.created_at),
 });
 
 /**
@@ -68,33 +82,35 @@ const toStep = (r: Record<string, any>): AttackStep => ({
  * is never quietly demoted by a later run that failed to reproduce it. Losing access is its own event — a
  * retest — and it belongs in the retest's report, not in a silent edit of the graph.
  */
-export function record(o: {
+export async function record(o: {
   engagementId: string; src: string; dst: string; technique: string;
   title?: string; severity?: Severity; proven?: boolean; findingId?: string;
   evidence?: string; runId?: string; props?: Record<string, unknown>;
-}): AttackStep {
-  const existing = get('SELECT * FROM attack_steps WHERE engagement_id=? AND src=? AND dst=? AND technique=?', o.engagementId, o.src, o.dst, o.technique);
+}): Promise<AttackStep> {
+  const existing = await one('SELECT * FROM attack_steps WHERE engagement_id=$1 AND src=$2 AND dst=$3 AND technique=$4', o.engagementId, o.src, o.dst, o.technique);
   if (existing) {
     const was = toStep(existing);
     const severity = o.severity && rank(o.severity) > rank(was.severity) ? o.severity : was.severity;
-    sqlRun(
-      'UPDATE attack_steps SET proven=?, severity=?, title=?, evidence=?, finding_id=?, props_json=? WHERE id=?',
-      was.proven || o.proven ? 1 : 0, severity, o.title || was.title,
-      o.evidence || was.evidence, o.findingId ?? was.findingId, JSON.stringify({ ...was.props, ...(o.props ?? {}) }), was.id,
+    const row = await one(
+      `UPDATE attack_steps SET proven=$1, severity=$2, title=$3, evidence=$4, finding_id=$5, props_json=$6
+       WHERE id=$7 RETURNING *`,
+      was.proven || !!o.proven, severity, o.title || was.title,
+      o.evidence || was.evidence, o.findingId ?? was.findingId, json({ ...was.props, ...(o.props ?? {}) }), was.id,
     );
-    return toStep(get('SELECT * FROM attack_steps WHERE id=?', was.id)!);
+    return toStep(row!);
   }
   const id = newId('atk_');
-  sqlRun(
-    'INSERT INTO attack_steps (id, engagement_id, run_id, src, dst, technique, title, severity, proven, finding_id, evidence, props_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  const row = await one(
+    `INSERT INTO attack_steps (id, engagement_id, run_id, src, dst, technique, title, severity, proven, finding_id, evidence, props_json, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
     id, o.engagementId, o.runId ?? '', o.src, o.dst, o.technique, o.title ?? o.technique,
-    o.severity ?? 'info', o.proven ? 1 : 0, o.findingId ?? null, o.evidence ?? '', JSON.stringify(o.props ?? {}), now(),
+    o.severity ?? 'info', !!o.proven, o.findingId ?? null, o.evidence ?? '', json(o.props ?? {}), now(),
   );
-  return toStep(get('SELECT * FROM attack_steps WHERE id=?', id)!);
+  return toStep(row!);
 }
 
-export const stepsOf = (engagementId: string): AttackStep[] =>
-  all('SELECT * FROM attack_steps WHERE engagement_id=? ORDER BY created_at', engagementId).map(toStep);
+export const stepsOf = async (engagementId: string): Promise<AttackStep[]> =>
+  (await all('SELECT * FROM attack_steps WHERE engagement_id=$1 ORDER BY created_at', engagementId)).map(toStep);
 
 export interface Path {
   steps: AttackStep[];
@@ -113,9 +129,9 @@ export interface Path {
  * Cycles are cut by never revisiting a node within one path, so a credential that unlocks a host that yields
  * the same credential does not loop.
  */
-export function paths(engagementId: string, opts: { from?: string; to?: string; maxDepth?: number; provenOnly?: boolean } = {}): Path[] {
+export async function paths(engagementId: string, opts: { from?: string; to?: string; maxDepth?: number; provenOnly?: boolean } = {}): Promise<Path[]> {
   const maxDepth = Math.min(opts.maxDepth ?? 8, 20);
-  const steps = stepsOf(engagementId).filter((s) => !opts.provenOnly || s.proven);
+  const steps = (await stepsOf(engagementId)).filter((s) => !opts.provenOnly || s.proven);
   const out = new Map<string, AttackStep[]>();
   for (const s of steps) (out.get(s.src) ?? out.set(s.src, []).get(s.src)!).push(s);
 
@@ -149,10 +165,11 @@ const summarize = (steps: AttackStep[]): Path => ({
 });
 
 /** The graph for a page: the steps, and the memory nodes at either end of them. */
-export function graph(userId: string, engagementId: string): { nodes: MemoryNode[]; steps: AttackStep[] } {
-  const steps = stepsOf(engagementId);
+export async function graph(userId: string, engagementId: string): Promise<{ nodes: MemoryNode[]; steps: AttackStep[] }> {
+  const steps = await stepsOf(engagementId);
   const ids = [...new Set(steps.flatMap((s) => [s.src, s.dst]))];
-  return { nodes: ids.map((id) => nodeById(userId, id)).filter((n): n is MemoryNode => !!n), steps };
+  const nodes = (await Promise.all(ids.map((id) => nodeById(userId, id)))).filter((n): n is MemoryNode => !!n);
+  return { nodes, steps };
 }
 
 /**
@@ -161,10 +178,13 @@ export function graph(userId: string, engagementId: string): { nodes: MemoryNode
  * Only proven paths appear. A summary that mixes in candidates is how "we think we could" becomes "we did"
  * somewhere between the graph and the client.
  */
-export function summary(userId: string, engagementId: string, max = 8): string {
-  const best = paths(engagementId, { provenOnly: true }).slice(0, max);
+export async function summary(userId: string, engagementId: string, max = 8): Promise<string> {
+  const best = (await paths(engagementId, { provenOnly: true })).slice(0, max);
   if (!best.length) return '';
-  const name = (id: string) => nodeById(userId, id)?.key ?? id;
+  // Every node on every route, looked up once: a long chain otherwise asks for the same host a dozen times.
+  const ids = [...new Set(best.flatMap((p) => [p.steps[0].src, ...p.steps.map((s) => s.dst)]))];
+  const named = new Map(await Promise.all(ids.map(async (id) => [id, (await nodeById(userId, id))?.key ?? id] as const)));
+  const name = (id: string) => named.get(id) ?? id;
   const lines = best.map((p) => {
     const route = [name(p.steps[0].src), ...p.steps.map((s) => name(s.dst))].join(' → ');
     return `- [${p.severity}] ${route}  (${p.steps.map((s) => s.technique).join(', ')})`;

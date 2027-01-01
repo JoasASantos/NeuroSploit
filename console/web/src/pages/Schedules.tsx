@@ -113,8 +113,8 @@ export function SchedulesPage() {
           <div className="text-[13px] text-ink-400">Loading…</div>
         ) : !items.length ? (
           <div className="panel p-10 text-center">
-            <div className="size-12 rounded-2xl bg-lav-400/10 grid place-items-center mx-auto mb-4">
-              <CalendarClock className="size-5 text-lav-300" />
+            <div className="size-12 rounded-xl bg-acc-400/10 grid place-items-center mx-auto mb-4">
+              <CalendarClock className="size-5 text-acc-300" />
             </div>
             <div className="text-[15px] text-ink-50 font-medium">Nothing scheduled yet</div>
             <div className="text-[13px] text-ink-300 mt-1.5 max-w-[500px] mx-auto">
@@ -141,10 +141,10 @@ export function SchedulesPage() {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.03 }}
-                className={clsx('rounded-2xl border bg-ink-850 transition', it.enabled ? 'border-white/[0.07]' : 'border-white/[0.04] opacity-75')}
+                className={clsx('rounded-xl border bg-ink-850 transition', it.enabled ? 'border-white/[0.07]' : 'border-white/[0.04] opacity-75')}
               >
                 <div className="flex items-center gap-4 p-4">
-                  <span className={clsx('size-10 rounded-xl grid place-items-center shrink-0', it.enabled && it.nextRun ? 'bg-lav-400/12 text-lav-300' : 'bg-white/[0.04] text-ink-400')}>
+                  <span className={clsx('size-10 rounded-xl grid place-items-center shrink-0', it.enabled && it.nextRun ? 'bg-acc-400/12 text-acc-300' : 'bg-white/[0.04] text-ink-400')}>
                     {it.kind === 'event' ? <Radar className="size-[18px]" /> : <CalendarClock className="size-[18px]" />}
                   </span>
                   <div className="min-w-0 flex-1">
@@ -214,7 +214,7 @@ export function SchedulesPage() {
 
 function Stat({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
-    <div className="rounded-2xl border border-white/[0.06] bg-ink-850 p-4">
+    <div className="rounded-xl border border-white/[0.06] bg-ink-850 p-4">
       <div className="text-[10.5px] uppercase tracking-wider text-ink-500">{label}</div>
       <div className="text-[20px] font-semibold text-ink-50 mt-1">{value}</div>
       <div className="text-[11.5px] text-ink-400 mt-0.5 truncate">{sub}</div>

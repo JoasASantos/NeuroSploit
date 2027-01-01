@@ -7,7 +7,7 @@ import { Markdown, toast } from '@/components/ui';
 
 const LOOK: Record<DeepFinding['status'], { label: string; cls: string }> = {
   confirmed: { label: 'Confirmed', cls: 'text-ok' },
-  new: { label: 'To check', cls: 'text-lav-300' },
+  new: { label: 'To check', cls: 'text-acc-300' },
   unproven: { label: 'Unproven', cls: 'text-warn' },
   rejected: { label: 'Rejected', cls: 'text-ink-400' },
 };

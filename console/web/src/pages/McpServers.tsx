@@ -57,7 +57,7 @@ export function McpServersPage() {
 
         {servers === null ? (
           <div className="py-16 grid place-items-center">
-            <Loader2 className="size-5 animate-spin text-lav-400" />
+            <Loader2 className="size-5 animate-spin text-acc-400" />
           </div>
         ) : (
           servers.length > 0 && (
@@ -89,14 +89,14 @@ export function McpServersPage() {
             </div>
           );
         })}
-        <div className="mt-8 rounded-2xl border border-white/[0.07] bg-ink-800/60 p-4 flex items-center gap-4">
+        <div className="mt-8 rounded-xl border border-white/[0.07] bg-ink-800/60 p-4 flex items-center gap-4">
           <div className="flex-1">
             <div className="text-[13.5px] font-medium text-ink-50">Make a server from an API <span className="text-[11px] font-normal text-ink-400 ml-1">Beta</span></div>
             <div className="text-[12px] text-ink-300 mt-1">From an OpenAPI file, documentation or the code of a project. Every tool is tested before you use it.</div>
           </div>
           <Button icon={<Plus className="size-3.5" />} onClick={() => setMaking(true)}>Make a server</Button>
         </div>
-        <div className="mt-8 rounded-2xl border border-dashed border-white/[0.1] p-4">
+        <div className="mt-8 rounded-xl border border-dashed border-white/[0.1] p-4">
           <div className="text-[11px] uppercase tracking-[0.14em] text-ink-400">Add your own server</div>
           <div className="text-[12px] text-ink-400 mt-1 mb-3">Any other MCP server: paste its URL, or the command that starts it on this machine. You can give it a logo too.</div>
           <div className="grid grid-cols-3 gap-2.5">
@@ -142,7 +142,7 @@ function PresetCard({ p, hostExec, onPick }: { p: McpPreset; hostExec: boolean; 
       disabled={blocked}
       onClick={onPick}
       title={blocked ? 'Local (stdio) servers run programs on the NeuroSploit host: only the instance owner can add them' : undefined}
-      className={clsx('text-left rounded-2xl border p-3.5 transition', blocked ? 'border-white/[0.04] opacity-50 cursor-not-allowed' : 'border-white/[0.07] bg-ink-800/60 hover:border-white/[0.14]')}
+      className={clsx('text-left rounded-xl border p-3.5 transition', blocked ? 'border-white/[0.04] opacity-50 cursor-not-allowed' : 'border-white/[0.07] bg-ink-800/60 hover:border-white/[0.14]')}
     >
       <div className="flex items-center gap-2">
         <McpLogo icon={p.logo} name={p.custom ? p.label.replace(/^Custom\s*/, '') || 'MCP' : p.label} color={p.color} />
@@ -238,7 +238,7 @@ function ServerCard({ s, preset, onChange, onEdit, onDelete }: { s: McpServer; p
   const where = s.transport === 'stdio' ? [s.config.command, ...(s.config.args || [])].join(' ') : s.config.url;
 
   return (
-    <div className={clsx('rounded-2xl border bg-ink-800/50', s.enabled ? 'border-white/[0.07]' : 'border-white/[0.04] opacity-70')}>
+    <div className={clsx('rounded-xl border bg-ink-800/50', s.enabled ? 'border-white/[0.07]' : 'border-white/[0.04] opacity-70')}>
       <div className="flex items-center gap-3 p-3.5">
         <div className="size-10 rounded-xl grid place-items-center border border-white/[0.06] bg-white/[0.04] shrink-0">
           <McpLogo logo={s.logo} icon={preset?.logo} name={s.name} color={preset?.color} size={40} />
@@ -305,7 +305,7 @@ function ServerCard({ s, preset, onChange, onEdit, onDelete }: { s: McpServer; p
                   const off = s.disabledTools.includes(t.name);
                   return (
                     <label key={t.name} title={t.description} className="flex items-start gap-2 rounded px-1.5 py-1 hover:bg-white/[0.03] cursor-pointer text-[11.5px]">
-                      <input type="checkbox" className="mt-0.5 accent-[#b79cff]" checked={!off} onChange={() => patch({ disabledTools: off ? s.disabledTools.filter((x) => x !== t.name) : [...s.disabledTools, t.name] })} />
+                      <input type="checkbox" className="mt-0.5 accent-[#45b4ff]" checked={!off} onChange={() => patch({ disabledTools: off ? s.disabledTools.filter((x) => x !== t.name) : [...s.disabledTools, t.name] })} />
                       <span className="min-w-0">
                         <span className={clsx('block font-mono truncate', off ? 'text-ink-500 line-through' : 'text-ink-100')}>{t.name}</span>
                         <span className="block text-ink-400 line-clamp-1">{t.description}</span>

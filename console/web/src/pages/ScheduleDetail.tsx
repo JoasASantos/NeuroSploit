@@ -154,7 +154,7 @@ export function ScheduleDetailPage() {
           <ArrowLeft className="size-3.5" /> Schedules
         </button>
         <div className="flex items-start gap-4 pb-6 border-b border-white/[0.06]">
-          <span className={clsx('size-12 rounded-2xl grid place-items-center shrink-0', d.enabled && d.nextRun ? 'bg-lav-400/12 text-lav-300' : 'bg-white/[0.04] text-ink-400')}>
+          <span className={clsx('size-12 rounded-xl grid place-items-center shrink-0', d.enabled && d.nextRun ? 'bg-acc-400/12 text-acc-300' : 'bg-white/[0.04] text-ink-400')}>
             <CalendarClock className="size-5" />
           </span>
           <div className="min-w-0 flex-1">
@@ -204,7 +204,7 @@ export function ScheduleDetailPage() {
             </Side>
             <Side title="Permissions" action={<IconLink onClick={() => setPerm(true)}>Change</IconLink>}>
               <div className="flex items-start gap-2.5">
-                {d.access === 'full' ? <MonitorCog className="size-4 mt-0.5 text-red-300" /> : <FolderLock className="size-4 mt-0.5 text-lav-300" />}
+                {d.access === 'full' ? <MonitorCog className="size-4 mt-0.5 text-red-300" /> : <FolderLock className="size-4 mt-0.5 text-acc-300" />}
                 <span>
                   <span className="block text-ink-100">{d.access === 'full' ? 'Whole machine' : 'Project'}</span>
                   <span className="block text-[12px] text-ink-400">{d.access === 'full' ? 'Agents run commands anywhere on this machine.' : 'Agents stay sandboxed in the project.'}</span>

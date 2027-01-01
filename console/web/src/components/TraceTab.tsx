@@ -7,8 +7,8 @@ import type { Span, SpanKind } from '@shared/trace.ts';
 
 const KIND: Record<SpanKind, { label: string; bar: string }> = {
   run: { label: 'Run', bar: 'bg-ink-400' },
-  step: { label: 'Step', bar: 'bg-lav-400' },
-  worker: { label: 'Worker', bar: 'bg-lav-300' },
+  step: { label: 'Step', bar: 'bg-acc-400' },
+  worker: { label: 'Worker', bar: 'bg-acc-300' },
   model: { label: 'Model', bar: 'bg-sky-400' },
   tool: { label: 'Tool', bar: 'bg-emerald-400' },
 };

@@ -172,7 +172,7 @@ export function WorkflowImportModal({ open, onClose, onImported }: { open: boole
               readFile(e.dataTransfer.files[0]);
             }}
             onClick={() => input.current?.click()}
-            className={clsx('rounded-xl border border-dashed p-6 text-center cursor-pointer transition', drag ? 'border-lav-400/60 bg-lav-400/[0.05]' : 'border-white/[0.1] hover:border-white/[0.2]')}
+            className={clsx('rounded-xl border border-dashed p-6 text-center cursor-pointer transition', drag ? 'border-acc-400/60 bg-acc-400/[0.05]' : 'border-white/[0.1] hover:border-white/[0.2]')}
           >
             <Upload className="size-5 text-ink-400 mx-auto" />
             <div className="mt-2 text-[13px] text-ink-100">{fileName || 'Drop a .neurosploit.json file or click to choose'}</div>
@@ -216,7 +216,7 @@ export function WorkflowImportModal({ open, onClose, onImported }: { open: boole
         {report && (
           <div className="rounded-xl border border-white/[0.07] bg-ink-800/60 p-3.5 space-y-3">
             <div className="flex items-center gap-2">
-              <Sparkles className="size-4 text-lav-300" />
+              <Sparkles className="size-4 text-acc-300" />
               <span className="text-[13.5px] font-medium text-ink-50 truncate flex-1">{report.name}</span>
               <span className="text-[11px] text-ink-400">
                 {report.steps} steps · {report.mode === 'auto' ? 'auto mode' : 'manual approvals'} · {report.access === 'full' ? 'whole machine' : 'project'}

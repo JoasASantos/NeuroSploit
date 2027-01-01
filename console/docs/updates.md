@@ -75,4 +75,4 @@ Your data lives in the `neurosploit-data` volume and is kept.
 
 ## Browser extension updates
 
-An extension loaded unpacked from a folder updates itself when NeuroSploit ships a newer version. See [Automatic updates](browser-extension.md#automatic-updates).
+

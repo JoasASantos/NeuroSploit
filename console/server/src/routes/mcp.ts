@@ -28,7 +28,7 @@ const wrap = (fn: (req: express.Request, res: express.Response) => any) => (req:
 export const mcpPublic = Router();
 
 const page = (title: string, body: string, ok: boolean) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
-<body style="font:14px system-ui;background:#0e0e10;color:#e5e5e5;display:grid;place-items:center;height:100vh;margin:0">
+<body style="font:14px system-ui;background:#0b0e12;color:#e5e5e5;display:grid;place-items:center;height:100vh;margin:0">
 <div style="text-align:center;max-width:420px"><div style="font-size:28px">${ok ? '✓' : '⚠'}</div><h3>${title}</h3><p style="color:#a1a1aa">${body}</p></div>
 <script>try{window.opener&&window.opener.postMessage({type:'neurosploit-mcp-oauth',ok:${ok}},location.origin)}catch(e){}${ok ? 'setTimeout(()=>window.close(),1200)' : ''}</script></body>`;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

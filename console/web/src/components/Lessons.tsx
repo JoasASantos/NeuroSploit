@@ -157,11 +157,11 @@ export function LessonManager() {
       ) : (
         <div className="rounded-xl border border-white/[0.07] overflow-hidden">
           <div className="min-h-10 px-3 py-1.5 flex items-center gap-2 bg-white/[0.02] border-b border-white/[0.06] text-[12px] text-ink-400">
-            <input type="checkbox" className="size-3.5 accent-lav-400 cursor-pointer" checked={allHere} aria-label="Select this page" onChange={() => setPicked((p) => { const n = new Set(p); rows.forEach((l) => (allHere ? n.delete(l.id) : n.add(l.id))); return n; })} />
+            <input type="checkbox" className="size-3.5 accent-acc-400 cursor-pointer" checked={allHere} aria-label="Select this page" onChange={() => setPicked((p) => { const n = new Set(p); rows.forEach((l) => (allHere ? n.delete(l.id) : n.add(l.id))); return n; })} />
             {chosen.length ? (
               <>
                 <span className="text-ink-100">{chosen.length} selected</span>
-                {allHere && chosen.length < found.length && <button className="text-lav-300 hover:underline" onClick={() => setPicked(new Set(found.map((l) => l.id)))}>Select all {found.length}</button>}
+                {allHere && chosen.length < found.length && <button className="text-acc-300 hover:underline" onClick={() => setPicked(new Set(found.map((l) => l.id)))}>Select all {found.length}</button>}
                 <span className="flex-1" />
                 {view === 'proposed' && <Button size="sm" variant="ghost" disabled={busy} onClick={() => run('keep')}>Keep</Button>}
                 {chosen.some((l) => l.scope !== 'user') && <Button size="sm" variant="ghost" disabled={busy} onClick={() => run('everywhere')}>Apply everywhere</Button>}
@@ -173,8 +173,8 @@ export function LessonManager() {
             {rows.map((l) => {
               const full = open === l.id;
               return (
-                <li key={l.id} className={clsx('group flex items-start gap-3 px-3 py-2.5', picked.has(l.id) ? 'bg-lav-400/[0.06]' : 'hover:bg-white/[0.02]')}>
-                  <input type="checkbox" className="size-3.5 mt-[3px] accent-lav-400 cursor-pointer shrink-0" checked={picked.has(l.id)} aria-label={`Select: ${l.text}`} onChange={() => toggle(l.id)} />
+                <li key={l.id} className={clsx('group flex items-start gap-3 px-3 py-2.5', picked.has(l.id) ? 'bg-acc-400/[0.06]' : 'hover:bg-white/[0.02]')}>
+                  <input type="checkbox" className="size-3.5 mt-[3px] accent-acc-400 cursor-pointer shrink-0" checked={picked.has(l.id)} aria-label={`Select: ${l.text}`} onChange={() => toggle(l.id)} />
                   <button type="button" aria-expanded={full} onClick={() => setOpen(full ? null : l.id)} className="min-w-0 flex-1 text-left">
                     <div className={clsx('text-[13px] text-ink-50 leading-snug break-words', !full && 'line-clamp-2')}>{l.text}</div>
                     <div className={clsx('text-[11.5px] text-ink-400 mt-1', !full && 'truncate')}>

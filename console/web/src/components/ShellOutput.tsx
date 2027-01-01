@@ -31,11 +31,11 @@ export function ShellOutput({ command, cwd, output, code, ms, stopped, truncated
       <div className="flex items-center gap-2 px-3 py-2 border-b border-white/[0.05]">
         <TerminalSquare className="size-3.5 text-ink-400 shrink-0" />
         <code className="text-[12px] text-ink-50 truncate flex-1" title={command}>
-          <span className="text-lav-300">$</span> {command}
+          <span className="text-acc-300">$</span> {command}
         </code>
         {live ? (
           <>
-            <Loader2 className="size-3.5 animate-spin text-lav-300" />
+            <Loader2 className="size-3.5 animate-spin text-acc-300" />
             {onStop && (
               <button onClick={onStop} title="Stop the command" className="h-6 px-2 rounded-md text-[11px] text-ink-300 hover:text-bad hover:bg-white/[0.05] inline-flex items-center gap-1">
                 <Square className="size-3" /> Stop
@@ -96,7 +96,7 @@ export function SuggestedCommand({ command, confirm, onRun }: { command: string;
   return (
     <div className={clsx('rounded-xl border p-3 space-y-2', confirm ? 'border-warn/30 bg-warn/[0.05]' : 'border-white/[0.07] bg-ink-800/70')}>
       <code className="block text-[12px] text-ink-50 whitespace-pre-wrap break-words">
-        <span className="text-lav-300">$</span> {command}
+        <span className="text-acc-300">$</span> {command}
       </code>
       {confirm && !ran && (
         <div className="flex items-center gap-2">

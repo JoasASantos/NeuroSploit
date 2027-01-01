@@ -8,7 +8,7 @@ import { fmtTokens, timeAgo } from '@/lib/format';
 import type { Project, SessionSummary } from '@/lib/types';
 import { Button, Modal, Popover, toast } from './ui';
 
-const COLORS = ['#b79cff', '#7cc7ff', '#5fd4a0', '#ffc66d', '#ff8a7a', '#f472b6', '#a1a1aa'];
+const COLORS = ['#45b4ff', '#7cc7ff', '#5fd4a0', '#ffc66d', '#ff8a7a', '#f472b6', '#a1a1aa'];
 
 /** Chat sidebar: project folders (each holding its sessions) and loose sessions. Sessions can be dragged into folders. */
 export function SessionSidebar({
@@ -123,7 +123,7 @@ export function SessionSidebar({
             const isOpen = open.has(p.id);
             const active = activeProjectId === p.id || items.some((s) => s.id === activeId);
             return (
-              <div key={p.id} {...dropProps(p.id)} className={clsx('rounded-lg transition', dropTarget === p.id && 'bg-lav-400/10 ring-1 ring-lav-400/40')}>
+              <div key={p.id} {...dropProps(p.id)} className={clsx('rounded-lg transition', dropTarget === p.id && 'bg-acc-400/10 ring-1 ring-acc-400/40')}>
                 <div onClick={() => toggle(p.id)} className={clsx('group flex items-center gap-1.5 rounded-lg px-2 h-8 cursor-pointer', active && !isOpen ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]')}>
                   <ChevronRight className={clsx('size-3 text-ink-400 transition-transform shrink-0', isOpen && 'rotate-90')} />
                   {isOpen ? <FolderOpen className="size-3.5 shrink-0" style={{ color: p.color }} /> : <Folder className="size-3.5 shrink-0" style={{ color: p.color }} />}
@@ -147,7 +147,7 @@ export function SessionSidebar({
                       <div className="relative space-y-0.5 pb-1 before:absolute before:left-[13px] before:top-0 before:bottom-1 before:w-px before:bg-white/[0.06]">
                         {items.map((s) => row(s, true))}
                         {!items.length && (
-                          <button onClick={() => onNew(p.id)} className="ml-6 my-1 text-[11.5px] text-ink-400 hover:text-lav-300 inline-flex items-center gap-1">
+                          <button onClick={() => onNew(p.id)} className="ml-6 my-1 text-[11.5px] text-ink-400 hover:text-acc-300 inline-flex items-center gap-1">
                             <Plus className="size-3" /> Start a session
                           </button>
                         )}
@@ -161,7 +161,7 @@ export function SessionSidebar({
         </div>
 
         {/* loose sessions */}
-        <div {...dropProps(null)} className={clsx('rounded-lg transition min-h-16', dropTarget === '__none' && 'bg-lav-400/10 ring-1 ring-lav-400/40')}>
+        <div {...dropProps(null)} className={clsx('rounded-lg transition min-h-16', dropTarget === '__none' && 'bg-acc-400/10 ring-1 ring-acc-400/40')}>
           <div className="px-1 pb-1 label">Sessions</div>
           <div className="space-y-0.5">{loose.map((s) => row(s))}</div>
           {!sessions.length && <div className="text-[12px] text-ink-400 px-3 py-6 text-center">Your sessions appear here.</div>}
@@ -357,7 +357,7 @@ function ProjectModal({ value, onClose, onSaved }: { value: Project | 'new' | nu
 }
 
 const STATUS: Record<string, { label: string; dot: string; text: string }> = {
-  planning: { label: 'Planning', dot: 'bg-lav-300', text: 'text-lav-300' },
+  planning: { label: 'Planning', dot: 'bg-acc-300', text: 'text-acc-300' },
   running: { label: 'Running', dot: 'bg-sky-400', text: 'text-sky-300' },
   waiting: { label: 'Needs you', dot: 'bg-amber-400', text: 'text-amber-300' },
   completed: { label: 'Completed', dot: 'bg-ok', text: 'text-ok' },

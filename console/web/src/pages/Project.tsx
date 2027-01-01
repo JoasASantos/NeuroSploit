@@ -46,7 +46,7 @@ interface Overview {
 }
 
 type Tab = 'overview' | 'code' | 'timeline' | 'memory' | 'git';
-const KIND = { A: 'text-ok', C: 'text-lav-300', D: 'text-bad' } as const;
+const KIND = { A: 'text-ok', C: 'text-acc-300', D: 'text-bad' } as const;
 const SOURCE = { run: 'Run', edit: 'Edit', import: 'Imported' } as const;
 
 export function ProjectPage() {
@@ -86,7 +86,7 @@ export function ProjectPage() {
     <div className="h-full flex flex-col min-h-0">
       <div className="shrink-0 px-8 pt-7 pb-0 border-b border-white/[0.06]">
         <div className="flex items-start gap-4">
-          <span className="size-11 rounded-2xl grid place-items-center shrink-0" style={{ background: p.color + '1f' }}>
+          <span className="size-11 rounded-xl grid place-items-center shrink-0" style={{ background: p.color + '1f' }}>
             <Folder className="size-5" style={{ color: p.color }} />
           </span>
           <div className="min-w-0 flex-1">
@@ -96,7 +96,7 @@ export function ProjectPage() {
               <div className="mt-1 flex items-center gap-2 text-[12px] text-ink-300">
                 <span className="font-mono truncate" title="Linked folder: run changes are written here, and edits made here are picked up before each run">{p.folder}</span>
                 <button
-                  className="text-lav-300 hover:underline shrink-0"
+                  className="text-acc-300 hover:underline shrink-0"
                   onClick={() =>
                     api
                       .post<{ changed: number }>(`/projects/${projectId}/sync`)
@@ -164,7 +164,7 @@ export function ProjectPage() {
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
-              className={clsx('h-9 px-3 text-[12.5px] border-b-2 -mb-px transition', tab === t.key ? 'border-lav-400 text-ink-50' : 'border-transparent text-ink-400 hover:text-ink-100')}
+              className={clsx('h-9 px-3 text-[12.5px] border-b-2 -mb-px transition', tab === t.key ? 'border-acc-400 text-ink-50' : 'border-transparent text-ink-400 hover:text-ink-100')}
             >
               {t.label}
               {t.count !== undefined && <span className="ml-1.5 text-ink-500">{t.count}</span>}
@@ -207,8 +207,8 @@ function OverviewTab({ ov, onTab, onNewChat }: { ov: Overview; onTab: (t: Tab) =
           ) : (
             <Empty text="No chats yet." action={<Button size="sm" onClick={onNewChat} icon={<Plus className="size-3" />}>Start the first chat</Button>} />
           )}
-          <div className="mt-4 rounded-xl border border-lav-400/15 bg-lav-400/[0.04] p-3.5 text-[12px] text-ink-300 leading-relaxed">
-            <b className="text-ink-100 font-medium">Tip:</b> split a big application across chats — “Architecture”, “Backend”, “Frontend”, “Payments”… Each new chat sees the project's code and memory, and you can type <span className="font-mono text-lav-300">@</span> in the chat box to pull in another chat's decisions and results.
+          <div className="mt-4 rounded-xl border border-acc-400/15 bg-acc-400/[0.04] p-3.5 text-[12px] text-ink-300 leading-relaxed">
+            <b className="text-ink-100 font-medium">Tip:</b> split a big application across chats — “Architecture”, “Backend”, “Frontend”, “Payments”… Each new chat sees the project's code and memory, and you can type <span className="font-mono text-acc-300">@</span> in the chat box to pull in another chat's decisions and results.
           </div>
         </section>
         <section className="space-y-6">
@@ -253,7 +253,7 @@ function Heading({ icon: I, title, sub, action }: { icon: any; title: string; su
     <div className="flex items-end gap-2 mb-2.5">
       <div>
         <div className="flex items-center gap-1.5 text-[13.5px] font-medium text-ink-50">
-          <I className="size-4 text-lav-300" /> {title}
+          <I className="size-4 text-acc-300" /> {title}
         </div>
         <div className="text-[11.5px] text-ink-400 mt-0.5">{sub}</div>
       </div>
@@ -262,7 +262,7 @@ function Heading({ icon: I, title, sub, action }: { icon: any; title: string; su
   );
 }
 const LinkBtn = ({ onClick, children }: { onClick: () => void; children: React.ReactNode }) => (
-  <button onClick={onClick} className="text-[11.5px] text-lav-300 hover:text-lav-200">
+  <button onClick={onClick} className="text-[11.5px] text-acc-300 hover:text-acc-200">
     {children} →
   </button>
 );
@@ -277,9 +277,9 @@ function ChangeRow({ c, open, onClick }: { c: Change; open?: boolean; onClick?: 
   const counts = { A: 0, C: 0, D: 0 };
   for (const f of c.files) counts[f.kind]++;
   return (
-    <div onClick={onClick} className={clsx('rounded-xl border px-3.5 py-2.5', open ? 'border-lav-400/30 bg-ink-800' : 'border-white/[0.06] bg-ink-850', onClick && 'cursor-pointer hover:bg-ink-800')}>
+    <div onClick={onClick} className={clsx('rounded-xl border px-3.5 py-2.5', open ? 'border-acc-400/30 bg-ink-800' : 'border-white/[0.06] bg-ink-850', onClick && 'cursor-pointer hover:bg-ink-800')}>
       <div className="flex items-center gap-2">
-        <span className={clsx('text-[10px] font-medium rounded px-1.5 py-px shrink-0', c.source === 'run' ? 'bg-lav-400/15 text-lav-200' : c.source === 'edit' ? 'bg-warn/15 text-warn' : 'bg-white/[0.06] text-ink-300')}>{SOURCE[c.source]}</span>
+        <span className={clsx('text-[10px] font-medium rounded px-1.5 py-px shrink-0', c.source === 'run' ? 'bg-acc-400/15 text-acc-200' : c.source === 'edit' ? 'bg-warn/15 text-warn' : 'bg-white/[0.06] text-ink-300')}>{SOURCE[c.source]}</span>
         <span className="text-[12.5px] text-ink-50 truncate">{c.summary}</span>
         <span className="ml-auto text-[10.5px] text-ink-500 shrink-0">{timeAgo(c.createdAt)}</span>
       </div>
@@ -287,7 +287,7 @@ function ChangeRow({ c, open, onClick }: { c: Change; open?: boolean; onClick?: 
         {c.sessionTitle && <span className="truncate">in “{c.sessionTitle}”</span>}
         <span className="ml-auto shrink-0 font-mono">
           {counts.A > 0 && <span className="text-ok">+{counts.A} </span>}
-          {counts.C > 0 && <span className="text-lav-300">~{counts.C} </span>}
+          {counts.C > 0 && <span className="text-acc-300">~{counts.C} </span>}
           {counts.D > 0 && <span className="text-bad">−{counts.D}</span>}
         </span>
       </div>
@@ -363,7 +363,7 @@ function Timeline({ projectId, changes, onChanged }: { projectId: string; change
               <div className="w-full flex items-center gap-2 px-1 pb-1">
                 <span className="text-[12px] text-ink-300 truncate">{changes.find((c) => c.id === detail.id)?.summary}</span>
                 {detail.id !== changes[0]?.id && (
-                  <button className="ml-auto shrink-0 text-xs text-lav-300" onClick={() => setPreview(!preview)}>
+                  <button className="ml-auto shrink-0 text-xs text-acc-300" onClick={() => setPreview(!preview)}>
                     {preview ? 'Back to change' : 'Compare with current'}
                   </button>
                 )}
@@ -451,12 +451,12 @@ function MemoryTab({ projectId, notes, onChange }: { projectId: string; notes: N
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.02 }}
-                className={clsx('group rounded-2xl border p-4', n.kind === 'brief' ? 'border-lav-400/30 bg-lav-400/[0.05]' : 'border-white/[0.06] bg-ink-850', n.archived && 'opacity-55')}
+                className={clsx('group rounded-xl border p-4', n.kind === 'brief' ? 'border-acc-400/30 bg-acc-400/[0.05]' : 'border-white/[0.06] bg-ink-850', n.archived && 'opacity-55')}
               >
                 <div className="flex items-center gap-2">
-                  <Brain className="size-3.5 text-lav-300" />
+                  <Brain className="size-3.5 text-acc-300" />
                   <span className="text-[13.5px] font-medium text-ink-50">{n.title}</span>
-                  {n.kind === 'brief' && <span className="text-[10px] rounded bg-lav-400/15 text-lav-200 px-1.5 py-px">Brief</span>}
+                  {n.kind === 'brief' && <span className="text-[10px] rounded bg-acc-400/15 text-acc-200 px-1.5 py-px">Brief</span>}
                   {n.pinned && n.kind !== 'brief' && <span className="text-[10px] rounded bg-white/[0.07] text-ink-200 px-1.5 py-px">Pinned</span>}
                   {n.archived && <span className="text-[10px] rounded bg-white/[0.05] text-ink-400 px-1.5 py-px">Archived</span>}
                   <span className="text-[10.5px] text-ink-500">
@@ -613,7 +613,7 @@ function GitTab({ projectId, onImported }: { projectId: string; onImported: () =
             <div className="rounded-xl border border-white/[0.06] divide-y divide-white/[0.05] bg-ink-850">
               {g.commits.map((c) => (
                 <div key={c.sha} className="flex items-center gap-3 px-3.5 py-2.5">
-                  <span className="font-mono text-[11px] text-lav-300 shrink-0">{c.sha}</span>
+                  <span className="font-mono text-[11px] text-acc-300 shrink-0">{c.sha}</span>
                   <span className="text-[12.5px] text-ink-100 truncate flex-1">{c.message}</span>
                   <span className="text-[10.5px] text-ink-500 font-mono shrink-0">{c.stat.replace(/ files? changed/, 'f').replace(/ insertions?\(\+\)/, '+').replace(/ deletions?\(-\)/, '−')}</span>
                   <span className="text-[10.5px] text-ink-500 shrink-0 w-16 text-right">{timeAgo(c.at)}</span>

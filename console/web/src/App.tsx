@@ -35,7 +35,7 @@ function Protected() {
   if (!booted)
     return (
       <div className="h-full grid place-items-center">
-        <Spinner className="size-5 text-lav-400" />
+        <Spinner className="size-5 text-acc-400" />
       </div>
     );
   if (!user) return <Navigate to="/login" replace />;

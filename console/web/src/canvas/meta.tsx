@@ -4,7 +4,7 @@ import { uid } from '@/lib/format';
 
 export const NODE_META: Record<NodeType, { label: string; icon: any; color: string; hint: string }> = {
   trigger: { label: 'Trigger', icon: Zap, color: '#f5a524', hint: 'Start a run manually, on a schedule or via webhook' },
-  agent: { label: 'Agent', icon: Bot, color: '#b79cff', hint: 'An LLM agent with its own prompt, model, tools and workers' },
+  agent: { label: 'Agent', icon: Bot, color: '#45b4ff', hint: 'An LLM agent with its own prompt, model, tools and workers' },
   tool: { label: 'Tool', icon: Wrench, color: '#5ec8e0', hint: 'Run a deterministic tool (HTTP, DNS, TLS, scans…)' },
   condition: { label: 'Condition', icon: GitBranch, color: '#f472b6', hint: 'Branch on an LLM judgement, keyword or regex' },
   approval: { label: 'Approval', icon: Hand, color: '#f5a524', hint: 'Pause until a human approves' },

@@ -82,7 +82,7 @@ export function Budgets() {
               </span>
             </div>
             <div className="h-1.5 rounded-full bg-white/[0.05] overflow-hidden mt-1">
-              <div className={clsx('h-full rounded-full', b.used >= 1 ? 'bg-bad' : b.used >= 0.8 ? 'bg-warn' : 'bg-lav-400')} style={{ width: `${Math.min(100, b.used * 100)}%` }} />
+              <div className={clsx('h-full rounded-full', b.used >= 1 ? 'bg-bad' : b.used >= 0.8 ? 'bg-warn' : 'bg-acc-400')} style={{ width: `${Math.min(100, b.used * 100)}%` }} />
             </div>
           </div>
         ))}

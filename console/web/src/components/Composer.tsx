@@ -288,8 +288,8 @@ export function Composer({
   return (
     <div
       className={clsx(
-        '@container relative rounded-2xl border bg-ink-800 transition',
-        drag ? 'border-lav-400/60 ring-4 ring-lav-400/10' : 'border-white/[0.08] focus-within:border-lav-400/40 focus-within:ring-4 focus-within:ring-lav-400/[0.06]',
+        '@container relative rounded-xl border bg-ink-800 transition',
+        drag ? 'border-acc-400/60 ring-4 ring-acc-400/10' : 'border-white/[0.08] focus-within:border-acc-400/40 focus-within:ring-4 focus-within:ring-acc-400/[0.06]',
       )}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -378,7 +378,7 @@ export function Composer({
               {!matches.length && (
                 <div className="px-3 py-4 text-[12px] text-ink-400 text-center">
                   {skills.length ? 'No matching skill.' : 'Your skill library is empty.'}{' '}
-                  <button onMouseDown={(e) => (e.preventDefault(), nav('/skills'))} className="text-lav-300 hover:text-lav-200">
+                  <button onMouseDown={(e) => (e.preventDefault(), nav('/skills'))} className="text-acc-300 hover:text-acc-200">
                     {skills.length ? 'Manage skills' : 'Create one'} →
                   </button>
                 </div>
@@ -412,8 +412,8 @@ export function Composer({
                   onMouseEnter={() => setHi(i)}
                   className={clsx('w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left', i === hi ? 'bg-white/[0.07]' : '')}
                 >
-                  <span className="size-6 rounded-md grid place-items-center shrink-0 bg-lav-400/15">
-                    {m.file ? <File className="size-3 text-lav-300" /> : <MessageSquare className="size-3 text-lav-300" />}
+                  <span className="size-6 rounded-md grid place-items-center shrink-0 bg-acc-400/15">
+                    {m.file ? <File className="size-3 text-acc-300" /> : <MessageSquare className="size-3 text-acc-300" />}
                   </span>
                   <span className="text-[12.5px] text-ink-50 truncate">{m.title}</span>
                   {m.sub && <span className="ml-auto pl-2 text-[11px] text-ink-400 shrink-0">{m.sub}</span>}
@@ -426,7 +426,7 @@ export function Composer({
       </AnimatePresence>
 
       {drag && (
-        <div className="absolute inset-0 z-20 rounded-2xl bg-ink-900/80 grid place-items-center text-[13px] text-lav-200 pointer-events-none">
+        <div className="absolute inset-0 z-20 rounded-xl bg-ink-900/80 grid place-items-center text-[13px] text-acc-200 pointer-events-none">
           <span className="inline-flex items-center gap-2">
             <UploadIcon className="size-4" /> Drop files to attach
           </span>
@@ -446,7 +446,7 @@ export function Composer({
                   f.status === 'error' ? 'border-bad/30 bg-bad/[0.06] text-bad' : 'border-white/[0.08] bg-ink-750 text-ink-100',
                 )}
               >
-                {f.status === 'uploading' ? <Loader2 className="size-3.5 animate-spin text-lav-300 shrink-0" /> : <I className="size-3.5 shrink-0 text-ink-300" />}
+                {f.status === 'uploading' ? <Loader2 className="size-3.5 animate-spin text-acc-300 shrink-0" /> : <I className="size-3.5 shrink-0 text-ink-300" />}
                 <span className="truncate">{f.name}</span>
                 <span className="text-ink-400 shrink-0">{f.status === 'error' ? 'failed' : fmtSize(f.size)}</span>
                 <button onClick={() => setFiles((x) => x.filter((p) => p.key !== f.key))} className="size-5 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.08] shrink-0">
@@ -460,7 +460,7 @@ export function Composer({
 
       {/^!/.test(value) && (
         <div className="px-4 pt-2.5 -mb-1 text-[11px] text-ink-400 flex items-center gap-1.5">
-          <span className="rounded bg-lav-400/15 text-lav-200 font-mono px-1.5 py-px">!</span>
+          <span className="rounded bg-acc-400/15 text-acc-200 font-mono px-1.5 py-px">!</span>
           Shell command — runs on this machine in the chat's folder (like the Terminal tab); <code className="text-ink-300">cd</code> sticks.
         </div>
       )}
@@ -517,7 +517,7 @@ export function Composer({
       {(used.length > 0 || refsUsed.length > 0) && (
         <div className="flex flex-wrap gap-1 px-3 -mt-1 pb-1.5">
           {refsUsed.map((r) => (
-            <span key={r.id} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] bg-lav-400/12 text-lav-200">
+            <span key={r.id} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] bg-acc-400/12 text-acc-200">
               <AtSign className="size-2.5" /> {r.title}
             </span>
           ))}

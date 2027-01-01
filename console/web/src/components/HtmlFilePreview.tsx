@@ -21,7 +21,7 @@ export function HtmlFilePreview({ src, className, toolbar = true }: { src: strin
   }, []);
   const W = 1920, H = 1080;
   const scale = size.w && size.h ? Math.min(size.w / W, size.h / H) : 0;
-  const btn = (on: boolean) => clsx('h-6 px-2 rounded inline-flex items-center gap-1 text-[11px]', on ? 'bg-lav-400/15 text-lav-200' : 'text-ink-300 hover:bg-white/[0.06]');
+  const btn = (on: boolean) => clsx('h-6 px-2 rounded inline-flex items-center gap-1 text-[11px]', on ? 'bg-acc-400/15 text-acc-200' : 'text-ink-300 hover:bg-white/[0.06]');
   return (
     <div className={clsx('h-full flex flex-col min-h-0', className)}>
       {toolbar && (

@@ -84,7 +84,7 @@ export function ScheduleEditor({ value, onChange, compact }: { value: Schedule |
                   const nextDays = on ? days.filter((x) => x !== d) : [...days, d];
                   if (nextDays.length) set({ days: nextDays, day: undefined });
                 }}
-                className={clsx('flex-1 h-7 rounded-md text-[11px] font-medium transition', on ? 'bg-lav-400 text-ink-950' : 'bg-ink-750 text-ink-300 hover:text-ink-100')}
+                className={clsx('flex-1 h-7 rounded-md text-[11px] font-medium transition', on ? 'bg-acc-400 text-ink-950' : 'bg-ink-750 text-ink-300 hover:text-ink-100')}
               >
                 {d}
               </button>

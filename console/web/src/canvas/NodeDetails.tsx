@@ -23,7 +23,7 @@ export function NodeDetails({ node, run, runId, onClose, onPreview, focusWorkerI
           animate={{ x: 0, opacity: 1 }}
           exit={{ x: 24, opacity: 0 }}
           transition={{ type: 'spring', stiffness: 420, damping: 36 }}
-          className="absolute top-3 right-3 bottom-3 z-20 w-[min(460px,calc(100%-24px))] rounded-2xl border border-white/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-[0_24px_80px_-20px_rgba(0,0,0,.9)] flex flex-col min-h-0"
+          className="absolute top-3 right-3 bottom-3 z-20 w-[min(460px,calc(100%-24px))] rounded-xl border border-white/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-[0_24px_80px_-20px_rgba(0,0,0,.9)] flex flex-col min-h-0"
           onClick={(e) => e.stopPropagation()}
         >
           {node.type === 'agent' && runId && run && ['running', 'waiting', 'failed', 'cancelled'].includes(run.status) && !['running', 'done'].includes(run.nodes[node.id]?.status || '') && (
@@ -117,7 +117,7 @@ function Body({ node, st, run, runId, onClose, onPreview, focusWorkerId }: { nod
             text ? (
               <div className="flex items-center gap-1">
                 {st?.html && onPreview && (
-                  <button onClick={onPreview} className="h-6 px-2 rounded-md text-[11px] text-lav-300 hover:bg-lav-400/10 inline-flex items-center gap-1">
+                  <button onClick={onPreview} className="h-6 px-2 rounded-md text-[11px] text-acc-300 hover:bg-acc-400/10 inline-flex items-center gap-1">
                     <Globe className="size-3" /> Preview
                   </button>
                 )}
@@ -225,13 +225,13 @@ function ChangeModel({ node, runId }: { node: GraphNode; runId: string }) {
     }
   };
   return (
-    <div className="mx-4 mt-3 rounded-xl border border-lav-400/20 bg-lav-400/[0.05] p-3 space-y-2 shrink-0">
-      <div className="text-[11.5px] text-lav-200">Model for this step (it hasn’t started yet)</div>
+    <div className="mx-4 mt-3 rounded-xl border border-acc-400/20 bg-acc-400/[0.05] p-3 space-y-2 shrink-0">
+      <div className="text-[11.5px] text-acc-200">Model for this step (it hasn’t started yet)</div>
       <div className={busy ? 'opacity-60 pointer-events-none' : ''}>
         <ModelPicker providerId={ref.providerId} model={ref.model} onChange={(p, m) => apply(p || undefined, m || undefined)} />
       </div>
       <label className="flex items-center gap-2 text-[11.5px] text-ink-300 cursor-pointer">
-        <input type="checkbox" className="accent-[#b79cff]" checked={save} onChange={(e) => setSave(e.target.checked)} />
+        <input type="checkbox" className="accent-[#45b4ff]" checked={save} onChange={(e) => setSave(e.target.checked)} />
         Also save it in the workflow (next runs and reuse in other projects)
       </label>
     </div>
@@ -263,7 +263,7 @@ function RedoStep({ node, runId }: { node: GraphNode; runId: string }) {
           <div className="min-w-0 flex-1 text-[11.5px] text-ink-300">Redo this step and its dependents?
             {node.type === 'agent' && <input className="mt-1 w-full rounded bg-ink-800 px-2 py-1" maxLength={2000} value={guidance} onChange={e => setGuidance(e.target.value)} placeholder="Optional instructions" />}
           </div>
-          <button disabled={busy} onClick={go} className="h-7 px-2.5 rounded-md text-[12px] bg-lav-400/20 text-lav-100 hover:bg-lav-400/30">Redo</button>
+          <button disabled={busy} onClick={go} className="h-7 px-2.5 rounded-md text-[12px] bg-acc-400/20 text-acc-100 hover:bg-acc-400/30">Redo</button>
           <button onClick={() => setConfirm(false)} className="h-7 px-2.5 rounded-md text-[12px] text-ink-300 hover:bg-white/[0.06]">Cancel</button>
         </>
       ) : (

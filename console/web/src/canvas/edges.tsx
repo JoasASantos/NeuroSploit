@@ -20,12 +20,12 @@ export const FlowEdge = memo(function FlowEdge(p: EdgeProps) {
   const dead = (src?.status === 'done' && !taken) || tgt?.status === 'skipped';
   const reveal = (p.data as any)?.reveal;
 
-  const color = active || traversed ? '#b79cff' : p.selected ? '#cdbcff' : '#4a4a53';
+  const color = active || traversed ? '#45b4ff' : p.selected ? '#93d4ff' : '#4a4a53';
   const branchColor = handle === 'true' || handle === 'approved' ? '#5ee08f' : handle === 'false' || handle === 'rejected' ? '#ff6b6b' : null;
 
   return (
     <>
-      {active && <path d={path} fill="none" stroke="#b79cff" strokeWidth={8} strokeOpacity={0.18} style={{ filter: 'blur(4px)' }} />}
+      {active && <path d={path} fill="none" stroke="#45b4ff" strokeWidth={8} strokeOpacity={0.18} style={{ filter: 'blur(4px)' }} />}
       <BaseEdge
         id={p.id}
         path={path}
@@ -40,7 +40,7 @@ export const FlowEdge = memo(function FlowEdge(p: EdgeProps) {
       />
       {active && <path d={path} fill="none" stroke="#f2ecff" strokeWidth={2} className="edge-flow" strokeLinecap="round" />}
       {active && (
-        <circle r="3.5" fill="#f2ecff" style={{ filter: 'drop-shadow(0 0 6px #b79cff)' }}>
+        <circle r="3.5" fill="#f2ecff" style={{ filter: 'drop-shadow(0 0 6px #45b4ff)' }}>
           <animateMotion dur="1.3s" repeatCount="indefinite" path={path} />
         </circle>
       )}

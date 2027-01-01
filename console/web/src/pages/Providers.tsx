@@ -60,7 +60,7 @@ export function ProvidersPage() {
               <PresetTile key={p.kind} p={p} onClick={() => setAdding(p)} added={providers.some((x) => x.kind === p.kind)} />
             ))}
         </div>
-        <button onClick={() => setAdding(true)} className="mt-3 text-[12.5px] text-lav-300 hover:text-lav-200">
+        <button onClick={() => setAdding(true)} className="mt-3 text-[12.5px] text-acc-300 hover:text-acc-200">
           Browse all {presets.filter((p) => p.kind !== 'sandbox' && !p.hidden).length} providers →
         </button>
       </div>
@@ -208,14 +208,14 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
     loading: { cls: 'text-ink-400 bg-white/[0.03]', icon: <Loader2 className="size-3 animate-spin" />, text: 'Checking…' },
     missing: { cls: 'text-ink-400 bg-white/[0.03]', icon: <CircleDashed className="size-3" />, text: 'Not installed' },
     signin: { cls: 'text-warn bg-warn/10', icon: <LogIn className="size-3" />, text: 'Sign-in needed' },
-    ready: { cls: 'text-lav-300 bg-lav-400/10', icon: <Check className="size-3" />, text: 'Ready' },
+    ready: { cls: 'text-acc-300 bg-acc-400/10', icon: <Check className="size-3" />, text: 'Ready' },
     connected: { cls: 'text-ok bg-ok/10', icon: <Check className="size-3" />, text: 'Connected' },
   }[state];
 
   return (
     <div
       className={clsx(
-        'relative h-full rounded-2xl border p-3.5 flex gap-3 transition overflow-hidden',
+        'relative h-full rounded-xl border p-3.5 flex gap-3 transition overflow-hidden',
         state === 'connected' ? 'border-ok/20 bg-ok/[0.025]' : state === 'missing' ? 'border-white/[0.05] bg-ink-850/40' : 'border-white/[0.07] bg-ink-800/60',
       )}
     >
@@ -324,7 +324,7 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="text-[14px] font-medium text-ink-50">{p.name}</span>
-            {p.builtin && <span className="text-[10px] uppercase tracking-wider text-lav-300 bg-lav-400/10 rounded px-1.5 py-0.5">Simulated</span>}
+            {p.builtin && <span className="text-[10px] uppercase tracking-wider text-acc-300 bg-acc-400/10 rounded px-1.5 py-0.5">Simulated</span>}
             {isCli && <span className="text-[10px] uppercase tracking-wider text-ok bg-ok/10 rounded px-1.5 py-0.5">Subscription</span>}
           </div>
           <div className="text-[11.5px] text-ink-400 truncate">
@@ -423,7 +423,7 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
               const st = live[m.id]?.status || m.status;
               const note = live[m.id]?.note || m.note;
               return (
-                <div key={m.id} title={note || undefined} className={clsx('group flex items-center gap-2.5 rounded-lg border px-3 py-2', isDef ? 'border-lav-400/40 bg-lav-400/[0.06]' : 'border-white/[0.05] bg-ink-800/50', st === 'unavailable' && 'opacity-45')}>
+                <div key={m.id} title={note || undefined} className={clsx('group flex items-center gap-2.5 rounded-lg border px-3 py-2', isDef ? 'border-acc-400/40 bg-acc-400/[0.06]' : 'border-white/[0.05] bg-ink-800/50', st === 'unavailable' && 'opacity-45')}>
                   <ProviderGlyph color={p.color} logo={modelLogo(m.id) || p.logo} className="!size-4" />
                   <div className="min-w-0 flex-1">
                     <div className="text-[12.5px] text-ink-50 truncate flex items-center gap-1.5">
@@ -438,7 +438,7 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
                     </div>
                   </div>
                   {isDef ? (
-                    <span className="text-[10.5px] text-lav-300 inline-flex items-center gap-1">
+                    <span className="text-[10.5px] text-acc-300 inline-flex items-center gap-1">
                       <Check className="size-3" /> default
                     </span>
                   ) : (
@@ -644,7 +644,7 @@ function AddProvider({ open, initial, onClose, presets, onAdded, providers }: { 
                 <div className="flex items-center justify-between">
                   <label className="label">API key {!preset.keyRequired && <span className="normal-case tracking-normal text-ink-400">(optional)</span>}</label>
                   {preset.docs && (
-                    <a href={preset.docs} target="_blank" rel="noreferrer" className="text-[11px] text-lav-300 inline-flex items-center gap-1">
+                    <a href={preset.docs} target="_blank" rel="noreferrer" className="text-[11px] text-acc-300 inline-flex items-center gap-1">
                       Get a key <ExternalLink className="size-3" />
                     </a>
                   )}

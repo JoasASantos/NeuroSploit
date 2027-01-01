@@ -93,7 +93,7 @@ export function ReviseBar({ name, content, sel, onApply, workflowId }: { name: s
           </>
         ) : (
           <>
-            <WandSparkles className="size-3.5 text-lav-300 shrink-0" />
+            <WandSparkles className="size-3.5 text-acc-300 shrink-0" />
             <span className="text-[11.5px] text-ink-400 shrink-0 tabular-nums">{lines} line{lines === 1 ? '' : 's'}</span>
             <input className="field flex-1 !h-8 !text-[12.5px]" value={ask} disabled={busy} maxLength={4000} onChange={(e) => setAsk(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void send()} placeholder="Change just this part: what should be different?" aria-label="What should change in the selection" />
             {busy ? <Button size="sm" variant="ghost" onClick={close}><Loader2 className="size-3.5 animate-spin" /> Cancel</Button> : <Button size="sm" variant="secondary" disabled={ask.trim().length < 2} onClick={() => void send()} icon={<ArrowUp className="size-3.5" />}>Ask</Button>}
@@ -135,7 +135,7 @@ export function TextReviser({ name, text, onSave, onClose, workflowId }: { name:
         </div>
       </div>
       <textarea
-        className="flex-1 min-h-0 w-full resize-none bg-transparent p-4 outline-none font-mono text-[12.5px] leading-relaxed text-ink-100 selection:bg-lav-400/30"
+        className="flex-1 min-h-0 w-full resize-none bg-transparent p-4 outline-none font-mono text-[12.5px] leading-relaxed text-ink-100 selection:bg-acc-400/30"
         value={draft}
         spellCheck={false}
         aria-label={name}

@@ -51,7 +51,7 @@ Tools and integrations
 - [Agent tools](tools.md): web, downloads, commands, scripts that make many tool calls, the media pipeline, image generation and browser control.
 - [Skills](skills.md): reusable instructions invoked with `/name`.
 - [MCP servers](mcp.md): giving agents the tools of Model Context Protocol servers.
-- [Browser extension](browser-extension.md): letting agents work in your Chrome or Firefox.
+- [The browser](browser.md): the headless browser agents drive, and how to send it through a proxy.
 - [Remote access and notifications](remote-and-notifications.md): notification channels, remote approvals and tunnels.
 
 Administration

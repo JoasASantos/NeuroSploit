@@ -28,7 +28,7 @@ export function BoardTab({ board, live }: { board: Board; live: boolean }) {
                   {list.map((t) => (
                     <li key={t.id} className="flex gap-2 py-2">
                       <span className="mt-0.5 shrink-0">
-                        {t.state === 'done' ? <Check className="size-3.5 text-ok" /> : t.state === 'working' ? <Loader2 className={clsx('size-3.5 text-lav-300', live && 'animate-spin')} /> : <Circle className="size-3.5 text-ink-500" />}
+                        {t.state === 'done' ? <Check className="size-3.5 text-ok" /> : t.state === 'working' ? <Loader2 className={clsx('size-3.5 text-acc-300', live && 'animate-spin')} /> : <Circle className="size-3.5 text-ink-500" />}
                       </span>
                       <div className="min-w-0">
                         <div className="text-[12.5px] text-ink-100 break-words">{t.title}</div>

@@ -169,7 +169,7 @@ export function Inspector({
                   { value: 'code', label: 'Code' },
                 ]}
               />
-              {d.outputFormat === 'html' && <div className="text-[11px] text-lav-300/90 mt-1.5">Renders live in the embedded browser while it streams.</div>}
+              {d.outputFormat === 'html' && <div className="text-[11px] text-acc-300/90 mt-1.5">Renders live in the embedded browser while it streams.</div>}
             </Field>
 
             <Field label="Tools" hint={`${(d.tools || []).length} enabled`}>
@@ -195,7 +195,7 @@ export function Inspector({
                   })}
                 </div>
               ) : (
-                <a href="/skills" className="text-[11.5px] text-lav-300 hover:text-lav-200">Create skills in the library →</a>
+                <a href="/skills" className="text-[11.5px] text-acc-300 hover:text-acc-200">Create skills in the library →</a>
               )}
             </Field>
 

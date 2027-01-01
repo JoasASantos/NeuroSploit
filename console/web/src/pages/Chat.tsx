@@ -649,7 +649,7 @@ export function ChatPage() {
                 <div key={q.id} className="flex items-center gap-2 rounded-lg bg-white/[0.02] px-2 py-1.5">
                   <span className="text-[10.5px] font-mono text-ink-500">{i + 1}</span>
                   <span className="text-[12px] text-ink-200 truncate flex-1" title={q.content}>{q.content}</span>
-                  <button title="Send now — don't wait: the current planning stops and both prompts are handled together" onClick={() => sendNow(q.id)} className="h-6 px-1.5 rounded-md text-[11px] text-lav-300 hover:text-lav-200 hover:bg-lav-400/10 inline-flex items-center gap-1">
+                  <button title="Send now — don't wait: the current planning stops and both prompts are handled together" onClick={() => sendNow(q.id)} className="h-6 px-1.5 rounded-md text-[11px] text-acc-300 hover:text-acc-200 hover:bg-acc-400/10 inline-flex items-center gap-1">
                     <Zap className="size-3" /> Send now
                   </button>
                   <button title="Edit (remove from the queue and put it in the box)" onClick={() => (setInput(q.content), unqueue(q.id))} className="text-ink-400 hover:text-ink-100">
@@ -713,7 +713,7 @@ export function ChatPage() {
       {/* resize divider */}
       {!chatCollapsed && (
         <div
-          className="w-1 shrink-0 cursor-col-resize group relative hover:bg-lav-400/20 active:bg-lav-400/30 transition"
+          className="w-1 shrink-0 cursor-col-resize group relative hover:bg-acc-400/20 active:bg-acc-400/30 transition"
           onPointerDown={onDividerPointerDown}
         >
           <div className="absolute inset-y-0 -left-1 -right-1" />
@@ -747,7 +747,7 @@ export function ChatPage() {
                 {live.state && <ProgressStrip run={live.state} graph={graph} />}
                 {canvasEditable && (
                   <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3">
-                    <button onClick={runEditedWorkflow} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-lav-500 hover:bg-lav-400 text-white text-[13.5px] font-semibold shadow-lg shadow-lav-500/25 transition">
+                    <button onClick={runEditedWorkflow} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-acc-500 hover:bg-acc-400 text-white text-[13.5px] font-semibold shadow-lg shadow-acc-500/25 transition">
                       <Play className="size-4" /> Run workflow
                     </button>
                     <span className="text-[11.5px] text-ink-400">Edit models on the nodes above, then run</span>
@@ -773,7 +773,7 @@ function WsTab({ active, onClick, icon: I, label, dot }: { active: boolean; onCl
     <button onClick={onClick} className={clsx('h-8 px-3 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5 transition', active ? 'bg-white/[0.08] text-ink-50' : 'text-ink-300 hover:text-ink-100')}>
       <I className="size-3.5" />
       {label}
-      {dot && <span className="size-1.5 rounded-full bg-lav-400 animate-pulse" />}
+      {dot && <span className="size-1.5 rounded-full bg-acc-400 animate-pulse" />}
     </button>
   );
 }
@@ -782,8 +782,8 @@ function EmptyChat({ onPick }: { onPick: (t: string) => void }) {
   if (!useCan('member')) return <div className="pt-8 text-[13px] text-ink-300">Choose a chat on the left to read it.</div>;
   return (
     <div className="pt-8">
-      <div className="size-11 rounded-2xl bg-gradient-to-br from-lav-300/20 to-lav-600/10 border border-lav-400/20 grid place-items-center mb-5">
-        <Sparkles className="size-5 text-lav-300" />
+      <div className="size-11 rounded-xl bg-gradient-to-br from-acc-300/20 to-acc-600/10 border border-acc-400/20 grid place-items-center mb-5">
+        <Sparkles className="size-5 text-acc-300" />
       </div>
       <h2 className="text-[22px] font-semibold tracking-tight text-ink-50 leading-tight">What should your agents do?</h2>
       <p className="text-[13px] text-ink-300 mt-2 leading-relaxed">Describe a goal. NeuroSploit designs a workflow of specialised agents, wires their models and tools, and runs it live.</p>
@@ -797,7 +797,7 @@ function EmptyChat({ onPick }: { onPick: (t: string) => void }) {
             onClick={() => onPick(s.text)}
             className="w-full text-left flex gap-3 rounded-xl border border-white/[0.06] bg-ink-800/60 hover:bg-ink-750 hover:border-white/10 px-3.5 py-3 transition"
           >
-            <s.icon className="size-4 text-lav-300 shrink-0 mt-0.5" />
+            <s.icon className="size-4 text-acc-300 shrink-0 mt-0.5" />
             <span className="text-[12.5px] text-ink-200 leading-snug">{s.text}</span>
           </motion.button>
         ))}
@@ -822,12 +822,12 @@ function PlanningBubble({ text }: { text: string }) {
   const steps = parsePlanningSteps(text);
   return (
     <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex gap-3">
-      <div className="size-7 rounded-lg bg-lav-400/15 grid place-items-center shrink-0">
-        <Sparkles className="size-3.5 text-lav-300" />
+      <div className="size-7 rounded-lg bg-acc-400/15 grid place-items-center shrink-0">
+        <Sparkles className="size-3.5 text-acc-300" />
       </div>
       <div className="flex-1 min-w-0">
         <div className="text-[13px] text-ink-100 flex items-center gap-2">
-          Designing your workflow <Loader2 className="size-3 animate-spin text-lav-300" />
+          Designing your workflow <Loader2 className="size-3 animate-spin text-acc-300" />
         </div>
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           <AnimatePresence>
@@ -902,7 +902,7 @@ function Message({
                     title={a.note || `${a.chars.toLocaleString()} characters extracted`}
                     className="inline-flex items-center gap-2 rounded-xl border border-white/[0.07] bg-ink-800 px-2.5 py-1.5 text-[11.5px] text-ink-100 hover:border-white/[0.14] max-w-[240px]"
                   >
-                    <I className="size-4 text-lav-300 shrink-0" />
+                    <I className="size-4 text-acc-300 shrink-0" />
                     <span className="min-w-0">
                       <span className="block truncate">{a.name}</span>
                       <span className="block text-[10px] text-ink-400">
@@ -918,14 +918,14 @@ function Message({
           {(m.meta.refs?.length ?? 0) > 0 && (
             <div className="flex flex-wrap justify-end gap-1">
               {m.meta.refs!.map((r) => (
-                <button key={r.id} onClick={() => nav(`/chat/${r.id}`)} title="Referenced chat: its memory and latest result were given to the planner and agents" className="inline-flex items-center gap-1 rounded-md bg-lav-400/12 px-1.5 py-0.5 text-[10.5px] text-lav-200 hover:bg-lav-400/20">
+                <button key={r.id} onClick={() => nav(`/chat/${r.id}`)} title="Referenced chat: its memory and latest result were given to the planner and agents" className="inline-flex items-center gap-1 rounded-md bg-acc-400/12 px-1.5 py-0.5 text-[10.5px] text-acc-200 hover:bg-acc-400/20">
                   <MessageSquare className="size-2.5" /> {r.title}
                 </button>
               ))}
             </div>
           )}
           {m.meta.author && <span className="text-[11px] text-ink-400">{m.meta.author.name}</span>}
-          <div className="rounded-2xl rounded-br-md bg-ink-700 border border-white/[0.06] px-3.5 py-2.5 text-[13px] text-ink-50 whitespace-pre-wrap">
+          <div className="rounded-xl rounded-br-md bg-ink-700 border border-white/[0.06] px-3.5 py-2.5 text-[13px] text-ink-50 whitespace-pre-wrap">
             <SkillText text={m.content} skills={m.meta.skills} />
           </div>
           {!m.id.startsWith('tmp_') && (
@@ -944,8 +944,8 @@ function Message({
   const wf = m.meta.workflow;
   return (
     <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex gap-3">
-      <div className={clsx('size-7 rounded-lg grid place-items-center shrink-0', m.meta.error ? 'bg-bad/15' : 'bg-lav-400/15')}>
-        <Bot className={clsx('size-3.5', m.meta.error ? 'text-bad' : 'text-lav-300')} />
+      <div className={clsx('size-7 rounded-lg grid place-items-center shrink-0', m.meta.error ? 'bg-bad/15' : 'bg-acc-400/15')}>
+        <Bot className={clsx('size-3.5', m.meta.error ? 'text-bad' : 'text-acc-300')} />
       </div>
       <div className="flex-1 min-w-0 space-y-2.5">
         <Markdown className={clsx('!text-[13px]', m.meta.error && 'text-bad')}>{m.content}</Markdown>
@@ -959,7 +959,7 @@ function Message({
         {wf && !m.meta.changes && (
           <div className="rounded-xl border border-white/[0.07] bg-ink-800/70 p-3">
             <div className="flex items-center gap-2">
-              {m.meta.patch ? <Wrench className="size-3.5 text-ok" /> : <Workflow className="size-3.5 text-lav-300" />}
+              {m.meta.patch ? <Wrench className="size-3.5 text-ok" /> : <Workflow className="size-3.5 text-acc-300" />}
               <span className="text-[13px] font-medium text-ink-50 truncate">{wf.name}</span>
               {m.meta.patch && (
                 <span className="shrink-0 rounded-md bg-ok/10 border border-ok/20 px-1.5 py-px text-[10px] font-medium text-ok" title="Changes the existing project instead of rebuilding it">
@@ -984,8 +984,8 @@ function Message({
             <ContractPreview workflowId={m.meta.workflowId} initial={contractOf(wf.graph)} graph={wf.graph} items={active && m.meta.runId ? liveState?.contract : undefined} />
             {m.meta.workflowId && <EstimateLine workflowId={m.meta.workflowId} className="mt-2.5 block text-[11.5px] text-ink-400" />}
             {m.meta.schedule && (
-              <div className="mt-3 flex items-center gap-2 rounded-lg border border-lav-400/20 bg-lav-400/[0.06] px-2.5 py-2">
-                <CalendarClock className="size-3.5 text-lav-300 shrink-0" />
+              <div className="mt-3 flex items-center gap-2 rounded-lg border border-acc-400/20 bg-acc-400/[0.06] px-2.5 py-2">
+                <CalendarClock className="size-3.5 text-acc-300 shrink-0" />
                 <div className="min-w-0 text-[12px] leading-snug">
                   <div className="text-ink-50">{m.meta.schedule.describe}</div>
                   <div className="text-ink-400">
@@ -1041,7 +1041,7 @@ function RunCard({ runId, active, state, summary, onSelect, onApprove, onResume,
   const tout = state?.usage.output ?? summary?.tokensOut ?? 0;
   const dur = state ? (state.finishedAt || now) - state.startedAt : summary?.finishedAt ? summary.finishedAt - summary.startedAt : undefined;
   return (
-    <div onClick={onSelect} className={clsx('rounded-xl border p-3 cursor-pointer transition', active ? 'border-lav-400/30 bg-lav-400/[0.04]' : 'border-white/[0.06] bg-ink-800/40 hover:border-white/10')}>
+    <div onClick={onSelect} className={clsx('rounded-xl border p-3 cursor-pointer transition', active ? 'border-acc-400/30 bg-acc-400/[0.04]' : 'border-white/[0.06] bg-ink-800/40 hover:border-white/10')}>
       <div className="flex items-center gap-2">
         <StatusBadge status={shown} />
         <span className="font-mono text-[10.5px] text-ink-400">{runId.slice(0, 12)}</span>
@@ -1049,11 +1049,11 @@ function RunCard({ runId, active, state, summary, onSelect, onApprove, onResume,
       </div>
       {state && total > 0 && (
         <div className="mt-2.5 h-1 rounded-full bg-white/[0.05] overflow-hidden">
-          <motion.div className={clsx('h-full rounded-full', shown === 'failed' ? 'bg-bad' : 'bg-gradient-to-r from-lav-500 to-lav-300')} animate={{ width: `${(done / total) * 100}%` }} />
+          <motion.div className={clsx('h-full rounded-full', shown === 'failed' ? 'bg-bad' : 'bg-gradient-to-r from-acc-500 to-acc-300')} animate={{ width: `${(done / total) * 100}%` }} />
         </div>
       )}
       <div className="flex items-center justify-between mt-2 text-[11px] text-ink-400">
-        <span>{state ? `${done}/${total} steps` : active ? '' : 'Click to view'}{state?.contract?.length ? ` · ${state.contract.filter((i) => i.status === 'met').length}/${state.contract.length} delivered` : ''}{checking && <span className="text-lav-300"> · checking what was delivered…</span>}</span>
+        <span>{state ? `${done}/${total} steps` : active ? '' : 'Click to view'}{state?.contract?.length ? ` · ${state.contract.filter((i) => i.status === 'met').length}/${state.contract.length} delivered` : ''}{checking && <span className="text-acc-300"> · checking what was delivered…</span>}</span>
         <TokenPill input={tin} output={tout} />
       </div>
       {waiting && active && (
@@ -1122,14 +1122,14 @@ function ProgressStrip({ run, graph }: { run: RunState; graph: Graph }) {
             className={clsx(
               'size-6 rounded-full grid place-items-center border transition-all shrink-0',
               st === 'done' && 'bg-ok/15 border-ok/30',
-              st === 'running' && 'bg-lav-400/20 border-lav-400/50 shadow-[0_0_12px_rgba(183,156,255,.5)]',
+              st === 'running' && 'bg-acc-400/20 border-acc-400/50 shadow-[0_0_12px_rgba(69,180,255,.5)]',
               st === 'waiting' && 'bg-warn/15 border-warn/40',
               st === 'error' && 'bg-bad/15 border-bad/40',
               (st === 'queued' || st === 'idle') && 'bg-white/[0.03] border-white/[0.07]',
               st === 'skipped' && 'opacity-30 border-white/[0.05]',
             )}
           >
-            {st === 'running' ? <Loader2 className="size-3 text-lav-300 animate-spin" /> : <meta.icon className="size-3" style={{ color: st === 'done' ? '#5ee08f' : meta.color }} />}
+            {st === 'running' ? <Loader2 className="size-3 text-acc-300 animate-spin" /> : <meta.icon className="size-3" style={{ color: st === 'done' ? '#5ee08f' : meta.color }} />}
           </div>
         );
       })}
@@ -1141,14 +1141,14 @@ function DesigningCanvas({ text }: { text: string }) {
   const steps = parsePlanningSteps(text);
   return (
     <div className="absolute inset-0 dots-bg grid place-items-center overflow-hidden">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(183,156,255,.10),transparent_50%)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(69,180,255,.10),transparent_50%)]" />
       <div className="relative flex items-center gap-6">
         {steps.length === 0 && (
           <div className="flex flex-col items-center gap-4">
             <div className="relative size-16">
-              <div className="absolute inset-0 rounded-2xl border border-lav-400/30 animate-ping" />
-              <div className="absolute inset-0 rounded-2xl bg-ink-800 border border-lav-400/40 grid place-items-center">
-                <Sparkles className="size-6 text-lav-300" />
+              <div className="absolute inset-0 rounded-xl border border-acc-400/30 animate-ping" />
+              <div className="absolute inset-0 rounded-xl bg-ink-800 border border-acc-400/40 grid place-items-center">
+                <Sparkles className="size-6 text-acc-300" />
               </div>
             </div>
             <div className="text-[13px] text-ink-300">Architecting agents…</div>
@@ -1159,8 +1159,8 @@ function DesigningCanvas({ text }: { text: string }) {
             const meta = NODE_META[s.type as keyof typeof NODE_META];
             return (
               <motion.div key={i} initial={{ opacity: 0, scale: 0.7, y: 20, filter: 'blur(8px)' }} animate={{ opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }} transition={{ type: 'spring', stiffness: 300, damping: 22 }} className="flex items-center gap-6">
-                {i > 0 && <motion.div initial={{ width: 0 }} animate={{ width: 40 }} className="h-px bg-gradient-to-r from-lav-400/20 to-lav-400 -ml-6 -mr-6" />}
-                <div className="rounded-2xl bg-ink-800 border border-white/[0.08] px-4 py-3 min-w-[120px] shadow-2xl">
+                {i > 0 && <motion.div initial={{ width: 0 }} animate={{ width: 40 }} className="h-px bg-gradient-to-r from-acc-400/20 to-acc-400 -ml-6 -mr-6" />}
+                <div className="rounded-xl bg-ink-800 border border-white/[0.08] px-4 py-3 min-w-[120px] shadow-2xl">
                   <div className="flex items-center gap-1.5 text-[10.5px] text-ink-400 mb-1">
                     <meta.icon className="size-3" style={{ color: meta.color }} /> {meta.label}
                   </div>
@@ -1179,7 +1179,7 @@ function IdleWorkspace() {
   return (
     <div className="absolute inset-0 dots-bg grid place-items-center">
       <div className="text-center max-w-sm">
-        <div className="mx-auto size-14 rounded-2xl bg-ink-800 border border-white/[0.07] grid place-items-center mb-4">
+        <div className="mx-auto size-14 rounded-xl bg-ink-800 border border-white/[0.07] grid place-items-center mb-4">
           <Workflow className="size-6 text-ink-300" />
         </div>
         <div className="text-[15px] font-medium text-ink-50">Your workflow will appear here</div>

@@ -58,14 +58,14 @@ export function RemoteAccess() {
       </div>
 
       {s.kind && (
-        <div className={clsx('rounded-2xl border p-4', s.status === 'error' ? 'border-bad/30 bg-bad/[0.05]' : 'border-lav-400/30 bg-lav-400/[0.05]')}>
+        <div className={clsx('rounded-xl border p-4', s.status === 'error' ? 'border-bad/30 bg-bad/[0.05]' : 'border-acc-400/30 bg-acc-400/[0.05]')}>
           <div className="flex items-center gap-3">
-            <Radio className={clsx('size-5', s.status === 'on' ? 'text-ok' : s.status === 'error' ? 'text-bad' : 'text-lav-300 animate-pulse')} />
+            <Radio className={clsx('size-5', s.status === 'on' ? 'text-ok' : s.status === 'error' ? 'text-bad' : 'text-acc-300 animate-pulse')} />
             <div className="min-w-0 flex-1">
               <div className="text-[13.5px] text-ink-50 font-medium">{INFO[s.kind].name} · {s.status === 'on' ? 'on' : s.status === 'starting' ? 'connecting…' : 'stopped'}</div>
               {s.url ? (
                 <div className="flex items-center gap-2 mt-0.5">
-                  <a href={s.url} target="_blank" rel="noreferrer" className="font-mono text-[12.5px] text-lav-200 hover:underline truncate">{s.url}</a>
+                  <a href={s.url} target="_blank" rel="noreferrer" className="font-mono text-[12.5px] text-acc-200 hover:underline truncate">{s.url}</a>
                   <button title="Copy" onClick={() => navigator.clipboard.writeText(s.url!).then(() => toast('Copied', 'ok'))} className="text-ink-400 hover:text-ink-100"><Copy className="size-3.5" /></button>
                 </div>
               ) : s.error ? <div className="text-[12px] text-bad mt-0.5">{s.error}</div> : null}
@@ -88,7 +88,7 @@ export function RemoteAccess() {
 
       <div className="grid grid-cols-3 gap-3">
         {s.tools.map((t) => (
-          <div key={t.kind} className={clsx('rounded-2xl border p-4 flex flex-col', s.kind === t.kind && on ? 'border-lav-400/40' : 'border-white/[0.07] bg-ink-800/50')}>
+          <div key={t.kind} className={clsx('rounded-xl border p-4 flex flex-col', s.kind === t.kind && on ? 'border-acc-400/40' : 'border-white/[0.07] bg-ink-800/50')}>
             <div className="flex items-center gap-2">
               {t.kind === 'tailscale' ? <ShieldCheck className="size-4 text-ok" /> : <ExternalLink className="size-4 text-warn" />}
               <span className="text-[14px] font-medium text-ink-50">{INFO[t.kind].name}</span>

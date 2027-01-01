@@ -61,8 +61,8 @@ export function UsagePage() {
           <div className="flex items-center justify-between mb-4">
             <div className="text-[13.5px] font-medium text-ink-50">Tokens per day</div>
             <div className="flex gap-4 text-[11px] text-ink-400">
-              <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm bg-lav-600" /> input</span>
-              <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm bg-lav-300" /> output</span>
+              <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm bg-acc-600" /> input</span>
+              <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm bg-acc-300" /> output</span>
             </div>
           </div>
           <div className="relative h-52 flex items-end gap-[6px]" onMouseLeave={() => setHover(null)}>
@@ -75,8 +75,8 @@ export function UsagePage() {
                     <div className="text-ink-400">{d.runs} runs</div>
                   </div>
                 ) : null}
-                <div className="w-full rounded-t-[3px] bg-lav-300 transition-all" style={{ height: `${(d.tout / max) * 100}%`, opacity: hover === null || hover === i ? 1 : 0.5 }} />
-                <div className="w-full bg-lav-600 transition-all" style={{ height: `${(d.tin / max) * 100}%`, opacity: hover === null || hover === i ? 1 : 0.5, marginTop: d.tout ? 2 : 0 }} />
+                <div className="w-full rounded-t-[3px] bg-acc-300 transition-all" style={{ height: `${(d.tout / max) * 100}%`, opacity: hover === null || hover === i ? 1 : 0.5 }} />
+                <div className="w-full bg-acc-600 transition-all" style={{ height: `${(d.tin / max) * 100}%`, opacity: hover === null || hover === i ? 1 : 0.5, marginTop: d.tout ? 2 : 0 }} />
                 {!d.tin && !d.tout && <div className="w-full h-[2px] rounded bg-white/[0.06]" />}
               </div>
             ))}
@@ -110,8 +110,8 @@ export function UsagePage() {
                   </td>
                   <td className="px-5">
                     <div className="h-1.5 rounded-full bg-white/[0.04] overflow-hidden flex">
-                      <div className="bg-lav-600" style={{ width: `${(m.input / modelMax) * 100}%` }} />
-                      <div className="bg-lav-300" style={{ width: `${(m.output / modelMax) * 100}%` }} />
+                      <div className="bg-acc-600" style={{ width: `${(m.input / modelMax) * 100}%` }} />
+                      <div className="bg-acc-300" style={{ width: `${(m.output / modelMax) * 100}%` }} />
                     </div>
                   </td>
                   <td className="px-5 text-right font-mono text-ink-300">{m.calls}</td>

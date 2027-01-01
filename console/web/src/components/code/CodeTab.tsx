@@ -154,13 +154,13 @@ const ICONS: Record<string, { icon: any; color: string }> = {
   groovy: { icon: Braces, color: '#4298b8' },
   toml: { icon: Braces, color: '#9c4221' },
   dockerfile: { icon: Braces, color: '#384d54' },
-  markdown: { icon: FileText, color: '#8e8e98' },
+  markdown: { icon: FileText, color: '#8d9cab' },
   shell: { icon: Terminal, color: '#89e051' },
   yaml: { icon: Braces, color: '#cb6a6a' },
   xml: { icon: Image, color: '#ffb13b' },
   sql: { icon: FileType, color: '#e38c00' },
 };
-const fileIcon = (lang: string) => ICONS[lang] || { icon: File, color: '#8e8e98' };
+const fileIcon = (lang: string) => ICONS[lang] || { icon: File, color: '#8d9cab' };
 
 function Tree({ nodes, depth, active, open, toggle, onOpen }: { nodes: TreeNode[]; depth: number; active?: string; open: Set<string>; toggle: (p: string) => void; onOpen: (p: string) => void }) {
   return (
@@ -172,7 +172,7 @@ function Tree({ nodes, depth, active, open, toggle, onOpen }: { nodes: TreeNode[
             <div key={n.path}>
               <button onClick={() => toggle(n.path)} className="w-full flex items-center gap-1 h-[24px] pr-2 text-[12.5px] text-ink-200 hover:bg-white/[0.04]" style={{ paddingLeft: 6 + depth * 12 }}>
                 {isOpen ? <ChevronDown className="size-3 text-ink-400 shrink-0" /> : <ChevronRight className="size-3 text-ink-400 shrink-0" />}
-                {isOpen ? <FolderOpen className="size-3.5 text-lav-300 shrink-0" /> : <Folder className="size-3.5 text-lav-300 shrink-0" />}
+                {isOpen ? <FolderOpen className="size-3.5 text-acc-300 shrink-0" /> : <Folder className="size-3.5 text-acc-300 shrink-0" />}
                 <span className="truncate">{n.name}</span>
               </button>
               {isOpen && <Tree nodes={n.children} depth={depth + 1} active={active} open={open} toggle={toggle} onOpen={onOpen} />}
@@ -185,16 +185,16 @@ function Tree({ nodes, depth, active, open, toggle, onOpen }: { nodes: TreeNode[
           <button
             key={n.path}
             onClick={() => onOpen(n.path)}
-            className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 text-[12.5px] text-left', active === n.path ? 'bg-lav-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]')}
+            className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 text-[12.5px] text-left', active === n.path ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]')}
             style={{ paddingLeft: 22 + depth * 12 }}
           >
             <ic.icon className="size-3.5 shrink-0" style={{ color: ic.color }} />
             <span className="truncate">{n.name}</span>
-            {f.partial && <Loader2 className="size-3 ml-auto text-lav-300 animate-spin shrink-0" />}
+            {f.partial && <Loader2 className="size-3 ml-auto text-acc-300 animate-spin shrink-0" />}
             {!f.partial && (f.edited || f.created) ? (
               <span className="ml-auto text-[10px] font-semibold text-warn" title={f.created ? 'Created by you' : 'Edited by you'}>{f.created ? 'U' : 'M'}</span>
             ) : !f.partial && (f.added || f.changed) ? (
-              <span className={clsx('ml-auto text-[10px] font-semibold', f.added ? 'text-ok' : 'text-lav-300')} title={f.added ? 'Added in this run' : 'Changed in this run'}>{f.added ? 'A' : 'C'}</span>
+              <span className={clsx('ml-auto text-[10px] font-semibold', f.added ? 'text-ok' : 'text-acc-300')} title={f.added ? 'Added in this run' : 'Changed in this run'}>{f.added ? 'A' : 'C'}</span>
             ) : null}
           </button>
         );
@@ -230,12 +230,12 @@ function Checks({ id, run, dirty }: { id: string; run: RunState; dirty: boolean 
       {checks.map(c => <pre key={c.id} className="whitespace-pre-wrap break-all py-1">{c.args.command}{'\n'}{c.error || c.result}</pre>)}
       {!checks.length && <div>{state?.error || 'Uses saved files. Requires Docker.'}</div>}
     </details>
-    <div className="flex items-center gap-3 text-lav-300">
+    <div className="flex items-center gap-3 text-acc-300">
       <button disabled={!!busy || dirty} className="disabled:opacity-40" onClick={() => start(false)}>Run checks</button>
       {last?.status === 'error' && <button disabled={!!busy || dirty} className="disabled:opacity-40" onClick={() => start(true)}>Fix errors</button>}
     </div>
     {dirty && <div>Save edits before checking.</div>}
-    {manual && <Link className="text-lav-300 underline" to={`/runs/${manual}?tab=code`}>Review snapshot ↗</Link>}
+    {manual && <Link className="text-acc-300 underline" to={`/runs/${manual}?tab=code`}>Review snapshot ↗</Link>}
     {live.error && <div>{live.error}</div>}
   </div>;
 }
@@ -397,7 +397,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
   }
 
   return (
-    <div className="h-full flex min-h-0 bg-[#0e0e10]">
+    <div className="h-full flex min-h-0 bg-[#0b0e12]">
       {/* explorer */}
       <div className="w-[230px] shrink-0 border-r border-white/[0.06] flex flex-col min-h-0 bg-ink-900">
         <div className="h-8 flex items-center px-3 text-[10.5px] uppercase tracking-[0.14em] text-ink-400 shrink-0">
@@ -407,7 +407,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
             <button
               title={onlyChanged ? 'Show every file' : 'Show only the files this run changed'}
               onClick={() => setOnlyChanged((v) => !v)}
-              className={clsx('h-6 px-1.5 rounded inline-flex items-center gap-1 normal-case tracking-normal text-[11px]', onlyChanged ? 'bg-lav-400/15 text-lav-200' : 'text-ink-300 hover:bg-white/[0.06]')}
+              className={clsx('h-6 px-1.5 rounded inline-flex items-center gap-1 normal-case tracking-normal text-[11px]', onlyChanged ? 'bg-acc-400/15 text-acc-200' : 'text-ink-300 hover:bg-white/[0.06]')}
             >
               <ListFilter className="size-3" /> {rf.changedCount} changed
             </button>
@@ -435,7 +435,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
                 }}
                 onBlur={() => (creating ? create(creating) : setCreating(null))}
                 placeholder="path/to/file.ts"
-                className="w-full rounded-md bg-ink-800 border border-lav-400/40 px-2 h-7 text-[12px] font-mono outline-none"
+                className="w-full rounded-md bg-ink-800 border border-acc-400/40 px-2 h-7 text-[12px] font-mono outline-none"
               />
             </div>
           )}
@@ -473,7 +473,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
                 onClick={() => { setActive(t); setArtSel(null); }}
                 className={clsx(
                   'group flex items-center gap-1.5 pl-3 pr-1.5 text-[12px] border-r border-white/[0.05] cursor-pointer shrink-0',
-                  active === t ? 'bg-[#0e0e10] text-ink-50 shadow-[inset_0_1px_0_0_#b79cff]' : 'text-ink-300 hover:text-ink-100',
+                  active === t ? 'bg-[#0b0e12] text-ink-50 shadow-[inset_0_1px_0_0_#45b4ff]' : 'text-ink-300 hover:text-ink-100',
                 )}
               >
                 <ic.icon className="size-3.5" style={{ color: ic.color }} />
@@ -501,13 +501,13 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
                 <button
                   title={diff ? 'Show the file' : 'Compare with the version before this run'}
                   onClick={() => setDiff((v) => !v)}
-                  className={clsx('h-6 px-2 rounded inline-flex items-center gap-1 text-[11px] mr-1', diff ? 'bg-lav-400/15 text-lav-200' : 'text-ink-300 hover:bg-white/[0.06]')}
+                  className={clsx('h-6 px-2 rounded inline-flex items-center gap-1 text-[11px] mr-1', diff ? 'bg-acc-400/15 text-acc-200' : 'text-ink-300 hover:bg-white/[0.06]')}
                 >
                   <GitCompare className="size-3.5" /> Diff
                 </button>
               )}
               {review && !dirty && !cur.partial && cur.base !== value && (
-                <button className="px-2 text-lav-300" onClick={async () => {
+                <button className="px-2 text-acc-300" onClick={async () => {
                   if (!window.confirm(`Apply ${cur.path} to ${review.name}? Only this file will be published.`)) return;
                   try {
                     await api.post(`/runs/${runId}/recover`, { path: cur.path, content: value, projectId: review.id });
@@ -569,7 +569,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
 
         <div className="h-6 flex items-center gap-3 px-3 border-t border-white/[0.06] bg-ink-900 text-[11px] text-ink-400 font-mono shrink-0">
           {cur?.partial ? (
-            <span className="text-lav-300 inline-flex items-center gap-1.5">
+            <span className="text-acc-300 inline-flex items-center gap-1.5">
               <Loader2 className="size-3 animate-spin" /> {nodeLabel(cur.nodeId) || 'Agent'} is writing…
             </span>
           ) : dirty ? (
@@ -577,7 +577,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
           ) : cur?.edited || cur?.created ? (
             <span className="text-ok">Saved · your version</span>
           ) : cur?.changed || cur?.added ? (
-            <span className="text-lav-300">{cur.added ? 'Added' : 'Changed'} by {nodeLabel(cur.nodeId) || 'agent'} in this run</span>
+            <span className="text-acc-300">{cur.added ? 'Added' : 'Changed'} by {nodeLabel(cur.nodeId) || 'agent'} in this run</span>
           ) : cur?.base !== undefined ? (
             <span>Unchanged in this run</span>
           ) : (
@@ -624,7 +624,7 @@ function MediaFiles({ list, active, onOpen }: { list: Artifact[]; active?: strin
                 key={a.id}
                 onClick={() => onOpen(a)}
                 title={a.location}
-                className={clsx('w-full flex items-center gap-1.5 h-[24px] pl-4 pr-2 text-[12.5px] text-left', active === a.id ? 'bg-lav-400/10 text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]')}
+                className={clsx('w-full flex items-center gap-1.5 h-[24px] pl-4 pr-2 text-[12.5px] text-left', active === a.id ? 'bg-acc-400/10 text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]')}
               >
                 <ic.icon className="size-3.5 shrink-0" style={{ color: ic.color }} />
                 <span className="truncate">{a.name.split('/').pop()}</span>

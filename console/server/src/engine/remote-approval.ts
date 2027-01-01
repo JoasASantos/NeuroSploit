@@ -164,7 +164,7 @@ export function approvalPage(token: string, result?: { ok: boolean; text: string
 main{max-width:520px;width:100%}h1{font-size:20px;line-height:1.4;font-weight:600;white-space:pre-wrap}.w{color:#9ca3af;font-size:13px;margin:0 0 8px}
 form{display:flex;flex-direction:column;gap:10px;margin-top:24px}.row{display:flex;gap:10px}button{flex:1;padding:14px;border-radius:12px;border:1px solid #333;background:#1b1b22;color:#e4e4eb;font-size:15px;cursor:pointer}
 .ch{text-align:left}textarea{background:#1b1b22;border:1px solid #333;border-radius:12px;color:#e4e4eb;padding:12px;font:inherit;resize:vertical}
-.ok{background:#b79cff;color:#0f0f14;border:0;font-weight:600}</style></head><body><main>${body}</main></body></html>`;
+.ok{background:#45b4ff;color:#0f0f14;border:0;font-weight:600}</style></head><body><main>${body}</main></body></html>`;
 }
 
 /** For tests: the open approval tokens. */

@@ -117,7 +117,7 @@ function upsertSkill(userId: string, b: { name: string; title: string; descripti
     return { skill: skillOut(get('SELECT * FROM skills WHERE id=?', cur.id)!), updated: true };
   }
   const sid = newId('skl_');
-  sqlRun('INSERT INTO skills (id,user_id,name,title,description,instructions,tools_json,color,dir,category,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', sid, userId, b.name, b.title, b.description, b.instructions, JSON.stringify([...tools]), b.color || '#b79cff', b.dir ?? null, b.category || '', now(), now());
+  sqlRun('INSERT INTO skills (id,user_id,name,title,description,instructions,tools_json,color,dir,category,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', sid, userId, b.name, b.title, b.description, b.instructions, JSON.stringify([...tools]), b.color || '#45b4ff', b.dir ?? null, b.category || '', now(), now());
   return { skill: skillOut(get('SELECT * FROM skills WHERE id=?', sid)!), updated: false };
 }
 
@@ -225,7 +225,7 @@ const SkillBody = z.object({
   description: z.string().max(400).default(''),
   instructions: z.string().max(40_000).default(''),
   tools: z.array(z.string().max(80)).max(500).default([]),
-  color: z.string().regex(/^#[0-9a-f]{6}$/i).default('#b79cff'),
+  color: z.string().regex(/^#[0-9a-f]{6}$/i).default('#45b4ff'),
   dir: z.string().max(500).nullish(),
   overrides: z.string().max(20_000).default(''),
   replacements: z.array(z.object({ from: z.string().max(200), to: z.string().max(200) })).max(50).default([]).transform((l) => l.filter((r) => r.from.trim())),
@@ -320,7 +320,7 @@ const STARTERS = [
   { name: 'seo-audit', title: 'SEO audit', color: '#5fd4a0', tools: ['web_fetch'], category: 'SEO', description: 'Audit a page for on-page SEO and give prioritised fixes.', instructions: 'Fetch the page and audit on-page SEO:\n1. Title tag (length, keyword), meta description, canonical, robots.\n2. Heading structure (one H1, logical H2/H3).\n3. Content depth, internal links, image alt text.\n4. Open Graph / Twitter cards, structured data.\nOutput a table: Issue | Impact (High/Med/Low) | Fix. End with the 3 highest-impact fixes.' },
   { name: 'pentest-report', title: 'Pentest report', color: '#ff8a7a', tools: ['dns_lookup', 'security_headers', 'tls_inspect'], category: 'Security', description: 'Turn security findings into a professional report with severities and remediation.', instructions: 'Structure findings as a professional penetration-test report:\n- Executive summary (non-technical, 3–5 sentences).\n- Scope and methodology.\n- Findings, each with: title, severity (Critical/High/Medium/Low/Info, CVSS-style reasoning), evidence (exact tool output), impact, remediation, references.\n- Order by severity. Never overstate: only report what the evidence shows. Only test the target the user named.' },
   { name: 'code-review', title: 'Code review', color: '#7cc7ff', tools: [], category: 'Security', description: 'Review code for bugs, security issues and clarity.', instructions: 'Review the code like a senior engineer:\n- Correctness bugs first (with the exact line and a failing input).\n- Security issues (injection, auth, secrets, unsafe deserialisation).\n- Performance problems that matter at realistic scale.\n- Readability last, briefly.\nFor each finding give a concrete patch. Skip nitpicks.' },
-  { name: 'modern-ui', title: 'Modern UI', color: '#b79cff', tools: [], category: 'Design', description: 'Design rules for polished, modern web interfaces.', instructions: 'When building UI:\n- One accent colour, neutral greys, generous whitespace, 8px spacing grid.\n- Type scale: 14/16 body, 20/24/32/48 headings; tight letter-spacing on large headings.\n- Subtle borders (rgba white/black 6–10%), radius 12–16px, soft layered shadows.\n- Real, specific copy — never lorem ipsum.\n- Responsive by default; test at 375px and 1440px.\n- Motion: 150–250ms ease-out, only on interaction.' },
+  { name: 'modern-ui', title: 'Modern UI', color: '#45b4ff', tools: [], category: 'Design', description: 'Design rules for polished, modern web interfaces.', instructions: 'When building UI:\n- One accent colour, neutral greys, generous whitespace, 8px spacing grid.\n- Type scale: 14/16 body, 20/24/32/48 headings; tight letter-spacing on large headings.\n- Subtle borders (rgba white/black 6–10%), radius 12–16px, soft layered shadows.\n- Real, specific copy — never lorem ipsum.\n- Responsive by default; test at 375px and 1440px.\n- Motion: 150–250ms ease-out, only on interaction.' },
 ];
 
 library.post('/skills/starters', wrap((req, res) => {

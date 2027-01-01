@@ -64,6 +64,7 @@ import type { Graph } from '../types.ts';
 export const api = Router();
 
 import { engagements } from './engagements.ts';
+import { offensive } from './offensive.ts';
 import { ScopeError } from '../offensive/engagement.ts';
 
 const wrap = (fn: (req: Request, res: Response) => Promise<any> | any) => async (req: Request, res: Response) => {
@@ -193,6 +194,7 @@ api.use(orgRoutes);
 // Engagements, scope and the audit chain. After requireAuth and orgAccess, never before: these routes read
 // and change who may touch what, so an unauthenticated request must not reach them at all.
 api.use(engagements);
+api.use(offensive);
 api.use(library);
 api.use(mcpRoutes);
 api.use(devServerRoutes);
@@ -1162,7 +1164,7 @@ api.get('/projects', (req, res) => res.json(all('SELECT * FROM projects WHERE us
 api.post('/projects', wrap((req, res) => {
   const b = ProjectBody.parse(req.body);
   const pid = newId('prj_');
-  sqlRun('INSERT INTO projects (id,user_id,name,color,instructions,created_at,updated_at) VALUES (?,?,?,?,?,?,?)', pid, userIdOf(req), b.name, b.color || '#b79cff', b.instructions || '', now(), now());
+  sqlRun('INSERT INTO projects (id,user_id,name,color,instructions,created_at,updated_at) VALUES (?,?,?,?,?,?,?)', pid, userIdOf(req), b.name, b.color || '#45b4ff', b.instructions || '', now(), now());
   let imported: ReturnType<typeof linkFolder> | null = null;
   if (b.folder?.trim()) {
     try {
