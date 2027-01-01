@@ -7,10 +7,27 @@ export interface ChatCommand {
   color: string;
   /** Choices offered after the command name (typing "/mode " shows them). */
   args?: { value: string; label: string; description: string }[];
+  /**
+   * Whether choosing an argument writes it into the box instead of sending at once.
+   * `/mode auto` is the whole message; `/skill bola` is the start of one.
+   */
+  insert?: boolean;
+  /** Its choices are not a fixed list: the composer supplies them. */
+  dynamic?: boolean;
 }
 
 export const CHAT_COMMANDS: ChatCommand[] = [
   { name: 'help', title: 'Commands', description: 'List the chat commands', color: '#a3a3a3' },
+  {
+    name: 'skill',
+    title: 'Playbook or class',
+    description: 'Put a reviewed playbook on this work, or a whole class and let the planner pick inside it',
+    usage: '/skill <name>  ·  /skill <group>  ·  /skill bola, sqli',
+    color: '#45b4ff',
+    insert: true,
+    dynamic: true,
+    args: [],
+  },
   { name: 'permissions', title: 'Permissions', description: 'Keep agents in the project, or give them the whole machine', usage: '/permissions [project|full]', color: '#f87171', args: [
     { value: 'project', label: 'project', description: 'Agents stay in the project: sandboxed CLIs, commands in Docker' },
     { value: 'full', label: 'full', description: 'Whole machine: shell with no sandbox, any folder, network (asks to confirm)' },

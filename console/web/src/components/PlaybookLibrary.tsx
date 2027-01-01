@@ -7,7 +7,8 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { ArrowRight, BookOpen, Copy, Layers, Search, X } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronRight, Copy, Layers, Search, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import { api } from '@/lib/api';
 import { Modal, toast } from '@/components/ui';
 
@@ -66,12 +67,12 @@ function PlaybookModal({ name, onClose }: { name: string; onClose: () => void })
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => {
-              void navigator.clipboard.writeText(`/${name}`);
-              toast(`Copied /${name}`);
+              void navigator.clipboard.writeText(`/skill ${name}`);
+              toast(`Copied /skill ${name}`);
             }}
             className="inline-flex items-center gap-1.5 rounded-md bg-acc-400/10 px-2 py-1 font-mono text-[12px] text-acc-300 hover:bg-acc-400/20"
           >
-            <Copy className="size-3" /> /{name}
+            <Copy className="size-3" /> /skill {name}
           </button>
           {full && <span className="label">{full.category}</span>}
           {full?.chains.map((c) => (
@@ -97,12 +98,62 @@ function PlaybookModal({ name, onClose }: { name: string; onClose: () => void })
   );
 }
 
+/** One playbook, in the shape the skills pane uses for a skill: it is the same kind of thing to pick. */
+function PlaybookCard({ p, i, onClick }: { p: PlaybookRef; i: number; onClick: () => void }) {
+  return (
+    <motion.button
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: Math.min(i, 12) * 0.02 }}
+      onClick={onClick}
+      className="group relative flex min-h-[150px] flex-col overflow-hidden rounded-xl border border-edge/[0.06] bg-ink-850 p-4 text-left transition hover:border-edge/[0.12] hover:bg-ink-800"
+    >
+      <div className="pointer-events-none absolute -right-8 -top-8 size-24 rounded-full bg-acc-400 opacity-[0.08] blur-2xl transition group-hover:opacity-[0.16]" />
+      <div className="flex items-start gap-2.5">
+        <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-acc-400/10">
+          <BookOpen className="size-4 text-acc-300" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13.5px] font-medium text-ink-50">{p.title}</div>
+          <div className="truncate font-mono text-[11.5px] text-acc-300">/skill {p.name}</div>
+        </div>
+      </div>
+      {!!p.triggers.length && (
+        <div className="mt-3 flex flex-wrap gap-1">
+          {p.triggers.slice(0, 4).map((t) => (
+            <span key={t} className="truncate rounded bg-edge/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-ink-300">
+              {t}
+            </span>
+          ))}
+          {p.triggers.length > 4 && <span className="px-1 py-0.5 text-[10.5px] text-ink-500">+{p.triggers.length - 4}</span>}
+        </div>
+      )}
+      <div className="mt-auto flex items-center gap-3 pt-3 text-[11px] text-ink-500">
+        <span className="uppercase tracking-[0.1em]">{p.category}</span>
+        {!!p.chains.length && (
+          <span className="inline-flex items-center gap-1" title={`Hands off to: ${p.chains.join(', ')}`}>
+            <ArrowRight className="size-3" /> {p.chains.length}
+          </span>
+        )}
+        <span className="ml-auto font-mono">{Math.max(1, Math.round(p.size / 1024))}k</span>
+      </div>
+    </motion.button>
+  );
+}
+
 export function PlaybookLibrary() {
   const [list, setList] = useState<PlaybookRef[]>([]);
   const [cats, setCats] = useState<{ name: string; count: number }[]>([]);
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [folded, setFolded] = useState<Set<string>>(new Set());
+  const toggleFold = (name: string) =>
+    setFolded((f) => {
+      const next = new Set(f);
+      next.has(name) ? next.delete(name) : next.add(name);
+      return next;
+    });
   const [failed, setFailed] = useState('');
 
   useEffect(() => {
@@ -173,7 +224,7 @@ export function PlaybookLibrary() {
           {cats.map((c) => (
             <button
               key={c.name}
-              onClick={() => setCat(c.name)}
+              onClick={() => setCat(c.name === cat ? null : c.name)}
               className={clsx(
                 'inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[12px] font-medium transition',
                 cat === c.name ? 'bg-acc-500 text-white' : 'bg-edge/[0.04] text-ink-300 hover:bg-edge/[0.08] hover:text-ink-100',
@@ -186,40 +237,60 @@ export function PlaybookLibrary() {
         </div>
       </div>
 
-      <div className="mb-5 rounded-lg border border-edge/[0.07] bg-edge/[0.02] px-4 py-3 text-[12.5px] leading-relaxed text-ink-300">
-        Type <span className="font-mono text-acc-300">/name</span> in a chat to put one playbook on the work, or{' '}
-        <span className="font-mono text-acc-300">/category</span> to let the planner pick from a whole class. A name wins over a category when both exist. Whatever you
-        do not name, the planner may still choose from the library on its own — these are suggestions to it, and the step that runs a playbook is handed the whole
-        methodology, not the extract shown here.
+      <div className="mb-6 rounded-lg border border-edge/[0.07] bg-edge/[0.02] px-4 py-3 text-[12.5px] leading-relaxed text-ink-300">
+        Type <span className="font-mono text-acc-300">/skill {'<name>'}</span> in a chat to put one playbook on the work, or{' '}
+        <span className="font-mono text-acc-300">/skill {'<group>'}</span> to let the planner pick from a whole class. Several at once:{' '}
+        <span className="font-mono text-acc-300">/skill bola, sqli</span>. Whatever you do not name, the planner may still choose from the library on its own.
       </div>
 
-      <div className="space-y-7">
-        {grouped.map(([name, items]) => (
-          <div key={name}>
-            <div className="mb-2 flex items-baseline gap-2">
-              <span className="label">{name}</span>
-              <span className="text-[11px] text-ink-500">{items.length}</span>
-              {NOTE[name] && <span className="truncate text-[12px] text-ink-400">— {NOTE[name]}</span>}
-            </div>
-            <div className="divide-y divide-edge/[0.05] overflow-hidden rounded-lg border border-edge/[0.06] bg-ink-850">
-              {items.map((p) => (
-                <button key={p.name} onClick={() => setOpen(p.name)} className="flex w-full items-center gap-3 px-3.5 py-2 text-left transition hover:bg-edge/[0.04]">
-                  <span className="w-[230px] shrink-0 truncate font-mono text-[12px] text-acc-300">/{p.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-100">{p.title}</span>
-                  {!!p.chains.length && (
-                    <span className="hidden shrink-0 items-center gap-1 text-[11px] text-ink-500 sm:inline-flex">
-                      <ArrowRight className="size-3" />
-                      {p.chains.length}
-                    </span>
-                  )}
-                  <span className="w-14 shrink-0 text-right font-mono text-[11px] text-ink-500">{Math.max(1, Math.round(p.size / 1024))}k</span>
+      {cat || q ? (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {shown.map((p, i) => (
+            <PlaybookCard key={p.name} p={p} i={i} onClick={() => setOpen(p.name)} />
+          ))}
+          {!shown.length && <div className="col-span-full py-10 text-center text-[13px] text-ink-400">No playbook matches {q ? `"${q}"` : 'this category'}.</div>}
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {grouped.map(([name, items]) => (
+            <div key={name}>
+              <div className={clsx('flex items-center gap-2', !folded.has(name) && 'mb-3')}>
+                <button
+                  onClick={() => toggleFold(name)}
+                  title={folded.has(name) ? 'Show these playbooks' : 'Hide these playbooks'}
+                  aria-expanded={!folded.has(name)}
+                  className="-ml-1 grid size-6 place-items-center rounded-md text-ink-500 transition hover:bg-edge/[0.05] hover:text-ink-100"
+                >
+                  <ChevronRight className={clsx('size-4 transition-transform', !folded.has(name) && 'rotate-90')} />
                 </button>
-              ))}
+                <button onClick={() => setCat(name)} title="Show only this class" className="group flex cursor-pointer items-center gap-2">
+                  <Layers className="size-4 text-acc-400" />
+                  <span className="text-[14px] font-semibold text-ink-100 transition group-hover:text-ink-50">{name}</span>
+                  <span className="rounded bg-edge/[0.04] px-1.5 py-0.5 text-[11px] text-ink-400">{items.length}</span>
+                </button>
+                {NOTE[name] && <span className="truncate text-[12px] text-ink-400">— {NOTE[name]}</span>}
+              </div>
+              {!folded.has(name) && (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  {items.slice(0, 6).map((p, i) => (
+                    <PlaybookCard key={p.name} p={p} i={i} onClick={() => setOpen(p.name)} />
+                  ))}
+                  {items.length > 6 && (
+                    <button
+                      onClick={() => setCat(name)}
+                      className="grid min-h-[150px] place-items-center rounded-xl border border-dashed border-edge/[0.08] p-4 text-[13px] text-ink-300 transition hover:border-acc-400/40 hover:bg-acc-400/[0.03] hover:text-ink-50"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        +{items.length - 6} more <ChevronRight className="size-4" />
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
-        {!shown.length && <div className="py-10 text-center text-[13px] text-ink-400">No playbook matches {q ? `"${q}"` : 'this category'}.</div>}
-      </div>
+          ))}
+        </div>
+      )}
 
       {open && <PlaybookModal name={open} onClose={() => setOpen(null)} />}
     </>

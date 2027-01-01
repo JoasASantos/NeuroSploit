@@ -41,7 +41,7 @@ interface SessionDetail extends Omit<SessionSummary, "runs"> {
 // scope, because a prompt that does not is a prompt the engagement check will stop anyway.
 const SUGGESTIONS = [
   { icon: Radar, text: 'Map the surface of staging.example.com under engagement SOW-2026-114: DNS, TLS, ports, directories and parameters — recon only, nothing touched' },
-  { icon: Shield, text: 'Test the authorization model of api.staging.example.com with /vulns: every object id, every role, and proof for anything you report' },
+  { icon: Shield, text: 'Test the authorization model of api.staging.example.com with /skill vulns: every object id, every role, and proof for anything you report' },
   { icon: Globe, text: 'Re-test the three confirmed findings from the last run and say plainly which are fixed, which are not, and what changed' },
   { icon: LayoutDashboard, text: 'Write the report for this engagement from the confirmed findings only: impact, evidence, remediation, and the attack path that chains them' },
 ];

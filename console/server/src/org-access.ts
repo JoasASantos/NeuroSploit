@@ -26,9 +26,6 @@ const RULES: { when: (method: string) => boolean; path: RegExp; needs: Role | 'p
   // The instance's own rules for offensive work: an admin decision, like the rest of the settings. Reading
   // them is admin too, because `requireEngagement` tells a reader how much this instance will do unasked.
   { when: () => true, path: /^\/offensive\/settings(\/|$)/i, needs: 'admin' },
-  // The playbook library is a catalogue, not work: asking which playbooks a piece of recon text justifies
-  // reads the library and changes nothing, so it is a viewer's read even though it arrives as a POST.
-  { when: () => true, path: /^\/offensive\/playbooks(\/|$)/i, needs: 'viewer' },
   // Everything else under /offensive is the work itself: findings and the attack graph. A viewer may read
   // them (that is what a report reviewer does) and changing one needs the member role, as everywhere else.
   { when: (m) => !reads(m), path: /^\/(sessions|workflows)\/[^/]+\/access\/?$/i, needs: 'admin' },

@@ -180,12 +180,17 @@ export interface Invocation {
 }
 
 /**
- * What `/tokens` in a message ask for.
+ * What `/skill …` in a message asks for.
  *
- * A token is read as a playbook first and a category second, because a name is the more specific thing to
- * have typed: the library has both a `recon` category and a `recon` playbook, and someone who types
- * `/recon` means the one they can point at. Tokens that match neither are returned rather than dropped —
- * a typo that silently selects nothing is worse than one that is named back to you.
+ * The command is explicit — `/skill bola`, `/skill vulns`, `/skill bola, sqli` — rather than a bare
+ * `/bola`, so that choosing a playbook never competes with a chat command or with a skill the operator
+ * wrote. Inside it a token is read as a playbook first and a category second, because the library really
+ * holds both a `recon` category and a `recon` playbook and someone who typed it means the one they can
+ * point at; `group:recon` says the other one.
+ *
+ * A list ends where the request begins. Tokens are taken while they resolve, so `/skill bola sqli on
+ * staging` takes two playbooks and leaves the sentence alone — but a token written after a comma was
+ * meant as a playbook, so when it resolves to nothing it is returned as unknown instead of being dropped.
  */
 export function invokedAgents(text: string, knownSkills: Set<string> = new Set()): Invocation {
   const pack = agents();
@@ -197,23 +202,54 @@ export function invokedAgents(text: string, knownSkills: Set<string> = new Set()
   const unknown: string[] = [];
   const seen = new Set<string>();
 
-  for (const m of text.matchAll(/(?:^|\s)\/([a-z0-9][a-z0-9_-]{0,47})\b/gi)) {
-    const raw = m[1].toLowerCase();
-    if (seen.has(raw)) continue;
-    seen.add(raw);
-    // A user's own skill by that name is handled by the skills path; it is not unknown here.
-    if (knownSkills.has(raw)) continue;
+  const take = (token: string, deliberate: boolean): boolean => {
+    const forced = /^(?:group|cat|category):(.+)$/.exec(token);
+    const raw = (forced ? forced[1] : token).toLowerCase();
+    if (!raw || seen.has(raw)) return true;
+    const inCat = cats.get(raw);
+    if (forced) {
+      if (!inCat) {
+        if (deliberate) unknown.push(token);
+        return !!deliberate;
+      }
+      seen.add(raw);
+      picked.push({ name: raw, agents: [...inCat].sort((x, y) => y.priority - x.priority || x.name.localeCompare(y.name)) });
+      return true;
+    }
+    // A skill the operator wrote by that name belongs to the skills path, not here.
+    if (knownSkills.has(raw)) {
+      seen.add(raw);
+      return true;
+    }
     const agent = pack.get(agentName(raw));
     if (agent) {
+      seen.add(raw);
       named.push(agent);
-      continue;
+      return true;
     }
-    const inCat = cats.get(raw);
     if (inCat) {
+      seen.add(raw);
       picked.push({ name: raw, agents: [...inCat].sort((x, y) => y.priority - x.priority || x.name.localeCompare(y.name)) });
-      continue;
+      return true;
     }
-    unknown.push(raw);
+    if (deliberate) unknown.push(raw);
+    return !!deliberate;
+  };
+
+  // The run stops before the next `/skill`, so two commands in one message are two lists, not one.
+  for (const m of text.matchAll(/(?:^|\s)\/skills?\b((?:(?!\s\/skills?\b)[^\n])*)/gi)) {
+    let rest = m[1];
+    let afterComma = false;
+    for (;;) {
+      const t = /^[,\s]*((?:group:|cat:|category:)?[a-z0-9][a-z0-9_-]*)/i.exec(rest);
+      if (!t) break;
+      const sep = rest.slice(0, t[0].length - t[1].length);
+      if (sep.includes(',')) afterComma = true;
+      if (!take(t[1], afterComma)) break;
+      rest = rest.slice(t[0].length);
+      // A comma right after this token means the next one was meant as a playbook too.
+      afterComma = /^\s*,/.test(rest);
+    }
   }
 
   // A playbook that hands off to another is only half a method without it, so the partners are offered —
@@ -242,7 +278,7 @@ const line = (a: Agent) => `- ${a.name} — ${a.title}${a.triggers.length ? ` (l
 export function arsenalForPlanner(inv: Invocation): string {
   if (!inv.named.length && !inv.categories.length) return '';
   const out: string[] = [
-    'The operator chose playbooks for this work with `/`. Put each one on the step that does that kind of testing, in its "agents". Do not copy a methodology into an instruction: the step is handed the whole playbook when it runs, and what you see below is only an extract of the start.',
+    'The operator chose playbooks for this work with `/skill`. Put each one on the step that does that kind of testing, in its "agents". Do not copy a methodology into an instruction: the step is handed the whole playbook when it runs, and what you see below is only an extract of the start.',
   ];
 
   if (inv.named.length) {

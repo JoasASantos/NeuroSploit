@@ -172,7 +172,7 @@ export function SkillsPage() {
           title="Skills"
           sub={
             pane === 'playbooks'
-              ? 'The reviewed playbooks NeuroSploit ships: one methodology per class of finding, each with its own rules about what counts as proof. Put one on the work with /name, or a whole class with /category.'
+              ? 'The reviewed playbooks NeuroSploit ships: one methodology per class of finding, each with its own rules about what counts as proof. Put one on the work with /skill <name>, or a whole class with /skill <group>.'
               : 'Your own reusable instructions for any agent. Upload .md files, .zip archives (with multiple skills inside), or import a folder. Drag & drop to import.'
           }
           actions={

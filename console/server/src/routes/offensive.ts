@@ -134,21 +134,6 @@ offensive.get('/offensive/playbooks/:name', (req, res) => {
 });
 
 /**
- * Which playbooks the recon text justifies.
- *
- * This is the suggestion an operator can check, not a selection: it returns what matched and why, and
- * nothing here puts a playbook on a step.
- */
-offensive.post('/offensive/playbooks/suggest', (req, res) => {
-  const recon = String(req.body?.recon ?? '').slice(0, 20_000);
-  const category = req.body?.category ? String(req.body.category) : undefined;
-  const limit = Math.min(Math.max(Number(req.body?.limit ?? 12) || 12, 1), 40);
-  res.json({
-    playbooks: suggest(recon, category, limit).map((a) => ({ name: a.name, title: a.title, category: a.category, triggers: a.triggers, chains: a.chains })),
-  });
-});
-
-/**
  * This router's own errors.
  *
  * Without it a refused proof rule would reach the person as a 500 with a stack, which reads as a bug in the

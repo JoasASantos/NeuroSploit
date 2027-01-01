@@ -130,9 +130,27 @@ export function Composer({
   const [files, setFiles] = useState<Pending[]>([]);
   const [drag, setDrag] = useState(false);
   const [slash, setSlash] = useState<{ q: string; start: number } | null>(null);
+  // The shipped playbooks, offered in the same menu. A category comes first among them, because choosing a
+  // class of testing and letting the planner pick inside it is the commoner move than naming one playbook.
+  const pack = usePlaybooks();
+  const skillArgs = useMemo(
+    () => [
+      ...pack.categories.map((c) => ({ value: c.name, label: `${c.name} — whole class`, description: `${c.count} playbooks. The planner picks the ones recon justifies.` })),
+      ...pack.playbooks.map((p) => ({ value: p.name, label: p.title, description: p.triggers.length ? `${p.category} · looks for ${p.triggers.slice(0, 4).join(', ')}` : p.category })),
+    ],
+    [pack],
+  );
   // "/mode " typed: offer the command's choices.
   const [argMenu, setArgMenu] = useState<{ cmd: ChatCommand; q: string } | null>(null);
-  const argMatches = useMemo(() => (argMenu?.cmd.args || []).filter((a) => !argMenu!.q || a.label.toLowerCase().startsWith(argMenu!.q.toLowerCase())), [argMenu]);
+  const argMatches = useMemo(() => {
+    if (!argMenu) return [];
+    // `/skill` is matched on the last word being typed, so earlier names in the list stay chosen.
+    const q = (argMenu.cmd.insert ? argMenu.q.split(/[,\s]+/).pop() || '' : argMenu.q).toLowerCase();
+    const list = argMenu.cmd.dynamic ? skillArgs : argMenu.cmd.args || [];
+    return argMenu.cmd.dynamic
+      ? list.filter((a) => !q || a.value.includes(q) || a.label.toLowerCase().includes(q)).slice(0, 10)
+      : list.filter((a) => !q || a.label.toLowerCase().startsWith(q));
+  }, [argMenu, skillArgs]);
   const [hi, setHi] = useState(0);
   const [mention, setMention] = useState<{ q: string; start: number } | null>(null);
   const [picked, setPicked] = useState<{ id: string; title: string }[]>([]);
@@ -147,26 +165,11 @@ export function Composer({
     id: `__${c.name}`, name: c.name, title: c.title, description: c.usage ? `${c.description} · ${c.usage}` : c.description,
     instructions: '', tools: [], color: c.color, uses: 0, createdAt: 0, updatedAt: 0,
   })), []);
-  // The shipped playbooks, offered in the same menu. A category comes first among them, because choosing a
-  // class of testing and letting the planner pick inside it is the commoner move than naming one playbook.
-  const pack = usePlaybooks();
-  const packEntries: Skill[] = useMemo(() => {
-    const row = (id: string, name: string, title: string, description: string, color: string): Skill => ({
-      id, name, title, description, instructions: '', tools: [], color, uses: 0, createdAt: 0, updatedAt: 0,
-    });
-    return [
-      ...pack.categories.map((c) => row(`__cat_${c.name}`, c.name, `${c.name} — whole class`, `${c.count} playbooks. The planner picks the ones recon justifies.`, '#ffc66d')),
-      ...pack.playbooks.map((p) => row(`__pb_${p.name}`, p.name, p.title, p.triggers.length ? `${p.category} · looks for ${p.triggers.slice(0, 4).join(', ')}` : p.category, '#45b4ff')),
-    ];
-  }, [pack]);
   const matches = useMemo(() => {
     if (!slash) return [];
     const q = slash.q.toLowerCase();
-    // A name the operator wrote wins over a shipped one, because that is the one they can point at.
-    const mine = new Set(skills.map((k) => k.name));
-    const all = [...builtinCommands, ...skills, ...packEntries.filter((p) => !mine.has(p.name))];
-    return all.filter((s) => s.name.includes(q) || s.title.toLowerCase().includes(q)).slice(0, 10);
-  }, [slash, skills, builtinCommands, packEntries]);
+    return [...builtinCommands, ...skills].filter((s) => s.name.includes(q) || s.title.toLowerCase().includes(q)).slice(0, 10);
+  }, [slash, skills, builtinCommands]);
   const used = useMemo(() => {
     const names = new Set([...value.matchAll(/(?:^|\s)\/([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]));
     return skills.filter((s) => names.has(s.name));
@@ -201,8 +204,18 @@ export function Composer({
   const detectSlash = (text: string, caret: number) => {
     const before = text.slice(0, caret);
     // "/mode" or "/mode au": the command is complete, so offer its choices (no space needed).
-    const am = before.match(/^\s*\/([a-z]+)(?:\s+([^\n]*))?$/i);
-    const cmd = am ? CHAT_COMMANDS.find((c) => c.name === am[1].toLowerCase() && c.args?.length) : undefined;
+    // A whole-message command like /mode only counts at the start; /skill names a playbook inside a
+    // sentence, so it counts wherever it is written.
+    const whole = before.match(/^\s*\/([a-z]+)(?:\s+([^\n]*))?$/i);
+    const inline = before.match(/(?:^|\s)\/([a-z]+)(?:[ \t]+([^\n]*))?$/i);
+    const pick = (m: RegExpMatchArray | null, insertOnly: boolean) => {
+      if (!m) return undefined;
+      const c = CHAT_COMMANDS.find((x) => x.name === m[1].toLowerCase() && (x.args?.length || x.dynamic));
+      return c && (!insertOnly || c.insert) ? ([c, m] as const) : undefined;
+    };
+    const hit = pick(whole, false) || pick(inline, true);
+    const cmd = hit?.[0];
+    const am = hit?.[1];
     setArgMenu(cmd ? { cmd, q: am![2] || '' } : null);
     if (cmd) setHi(0);
     const m = cmd ? null : before.match(/(?:^|\s)\/([a-z0-9-]*)$/i);
@@ -268,6 +281,21 @@ export function Composer({
   /** Choosing an option runs the command at once. */
   const pickArg = (a: { value: string }) => {
     if (!argMenu) return;
+    if (argMenu.cmd.insert) {
+      // Replace the partial word being typed, keep the names already chosen, and leave the caret in the box:
+      // choosing a playbook is the start of a request, not the whole of one.
+      const caret = ta.current?.selectionStart ?? value.length;
+      const head = value.slice(0, caret).replace(/[a-z0-9_:-]*$/i, '');
+      const next = `${head}${a.value}, ${value.slice(caret)}`;
+      onChange(next);
+      setArgMenu(null);
+      requestAnimationFrame(() => {
+        const pos = head.length + a.value.length + 2;
+        ta.current?.focus();
+        ta.current?.setSelectionRange(pos, pos);
+      });
+      return;
+    }
     setArgMenu(null);
     onChange('');
     onSend(`/${argMenu.cmd.name}${a.value ? ' ' + a.value : ''}`, [], []);
@@ -334,7 +362,7 @@ export function Composer({
           >
             <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
               <span style={{ color: argMenu.cmd.color }} className="font-mono normal-case tracking-normal text-[11.5px]">/{argMenu.cmd.name}</span> {argMenu.cmd.title}
-              <span className="ml-auto normal-case tracking-normal">↑↓ to choose · Enter to run</span>
+              <span className="ml-auto normal-case tracking-normal">↑↓ to choose · Enter to {argMenu.cmd.insert ? 'add' : 'run'}</span>
             </div>
             <div className="p-1">
               {argMatches.map((a, i) => (
@@ -367,7 +395,7 @@ export function Composer({
             className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-edge/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
           >
             <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
-              <Sparkles className="size-3" /> Commands, skills & playbooks
+              <Sparkles className="size-3" /> Commands & skills
               <span className="ml-auto normal-case tracking-normal">↑↓ to choose · Enter to insert</span>
             </div>
             <div className="max-h-[260px] overflow-auto p-1">
@@ -392,9 +420,9 @@ export function Composer({
               ))}
               {!matches.length && (
                 <div className="px-3 py-4 text-[12px] text-ink-400 text-center">
-                  {skills.length || packEntries.length ? 'No command, skill or playbook by that name.' : 'No skills yet, and no playbook library on this machine.'}{' '}
+                  {skills.length ? 'No command or skill by that name.' : 'No skills yet. Playbooks live behind /skill.'}{' '}
                   <button onMouseDown={(e) => (e.preventDefault(), nav('/skills'))} className="text-acc-300 hover:text-acc-200">
-                    {packEntries.length ? 'Browse the library' : skills.length ? 'Manage skills' : 'Create one'} →
+                    {skills.length ? 'Manage skills' : 'Browse the library'} →
                   </button>
                 </div>
               )}
