@@ -73,29 +73,45 @@ explicit that a broken or absent license must never stop anyone's work. That is
 the right call for a workflow product and the wrong one for a product that
 drives exploitation: there, the entitlement has to be able to say no.
 
-### The real blocker is neither
+### The licence decided where the code lands
 
 Orkaro's `LICENSE` is "All rights reserved", `package.json` says
 `"license": "UNLICENSED"`. NeuroSploit's `LICENSE` is MIT, held jointly by
-Joas A Santos **and Red Team Leaders**.
+Joas A Santos **and Red Team Leaders**. Copying Orkaro's `server/` here would
+publish its engine under MIT, irrevocably for every copy distributed, and
+publish `license.ts` with the signing scheme, after which anyone could mint
+licenses.
 
-Copying `server/` into this repository publishes Orkaro's engine under MIT,
-irrevocably for every copy distributed, to a second copyright holder's
-repository. It also publishes `license.ts` and the signing scheme, after which
-anyone can mint licenses. No technical argument outweighs that, so v5's console
-stays in the Orkaro codebase as an edition, and this repository carries the
-engine, the protocol and the agent library.
+So the console does not come from Orkaro. It comes from **Synapse 0.4.1**, the
+same author's AGPL-3.0 platform, whose history is his alone — 142 commits,
+three identities, all his — so nothing needed relicensing and no commercial key
+was published. Orkaro's plan and license modules were left behind entirely;
+Synapse has neither, and v5's entitlement is built fresh rather than inherited.
 
-**Verdict: edition.** One codebase, entitlement-gated, with a documented
-protocol to an MIT engine that is useful on its own.
+**Verdict: one codebase, two licences.** `console/` is AGPL-3.0, so anyone who
+offers it as a service opens their changes. Everything outside it stays MIT, so
+the engine and the 529-agent library stay permissive and useful alone. That
+split keeps the commercial position stronger than a permissive copy would, and
+it cost no relicensing at all.
+
+### What the plan mechanism still teaches
+
+None of Orkaro's plan code was imported, but the shape of it is worth copying
+when v5's entitlement is written: derive the feature list from the limits type
+rather than listing it twice, so a new entitlement cannot be half-added. That
+is the one idea section 2 is really about.
 
 ---
 
 ## 2. Entitlement
 
-### The change
+> The Synapse base carries no plan or license module, so none of this is a
+> change to existing code: it is the module v5 writes, with Orkaro's as the
+> worked example of what the type system should be made to enforce.
 
-`server/src/plans.ts`:
+### The shape
+
+A `Limits` type of the same construction:
 
 ```ts
 const Limits = z.strictObject({
@@ -273,13 +289,14 @@ its refusal rules, the findings and evidence schema, `db/schema.sql`, and the
 protocol in the next section. Someone who finds this repository can run a full
 engagement from the command line and never learn that a console exists.
 
-### Proprietary, in the Orkaro codebase
+### AGPL-3.0, in `console/`
 
 The console: the orchestration platform and its planner, the offensive node
 types and pages, the lead board and attack graph, the engagement and
 authorization records, entitlements, organizations and roles, remote approval,
-and the multi-tenant audit chain. Judgement about a target is open; the system
-of record around an engagement is not.
+and the audit chain. Judgement about a target is permissive; the platform around
+an engagement is copyleft. Orkaro stays a separate, proprietary product on its
+own line — nothing of it is here.
 
 ### The protocol
 
@@ -317,26 +334,40 @@ same one `neurosploit run --json` already produces.
 
 ## 6. Order of work
 
-Reversible unless marked otherwise.
+Everything below is reversible unless marked otherwise. Only two steps are not:
+publishing engine code under a permissive licence, and removing the v4 console.
 
-| # | Step | Reversible |
+| # | Step | State |
 |---|---|---|
-| 1 | `v4.9.0` tagged and merged to `main` | ✅ done |
-| 2 | Protocol spec and engagement-contract schema, MIT side | ✅ |
-| 3 | `--contract` on the CLI: read a contract, check it against the grant, emit the event stream | ✅ |
-| 4 | Agent pack loader: `agents_md/` as a skill pack | ✅ |
-| 5 | `offensive` + `engagements` in `Limits`, `plans.json`, `FEATURES`, `planUsage` | ✅ |
-| 6 | `offensiveAllowed()` and the inverted self-host default | ✅ |
-| 7 | `intrusive` action class and the scope check before `recordAction` | ✅ |
-| 8 | Engagement and authorization records; draft until authorized | ✅ |
-| 9 | Audit chain: `prev_hash`/`hash`, signed head, verify command | ✅ reversible to add, **not reversible to remove** once an instance has history |
-| 10 | Offensive node types registered behind the entitlement | ✅ |
-| 11 | Pages: scope, findings and evidence, attack graph, lead board, laudo | ✅ |
-| 12 | License: `orkaro-offensive` product and plan | ✅ |
-| 13 | Retire the v4 console in `web/` | ⚠️ **one-way once released** — the v4 console is the only UI until step 11 lands, so it goes after, not before |
+| 1 | `v4.9.0` tagged and merged to `main` | **done** |
+| 2 | Synapse imported as `console/`, rebranded, 358 tests green | **done** |
+| 3 | Scope: exclusion wins, a boundary can only narrow | **done** |
+| 4 | Engagement and authorization records; draft until a person authorizes | **done** |
+| 5 | `intrusive` action kind; scope refused in the server before anyone is asked | **done** |
+| 6 | Audit chain: hashed links, signed heads, redaction that keeps every hash | **done** |
+| 7 | Agent library read as a pack (529 playbooks, 1.9 KB in the prompt) | **done** |
+| 8 | Wire the pack into the planner prompt and the agent step | reversible |
+| 9 | Offensive node types: recon, engagement, exploit-chain, retest, report | reversible |
+| 10 | `--contract` on the Rust CLI: read a contract, check it against the grant, emit events | reversible |
+| 11 | Entitlement module: `offensive`, `engagements`, and the inverted self-host default | reversible |
+| 12 | Pages: scope, findings and evidence, attack graph, lead board, laudo | reversible |
+| 13 | Toolbox, local LLM and the SQLite graph as native capabilities (#167, #173, #174) | reversible |
+| 14 | Retire the v4 console in `web/` | ⚠️ **one-way once released** — it is the only UI until step 12 lands, so it goes after, not before |
 
-Two things are genuinely one-way and both are named above: publishing engine
-code under MIT, and removing the v4 console. Everything else can be backed out.
+### The open issues, against this plan
+
+| Issue | Where it lands |
+|---|---|
+| #165 `which`/`sh` on stock Windows | Rust engine, unchanged by v5 — a real bug with an exact repro, fix it on its own |
+| #166 Nukerat C2 profile | Rust engine; `c2_sync`/`c2_task` naming, plus a profile |
+| #167 platform-aware toolbox | v5 capability: per-OS catalog metadata and a portable bootstrap |
+| #168 localization | not in the Synapse base, but the Orkaro line already speaks four languages — port that work rather than build it |
+| #169 v4 console reliability | mostly dissolves with step 14; items 5 and 6 (key persistence, first-run sign-in) still need checking in v5 |
+| #170 Windows ARM64 + smoke tests | release workflow, independent of v5 |
+| #171 install.ps1 checksum and fallback | installer, independent of v5 |
+| #172 MCP for API-key models | **already solved by the v5 architecture**: `userToolset` resolves MCP tools for every provider, not only subscription CLIs |
+| #173 built-in local LLM runtime | v5 capability, `llm pull` / `llm serve` |
+| #174 SQLite attack graph | v5 capability, and the store the attack-graph page reads |
 
 ---
 
