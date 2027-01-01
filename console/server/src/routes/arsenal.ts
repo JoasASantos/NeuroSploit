@@ -41,20 +41,34 @@ arsenal.get('/arsenal', (req, res) => res.json({ artefacts: listArsenal(spaceOf(
 arsenal.post('/arsenal', express.raw({ type: () => true, limit: MAX_ARTEFACT }), (req, res) => {
   const q = req.query as Record<string, string | undefined>;
   const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-  if (!bytes.length) return res.status(400).json({ error: 'The file is empty.' });
+  /*
+   * Every attempt leaves a line, and that is not only for debugging.
+   *
+   * A file arriving on the machine an engagement runs from is worth a record: which name, how big,
+   * and which hash, so "where did this payload come from" has an answer later. It also makes the
+   * failures visible — an upload that never arrives and one that arrives empty look identical from
+   * a browser, and without this the only thing either leaves behind is a person saying it did not
+   * work.
+   */
+  const label = `${String(q.name ?? '(no name)')} ${bytes.length} bytes, kind=${String(q.kind ?? '?')}`;
+  if (!bytes.length) {
+    console.warn(`[arsenal] refused ${label}: the body was empty — the browser sent no bytes`);
+    return res.status(400).json({ error: 'The file is empty. The browser sent no bytes — on macOS this is usually the app not being allowed to read that folder; try the file from somewhere outside Downloads, Desktop or Documents.' });
+  }
   const kind = (ARTEFACT_KINDS as string[]).includes(String(q.kind)) ? (q.kind as ArtefactKind) : 'other';
   try {
-    res.json(
-      addArtefact({
-        userId: spaceOf(req),
-        name: String(q.name ?? ''),
-        kind,
-        bytes,
-        mime: q.mime ? String(q.mime) : undefined,
-        note: q.note ? String(q.note).slice(0, 300) : undefined,
-      }),
-    );
+    const a = addArtefact({
+      userId: spaceOf(req),
+      name: String(q.name ?? ''),
+      kind,
+      bytes,
+      mime: q.mime ? String(q.mime) : undefined,
+      note: q.note ? String(q.note).slice(0, 300) : undefined,
+    });
+    console.log(`[arsenal] @${a.name} ${a.size} bytes, ${a.kind}, sha256 ${a.sha256.slice(0, 16)}…`);
+    res.json(a);
   } catch (e: any) {
+    console.warn(`[arsenal] refused ${label}: ${String(e?.message || e)}`);
     res.status(400).json({ error: String(e?.message || e) });
   }
 });
