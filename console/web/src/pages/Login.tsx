@@ -92,17 +92,15 @@ export function LoginPage() {
   );
 }
 
-/** Decorative, self-animating mini workflow. */
-function HeroCanvas() {
-  const [step, setStep] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setStep((s) => (s + 1) % 6), 1400);
-    return () => clearInterval(t);
-  }, []);
-  const state = (i: number) => (step > i ? 'done' : step === i ? 'run' : 'idle');
-  const Card = ({ i, x, y, icon: I, label, text, w = 230 }: { i: number; x: number; y: number; icon: any; label: string; text: string; w?: number }) => {
-    const s = state(i);
-    return (
+/**
+ * One step of the hero's mini workflow.
+ *
+ * Defined out here on purpose: inside HeroCanvas it would be a new component type on every tick, so React
+ * would unmount and remount all five cards each time the step advanced and replay their entry animation —
+ * which reads as the panel flickering once a second.
+ */
+function HeroCard({ i, x, y, icon: I, label, text, w = 230, s }: { i: number; x: number; y: number; icon: any; label: string; text: string; w?: number; s: 'done' | 'run' | 'idle' }) {
+  return (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 * i }} className="absolute" style={{ left: x, top: y, width: w }}>
         <div className="flex items-center gap-1.5 mb-1.5 text-[11.5px] text-ink-300">
           <I className="size-3.5 text-lav-300" /> {label}
@@ -122,8 +120,17 @@ function HeroCanvas() {
           </div>
         </div>
       </motion.div>
-    );
-  };
+  );
+}
+
+/** Decorative, self-animating mini workflow. */
+function HeroCanvas() {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setStep((s) => (s + 1) % 6), 1400);
+    return () => clearInterval(t);
+  }, []);
+  const state = (i: number): 'done' | 'run' | 'idle' => (step > i ? 'done' : step === i ? 'run' : 'idle');
   const edge = (d: string, i: number) => (
     <path d={d} fill="none" stroke={step > i ? '#b79cff' : '#3a3a42'} strokeWidth={1.6} strokeDasharray={step > i ? undefined : '5 6'} style={{ transition: 'stroke .4s', filter: step === i + 1 ? 'drop-shadow(0 0 6px #b79cff)' : undefined }} />
   );
@@ -149,11 +156,11 @@ function HeroCanvas() {
           {edge('M 290 300 C 220 300, 200 380, 240 400', 2)}
           {edge('M 470 400 C 520 400, 500 330, 540 320', 3)}
         </svg>
-        <Card i={0} x={0} y={30} icon={ScrollText} label="Engagement" text="app.example.com · authorized under SOW-2026-114 until 14 Feb" w={230} />
-        <Card i={1} x={330} y={0} icon={Radar} label="Recon" text="Map the surface inside the scope: hosts, endpoints, APIs, auth." />
-        <Card i={2} x={290} y={210} icon={Swords} label="Exploit chain" text="Work the candidates in order. Prove each one twice before it counts." />
-        <Card i={3} x={240} y={350} icon={RotateCcw} label="Retest" text="Re-run the recorded steps. Fixed, still open, or could not tell." />
-        <Card i={4} x={540} y={270} icon={FileText} label="Report" text="The write-up, from the evidence only" w={210} />
+        <HeroCard i={0} s={state(0)} x={0} y={30} icon={ScrollText} label="Engagement" text="app.example.com · SOW-2026-114" w={230} />
+        <HeroCard i={1} s={state(1)} x={330} y={0} icon={Radar} label="Recon" text="Map the surface inside the scope: hosts, endpoints, APIs, auth surfaces." />
+        <HeroCard i={2} s={state(2)} x={290} y={210} icon={Swords} label="Exploit chain" text="Work the candidates, proving each one before it counts." />
+        <HeroCard i={3} s={state(3)} x={240} y={350} icon={RotateCcw} label="Retest" text="Does it still reproduce?" />
+        <HeroCard i={4} s={state(4)} x={540} y={270} icon={FileText} label="Report" text="From the evidence only" w={210} />
       </div>
     </div>
   );

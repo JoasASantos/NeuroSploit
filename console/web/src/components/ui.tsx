@@ -488,18 +488,15 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
 export function Logo({ className, withText = true }: { className?: string; withText?: boolean }) {
   return (
     <div className={clsx('flex items-center gap-2.5', className)}>
-      <svg viewBox="0 0 32 32" className="size-7">
-        <defs>
-          <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#e3d9ff" />
-            <stop offset="1" stopColor="#9d7bff" />
-          </linearGradient>
-        </defs>
-        <rect width="32" height="32" rx="9" fill="#18181b" stroke="rgba(255,255,255,.08)" />
-        <path d="M9 10 C 16 10, 16 22, 16 22 M23 10 C 16 10, 16 22, 16 22" stroke="url(#lg)" strokeWidth="1.8" fill="none" />
-        <circle cx="9" cy="10" r="2.6" fill="#e3d9ff" />
-        <circle cx="23" cy="10" r="2.6" fill="#b79cff" />
-        <circle cx="16" cy="22.5" r="2.8" fill="#9d7bff" />
+      <svg viewBox="0 0 32 32" className="size-7" role="img" aria-label="NeuroSploit">
+        <rect width="32" height="32" rx="9" fill="#0b1220" stroke="rgba(255,255,255,.08)" />
+        <g stroke="#e8edf6" strokeWidth="2.8" fill="none" strokeLinecap="square" strokeLinejoin="miter">
+          <path d="M8.5 24V10l9 9V10" />
+          <path d="M24 9.5V23" />
+        </g>
+        <path d="M25.5 6.5L10 25.5" stroke="#22a8ff" strokeWidth="1.9" strokeLinecap="round" />
+        <circle cx="8.5" cy="10" r="2.1" fill="#22a8ff" />
+        <circle cx="24" cy="23" r="2.1" fill="#22a8ff" />
       </svg>
       {withText && <span className="text-[15px] font-semibold tracking-tight text-ink-50">NeuroSploit</span>}
     </div>
