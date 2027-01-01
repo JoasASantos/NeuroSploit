@@ -220,7 +220,7 @@ bf16.ai (1M-context uncensored OpenAI-compatible gateway with Zero Data Retentio
 
 [Nodecode](https://nodecode.ai/docs/cyber) (Cyber v1, OpenAI-compatible): `NODECODE_API_KEY` → `https://api.nodecode.ai/v1`; e.g. `nodecode:nodecode-cyber-v1`. Keys are detected by the `sk-nc-` prefix.
 
-[Scrokroad](https://scrokroad.com/docs) (OpenAI-compatible API for open-weight models, including uncensored variants): `SCROKROAD_API_KEY` → `https://api.scrokroad.com/v1`; e.g. `scrokroad:deepseek-v4.1-flash-uncensored` or `scrokroad:glm-5.3-uncensored`. Keys are detected by the `sk_sr_` prefix. It is never chosen as the starting model automatically: pass `--model scrokroad:<model-id>`.
+[Scrokroad](https://scrokroad.com/docs) (OpenAI-compatible API for open-weight models, including uncensored variants): `SCROKROAD_API_KEY` → `https://api.scrokroad.com/v1`; e.g. `scrokroad:deepseek-v4.1-flash-uncensored` or `scrokroad:glm-5.4-uncensored`. Keys are detected by the `sk_sr_` prefix. It is never chosen as the starting model automatically: pass `--model scrokroad:<model-id>`.
 
 Multi-model voting: `--model anthropic:claude-opus-4-8 --model openai:gpt-5.1 --vote-n 3`
 
