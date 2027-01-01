@@ -16,13 +16,13 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { Check, ChevronDown, ShieldQuestion, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ShieldQuestion, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { PageHeader } from '@/components/Shell';
-import { Select } from '@/components/ui';
+import { Modal, Select } from '@/components/ui';
 import { FindingCard, type Finding, type Tally } from '@/components/FindingsTab';
 
-type GroupBy = 'technique' | 'target' | 'day' | 'run';
+type GroupBy = 'technique' | 'site' | 'day' | 'run';
 type Show = 'all' | 'confirmed' | 'candidate' | 'dropped';
 
 interface Data {
@@ -34,7 +34,7 @@ interface Data {
 
 const GROUPS: { value: GroupBy; label: string; hint: string }[] = [
   { value: 'technique', label: 'By test', hint: 'The class of problem. How a report is written.' },
-  { value: 'target', label: 'By URL', hint: 'The endpoint or host. How work is handed to whoever owns it.' },
+  { value: 'site', label: 'By site', hint: 'The host it lives on. One row per site; open it for the endpoints underneath.' },
   { value: 'day', label: 'By day', hint: 'When it was found. How you answer "what changed since Tuesday".' },
   { value: 'run', label: 'By run', hint: 'The piece of work that turned it up.' },
 ];
@@ -48,6 +48,44 @@ const SHOW: { value: Show; label: string }[] = [
 
 const KEY = 'ns.findings.groupBy';
 
+/**
+ * The host a target belongs to.
+ *
+ * Grouping by the whole URL gave one row per endpoint — ten rows that differ in their last segment
+ * and read as one wall. The host is the thing somebody owns and the thing work is handed over by;
+ * the endpoints belong underneath it.
+ */
+function siteOf(target: string): string {
+  const t = (target || '').trim();
+  if (!t) return 'no target recorded';
+  try {
+    return new URL(t).host;
+  } catch {
+    // Not a URL: a bare host, an IP, a host:port, or free text. Take what looks like the authority.
+    return t.replace(/^[a-z0-9+.-]+:\/\//i, '').split(/[/?#]/)[0] || t;
+  }
+}
+
+/** What to call a site in a heading, when the findings tell us anything about it. */
+function siteTitle(host: string, items: { technique: string; summary: string; title: string }[]): string {
+  const text = items.map((f) => `${f.title} ${f.summary}`).join(' ');
+  const m = text.match(/\b(OWASP Juice Shop|WordPress|Jenkins|GitLab|Grafana|Keycloak|Confluence|Jira|SharePoint|Tomcat|Drupal|Joomla)\b/i);
+  return m ? m[1] : host;
+}
+
+/** The path part, for the endpoint rows inside a site. */
+function pathOf(target: string): string {
+  const t = (target || '').trim();
+  try {
+    const u = new URL(t);
+    return (u.pathname || '/') + (u.search || '');
+  } catch {
+    const rest = t.replace(/^[a-z0-9+.-]+:\/\//i, '');
+    const i = rest.indexOf('/');
+    return i < 0 ? '/' : rest.slice(i);
+  }
+}
+
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 
 /** The time of day, which is what you actually compare within a group. */
@@ -60,6 +98,7 @@ export function FindingsPage() {
   const [show, setShow] = useState<Show>('all');
   const [q, setQ] = useState('');
   const [shut, setShut] = useState<Set<string>>(new Set());
+  const [openSite, setOpenSite] = useState<string | null>(null);
 
   const load = () =>
     api.get<Data>('/offensive/findings')
@@ -77,7 +116,7 @@ export function FindingsPage() {
 
     const keyOf = (f: Finding) =>
       groupBy === 'technique' ? f.technique || 'unclassified'
-        : groupBy === 'target' ? f.target || 'no target recorded'
+        : groupBy === 'site' ? siteOf(f.target)
           : groupBy === 'day' ? day(f.createdAt)
             : d.runs[f.runId] || f.runId || 'no run';
 
@@ -148,14 +187,32 @@ export function FindingsPage() {
                 <section key={g.name} className="rounded-lg border border-edge/[0.07] bg-ink-850/40 overflow-hidden">
                   <button
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 text-start hover:bg-edge/[0.02] transition"
-                    onClick={() => setShut((s) => {
-                      const next = new Set(s);
-                      next.has(g.name) ? next.delete(g.name) : next.add(g.name);
-                      return next;
-                    })}
+                    onClick={() => {
+                      // A site holds many endpoints; opening it inline would rebuild the wall this
+                      // grouping exists to remove. The others are short and expand where they are.
+                      if (groupBy === 'site') return setOpenSite(g.name);
+                      setShut((s) => {
+                        const next = new Set(s);
+                        next.has(g.name) ? next.delete(g.name) : next.add(g.name);
+                        return next;
+                      });
+                    }}
                   >
-                    <ChevronDown className={clsx('size-3.5 shrink-0 text-ink-400 transition', !open && '-rotate-90')} />
-                    <span dir="ltr" className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-ink-50">{g.name}</span>
+                    {groupBy === 'site'
+                      ? <ChevronRight className="size-3.5 shrink-0 text-ink-400" />
+                      : <ChevronDown className={clsx('size-3.5 shrink-0 text-ink-400 transition', !open && '-rotate-90')} />}
+                    <span className="min-w-0 flex-1">
+                      {groupBy === 'site' ? (
+                        <>
+                          <span className="block truncate text-[13px] text-ink-50">{siteTitle(g.name, g.items)}</span>
+                          <span dir="ltr" className="mt-0.5 block truncate font-mono text-[10.5px] text-ink-400">
+                            {g.name} · {new Set(g.items.map((f) => f.target)).size} endpoints
+                          </span>
+                        </>
+                      ) : (
+                        <span dir="ltr" className="block truncate font-mono text-[12.5px] text-ink-50">{g.name}</span>
+                      )}
+                    </span>
                     <span className="shrink-0 flex items-center gap-2 font-mono text-[11px] tabular-nums">
                       {g.confirmed > 0 && (
                         <span className="flex items-center gap-1 text-ok" title="Validated">
@@ -174,7 +231,7 @@ export function FindingsPage() {
                       )}
                     </span>
                   </button>
-                  {open && (
+                  {open && groupBy !== 'site' && (
                     <div className="px-2.5 pb-2.5 space-y-1.5">
                       {g.items.map((f) => (
                         <div key={f.id}>
@@ -183,7 +240,7 @@ export function FindingsPage() {
                             <span className="shrink-0" title={new Date(f.createdAt).toString()}>{clock(f.createdAt)}</span>
                             {groupBy !== 'day' && <span className="shrink-0">{day(f.createdAt)}</span>}
                             {groupBy !== 'run' && d?.runs[f.runId] && <span className="truncate max-w-[14rem]">{d.runs[f.runId]}</span>}
-                            {groupBy !== 'target' && <span dir="ltr" className="truncate">{f.target}</span>}
+                            <span dir="ltr" className="truncate">{f.target}</span>
                           </div>
                           <FindingCard f={f} onChange={load} />
                         </div>
@@ -194,6 +251,49 @@ export function FindingsPage() {
               );
             })}
           </div>
+
+          {openSite && (() => {
+            const g = groups.find((x) => x.name === openSite);
+            if (!g) return null;
+            // Endpoint by endpoint inside the site, worst first, so the modal is read the way the
+            // page is: the thing that matters is at the top.
+            const byEndpoint = new Map<string, Finding[]>();
+            for (const f of g.items) {
+              const k = f.target || 'no target recorded';
+              (byEndpoint.get(k) ?? byEndpoint.set(k, []).get(k)!).push(f);
+            }
+            return (
+              <Modal open onClose={() => setOpenSite(null)} title={siteTitle(g.name, g.items)} width={900}>
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]">
+                    <span dir="ltr" className="text-ink-300">{g.name}</span>
+                    <span className="text-ink-500">{byEndpoint.size} endpoints</span>
+                    {g.confirmed > 0 && <span className="text-ok">{g.confirmed} validated</span>}
+                    {g.waiting > 0 && <span className="text-warn">{g.waiting} waiting on you</span>}
+                  </div>
+                  <div className="max-h-[68vh] space-y-4 overflow-y-auto pe-1">
+                    {[...byEndpoint.entries()].map(([endpoint, items]) => (
+                      <section key={endpoint} className="space-y-1.5">
+                        <div dir="ltr" className="flex items-baseline gap-2 border-b border-edge/[0.06] pb-1">
+                          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-100">{pathOf(endpoint)}</span>
+                          <span className="shrink-0 font-mono text-[10.5px] text-ink-500 tabular-nums">{items.length}</span>
+                        </div>
+                        {items.map((f) => (
+                          <div key={f.id}>
+                            <div className="px-1 pb-1 pt-0.5 font-mono text-[10px] text-ink-500">
+                              {clock(f.createdAt)} · {day(f.createdAt)}
+                              {d?.runs[f.runId] ? ` · ${d.runs[f.runId]}` : ''}
+                            </div>
+                            <FindingCard f={f} onChange={load} />
+                          </div>
+                        ))}
+                      </section>
+                    ))}
+                  </div>
+                </div>
+              </Modal>
+            );
+          })()}
         </div>
       </div>
     </>

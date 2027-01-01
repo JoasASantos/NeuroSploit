@@ -36,6 +36,42 @@ export class ApiError extends Error {
 let onUnauthorized: () => void = () => {};
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
 
+/**
+ * Fetch a file and hand it to the browser as a download.
+ *
+ * Not an `<a href>`: this API authenticates with a Bearer header, and a plain link cannot carry
+ * one. Putting the token in the query string would work and is the wrong trade — a credential in a
+ * URL ends up in the server log, in the browser history and in whatever sits in front of it.
+ *
+ * So the request is made with the header, and the response becomes an object URL for one click. The
+ * filename comes from Content-Disposition, because the server is what knows the engagement's name
+ * and the date it rendered.
+ */
+export async function download(path: string, fallbackName: string): Promise<void> {
+  const res = await fetch(`/api${path}`, {
+    headers: { ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}) },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let why = text;
+    try { why = JSON.parse(text).error || text; } catch { /* not JSON: show what came back */ }
+    throw new ApiError(res.status, why || `${res.status} ${res.statusText}`);
+  }
+  const named = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1];
+  const url = URL.createObjectURL(await res.blob());
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = named || fallbackName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    // Revoked on the next tick: the click is synchronous but the fetch of the object URL is not.
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+}
+
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,

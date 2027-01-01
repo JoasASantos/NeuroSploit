@@ -13,6 +13,7 @@ import { AlertTriangle, ArrowRight, Check, ChevronRight, ShieldQuestion, X } fro
 import { api } from '@/lib/api';
 import { keepIfSame } from '@/lib/poll';
 import { Button, toast } from '@/components/ui';
+import { ReportMenu } from './ReportMenu';
 
 type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
@@ -268,7 +269,7 @@ export function FindingsBadge({ tally }: { tally: Tally }) {
   );
 }
 
-export function FindingsTab({ runId, live }: { runId: string | null; live: boolean }) {
+export function FindingsTab({ runId, live, engagementId }: { runId: string | null; live: boolean; engagementId?: string }) {
   const [data, setData] = useState<{ findings: Finding[]; tally: Tally } | null>(null);
   const [error, setError] = useState('');
 
@@ -319,12 +320,12 @@ export function FindingsTab({ runId, live }: { runId: string | null; live: boole
           * This tab is one run. The page is the target: the same missing header found three times in
           * three weeks is one fact, and you only see that across runs.
           */}
-        <Link
-          to="/findings"
-          className="ms-auto flex items-center gap-1 text-[11.5px] text-ink-400 hover:text-ink-100 transition"
-        >
-          All findings <ArrowRight className="size-3" />
-        </Link>
+        <span className="ms-auto flex items-center gap-2.5">
+          <Link to="/findings" className="flex items-center gap-1 text-[11.5px] text-ink-400 hover:text-ink-100 transition">
+            All findings <ArrowRight className="size-3" />
+          </Link>
+          {engagementId && <ReportMenu engagementId={engagementId} />}
+        </span>
       </div>
 
       <Group

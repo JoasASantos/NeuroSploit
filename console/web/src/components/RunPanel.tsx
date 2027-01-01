@@ -189,7 +189,7 @@ export function RunPanel({
         ) : tab === 'output' ? (
           <OutputTab run={run} graph={graph} runId={runId} />
         ) : tab === 'findings' ? (
-          <FindingsTab runId={runId} live={running} />
+          <FindingsTab runId={runId} live={running} engagementId={engagementId} />
         ) : tab === 'attack' ? (
           <AttackPathTab engagementId={engagementId} live={running} />
         ) : tab === 'delivery' ? (

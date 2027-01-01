@@ -13,6 +13,16 @@ import { hostExecAllowed, userIdOf } from '../security.ts';
 import { cleanOffensiveSettings, offensiveSettings } from '../offensive/settings.ts';
 import { allFindings, confirm, drop, findingsOfEngagement, findingsOfRun, ProofError, report, tally } from '../offensive/findings.ts';
 import { graph as attackGraph, paths, summary } from '../offensive/attack-path.ts';
+import {
+  filename as reportFilename,
+  gather as gatherReport,
+  ReportError,
+  toHtml as reportHtml,
+  toJson as reportJson,
+  toMarkdown as reportMarkdown,
+  toPdf as reportPdf,
+  toTypst as reportTypst,
+} from '../offensive/report.ts';
 import { agentByName, agents, categories } from '../offensive/agent-pack.ts';
 import { closePivot, openPivot, pivotFailed, pivotUp, pivotsOf, PivotError, route } from '../offensive/pivot.ts';
 import { getEngagement, listEngagements } from '../offensive/engagement.ts';
@@ -96,6 +106,30 @@ offensive.get('/offensive/engagements/:id/findings', async (req, res) => {
  * `proven` and every route are sent apart on purpose. A page that shows one list cannot help but read as
  * "here is what we got", and half of it may be a hypothesis.
  */
+/**
+ * The engagement as a document, in whatever format the reader needs.
+ *
+ * Four formats off one gather, so the JSON a pipeline consumes and the PDF a client reads can never
+ * disagree about what was found. It is a download rather than a page: a report is a thing you send
+ * somebody, and a page you have to screenshot is not one.
+ */
+offensive.get('/offensive/engagements/:id/report.:format', async (req, res) => {
+  const uid = spaceOf(req);
+  const fmt = String(req.params.format || '').toLowerCase();
+  const r = await gatherReport(uid, req.params.id);
+  const send = (body: string | Buffer, type: string, ext: string) => {
+    res.setHeader('Content-Type', type);
+    res.setHeader('Content-Disposition', `attachment; filename="${reportFilename(r, ext)}"`);
+    res.send(body);
+  };
+  if (fmt === 'json') return send(reportJson(r), 'application/json; charset=utf-8', 'json');
+  if (fmt === 'md') return send(reportMarkdown(r), 'text/markdown; charset=utf-8', 'md');
+  if (fmt === 'html') return send(reportHtml(r), 'text/html; charset=utf-8', 'html');
+  if (fmt === 'typ') return send(reportTypst(r), 'text/plain; charset=utf-8', 'typ');
+  if (fmt === 'pdf') return send(await reportPdf(r), 'application/pdf', 'pdf');
+  throw new ReportError(`No such format: ${fmt}. The report is written as json, md, html, typ or pdf.`);
+});
+
 offensive.get('/offensive/engagements/:id/attack-graph', async (req, res) => {
   const uid = spaceOf(req);
   const id = req.params.id;
