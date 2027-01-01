@@ -32,7 +32,11 @@ pub enum ToolsCmd {
     },
     /// Check whether tool(s) are installed and report versions.
     Check {
-        id: Option<String>,
+        /// Tool ids. Several are fine, space- or comma-separated: `tools check nmap ffuf jq`.
+        /// One process answers for all of them, which is what the web console needs — it used to
+        /// spawn one per tool (issue #167).
+        #[arg(value_delimiter = ',', num_args = 0..)]
+        id: Vec<String>,
         /// Check every catalog entry. About ten seconds for the whole catalog: PATH is read directly, and only an installed tool costs a process (its version banner).
         #[arg(long)]
         all: bool,
@@ -161,10 +165,16 @@ pub async fn handle(cmd: ToolsCmd) -> anyhow::Result<()> {
         } => {
             let specs: Vec<&ToolSpec> = if all {
                 toolbox::all().iter().collect()
-            } else if let Some(id) = id {
-                vec![toolbox::find(&id).ok_or_else(|| anyhow::anyhow!("unknown tool '{id}'"))?]
+            } else if !id.is_empty() {
+                // Every name is resolved before anything is checked, so a typo is one error naming the
+                // typo rather than a half-finished answer that silently left one tool out.
+                let mut found = Vec::new();
+                for one in &id {
+                    found.push(toolbox::find(one).ok_or_else(|| anyhow::anyhow!("unknown tool '{one}'"))?);
+                }
+                found
             } else {
-                return Err(anyhow::anyhow!("give a tool id or --all"));
+                return Err(anyhow::anyhow!("give one or more tool ids, or --all"));
             };
             let cfg = ToolRunConfig {
                 sandbox: sandbox.clone(),

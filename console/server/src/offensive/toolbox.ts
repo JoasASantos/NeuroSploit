@@ -174,12 +174,15 @@ export async function check(ids: string[], opts: { sandbox?: boolean } = {}): Pr
   const wanted = [...new Set(ids.map((s) => String(s).trim()).filter(Boolean))].slice(0, 300);
   if (!wanted.length) return [];
 
-  // `tools check` takes one id at a time, so asking about a list means one process per tool — which is
-  // what made the old console spawn sixty of them for one click. `--all` answers for the whole catalogue
-  // in one run (about ten seconds for 240), so past a handful it is cheaper to ask for everything and
-  // keep what was asked about. The extra answers are thrown away here rather than being cached as facts
-  // nobody asked to learn.
-  const everything = wanted.length > ALL_THRESHOLD;
+  /*
+   * One process, however many tools.
+   *
+   * The engine takes a list now (issue #167 — it used to take one id, which is why the old console
+   * spawned sixty processes for one click). An engine built before that rejects the list, so the
+   * fallback asks for everything in one run and keeps what was asked about: 240 in about ten seconds,
+   * still one process. The extra answers are discarded rather than cached as facts nobody asked to learn.
+   */
+  const sandbox = opts.sandbox ? ['--sandbox'] : [];
   const rowsOf = async (args: string[], timeout: number) => {
     const { out, err, code } = await run(args, timeout);
     if (code !== 0 && !out) throw new ToolboxError(err || 'The engine could not check these tools.');
@@ -187,17 +190,15 @@ export async function check(ids: string[], opts: { sandbox?: boolean } = {}): Pr
     return (Array.isArray(raw) ? raw : (raw.checks ?? raw.tools ?? [])) as any[];
   };
 
-  const rows: any[] = everything
-    ? await rowsOf(['tools', 'check', '--all', '--json', ...(opts.sandbox ? ['--sandbox'] : [])], CHECK_ALL_TIMEOUT)
-    : (
-        await Promise.all(
-          wanted.map((id) =>
-            rowsOf(['tools', 'check', id, '--json', ...(opts.sandbox ? ['--sandbox'] : [])], CHECK_TIMEOUT).catch((e) => [
-              { tool: id, installed: false, error: String(e?.message || e) },
-            ]),
-          ),
-        )
-      ).flat();
+  let rows: any[];
+  try {
+    rows = await rowsOf(['tools', 'check', ...wanted, '--json', ...sandbox], wanted.length > ALL_THRESHOLD ? CHECK_ALL_TIMEOUT : CHECK_TIMEOUT);
+  } catch (e: any) {
+    // A timeout is a timeout whichever form we used; only a refusal of the arguments is worth retrying.
+    if (e instanceof ToolboxError && e.status === 504) throw e;
+    rows = await rowsOf(['tools', 'check', '--all', '--json', ...sandbox], CHECK_ALL_TIMEOUT);
+  }
+
   const byId = new Map(
     rows.map((r) => [
       String(r.tool ?? r.id ?? ''),
