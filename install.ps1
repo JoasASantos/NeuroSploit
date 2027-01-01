@@ -28,6 +28,8 @@ param(
   [switch]$Build,
   [int]$Port = 0,
   [switch]$NoDeps,
+  [switch]$NoDocker,
+  [switch]$Kali,
   [switch]$Run
 )
 # 'Continue' so native tools writing to stderr (git, cargo, winget) do not throw
@@ -45,6 +47,8 @@ $NodeMin = 18
 if ($env:NEUROSPLOIT_YES -eq '1') { $Yes = $true }
 if ($env:NEUROSPLOIT_BUILD -eq '1') { $Build = $true }
 if ($env:NEUROSPLOIT_NO_DEPS -eq '1') { $NoDeps = $true }
+if ($env:NEUROSPLOIT_NO_DOCKER -eq '1') { $NoDocker = $true }
+if ($env:NEUROSPLOIT_KALI -eq '1') { $Kali = $true }
 if ($env:NEUROSPLOIT_RUN -eq '1') { $Run = $true }
 if (-not $Dir) { $Dir = Join-Path $env:LOCALAPPDATA 'NeuroSploit' }
 if ($Port -le 0) { $Port = if ($env:NEUROSPLOIT_WEB_PORT) { [int]$env:NEUROSPLOIT_WEB_PORT } else { 4173 } }
@@ -348,7 +352,61 @@ cd /d "$web"
 }
 
 # --------------------------------------------------------------- tools -----
+Step 'Docker'
+# Without a container runtime a sandboxed step cannot run and `tools check --sandbox`
+# reports a failed check for every tool. Installed-but-not-running is the same as absent,
+# so both are checked; Docker Desktop on Windows needs a human to start it the first time.
+function Docker-Ready { try { & docker info *> $null; return ($LASTEXITCODE -eq 0) } catch { return $false } }
+
+if ($NoDocker -or $NoDeps) {
+  Warn 'Docker not installed (-NoDocker / -NoDeps); sandboxed steps will not run'
+} elseif ((Have docker) -and (Docker-Ready)) {
+  Ok 'docker is running'
+} else {
+  if (-not (Have docker)) {
+    if (Winget-Install 'Docker.DockerDesktop' 'Docker Desktop') {
+      Refresh-Path
+      Ok 'Docker Desktop installed'
+      Say 'start Docker Desktop once so the engine comes up, then re-run this installer'
+    } else {
+      Warn 'could not install Docker Desktop — get it from https://docker.com/products/docker-desktop'
+    }
+  }
+  if ((Have docker) -and -not (Docker-Ready)) {
+    # Try to start it rather than telling the person to. It takes a while to come up.
+    $app = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
+    if (Test-Path $app) {
+      Say 'starting Docker Desktop...'
+      Start-Process -FilePath $app -WindowStyle Hidden -ErrorAction SilentlyContinue
+      for ($i = 0; $i -lt 30; $i++) { if (Docker-Ready) { break }; Start-Sleep -Seconds 4 }
+    }
+  }
+  if ((Have docker) -and (Docker-Ready)) { Ok 'docker is running' }
+  elseif (Have docker) { Warn 'Docker is installed but not answering — start Docker Desktop and re-run' }
+  else { Warn 'no Docker: sandboxed steps and the Kali toolbox image will not be available' }
+}
+
+# The Kali image makes the 240-tool catalogue usable on a machine with none of them.
+# 2-4 GB, so it is opt-in.
+if ((Have docker) -and (Docker-Ready)) {
+  $wantKali = $Kali
+  if (-not $wantKali -and -not $Yes) {
+    $a = Read-Host '        pull the Kali toolbox image (2-4 GB)? [y/N]'
+    if ($a -match '^(y|yes)$') { $wantKali = $true }
+  }
+  if ($wantKali) {
+    & docker image inspect kalilinux/kali-rolling *> $null
+    if ($LASTEXITCODE -eq 0) { Ok 'Kali image present' }
+    else {
+      Say 'pulling kalilinux/kali-rolling (this takes a while)...'
+      & docker pull -q kalilinux/kali-rolling *> $null
+      if ($LASTEXITCODE -eq 0) { Ok 'Kali image pulled' } else { Warn 'could not pull the Kali image' }
+    }
+  }
+}
+
 Step 'Testing tools'
+
 if (Have nmap) { Ok 'nmap' } else { [void](Winget-Install 'Insecure.Nmap' 'Nmap'); if (Have nmap) { Ok 'nmap installed' } }
 if ($Mode -eq 'all') {
   if (-not (Have jq)) { [void](Winget-Install 'jqlang.jq' 'jq') }

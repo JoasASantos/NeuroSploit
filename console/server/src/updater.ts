@@ -3,11 +3,13 @@
  * the pulled files, or the old server exiting) never cuts it short. Run detached by POST /update/apply:
  *   node updater.ts <root> <statusFile> <parentPid> <prod|dev> <release tag>
  * Steps: refuse local changes → copy the database → fast-forward to the release → npm install → build the web app →
- * restart and see that it answers. If any step after the download fails, the previous version is put back.
+ * take the engine binary from the release rather than rebuilding it → restart and see that it answers. If any step after the download fails, the previous version is put back.
  * Progress goes to the status file, which GET /update/status reads (it survives the restart).
  */
 import { spawnSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { dataDir, snapshotBeforeUpdate } from './backup.ts';
 
@@ -77,6 +79,81 @@ let before = '';
 let changed = false;
 let stopped = false;
 let fresh: ReturnType<typeof start> | undefined;
+/**
+ * Replace the engine binary with the one this release built.
+ *
+ * The console updates by fast-forwarding to the tag, which brings the Rust *source* — and building it
+ * takes minutes and a toolchain the machine may not have. The release already contains a compiled
+ * binary for every platform, so it is fetched instead, verified against the release's own SHA256SUMS,
+ * and swapped in.
+ *
+ * Best effort on purpose. The console update has already succeeded by the time this runs, and the old
+ * engine still works, so a failure here is a warning in the log rather than a rollback of everything.
+ */
+async function updateEngine(release: string) {
+  const plat = { darwin: 'macos', linux: 'linux', win32: 'windows' }[process.platform as string];
+  const arch = { x64: 'x64', arm64: 'arm64' }[process.arch as string];
+  if (!plat || !arch) return;
+
+  // Where the engine lives for this install: beside the checkout, which is where setup.sh puts it.
+  const dir = path.join(root, 'neurosploit-rs', 'target', 'release');
+  const exe = path.join(dir, process.platform === 'win32' ? 'neurosploit.exe' : 'neurosploit');
+  if (!fs.existsSync(exe)) return; // Nothing to replace: this install does not carry the engine.
+
+  status('Updating the engine');
+  const base = `https://github.com/JoasASantos/NeuroSploit/releases/download/${release}`;
+  const name = `neurosploit-${release}-${plat}-${arch}.${plat === 'windows' ? 'zip' : 'tar.gz'}`;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-engine-'));
+  try {
+    const got = await fetch(`${base}/${name}`, { signal: AbortSignal.timeout(300_000) });
+    if (!got.ok) throw new Error(`no asset ${name} (${got.status})`);
+    const bytes = Buffer.from(await got.arrayBuffer());
+
+    // The same rule as the installers: a binary that does not match its published hash is not ours.
+    const sums = await fetch(`${base}/SHA256SUMS`, { signal: AbortSignal.timeout(30_000) })
+      .then((r) => (r.ok ? r.text() : ''))
+      .catch(() => '');
+    const want = new RegExp(`([0-9a-f]{64})\\s+\\*?${name.replace(/[.*+?^$()|[\]\\]/g, '\\$&')}(\\s|$)`).exec(sums)?.[1];
+    const got256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    if (want && want !== got256) throw new Error(`checksum mismatch (${got256.slice(0, 16)}… vs ${want.slice(0, 16)}…)`);
+    if (!want) log.push(`engine: ${release} publishes no checksum; sha256 ${got256}`);
+
+    const archive = path.join(tmp, name);
+    fs.writeFileSync(archive, bytes);
+    if (name.endsWith('.zip')) run('Unpacking the engine', 'tar', ['-xf', archive, '-C', tmp], 120_000);
+    else run('Unpacking the engine', 'tar', ['-xzf', archive, '-C', tmp], 120_000);
+
+    const found = findEngine(tmp);
+    if (!found) throw new Error('no neurosploit binary in the archive');
+    fs.mkdirSync(dir, { recursive: true });
+    // Write beside it and rename: a half-copied binary must never be the one that is there.
+    const staged = `${exe}.new`;
+    fs.copyFileSync(found, staged);
+    fs.chmodSync(staged, 0o755);
+    fs.renameSync(staged, exe);
+    log.push(`engine: updated to ${release}`);
+  } catch (e: any) {
+    // The console is already on the new version; say what did not follow it.
+    log.push(`engine: not updated (${e?.message || e}). The console is new, the engine is not: run setup.sh again, or build it with cargo.`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** The binary inside an unpacked release, whatever folder it ended up in. */
+function findEngine(dir: string): string | null {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const deeper = findEngine(full);
+      if (deeper) return deeper;
+    } else if (entry.name === 'neurosploit' || entry.name === 'neurosploit.exe') {
+      return full;
+    }
+  }
+  return null;
+}
+
 try {
   const dirty = run('Checking for local changes', 'git', ['status', '--porcelain', '--untracked-files=no'], 20_000);
   if (dirty) throw new Error(`There are local changes in NeuroSploit's files, so the update was not applied (to keep your work): ${dirty.split('\n').slice(0, 5).join(', ')}. Commit or stash them, then try again.`);
@@ -93,6 +170,7 @@ try {
   changed = true;
   run('Applying the new version', 'git', ['merge', '--ff-only', `refs/tags/${tag}`], 60_000);
   build();
+  await updateEngine(tag);
 
   if (mode === 'dev') {
     // node --watch restarts the server on its own; touch the entry so it reloads with the new dependencies too.

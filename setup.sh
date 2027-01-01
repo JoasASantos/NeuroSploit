@@ -21,6 +21,8 @@
 #   --port N                web console port           NEUROSPLOIT_WEB_PORT (4173)
 #   --service               start the web console at login (systemd user / launchd)
 #   --no-deps               skip system packages       NEUROSPLOIT_NO_DEPS=1
+#   --kali                  pull the Kali toolbox image NEUROSPLOIT_KALI=1
+#   --no-docker             do not install Docker       NEUROSPLOIT_NO_DOCKER=1
 #   --run                   launch when done           NEUROSPLOIT_RUN=1
 #   -h, --help
 set -euo pipefail
@@ -40,11 +42,12 @@ BUILD="${NEUROSPLOIT_BUILD:-0}"
 WEB_PORT="${NEUROSPLOIT_WEB_PORT:-4173}"
 SERVICE="${NEUROSPLOIT_SERVICE:-}"
 NO_DEPS="${NEUROSPLOIT_NO_DEPS:-0}"
+NO_DOCKER="${NEUROSPLOIT_NO_DOCKER:-0}"
 RUN_NOW="${NEUROSPLOIT_RUN:-}"
 
 usage() {
   if [ -f "${BASH_SOURCE[0]:-}" ]; then sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
-  else echo "Options: --cli | --web | --all, --yes, --dir, --prefix, --ref, --build, --port, --service, --no-deps, --run"; fi
+  else echo "Options: --cli | --web | --all, --yes, --dir, --prefix, --ref, --build, --port, --service, --no-deps, --no-docker, --kali, --run"; fi
   exit 0
 }
 while [ $# -gt 0 ]; do
@@ -61,6 +64,8 @@ while [ $# -gt 0 ]; do
     --service) SERVICE=1 ;;
     --no-service) SERVICE=0 ;;
     --no-deps) NO_DEPS=1 ;;
+    --kali) NEUROSPLOIT_KALI=1; export NEUROSPLOIT_KALI ;;
+    --no-docker) NO_DOCKER=1 ;;
     --run) RUN_NOW=1 ;;
     -h|--help) usage ;;
     *) printf 'Unknown option: %s (see --help)\n' "$1" >&2; exit 2 ;;
@@ -498,7 +503,110 @@ UNIT
   fi
 fi
 
-# --------------------------------------------------------- 6. tools ---------
+# --------------------------------------------------------- 6. Docker --------
+#
+# Docker earns its place here rather than being "optional": without a container
+# runtime a sandboxed step cannot run, `tools check --sandbox` reports a failed
+# check for every tool, and the Kali image — which is how most of the 240 tools
+# become available on a machine that has none of them — is out of reach.
+#
+# Installing it is not the whole job. A daemon that is installed and not running
+# is the same as no daemon, and a user who is not in the `docker` group gets a
+# permission error that reads like the daemon is missing. Both are checked.
+step "Docker"
+docker_ready() { docker info >/dev/null 2>&1; }
+
+if have docker && docker_ready; then
+  ok "docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo 'ready')"
+elif [ "$NO_DEPS" = "1" ] || [ "$NO_DOCKER" = "1" ]; then
+  warn "docker not installed (--no-deps / --no-docker); sandboxed steps will not run"
+else
+  if ! have docker; then
+    case "$OS" in
+      macos)
+        say "installing Docker Desktop (Homebrew cask)…"
+        if have brew && HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask docker >"$TMP/docker.log" 2>&1; then
+          ok "Docker Desktop installed"
+          say "start it once from Applications so the daemon comes up"
+        else
+          warn "could not install Docker Desktop — get it from https://docker.com/products/docker-desktop"
+        fi
+        ;;
+      linux)
+        # The convenience script is Docker's own, it handles every distro this
+        # installer supports, and it is pinned to https://get.docker.com — the
+        # same trust as the packages below it.
+        say "installing Docker Engine (get.docker.com)…"
+        if dl "https://get.docker.com" "$TMP/get-docker.sh"; then
+          s_="$SUDO"; [ "$s_" = "__none__" ] && s_=""
+          if [ -z "$s_" ] && [ "$(id -u)" != 0 ]; then
+            warn "not root and no sudo — cannot install Docker"
+          elif $s_ sh "$TMP/get-docker.sh" >"$TMP/docker.log" 2>&1; then
+            ok "Docker Engine installed"
+          else
+            warn "Docker install failed; see $TMP/docker.log"
+            tail -n 4 "$TMP/docker.log" 2>/dev/null | sed 's/^/      /'
+          fi
+        else
+          warn "could not fetch get.docker.com — install Docker manually"
+        fi
+        ;;
+    esac
+    hash -r 2>/dev/null || true
+  fi
+
+  if have docker && ! docker_ready; then
+    # Installed but not answering: a service that was never started, or this
+    # user not being in the group. Both are fixable here; neither is guessed at.
+    if [ "$OS" = linux ] && have systemctl; then
+      s_="$SUDO"; [ "$s_" = "__none__" ] && s_=""
+      if [ -n "$s_" ] || [ "$(id -u)" = 0 ]; then
+        say "starting the docker service…"
+        $s_ systemctl enable --now docker >/dev/null 2>&1 || true
+        sleep 2
+      fi
+    fi
+    if ! docker_ready && [ "$OS" = linux ] && [ "$(id -u)" != 0 ]; then
+      s_="$SUDO"; [ "$s_" = "__none__" ] && s_=""
+      if [ -n "$s_" ] && ! id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+        say "adding $(id -un) to the docker group…"
+        $s_ usermod -aG docker "$(id -un)" >/dev/null 2>&1 || true
+        warn "log out and back in (or run: newgrp docker) for that to take effect"
+      fi
+    fi
+  fi
+
+  if have docker && docker_ready; then
+    ok "docker is running"
+  elif have docker; then
+    warn "docker is installed but not answering — start Docker and re-run this installer"
+  else
+    warn "no Docker: sandboxed steps and the Kali toolbox image will not be available"
+  fi
+fi
+
+# The Kali image, which is what makes the 240-tool catalogue usable on a machine
+# that has none of them installed. It is 2-4 GB, so it is opt-in: NEUROSPLOIT_KALI=1,
+# or answer yes when asked.
+if have docker && docker_ready; then
+  WANT_KALI="${NEUROSPLOIT_KALI:-}"
+  if [ -z "$WANT_KALI" ] && [ "$YES" != 1 ] && [ -t 0 ]; then
+    printf '        pull the Kali toolbox image (2-4 GB)? [y/N] '
+    read -r _k </dev/tty 2>/dev/null || _k=n
+    case "$_k" in y|Y|yes) WANT_KALI=1 ;; *) WANT_KALI=0 ;; esac
+  fi
+  if [ "$WANT_KALI" = 1 ]; then
+    if docker image inspect kalilinux/kali-rolling >/dev/null 2>&1; then
+      ok "Kali image present"
+    else
+      say "pulling kalilinux/kali-rolling (this takes a while)…"
+      docker pull -q kalilinux/kali-rolling >/dev/null 2>&1 && ok "Kali image pulled" \
+        || warn "could not pull the Kali image — sandboxed runs will fall back to the host"
+    fi
+  fi
+fi
+
+# --------------------------------------------------------- 7. tools ---------
 step "Testing tools"
 ensure nmap nmap nmap "nmap (port scans)" || true
 if [ "$MODE" = all ]; then
