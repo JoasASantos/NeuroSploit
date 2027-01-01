@@ -11,6 +11,7 @@ import clsx from 'clsx';
 import { Check } from 'lucide-react';
 import { APPEARANCE_DEFAULT, MONO, SANS, THEMES, readAppearance, saveAppearance, type Appearance as Choice } from '@/lib/theme';
 import { Button } from '@/components/ui';
+import { LANGUAGES, language, setLanguage, useT } from '@/lib/i18n';
 
 function Swatch({ colors }: { colors: [string, string, string] }) {
   return (
@@ -66,7 +67,9 @@ function Picker<T extends { id: string; name: string; note: string }>({
 }
 
 export function Appearance() {
+  const t = useT();
   const [choice, setChoice] = useState<Choice>(readAppearance);
+  const [lang, setLang] = useState(language);
 
   const set = (patch: Partial<Choice>) => {
     const next = { ...choice, ...patch };
@@ -82,7 +85,49 @@ export function Appearance() {
     <div className="space-y-8">
       <div className="space-y-4">
         <div>
-          <div className="text-[15px] font-semibold text-ink-50">Theme</div>
+          <div className="text-[15px] font-semibold text-ink-50">Language</div>
+          <div className="mt-1 max-w-xl text-[12px] leading-snug text-ink-400">
+            The interface. It does not change what the agents write: a report comes back in the language you asked the question in, whatever is set here.
+          </div>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {LANGUAGES.map((l) => {
+            const on = l.code === lang;
+            return (
+              <button
+                key={l.code}
+                onClick={() => {
+                  setLanguage(l.code);
+                  setLang(l.code);
+                }}
+                className={clsx(
+                  'flex items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition',
+                  on ? 'border-acc-400/60 bg-acc-400/[0.07]' : 'border-edge/[0.07] bg-edge/[0.02] hover:bg-edge/[0.05]',
+                )}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[13px] font-medium text-ink-50">{l.name}</span>
+                    {on && <Check className="size-3.5 shrink-0 text-acc-400" />}
+                  </div>
+                  <div className="mt-0.5 text-[11.5px] leading-snug text-ink-400">
+                    {l.english}
+                    {l.note ? ` — ${l.note}` : ''}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        <p className="max-w-xl text-[11.5px] leading-snug text-ink-500">
+          A string that has not been translated is shown in English rather than left blank — so a screen is never half a sentence. Adding a language is one file:
+          see <span className="font-mono">web/src/lib/i18n/</span>.
+        </p>
+      </div>
+
+      <div className="space-y-4">
+        <div>
+          <div className="text-[15px] font-semibold text-ink-50">{t('Theme')}</div>
           <div className="mt-1 max-w-xl text-[12px] leading-snug text-ink-400">
             Applies at once and stays on this machine. It is not shared with your team, and signing in elsewhere does not carry it over.
           </div>

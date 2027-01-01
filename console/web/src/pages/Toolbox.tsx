@@ -18,6 +18,7 @@ import { AlertTriangle, Check, RefreshCw, Search, ShieldAlert, Terminal, X } fro
 import { api } from '@/lib/api';
 import { PageHeader } from '@/components/Shell';
 import { Button, toast } from '@/components/ui';
+import { useT } from '@/lib/i18n';
 
 interface Tool {
   id: string;
@@ -49,6 +50,8 @@ const readCache = (): Record<string, ToolCheck> => {
 };
 
 export function ToolboxPage() {
+  // `t` is the tool in the list below, so the translator is `tr` here.
+  const tr = useT();
   const [tools, setTools] = useState<Tool[] | null>(null);
   const [engine, setEngine] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -163,7 +166,7 @@ export function ToolboxPage() {
             <span className="font-mono text-ink-300">NEUROSPLOIT_BIN</span> at it.
           </div>
           <Button className="mt-5" icon={<RefreshCw className="size-3.5" />} onClick={load}>
-            Retry
+            {tr('Retry')}
           </Button>
         </div>
       </div>
@@ -173,13 +176,13 @@ export function ToolboxPage() {
     <div className="h-full overflow-auto">
       <div className="mx-auto max-w-[1080px] px-8 py-9">
         <PageHeader
-          title="Toolbox"
-          sub="What the engine can run, and what this machine actually has. Checking asks the engine; nothing here installs anything on its own."
+          title={tr('Toolbox')}
+          sub={tr('What the engine can run, and what this machine actually has. Checking asks the engine; nothing here installs anything on its own.')}
           actions={
             <>
               {busy ? (
                 <Button icon={<X className="size-4" />} onClick={() => cancel.current?.abort()}>
-                  Stop checking
+                  {tr('Stop checking')}
                 </Button>
               ) : (
                 <Button icon={<Check className="size-4" />} onClick={() => run(shownIds)}>
@@ -195,20 +198,20 @@ export function ToolboxPage() {
                     .catch((e) => toast(String(e.message || e), 'error'))
                 }
               >
-                Re-read
+                {tr('Re-read')}
               </Button>
             </>
           }
         />
 
         {!tools ? (
-          <div className="py-16 text-center text-[13px] text-ink-400">Asking the engine…</div>
+          <div className="py-16 text-center text-[13px] text-ink-400">{tr('Asking the engine…')}</div>
         ) : (
           <>
             <div className="mb-4 flex flex-wrap items-center gap-3">
               <div className="field !py-0 flex max-w-[320px] flex-1 items-center gap-2">
                 <Search className="size-3.5 text-ink-400" />
-                <input className="flex-1 bg-transparent py-2 outline-none" placeholder="Search name, binary or category" value={q} onChange={(e) => setQ(e.target.value)} />
+                <input className="flex-1 bg-transparent py-2 outline-none" placeholder={tr('Search name, binary or category')} value={q} onChange={(e) => setQ(e.target.value)} />
               </div>
               <div className="flex items-center gap-1 rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-0.5">
                 {(
@@ -228,7 +231,7 @@ export function ToolboxPage() {
                   </button>
                 ))}
               </div>
-              {busy && <span className="text-[11.5px] text-ink-400">checking…</span>}
+              {busy && <span className="text-[11.5px] text-ink-400">{tr('checking…')}</span>}
             </div>
 
             <div className="mb-5 flex flex-wrap items-center gap-1.5">
@@ -236,7 +239,7 @@ export function ToolboxPage() {
                 onClick={() => setCat(null)}
                 className={clsx('h-7 rounded-lg px-3 text-[12px] font-medium transition', cat === null ? 'bg-acc-500 text-white' : 'bg-edge/[0.04] text-ink-300 hover:bg-edge/[0.08] hover:text-ink-100')}
               >
-                Every category
+                {tr('Every category')}
               </button>
               {categories.map(([name, n]) => (
                 <button
@@ -285,13 +288,13 @@ export function ToolboxPage() {
                     </div>
                     <div className="mt-2 min-w-0 truncate text-[11.5px] leading-snug">
                       {!c ? (
-                        <span className="text-ink-500">not checked</span>
+                        <span className="text-ink-500">{tr('not checked')}</span>
                       ) : c.error ? (
                         <span className="block truncate text-warn" title={c.error}>{c.error}</span>
                       ) : c.installed ? (
-                        <span className="block truncate text-ok" title={c.version}>{c.version || 'here'}</span>
+                        <span className="block truncate text-ok" title={c.version}>{c.version || tr('here')}</span>
                       ) : (
-                        <span className="block truncate text-ink-400" title={t.installHint}>{t.installHint || 'not on this machine'}</span>
+                        <span className="block truncate text-ink-400" title={t.installHint}>{t.installHint || tr('not on this machine')}</span>
                       )}
                     </div>
                   </div>
@@ -299,7 +302,7 @@ export function ToolboxPage() {
               })}
               {!shown.length && (
                 <div className="col-span-full py-10 text-center text-[13px] text-ink-400">
-                  {filter === 'installed' && !counts.checked ? 'Nothing has been checked yet — press “Check these”.' : 'No tool matches.'}
+                  {filter === 'installed' && !counts.checked ? 'Nothing has been checked yet — press “Check these”.' : tr('No tool matches.')}
                 </div>
               )}
             </div>

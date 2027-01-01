@@ -132,6 +132,11 @@ jobs:
       # target — which is what lets it run on every pull request.
       - name: Test
         working-directory: console
+        # The container acceptance test pulls an image and then runs two whole workflows inside real
+        # containers. It is the slowest thing in the suite by a wide margin and it tests Docker more
+        # than it tests NeuroSploit; the other 483 cover the console itself.
+        env:
+          NEUROSPLOIT_SKIP_DOCKER_TESTS: "1"
         run: npm test
 
   # The installers are shell and PowerShell, and a syntax error in one of them

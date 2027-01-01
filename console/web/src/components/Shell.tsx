@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import type { User } from '@/lib/types';
 import { ChangePassword } from './ChangePassword';
 import { Logo, Modal, toast } from './ui';
+import { useT } from '@/lib/i18n';
 import { SpaceSwitcher } from './SpaceSwitcher';
 import { UpdateChecker } from './UpdateChecker';
 
@@ -29,6 +30,8 @@ const NAV = [
 ];
 
 export function Shell({ children }: { children: ReactNode }) {
+  // NAV's labels are the English strings, which are also the translation keys.
+  const t = useT();
   const { user, setUser, logout, providers } = useApp();
   const [changing, setChanging] = useState(false);
   const settings = (user?.settings || {}) as any;
@@ -58,7 +61,7 @@ export function Shell({ children }: { children: ReactNode }) {
               }
             >
               <n.icon className="size-4" />
-              {n.label}
+              {t(n.label)}
             </NavLink>
           ))}
         </nav>

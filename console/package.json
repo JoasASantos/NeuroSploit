@@ -12,7 +12,7 @@
     "build": "npm run build -w web",
     "build:sdk": "tsc -p sdk",
     "start": "npm run start -w server",
-    "test": "npm test -w server",
+    "test": "npm test -w server && npm test -w web",
     "typecheck": "npm run typecheck -w server && tsc --noEmit -p web && tsc --noEmit -p sdk"
   },
   "devDependencies": {
