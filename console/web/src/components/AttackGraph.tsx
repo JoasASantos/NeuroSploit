@@ -89,20 +89,24 @@ const KIND_ICON: Record<string, any> = {
 };
 
 /**
- * A colour per kind, the way the reference tools do it.
+ * A colour per kind, filled, with a white glyph on it.
  *
- * The icon says what a thing *is*; the ring around it says how bad standing there turned out to be.
- * Two channels, so neither has to carry both jobs: a blue key that sits on a critical path still
- * reads as a credential, and still reads as critical.
+ * Saturated rather than tinted: on a dark canvas a 10%-alpha disc with a thin ring is a grey smudge
+ * at any zoom where the whole graph fits, which is the zoom people actually look at it from. The
+ * reference tools fill the disc for the same reason, and it is why their graphs read at a glance.
+ *
+ * The fill says what a thing *is*; the halo around it says how bad standing there turned out to be.
+ * Two channels, so neither has to carry both jobs: a blue key on a critical path still reads as a
+ * credential, and still reads as critical.
  */
 const KIND_COLOR: Record<string, string> = {
-  host: '#4a9fd4',
-  service: '#7a6fd0',
-  endpoint: '#e0913a',
-  identity: '#8f6fd6',
-  credential: '#3fb9d4',
-  technology: '#6f7480',
-  note: '#6f7480',
+  host: '#3d8ddb',
+  service: '#6f5fd8',
+  endpoint: '#e08a2b',
+  identity: '#8a5cf0',
+  credential: '#22b8d9',
+  technology: '#5c8a9e',
+  note: '#69707d',
 };
 
 /**
@@ -144,35 +148,41 @@ function ThingNode({ data }: { data: any }) {
       <Handle type="target" position={Position.Left} className="!size-2 !border-0 !bg-transparent !top-[26px]" />
       <div className="relative">
         <div
-          className="grid size-[52px] cursor-pointer place-items-center rounded-full transition"
+          className="grid size-[50px] cursor-pointer place-items-center rounded-full transition"
           style={{
-            background: `${kindColor}1a`,
+            background: kindColor,
+            // The halo is outside the disc, so it never eats into the glyph: selection in the kind's
+            // own colour, danger in the severity's, and nothing at all when neither applies.
             boxShadow: data.selected
-              ? `inset 0 0 0 2px ${kindColor}, 0 0 0 6px ${kindColor}33`
+              ? `0 0 0 3px var(--color-ink-900), 0 0 0 6px ${kindColor}`
               : data.danger
-                ? `inset 0 0 0 2px ${sev}, 0 0 0 5px ${sev}14`
-                : `inset 0 0 0 1.5px ${kindColor}66`,
+                ? `0 0 0 3px var(--color-ink-900), 0 0 0 5px ${sev}80`
+                : '0 1px 3px rgba(0,0,0,0.5)',
           }}
         >
-          <Icon className="size-[22px]" style={{ color: kindColor }} />
+          <Icon className="size-[23px] text-white" strokeWidth={1.9} />
         </div>
-        {/* A crosshair where something was actually obtained, as the reference tools mark a target. */}
+        {/* A crosshair where access was proved but nothing was written up: worth a second look. */}
         {data.danger && !data.findings && (
-          <span className="absolute -bottom-0.5 -right-0.5 grid size-[15px] place-items-center rounded-full bg-ink-900" title="Access was proved from here">
-            <Crosshair className="size-3" style={{ color: sev }} />
+          <span
+            className="absolute -bottom-1 -end-1 grid size-[18px] place-items-center rounded-full"
+            style={{ background: sev, boxShadow: '0 0 0 2px var(--color-ink-900)' }}
+            title="Access was proved from here, and nothing was reported on it"
+          >
+            <Crosshair className="size-[11px] text-ink-950" strokeWidth={2.4} />
           </span>
         )}
         {data.findings > 0 && (
           <span
-            className="absolute -right-1.5 -top-1 grid min-w-[18px] place-items-center rounded-full px-1 text-[10px] font-bold leading-[18px] text-ink-950"
-            style={{ background: sev }}
+            className="absolute -top-1.5 -end-1.5 grid min-w-[19px] place-items-center rounded-full px-1 text-[10.5px] font-bold leading-[19px] text-white"
+            style={{ background: sev, boxShadow: '0 0 0 2px var(--color-ink-900)' }}
             title={`${data.findings} finding${data.findings === 1 ? '' : 's'} here`}
           >
             {data.findings}
           </span>
         )}
       </div>
-      <div dir="ltr" className="mt-2 text-center text-[11.5px] font-medium leading-tight text-ink-50 line-clamp-2">{data.label}</div>
+      <div dir="ltr" className="mt-2.5 text-center text-[11.5px] font-medium leading-tight text-ink-50 line-clamp-2">{data.label}</div>
       <div className="mt-1 text-[9px] uppercase tracking-[0.14em] text-ink-500">
         {data.entry ? <span className="text-acc-300">entry · {data.kind}</span> : data.kind}
       </div>
@@ -274,8 +284,8 @@ function Inspector({
     // panel, which turns an inspector into a replacement for the thing it is inspecting.
     <div className="absolute inset-y-0 end-0 z-10 flex w-[290px] max-w-[62%] flex-col border-s border-edge/[0.08] bg-ink-900/95 backdrop-blur-sm">
       <div className="flex items-start gap-2.5 border-b border-edge/[0.06] px-3 py-3">
-        <div className="grid size-9 shrink-0 place-items-center rounded-full" style={{ background: `${color}1a`, boxShadow: `inset 0 0 0 1.5px ${color}66` }}>
-          <Icon className="size-[18px]" style={{ color }} />
+        <div className="grid size-9 shrink-0 place-items-center rounded-full" style={{ background: color }}>
+          <Icon className="size-[18px] text-white" strokeWidth={1.9} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[9px] uppercase tracking-[0.14em] text-ink-500">{thing.kind}</div>

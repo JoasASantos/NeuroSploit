@@ -9,10 +9,11 @@
  * is a hypothesis, and a page that lets the two sit together is how "we think we could" becomes "we did"
  * somewhere between the graph and the client.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { ArrowRight, GitBranch, Lightbulb, Network } from 'lucide-react';
 import { api } from '@/lib/api';
+import { keepIfSame } from '@/lib/poll';
 import { AttackGraph } from './AttackGraph';
 import { SeverityChip } from './FindingsTab';
 import { Modal } from './ui';
@@ -220,11 +221,28 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
   const [view, setView] = useState<'whole' | 'finding'>('whole');
   const [openFinding, setOpenFinding] = useState<string | null>(null);
 
+  /*
+   * Only the things a step actually touched, and the same array each render.
+   *
+   * attack-graph returns everything the engagement ever noted, and most of it is recon: drawing
+   * forty unconnected boxes around the six that form the path is how a picture stops being read.
+   *
+   * Memoised because a new array every render is a new graph to React Flow — it rebuilds and
+   * re-fits, and the picture blinks out and back while you are looking at it. It sits up here with
+   * the other hooks rather than beside its use: below the early returns it would be called on some
+   * renders and not others, which is not a thing a hook may be.
+   */
+  const onPath = useMemo(() => {
+    if (!d) return [];
+    const reached = new Set(d.steps.flatMap((x) => [x.src, x.dst]));
+    return d.nodes.filter((n) => reached.has(n.id));
+  }, [d]);
+
   useEffect(() => {
     let stop = false;
     const load = () =>
       api.get<Data>(`/offensive/engagements/${engagementId}/attack-graph`)
-        .then((x) => !stop && setD(x))
+        .then((x) => !stop && setD((cur) => keepIfSame(cur, x)))
         .catch((e) => !stop && setError(String(e.message || e)));
     load();
     if (!live) return () => { stop = true; };
@@ -286,15 +304,6 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
     .filter((g) => g.steps.length)
     .sort((a, b) => SEV.indexOf(b.finding.severity) - SEV.indexOf(a.finding.severity));
   const orphans = d.steps.filter((x) => !x.findingId || !d.findings.some((f) => f.id === x.findingId));
-
-  /*
-   * Only the things a step actually touched.
-   *
-   * attack-graph returns everything the engagement ever noted, and most of it is recon: drawing
-   * forty unconnected boxes around the six that form the path is how a picture stops being read.
-   */
-  const reached = new Set(d.steps.flatMap((x) => [x.src, x.dst]));
-  const onPath = d.nodes.filter((n) => reached.has(n.id));
 
   return (
     <div className="p-4 space-y-6">

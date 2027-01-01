@@ -11,6 +11,7 @@ import clsx from 'clsx';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, Check, ChevronRight, ShieldQuestion, X } from 'lucide-react';
 import { api } from '@/lib/api';
+import { keepIfSame } from '@/lib/poll';
 import { Button, toast } from '@/components/ui';
 
 type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
@@ -233,7 +234,7 @@ export function useFindingCount(runId: string | null, live: boolean): Tally | nu
     let stop = false;
     const load = () =>
       api.get<{ tally: Tally }>(`/offensive/runs/${runId}/findings`)
-        .then((d) => !stop && setTally(d.tally))
+        .then((d) => !stop && setTally((cur) => keepIfSame(cur, d.tally)))
         .catch(() => {/* a run with nothing yet 404s; the badge simply stays away */});
     load();
     if (!live) return () => { stop = true; };
@@ -275,7 +276,7 @@ export function FindingsTab({ runId, live }: { runId: string | null; live: boole
   const reload = useCallback(() => {
     if (!runId) return;
     api.get<{ findings: Finding[]; tally: Tally }>(`/offensive/runs/${runId}/findings`)
-      .then(setData)
+      .then((x) => setData((cur) => keepIfSame(cur, x)))
       .catch((e) => setError(String(e.message || e)));
   }, [runId]);
 
