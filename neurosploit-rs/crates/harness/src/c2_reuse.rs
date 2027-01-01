@@ -113,10 +113,81 @@ fn sfield(o: &Value, keys: &[&str]) -> String {
         .to_string()
 }
 
+/// An ISO-8601 timestamp as epoch milliseconds, or 0 if it is not one.
+///
+/// Hand-rolled because the crate graph has no date library and this needs exactly one shape:
+/// `YYYY-MM-DD` then `T` or a space, then `HH:MM:SS`, then an optional fraction and an optional zone.
+/// A timestamp with no zone is read as UTC, which is what every C2 in the catalogue sends.
+fn iso8601_to_ms(t: &str) -> i64 {
+    let b = t.as_bytes();
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') || b[13] != b':' || b[16] != b':' {
+        return 0;
+    }
+    // 0 on anything unparseable: the caller's contract is "epoch ms, or 0 if this is not a timestamp".
+    let num = |a: usize, z: usize| -> i64 { t.get(a..z).and_then(|x| x.parse::<i64>().ok()).unwrap_or(-1) };
+    let (y, mo, d) = (num(0, 4), num(5, 7), num(8, 10));
+    let (h, mi, sec) = (num(11, 13), num(14, 16), num(17, 19));
+    if [y, mo, d, h, mi, sec].iter().any(|n| *n < 0) {
+        return 0;
+    }
+    if !(1970..=3000).contains(&y) || !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 60 {
+        return 0;
+    }
+    // Days since the epoch, by the civil-from-days algorithm (Howard Hinnant's, which is exact and
+    // needs no table): shift the year so that March is month 1 and leap days land at the end.
+    let y2 = y - i64::from(mo <= 2);
+    let era = if y2 >= 0 { y2 } else { y2 - 399 } / 400;
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+
+    let mut ms = (days * 86_400 + h * 3600 + mi * 60 + sec) * 1000;
+
+    // A fraction of a second, to milliseconds.
+    let rest = &t[19..];
+    let rest = if let Some(frac) = rest.strip_prefix('.') {
+        let digits: String = frac.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let millis: i64 = format!("{:0<3}", &digits[..digits.len().min(3)]).parse().unwrap_or(0);
+        ms += millis;
+        &rest[1 + digits.len()..]
+    } else {
+        rest
+    };
+
+    // An offset means the clock shown is that far ahead of UTC, so subtract it to get UTC.
+    let zone = rest.trim();
+    if !zone.is_empty() && zone != "Z" && zone != "z" {
+        let sign = match zone.as_bytes()[0] {
+            b'+' => 1,
+            b'-' => -1,
+            _ => 0,
+        };
+        if sign != 0 && zone.len() >= 3 {
+            let body = &zone[1..];
+            let (oh, om) = match body.split_once(':') {
+                Some((a, b)) => (a.parse::<i64>().unwrap_or(0), b.parse::<i64>().unwrap_or(0)),
+                None if body.len() >= 4 => (body[..2].parse().unwrap_or(0), body[2..4].parse().unwrap_or(0)),
+                None => (body.parse::<i64>().unwrap_or(0), 0),
+            };
+            ms -= sign * (oh * 3600 + om * 60) * 1000;
+        }
+    }
+    ms
+}
+
 fn ts_to_ms(v: &Value) -> i64 {
     let n = match v {
         Value::Number(x) => x.as_i64().or_else(|| x.as_u64().map(|u| u as i64)).unwrap_or(0),
-        Value::String(s) => s.trim().parse::<i64>().unwrap_or(0),
+        Value::String(s) => {
+            let t = s.trim();
+            // An epoch number as a string, or a date. Nukerat answers with ISO-8601, and parsing only
+            // numbers made every session's `last_seen` zero — which reads as "never checked in" and
+            // then, because `alive` defaults to true, as a live session that has not been seen since
+            // the epoch. Wrong in the direction that matters.
+            t.parse::<i64>().unwrap_or_else(|_| iso8601_to_ms(t))
+        }
         _ => 0,
     };
     if n > 1_000_000_000_000 {
@@ -151,7 +222,15 @@ pub fn parse_export(kind: &str, json: &str) -> Result<Vec<ExternalSession>, Stri
         if !o.is_object() {
             continue;
         }
-        let id = sfield(&o, &["id", "ID", "session_id", "SessionID", "sid", "uuid", "UUID", "callback_id"]);
+        // Which field is *the* identifier differs by C2, and taking the wrong one is not a cosmetic
+        // mistake: Nukerat's `id` is the database's primary key while every one of its tools takes the
+        // `tag`, so a session listed by id could be listed and never tasked.
+        let id = if kind == "nukerat" {
+            let tag = sfield(&o, &["tag", "host_tag", "Tag"]);
+            if tag.is_empty() { sfield(&o, &["id", "ID"]) } else { tag }
+        } else {
+            sfield(&o, &["id", "ID", "session_id", "SessionID", "sid", "uuid", "UUID", "callback_id"])
+        };
         let host = sfield(&o, &["host", "hostname", "Hostname", "Host", "computer", "Computer", "target", "Name"]);
         let user = sfield(&o, &["user", "username", "Username", "User", "owner", "Owner", "user_name"]);
         let os = sfield(&o, &["os", "OS", "platform", "Platform", "operating_system"]);
@@ -238,6 +317,7 @@ pub fn session_tools_for(kind: &str) -> &'static [&'static str] {
         "mythic" => &["mythic_callbacks"],
         "adaptix" => &["get_live_beacons"],
         "cobaltstrike" => &["cs_list_beacons"],
+        "nukerat" => &["nukerat_list_sessions", "nukerat_list_hosts"],
         _ => &[],
     }
 }
@@ -377,6 +457,7 @@ pub fn exec_tools_for(kind: &str) -> &'static [&'static str] {
         "mythic" => &["mythic_shell"],
         "adaptix" => &["powershell", "execute_assembly", "execute_bof"],
         "cobaltstrike" => &["cs_execute_command"],
+        "nukerat" => &["nukerat_terminal_command"],
         _ => &[],
     }
 }
@@ -418,8 +499,13 @@ pub fn build_tool_args(schema: &Value, session_id: &str, command: &str) -> Value
                 || l == "callback_id"
                 || l == "agent_id"
                 || l == "id"
-                || (l.ends_with("_id")
-                    && ["session", "beacon", "demon", "callback", "agent"]
+                // A C2 that identifies a session by a tag rather than an id declares `host_tag`, and
+                // nothing above matches it — so the call went out with no session at all and the
+                // server rejected every task.
+                || l == "host_tag"
+                || l == "tag"
+                || ((l.ends_with("_id") || l.ends_with("_tag"))
+                    && ["session", "beacon", "demon", "callback", "agent", "host"]
                         .iter()
                         .any(|k| l.contains(k)));
             let is_cmd = l == "command"
@@ -704,5 +790,72 @@ mod tests {
         let all = merge(a, b);
         assert_eq!(all.len(), 2);
         assert_eq!(all.iter().find(|s| s.id == "x").unwrap().host, "h1-updated");
+    }
+}
+
+#[cfg(test)]
+mod nukerat_tests {
+    use super::*;
+
+    #[test]
+    fn iso8601_becomes_epoch_milliseconds() {
+        // The shape a C2 actually sends. Zero here meant "never seen", which with `alive` defaulting
+        // to true read as a live session last heard from in 1970.
+        assert_eq!(iso8601_to_ms("2026-01-01T00:00:00Z"), 1_767_225_600_000);
+        assert_eq!(iso8601_to_ms("2026-01-01 00:00:00"), 1_767_225_600_000, "a space instead of T");
+        assert_eq!(iso8601_to_ms("2026-01-01T00:00:00.250Z"), 1_767_225_600_250);
+        assert_eq!(iso8601_to_ms("2026-01-01T02:00:00+02:00"), 1_767_225_600_000, "an offset is removed, not added");
+        assert_eq!(iso8601_to_ms("2025-12-31T22:00:00-0200"), 1_767_225_600_000);
+    }
+
+    #[test]
+    fn what_is_not_a_timestamp_is_zero() {
+        for s in ["", "soon", "2026-13-01T00:00:00Z", "2026-01-01", "not a date at all"] {
+            assert_eq!(iso8601_to_ms(s), 0, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_numeric_timestamp_still_works() {
+        assert_eq!(ts_to_ms(&serde_json::json!(1_767_225_600_i64)), 1_767_225_600_000);
+        assert_eq!(ts_to_ms(&serde_json::json!(1_767_225_600_000_i64)), 1_767_225_600_000);
+        assert_eq!(ts_to_ms(&serde_json::json!("1767225600")), 1_767_225_600_000);
+        assert_eq!(ts_to_ms(&serde_json::json!("2026-01-01T00:00:00Z")), 1_767_225_600_000);
+    }
+
+    #[test]
+    fn a_session_is_identified_by_what_its_tools_accept() {
+        // Nukerat lists `id` as the database key and `tag` as the thing every tool takes. Taking the
+        // id meant a session could be listed and never tasked.
+        let json = r#"{"sessions":[{"id":7,"tag":"WIN-DEV-01","host":"win-dev","last_seen":"2026-01-01T00:00:00Z"}]}"#;
+        let out = parse_export("nukerat", json).expect("parsed");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, "WIN-DEV-01");
+        assert_eq!(out[0].last_seen, 1_767_225_600_000);
+
+        // Every other C2 keeps the id it always used.
+        let other = parse_export("sliver", r#"[{"id":"abc-123","host":"h"}]"#).expect("parsed");
+        assert_eq!(other[0].id, "abc-123");
+    }
+
+    #[test]
+    fn a_tool_that_wants_host_tag_is_given_the_session() {
+        let schema = serde_json::json!({
+            "properties": { "host_tag": { "type": "string" }, "command": { "type": "string" } }
+        });
+        let args = build_tool_args(&schema, "WIN-DEV-01", "whoami");
+        assert_eq!(args["host_tag"], "WIN-DEV-01", "the session went nowhere before this");
+        assert_eq!(args["command"], "whoami");
+        assert!(args.get("session_id").is_none(), "no invented argument beside the one the schema declares");
+    }
+
+    #[test]
+    fn the_known_names_are_preferred_over_the_heuristics() {
+        let names: Vec<String> = ["nukerat_list_sessions", "nukerat_terminal_command", "nukerat_screenshot"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(find_session_tool("nukerat", &names).as_deref(), Some("nukerat_list_sessions"));
+        assert_eq!(find_exec_tool("nukerat", &names).as_deref(), Some("nukerat_terminal_command"));
     }
 }

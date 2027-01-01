@@ -25,6 +25,7 @@ pub enum Profile {
     AdaptixC2,
     HavocC2,
     MythicC2,
+    NukeratC2,
     Infra,
     Ad,
     Cloud,
@@ -211,6 +212,24 @@ pub fn profile(p: &Profile) -> McpProfile {
                 }
             }),
         },
+        // Nukerat's own MCP server: 56 tools over Streamable HTTP, default 127.0.0.1:9100/mcp, bearer
+        // token from server.conf → [mcp.http] access_token. Sessions are named by `tag`, and every tool
+        // takes `host_tag` — the numeric `id` it also reports is the database key and is not accepted
+        // anywhere, which is what made `c2x task` fail against it.
+        Profile::NukeratC2 => McpProfile {
+            name: "Nukerat C2".into(),
+            description: "Nukerat C2 framework via its built-in MCP server (sessions by tag, terminal, files, screenshots)".into(),
+            server_name: "nukerat".into(),
+            tools: tool_allowlist(p),
+            config: json!({
+                "transport": "http",
+                "url": "http://127.0.0.1:9100/mcp",
+                "env": {
+                    "NUKERAT_MCP_URL": "http://127.0.0.1:9100/mcp",
+                    "NUKERAT_MCP_TOKEN": ""
+                }
+            }),
+        },
         Profile::Infra => McpProfile {
             name: "Infra".into(),
             description: "Network/infra testing with an Nmap MCP server".into(),
@@ -318,6 +337,10 @@ pub fn all_profiles() -> Vec<(Profile, &'static str)> {
         (
             Profile::MythicC2,
             "Mythic C2 framework (multi-agent: Apollo/Poseidon/Medusa, lateral movement, persistence)",
+        ),
+        (
+            Profile::NukeratC2,
+            "Nukerat C2 framework via its built-in MCP server (sessions by tag, terminal, files, screenshots)",
         ),
         (Profile::Infra, "Network/infra testing with Nmap MCP"),
         (Profile::Ad, "Active Directory testing with Kali MCP"),
@@ -452,6 +475,12 @@ pub fn tool_allowlist(p: &Profile) -> Vec<String> {
             "mythic_socks", "mythic_portfwd",
             "mythic_assembly", "mythic_bof", "mythic_tokens",
             "mythic_lateral", "mythic_persist",
+        ],
+        Profile::NukeratC2 => &[
+            "nukerat_list_sessions", "nukerat_list_hosts", "nukerat_host_info",
+            "nukerat_terminal_command", "nukerat_list_files", "nukerat_download_file",
+            "nukerat_upload_file", "nukerat_screenshot", "nukerat_list_processes",
+            "nukerat_kill_process", "nukerat_list_listeners", "nukerat_build_payload",
         ],
         Profile::Infra | Profile::Nmap => &[
             "do-nmap", "nmap_scan", "nmap_service_scan", "nmap_vuln_scan",
@@ -588,6 +617,18 @@ pub fn prompt_context(p: &Profile) -> String {
              (only with explicit operator authorization). Every action is attributable — \
              stay inside authorized hosts, capture raw output as evidence, and never \
              establish persistence or lateral movement without explicit approval."
+        ),
+        Profile::NukeratC2 => format!(
+            "You are operating in NUKERAT C2 mode through Nukerat's built-in MCP server. \
+             Available tools: {tool_list}. \
+             A session is identified by its TAG, not by the numeric id that nukerat_list_sessions also \
+             reports: the id is the team server's database key and no tool accepts it. Every tool that \
+             acts on a session takes `host_tag`, so read the `tag` field and pass that. \
+             Inventory with nukerat_list_sessions before acting, and check `last_seen` — it is an \
+             ISO-8601 timestamp, and a session that has not checked in recently will swallow a command \
+             without running it. Execute with nukerat_terminal_command(host_tag, command). \
+             Every action is attributable — stay inside authorized hosts, capture raw output as \
+             evidence, and never establish persistence or move laterally without explicit approval."
         ),
         Profile::Infra => format!(
             "You are operating in INFRA/NETWORK testing mode. Use the Nmap MCP server for \
