@@ -103,18 +103,51 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      # Parsing catches the class of mistake that matters first: server.js and
-      # public/app.js are edited together with the Rust flags they drive, and a
-      # syntax error there takes the whole console down at start-up.
-      - name: Syntax-check the console
-        run: |
-          for f in web/server.js web/public/app.js; do
-            node --check "$f" && echo "ok  $f"
-          done
+          cache: npm
+          cache-dependency-path: console/package-lock.json
 
-      # The suite exists and was never run here. It is hermetic: every test
-      # starts the server on port 0 with a temporary config directory and a
-      # stand-in for the CLI binary, so it reaches no network and no real
+      - name: Install
+        working-directory: console
+        run: npm ci
+
+      # TypeScript first: it is the cheapest way to catch the class of mistake
+      # that takes the console down at start-up, and it covers the server, the
+      # web app and the SDK in one pass.
+      - name: Typecheck
+        working-directory: console
+        run: npm run typecheck
+
+      # The web app has to build, not merely typecheck: a missing import or an
+      # unresolvable path passes tsc and breaks the bundle.
+      - name: Build the web app
+        working-directory: console
+        run: npm run build
+
+      # The suite is hermetic: every test runs against a temporary data
+      # directory with a stand-in model, so it reaches no network and no real
       # target — which is what lets it run on every pull request.
-      - name: Test the console
-        run: node --test web/test/
+      - name: Test
+        working-directory: console
+        run: npm test
+
+  # The installers are shell and PowerShell, and a syntax error in one of them
+  # is only discovered by the person it fails for. Parsing is nearly free.
+  installers:
+    name: installers parse
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell
+        run: |
+          for f in setup.sh install.sh install-cli.sh; do
+            bash -n "$f" && echo "ok  $f"
+          done
+      - name: PowerShell
+        shell: pwsh
+        run: |
+          foreach ($f in @('install.ps1')) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+            Write-Host "ok  $f"
+          }
