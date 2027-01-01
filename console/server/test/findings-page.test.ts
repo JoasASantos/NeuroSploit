@@ -68,3 +68,14 @@ test('the cap is a cap, not a silent truncation of one run', async () => {
   const few = await allFindings(USER, 2);
   assert.equal(few.length, 2);
 });
+
+test('with the proof rules off the same list counts by severity instead of reading empty', async () => {
+  // Same findings, same statuses — only the operator's reading of what "a finding" is has changed.
+  // Off, nothing will ever confirm one, so a severity row of zeroes would describe the setting
+  // rather than the work.
+  const t = tally(await allFindings(USER), { proof: false });
+  assert.equal(t.confirmed, 0, 'the statuses themselves are untouched');
+  assert.equal(t.candidates, 3);
+  assert.equal(t.bySeverity.medium, 1);
+  assert.equal(t.bySeverity.low, 2);
+});

@@ -16,7 +16,8 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { Check, ChevronDown, ChevronRight, ShieldQuestion, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ShieldOff, ShieldQuestion, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { PageHeader } from '@/components/Shell';
 import { Modal, Select } from '@/components/ui';
@@ -28,6 +29,8 @@ type Show = 'all' | 'confirmed' | 'candidate' | 'dropped';
 interface Data {
   findings: Finding[];
   tally: Tally;
+  /** Whether the proof rules are on for this space. Off, this page is the only thing that validates. */
+  proof: boolean;
   runs: Record<string, string>;
   engagements: Record<string, string>;
 }
@@ -39,9 +42,14 @@ const GROUPS: { value: GroupBy; label: string; hint: string }[] = [
   { value: 'run', label: 'By run', hint: 'The piece of work that turned it up.' },
 ];
 
-const SHOW: { value: Show; label: string }[] = [
+/**
+ * With the proof rules on, a candidate is waiting its turn in a pipeline that is still running.
+ * With them off there is no pipeline: it is simply a finding nobody has proved, and calling that
+ * "waiting on you" describes a queue that does not exist.
+ */
+const SHOW = (proof: boolean): { value: Show; label: string }[] => [
   { value: 'all', label: 'Everything' },
-  { value: 'candidate', label: 'Waiting on you' },
+  { value: 'candidate', label: proof ? 'Waiting on you' : 'Unproved' },
   { value: 'confirmed', label: 'Validated' },
   { value: 'dropped', label: 'Discarded' },
 ];
@@ -151,6 +159,27 @@ export function FindingsPage() {
       />
       <div className="flex-1 overflow-y-auto">
         <div className="px-6 pb-10 space-y-5">
+          {/*
+            * Proof off, nothing here moves on its own.
+            *
+            * The queue looks identical either way: candidates waiting, a validated count that does not
+            * rise. With the rules on that means the work is in flight. With them off it means there is
+            * no second agent coming, no skeptic, no quorum to close — this page is the only thing that
+            * will ever validate anything, and somebody who does not know that waits for a run that is
+            * already finished. So it is said once, at the top, with the way out of it.
+            */}
+          {d && !d.proof && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-warn/25 bg-warn/[0.06] px-3.5 py-3">
+              <ShieldOff className="size-4 text-warn shrink-0 mt-px" />
+              <p className="text-[12px] text-ink-300 leading-relaxed">
+                <span className="text-warn">The proof rules are off.</span>{' '}
+                Nothing re-proves a finding here: no second agent, no independent re-prove, no skeptic. Everything an
+                agent reports stays waiting on you until you validate or discard it yourself, and a report generated
+                now prints these as reported rather than as proved.{' '}
+                <Link to="/settings" className="text-acc-300 hover:underline">Settings → Proof</Link> turns them back on.
+              </p>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <input
               className="field w-64"
@@ -159,11 +188,11 @@ export function FindingsPage() {
               onChange={(e) => setQ(e.target.value)}
             />
             <Select className="w-40" value={groupBy} onChange={(v) => pick(v as GroupBy)} options={GROUPS.map((g) => ({ value: g.value, label: g.label }))} />
-            <Select className="w-44" value={show} onChange={(v) => setShow(v as Show)} options={SHOW} />
+            <Select className="w-44" value={show} onChange={(v) => setShow(v as Show)} options={SHOW(d?.proof !== false)} />
             {d && (
               <span className="ms-auto flex items-center gap-2.5 font-mono text-[11.5px] text-ink-400 tabular-nums">
                 <span className="text-ok">{d.tally.confirmed} validated</span>
-                <span className="text-warn">{d.tally.candidates} waiting</span>
+                <span className="text-warn">{d.tally.candidates} {d.proof ? 'waiting' : 'unproved'}</span>
                 <span>{d.tally.dropped} discarded</span>
               </span>
             )}

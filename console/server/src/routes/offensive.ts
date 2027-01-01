@@ -75,9 +75,14 @@ offensive.patch('/offensive/settings', (req, res) => {
  * question — "what do we know about this target" — which cuts across runs and is most of why somebody
  * opens a findings page at all. Names are sent alongside rather than joined in, because a finding
  * whose run was deleted is still a finding and must not vanish from the list.
+ *
+ * `proof` rides along because the page's whole shape depends on it. With the rules off nothing will
+ * ever move a finding out of "waiting on you" by itself — there is no validator and no quorum — so a
+ * page that did not say so would look like a queue that is simply behind.
  */
 offensive.get('/offensive/findings', async (req, res) => {
   const uid = spaceOf(req);
+  const { proof } = offensiveSettings(uid);
   const list = await allFindings(uid);
   const runIds = [...new Set(list.map((f) => f.runId).filter(Boolean))];
   const runs: Record<string, string> = {};
@@ -87,17 +92,21 @@ offensive.get('/offensive/findings', async (req, res) => {
   }
   const engagements: Record<string, string> = {};
   for (const e of listEngagements(uid)) engagements[e.id] = e.name;
-  res.json({ findings: list, tally: tally(list), runs, engagements });
+  res.json({ findings: list, tally: tally(list, { proof }), proof, runs, engagements });
 });
 
 offensive.get('/offensive/runs/:runId/findings', async (req, res) => {
-  const list = await findingsOfRun(spaceOf(req), req.params.runId);
-  res.json({ findings: list, tally: tally(list) });
+  const uid = spaceOf(req);
+  const { proof } = offensiveSettings(uid);
+  const list = await findingsOfRun(uid, req.params.runId);
+  res.json({ findings: list, tally: tally(list, { proof }), proof });
 });
 
 offensive.get('/offensive/engagements/:id/findings', async (req, res) => {
-  const list = await findingsOfEngagement(spaceOf(req), req.params.id);
-  res.json({ findings: list, tally: tally(list) });
+  const uid = spaceOf(req);
+  const { proof } = offensiveSettings(uid);
+  const list = await findingsOfEngagement(uid, req.params.id);
+  res.json({ findings: list, tally: tally(list, { proof }), proof });
 });
 
 /**
