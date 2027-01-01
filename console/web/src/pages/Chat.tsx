@@ -9,10 +9,10 @@ import { Folder, File as FileIcon, ArrowUp, Bot, ExternalLink, Globe, Layers, Me
 import { ShellOutput, SuggestedCommand } from '@/components/ShellOutput';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { api, currentSpace, streamNdjson } from '@/lib/api';
+import { api, streamNdjson } from '@/lib/api';
 import { useArsenal } from '@/lib/arsenal';
 import { fmtDuration, fmtTokens, timeAgo } from '@/lib/format';
-import { useApp, useCan } from '@/lib/store';
+import { teamKey, useApp, useCan } from '@/lib/store';
 import type { ChatMessage, Graph, ModelRef, Project, RunState, RunSummary, SessionSummary } from '@/lib/types';
 import { SessionSidebar } from '@/components/SessionSidebar';
 import { PermissionsDialog, type Access } from '@/components/PermissionsDialog';
@@ -47,8 +47,7 @@ const SUGGESTIONS = [
   { icon: LayoutDashboard, text: 'Write the report for this engagement from the confirmed findings only: impact, evidence, remediation, and the attack path that chains them' },
 ];
 
-/** Each space has its own providers, so the models picked last are kept per space. */
-const teamKey = () => ['neurosploit.team', currentSpace()].filter(Boolean).join(':');
+
 
 export function ChatPage() {
   const canWork = useCan('member');

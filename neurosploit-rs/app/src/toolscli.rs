@@ -451,12 +451,9 @@ async fn test_mcp(spec: &mcp_catalog::McpServerSpec) -> (bool, String) {
     if spec.command.trim().is_empty() {
         return (false, "no command configured (edit mcp.servers.json)".into());
     }
-    let found = tokio::process::Command::new("which")
-        .arg(&spec.command)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    // PATH is read directly: `which` is not a program on Windows, and a failed spawn there used to
+    // read as "the server's command is missing" for every server configured.
+    let found = harness::hostcmd::has(&spec.command);
     if found {
         (true, format!("{} found on PATH", spec.command))
     } else {

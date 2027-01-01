@@ -1180,7 +1180,7 @@ fn find_chisel_windows() -> Option<String> {
 }
 
 fn which_path(name: &str) -> Option<String> {
-    std::process::Command::new("which")
+    std::process::Command::new(if cfg!(windows) { "where" } else { "which" })
         .arg(name)
         .output()
         .ok()

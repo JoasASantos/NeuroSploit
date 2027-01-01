@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { api, auth } from './api';
-import type { Preset, Provider, Role, Skill, ToolInfo, User } from './types';
+import { api, auth, currentSpace } from './api';
+import type { ModelRef, Preset, Provider, Role, Skill, ToolInfo, User } from './types';
 
 interface Spaces {
   orgs: { id: string; name: string; role: Role; members: number }[];
@@ -90,8 +90,35 @@ export function useModelOptions() {
   return providers.map((p) => ({ provider: p, models: p.models }));
 }
 
+/** Where the models picked in a chat are kept. Each space has its own providers, so each has its own key. */
+export const teamKey = () => ['neurosploit.team', currentSpace()].filter(Boolean).join(':');
+
+/**
+ * The models this space is currently working with, as the composer last set them.
+ *
+ * Read here as well as in the chat so that a step which names no model of its own can say which model it
+ * will actually run on. "Default model" was true and useless: it reads as "the one in Settings", when in
+ * fact a step with no model follows the run, and the run follows what was picked in the composer.
+ */
+export function chatTeam(): ModelRef[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(teamKey()) || 'null');
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
 export function modelLabel(providers: Provider[], providerId?: string, model?: string): { text: string; color: string; logo?: string } {
-  if (!providerId) return { text: 'Default model', color: '#8d9cab' };
+  if (!providerId) {
+    // No model of its own: it runs on the one the run was started with, which is the composer's pick.
+    const inherited = chatTeam()[0];
+    if (inherited?.providerId) {
+      const l = modelLabel(providers, inherited.providerId, inherited.model);
+      return { ...l, text: l.text };
+    }
+    return { text: 'Default model', color: '#8d9cab' };
+  }
   const p = providers.find((x) => x.id === providerId);
   if (!p) return { text: model || 'Unknown', color: '#8d9cab' };
   const m = p.models.find((x) => x.id === model);

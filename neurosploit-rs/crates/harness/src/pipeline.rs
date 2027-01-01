@@ -8521,6 +8521,7 @@ async fn run_shell_group(command: &str, secs: u64) -> Option<std::process::Outpu
             }
         }
     }
+    // Unix only: `sh` is certain here, and the point of this branch is setsid and the process group.
     let mut cmd = tokio::process::Command::new("sh");
     cmd.arg("-c").arg(command).kill_on_drop(true);
     // New session → new process group; killing -pgid reaches the grandchildren.
@@ -8545,7 +8546,7 @@ async fn run_shell_group(command: &str, secs: u64) -> Option<std::process::Outpu
 async fn run_shell_group(command: &str, secs: u64) -> Option<std::process::Output> {
     tokio::time::timeout(
         std::time::Duration::from_secs(secs),
-        tokio::process::Command::new("sh").arg("-c").arg(command).kill_on_drop(true).output(),
+        crate::hostcmd::tokio_shell_command(command).kill_on_drop(true).output(),
     )
     .await
     .ok()?
@@ -8569,8 +8570,8 @@ pub(crate) async fn recon_tool_timed(cfg: &RunConfig, tool: &str, command: &str,
         if out.stdout.trim().is_empty() { None } else { Some(out.stdout) }
     } else {
         // Host: only if the tool binary is on PATH.
-        let exists = tokio::process::Command::new("which").arg(tool).output().await
-            .map(|o| o.status.success()).unwrap_or(false);
+        // PATH is read here rather than by spawning `which`, which stock Windows does not have.
+        let exists = crate::hostcmd::has(tool);
         if !exists { return None; }
         let out = run_shell_group(command, secs).await?;
         let s = String::from_utf8_lossy(&out.stdout).to_string();
