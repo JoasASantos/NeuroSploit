@@ -75,6 +75,26 @@ export const NODE_KINDS: NodeKind[] = ['host', 'service', 'endpoint', 'identity'
 /** How things are attached. `same_as` is for two keys that turned out to be one thing. */
 export type EdgeKind = 'hosts' | 'serves' | 'runs' | 'authenticates' | 'belongs_to' | 'same_as' | 'seen_with';
 
+/**
+ * What kind of thing a name looks like.
+ *
+ * A guess, and deliberately a cheap one: having the thing in the graph at all is worth far more than
+ * classifying it perfectly, and `note` is an honest answer for whatever does not look like the rest.
+ * It lives here rather than at a call site because two places need the same answer — the tool that
+ * records an attack step, and the graph that has to draw an end recorded before that tool existed.
+ * Two guesses would mean the same host drawn as a host in one view and a note in the other.
+ */
+export function guessKind(value: string): NodeKind {
+  const v = value.trim();
+  if (/^https?:\/\//i.test(v) || /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s/i.test(v) || v.startsWith('/')) return 'endpoint';
+  if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(v)) return 'host';
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?$/i.test(v)) return 'host';
+  if (/^[a-z0-9-]+:\/\//i.test(v) || /\b(ssh|smb|rdp|ldap|mysql|postgres|redis|mssql)\b/i.test(v)) return 'service';
+  if (/\b(senha|password|token|hash|chave|key|cookie|jwt)\b/i.test(v)) return 'credential';
+  if (/\b(anonymous|an[oô]nimo|unauthenticated|guest|usu[aá]rio|user|admin|root|conta|account)\b/i.test(v)) return 'identity';
+  return 'note';
+}
+
 export interface MemoryNode {
   id: string;
   kind: NodeKind;

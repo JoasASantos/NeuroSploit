@@ -17,7 +17,7 @@
  */
 import { id as newId, now } from '../db.ts';
 import { all, bool, json, one, props as readProps, run as sqlRun, schema } from './store.ts';
-import { nodeById, type MemoryNode } from './memory.ts';
+import { nodeById, type MemoryNode, guessKind } from './memory.ts';
 
 /*
  * `src` and `dst` name memory nodes but carry no foreign key to them, and that is deliberate. Forgetting a
@@ -180,7 +180,9 @@ export async function graph(userId: string, engagementId: string): Promise<{ nod
    */
   const nodes: MemoryNode[] = ids.map((id, i) => found[i] ?? {
     id,
-    kind: 'note' as const,
+    // The same guess the recording tool makes, so a thing drawn from old data gets the icon it would
+    // have got had it been recorded today — an identity looks like an identity, not like a note.
+    kind: guessKind(id),
     key: id,
     label: id,
     props: { unresolved: true },

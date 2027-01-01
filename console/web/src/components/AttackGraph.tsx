@@ -14,7 +14,7 @@
  *   Nothing is invented to make the picture neat. Every node is a thing that was recorded and every
  *   edge is a step that was taken. There is no "probably reachable" layer.
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Background,
   Controls,
@@ -26,7 +26,19 @@ import {
   type Node as FlowNode,
 } from '@xyflow/react';
 import clsx from 'clsx';
-import { Box, Database, Globe, KeyRound, Network, ShieldAlert, Terminal, User } from 'lucide-react';
+import {
+  Box,
+  Cpu,
+  Crosshair,
+  Database,
+  FileText,
+  Globe,
+  KeyRound,
+  Server,
+  ShieldAlert,
+  UserRound,
+  X,
+} from 'lucide-react';
 
 export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
@@ -49,6 +61,15 @@ export interface GraphThing {
   label: string;
 }
 
+export interface GraphFinding {
+  id: string;
+  target: string;
+  title?: string;
+  severity?: Severity;
+  status?: 'candidate' | 'confirmed' | 'dropped';
+  technique?: string;
+}
+
 const SEV_COLOR: Record<Severity, string> = {
   critical: '#f0504a',
   high: '#f0504a',
@@ -58,13 +79,13 @@ const SEV_COLOR: Record<Severity, string> = {
 };
 
 const KIND_ICON: Record<string, any> = {
-  host: Network,
+  host: Server,
   service: Database,
   endpoint: Globe,
-  identity: User,
+  identity: UserRound,
   credential: KeyRound,
-  technology: Terminal,
-  note: Box,
+  technology: Cpu,
+  note: FileText,
 };
 
 /**
@@ -123,16 +144,24 @@ function ThingNode({ data }: { data: any }) {
       <Handle type="target" position={Position.Left} className="!size-2 !border-0 !bg-transparent !top-[26px]" />
       <div className="relative">
         <div
-          className="grid size-[52px] place-items-center rounded-full transition"
+          className="grid size-[52px] cursor-pointer place-items-center rounded-full transition"
           style={{
             background: `${kindColor}1a`,
-            boxShadow: data.danger
-              ? `inset 0 0 0 2px ${sev}, 0 0 0 5px ${sev}14`
-              : `inset 0 0 0 1.5px ${kindColor}66`,
+            boxShadow: data.selected
+              ? `inset 0 0 0 2px ${kindColor}, 0 0 0 6px ${kindColor}33`
+              : data.danger
+                ? `inset 0 0 0 2px ${sev}, 0 0 0 5px ${sev}14`
+                : `inset 0 0 0 1.5px ${kindColor}66`,
           }}
         >
           <Icon className="size-[22px]" style={{ color: kindColor }} />
         </div>
+        {/* A crosshair where something was actually obtained, as the reference tools mark a target. */}
+        {data.danger && !data.findings && (
+          <span className="absolute -bottom-0.5 -right-0.5 grid size-[15px] place-items-center rounded-full bg-ink-900" title="Access was proved from here">
+            <Crosshair className="size-3" style={{ color: sev }} />
+          </span>
+        )}
         {data.findings > 0 && (
           <span
             className="absolute -right-1.5 -top-1 grid min-w-[18px] place-items-center rounded-full px-1 text-[10px] font-bold leading-[18px] text-ink-950"
@@ -195,6 +224,114 @@ function layout(things: GraphThing[], steps: GraphStep[]): Map<string, { x: numb
   return pos;
 }
 
+/**
+ * Everything known about one thing, beside the picture.
+ *
+ * A graph answers "how does this fit together" and is bad at "what exactly is this" — the node has
+ * room for about forty characters. Clicking one should not make you hunt through the list below for
+ * the row that matches; it should say, here, what this is, what was found on it, and every step in
+ * and out of it.
+ */
+function Inspector({
+  thing,
+  steps,
+  findings,
+  nameOf,
+  onClose,
+}: {
+  thing: GraphThing;
+  steps: GraphStep[];
+  findings: GraphFinding[];
+  nameOf: (id: string) => string;
+  onClose: () => void;
+}) {
+  const Icon = KIND_ICON[thing.kind] ?? Box;
+  const color = KIND_COLOR[thing.kind] ?? KIND_COLOR.note;
+  const out = steps.filter((s) => s.src === thing.id);
+  const into = steps.filter((s) => s.dst === thing.id);
+  const here = findings.filter((f) => f.target === thing.key || f.target === thing.label);
+
+  const Hop = ({ s, dir }: { s: GraphStep; dir: 'in' | 'out' }) => (
+    <div className="rounded-md border border-edge/[0.06] bg-edge/[0.02] px-2 py-1.5">
+      <div className="flex items-start gap-1.5">
+        <span
+          className="mt-[5px] size-1.5 shrink-0 rounded-full"
+          style={{ background: s.proven ? SEV_COLOR[s.severity] : '#525760' }}
+          title={s.proven ? 'proved' : 'not demonstrated'}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="text-[11px] leading-snug text-ink-200">{s.technique}</div>
+          <div dir="ltr" className="mt-0.5 truncate font-mono text-[10px] text-ink-500">
+            {dir === 'out' ? `→ ${nameOf(s.dst)}` : `← ${nameOf(s.src)}`}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    // Capped as a share of the canvas: at 290px fixed it covered the whole graph inside the run
+    // panel, which turns an inspector into a replacement for the thing it is inspecting.
+    <div className="absolute inset-y-0 end-0 z-10 flex w-[290px] max-w-[62%] flex-col border-s border-edge/[0.08] bg-ink-900/95 backdrop-blur-sm">
+      <div className="flex items-start gap-2.5 border-b border-edge/[0.06] px-3 py-3">
+        <div className="grid size-9 shrink-0 place-items-center rounded-full" style={{ background: `${color}1a`, boxShadow: `inset 0 0 0 1.5px ${color}66` }}>
+          <Icon className="size-[18px]" style={{ color }} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[9px] uppercase tracking-[0.14em] text-ink-500">{thing.kind}</div>
+          <div dir="ltr" className="mt-0.5 break-words text-[12.5px] leading-snug text-ink-50">{thing.label || thing.key}</div>
+        </div>
+        <button className="shrink-0 rounded p-0.5 text-ink-400 transition hover:text-ink-100" onClick={onClose} aria-label="Close">
+          <X className="size-3.5" />
+        </button>
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-3 py-3">
+        {thing.key !== thing.label && (
+          <div>
+            <div className="label mb-1">Key</div>
+            <div dir="ltr" className="break-all font-mono text-[10.5px] text-ink-300">{thing.key}</div>
+          </div>
+        )}
+
+        <div>
+          <div className="label mb-1">Findings here</div>
+          {here.length ? (
+            <div className="space-y-1">
+              {here.map((f) => (
+                <div key={f.id} className="flex items-start gap-1.5">
+                  <span
+                    className="mt-[5px] size-1.5 shrink-0 rounded-full"
+                    style={{ background: SEV_COLOR[(f.severity ?? 'info') as Severity] }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] leading-snug text-ink-200">{f.title ?? f.id}</div>
+                    <div className="mt-0.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-ink-500">
+                      {f.severity ?? 'info'}{f.status ? ` · ${f.status}` : ''}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-[11px] text-ink-500">Nothing was reported on this one.</div>
+          )}
+        </div>
+
+        <div>
+          <div className="label mb-1">Reached from here <span className="text-ink-500">{out.length}</span></div>
+          {out.length ? <div className="space-y-1">{out.map((s) => <Hop key={s.id} s={s} dir="out" />)}</div> : <div className="text-[11px] text-ink-500">Nothing was reached from here.</div>}
+        </div>
+
+        <div>
+          <div className="label mb-1">Reached by <span className="text-ink-500">{into.length}</span></div>
+          {into.length ? <div className="space-y-1">{into.map((s) => <Hop key={s.id} s={s} dir="in" />)}</div> : <div className="text-[11px] text-ink-500">This is where the path starts.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function AttackGraph({
   things,
   steps,
@@ -203,9 +340,10 @@ export function AttackGraph({
 }: {
   things: GraphThing[];
   steps: GraphStep[];
-  findings?: { id: string; target: string }[];
+  findings?: GraphFinding[];
   height?: number;
 }) {
+  const [picked, setPicked] = useState<string | null>(null);
   const { nodes, edges } = useMemo(() => {
     const pos = layout(things, steps);
     const targets = new Set(steps.map((s) => s.dst));
@@ -222,6 +360,7 @@ export function AttackGraph({
         tone: toneOf(t.id, steps),
         entry: !targets.has(t.id),
         findings: count(t),
+        selected: t.id === picked,
         // Ring the disc in the severity colour only where something was actually proved from here.
         danger: steps.some((x) => x.src === t.id && x.proven),
       },
@@ -260,7 +399,7 @@ export function AttackGraph({
     });
 
     return { nodes, edges };
-  }, [things, steps, findings]);
+  }, [things, steps, findings, picked]);
 
   if (!things.length)
     return (
@@ -285,10 +424,21 @@ export function AttackGraph({
           nodesConnectable={false}
           edgesFocusable={false}
           nodesFocusable={false}
+          onNodeClick={(_, n) => setPicked((cur) => (cur === n.id ? null : n.id))}
+          onPaneClick={() => setPicked(null)}
         >
           <Background gap={26} size={1} color="var(--color-edge)" />
-          <Controls showInteractive={false} position="bottom-right" className="!bg-ink-850 !border-edge/10 !shadow-none" />
+          <Controls showInteractive={false} position="bottom-left" className="!bg-ink-850 !border-edge/10 !shadow-none" />
         </ReactFlow>
+        {picked && things.some((t) => t.id === picked) && (
+          <Inspector
+            thing={things.find((t) => t.id === picked)!}
+            steps={steps}
+            findings={findings ?? []}
+            nameOf={(id) => things.find((t) => t.id === id)?.label || id}
+            onClose={() => setPicked(null)}
+          />
+        )}
       </div>
       {/* What a line means, said once, rather than in a paragraph above every graph. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[10px] text-ink-500">
@@ -302,7 +452,7 @@ export function AttackGraph({
             not demonstrated
           </span>
         )}
-        <span>hover a line for the technique</span>
+        <span>click a node for what is known about it · hover a line for the technique</span>
       </div>
     </div>
   );

@@ -17,7 +17,7 @@
 import type { ToolImpl } from './index.ts';
 import { confirm as confirmFinding, drop as dropFinding, findingsOfEngagement, report as reportFinding } from '../offensive/findings.ts';
 import { paths as attackPaths, record as recordStep, SEVERITIES, stepsOf, type Severity } from '../offensive/attack-path.ts';
-import { NODE_KINDS, recall, relate, remember, type EdgeKind, type NodeKind, remember as rememberThing, type NodeKind as MemoryKind } from '../offensive/memory.ts';
+import { NODE_KINDS, recall, relate, remember, type EdgeKind, type NodeKind, remember as rememberThing, guessKind } from '../offensive/memory.ts';
 import { offensiveSettings } from '../offensive/settings.ts';
 import { getEngagement, implicitFor } from '../offensive/engagement.ts';
 import { check as inScope, hostOf } from '../offensive/scope.ts';
@@ -47,25 +47,6 @@ function engagementOf(opts: { userId?: string; engagementId?: string; runId?: st
   const e = getEngagement(opts.engagementId);
   if (!e) throw new Error('The engagement on this run no longer exists.');
   return { id: e.id, userId: opts.userId };
-}
-
-/**
- * What kind of thing an attack step's end is, from how it is written.
- *
- * A guess, and deliberately a cheap one: the value of having the thing in the graph at all is far
- * higher than the value of classifying it perfectly, and `note` is an honest answer for anything
- * that does not look like the others. The agent is not asked to pick a kind, because asking turns a
- * one-line call into a taxonomy lesson and the answer would be a guess either way.
- */
-function kindOf(value: string): MemoryKind {
-  const v = value.trim();
-  if (/^https?:\/\//i.test(v) || /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s/i.test(v) || v.startsWith('/')) return 'endpoint';
-  if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(v)) return 'host';
-  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?$/i.test(v)) return 'host';
-  if (/^[a-z0-9-]+:\/\//i.test(v) || /\b(ssh|smb|rdp|ldap|mysql|postgres|redis|mssql)\b/i.test(v)) return 'service';
-  if (/\b(senha|password|token|hash|chave|key|cookie|jwt)\b/i.test(v)) return 'credential';
-  if (/\b(anonymous|an[oô]nimo|unauthenticated|guest|user|admin|root|conta|account)\b/i.test(v)) return 'identity';
-  return 'note';
 }
 
 /** A target that is in the engagement's scope, or a refusal naming it. */
@@ -416,7 +397,7 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
        * something the instance has never heard of is telling us about a thing, so we write it down.
        */
       const end = async (value: string) =>
-        (await rememberThing({ userId, kind: kindOf(value), value, runId: opts?.runId, engagementId: id })).id;
+        (await rememberThing({ userId, kind: guessKind(value), value, runId: opts?.runId, engagementId: id })).id;
       const [src, dst] = await Promise.all([end(String(a.from)), end(String(a.to))]);
       const step = await recordStep({
         engagementId: id,
