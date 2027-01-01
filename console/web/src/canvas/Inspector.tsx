@@ -9,6 +9,7 @@ import { IconButton, ModelPicker, Segmented, Select, Toggle, toast } from '@/com
 import { NODE_META, TOOL_ICONS, newWorker } from './meta';
 import { ScheduleEditor } from '@/components/ScheduleEditor';
 import { ToolPicker } from '@/components/ToolPicker';
+import { DEEP_CAPS, deepDepth } from '@shared/deep.ts';
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -44,6 +45,8 @@ export function Inspector({
   const d = node.data;
   const meta = NODE_META[node.type];
   const tools = useApp((s) => s.tools);
+  // What the person set in Settings → Run limits → Deep work: the placeholders a step inherits.
+  const depth = deepDepth((useApp((s) => s.user?.settings) as any)?.deep);
   const skills = useApp((s) => s.skills);
   const set = (k: string) => (e: { target: { value: string } }) => onChange({ [k]: e.target.value });
 
@@ -252,13 +255,15 @@ export function Inspector({
             <div className="rounded-xl border border-edge/[0.06] p-3 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2.5">
               <div>
                 <div className="text-[12px] text-ink-200">Deep work</div>
-                <div className="text-[11px] text-ink-400">Works in rounds until two bring nothing new. Every finding is checked independently. Uses much more time and tokens: set Run limits on the trigger.</div>
+                <div className="text-[11px] text-ink-400">Works in rounds until {depth.dry} bring nothing new. Every finding is checked independently. Uses much more time and tokens: set Run limits on the trigger.</div>
               </div>
-              <Toggle checked={!!d.deep} onChange={(v) => onChange({ deep: v ? { rounds: 10 } : undefined })} />
+              <Toggle checked={!!d.deep} onChange={(v) => onChange({ deep: v ? {} : undefined })} />
               {d.deep && (
                 <>
                   <div className="text-[12px] text-ink-200">Rounds at most</div>
-                  <input className="field !w-16" type="number" min={1} max={50} value={d.deep.rounds ?? ''} onChange={(e) => onChange({ deep: { rounds: Number(e.target.value) || undefined } })} placeholder="10" />
+                  <input className="field !w-16" type="number" min={1} max={DEEP_CAPS.rounds} value={d.deep.rounds ?? ''} onChange={(e) => onChange({ deep: { ...d.deep, rounds: Number(e.target.value) || undefined } })} placeholder={String(depth.rounds)} />
+                  <div className="text-[12px] text-ink-200">Empty rounds before stopping</div>
+                  <input className="field !w-16" type="number" min={1} max={DEEP_CAPS.dry} value={d.deep.dry ?? ''} onChange={(e) => onChange({ deep: { ...d.deep, dry: Number(e.target.value) || undefined } })} placeholder={String(depth.dry)} />
                 </>
               )}
             </div>

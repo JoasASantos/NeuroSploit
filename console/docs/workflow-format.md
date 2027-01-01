@@ -121,7 +121,7 @@ Every step has `id` (unique in the file), `type`, `label` (optional) and `after`
 | Type | Fields |
 |---|---|
 | `trigger` | `mode`: `manual` · `schedule` · `event` · `webhook`. `schedule` (see below), `event`: `{ "source": "web", "url": "…", "everyMinutes": 10, "maxPerDay": 24 }`, or `"source": "folder"` with `path` and `pattern`, or `"source": "tool"` with `tool` and `args`; `contract` (see below), `input` (what each run starts with), `limits`: `{ "maxMinutes": 180, "maxTokens": 10000000 }`. One per workflow; added if missing. |
-| `agent` | `instruction`, `agentName`, `model`, `effort` (`low` · `medium` · `high`), `tools`, `skills`, `workers`, `outputFormat` (`markdown` · `html` · `json` · `code` · `text`), `maxSteps` (tool-call rounds), `continueOnError`, `deep` (`{ "rounds": 10 }`: [deep work](workflows.md#deep-work), up to 50 rounds). |
+| `agent` | `instruction`, `agentName`, `model`, `effort` (`low` · `medium` · `high`), `tools`, `skills`, `workers`, `outputFormat` (`markdown` · `html` · `json` · `code` · `text`), `maxSteps` (tool-call rounds), `continueOnError`, `deep` (`{ "rounds": 10, "dry": 2 }`: [deep work](workflows.md#deep-work), up to 50 rounds; `dry` is how many rounds without news end it, up to 10. What the step leaves out comes from Settings → Run limits → Deep work). |
 | `tool` | `tool` (a tool name) and `params` (may use `{{input}}`). Runs the tool directly, no model. |
 | `condition` | `mode: "llm"` and `value` (a yes/no question about the results before it). Later steps wait for `"<id>:true"` or `"<id>:false"`. |
 | `approval` | `question` and optional `choices`. The person approves, rejects, picks a choice or types an answer. |

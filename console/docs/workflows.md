@@ -215,15 +215,26 @@ Turn it on in one of three ways:
 
 - Type `/deep <what to do>` in the chat, or ask for exhaustive work in your own words.
 - Select an agent in the editor and switch on **Deep work**.
-- Set `"deep": { "rounds": 10 }` on the step in a [workflow file](workflow-format.md).
+- Set `"deep": { "rounds": 10, "dry": 2 }` on the step in a [workflow file](workflow-format.md).
 
 How it works:
 
 1. Each round is told what was found, what was tried and which leads are open, and looks for something else.
 2. Findings are saved the moment they are made, with their proof. Repeats are refused.
 3. After each round an independent agent checks the new findings: **Confirmed**, **Unproven** or **Rejected**. Only confirmed ones are stated as fact in the result.
-4. The rounds end after two in a row without a new confirmed finding, at the maximum number of rounds, or before another round would pass the run's time, token or cost limit. The step then writes its result.
+4. The rounds end after a set number in a row without a new confirmed finding, at the maximum number of rounds, or before another round would pass the run's time, token or cost limit. The step then writes its result.
 
 Open the step on the canvas to follow the rounds and read the findings. **Finish after this round** ends it early and writes the result with what is there. A stop, a restart or a used-up plan loses nothing: the run goes on in the same round.
+
+### How far it goes
+
+Two numbers decide how much a deep step does, in **Settings → Run limits → Deep work**:
+
+| | Default | At most | What it does |
+|---|---|---|---|
+| **Rounds at most** | 10 | 50 | How many rounds one deep step may run before it writes its result. |
+| **Stop after rounds with nothing new** | 2 | 10 | How many rounds in a row without a new confirmed finding end the work. Raise it to keep trying new approaches after empty rounds. |
+
+They are the defaults for everything: `/deep`, the planner (it plans with your numbers and says so in its reply), and a step whose **Deep work** is simply on. One step may still ask for other numbers — in the editor, or with `"rounds"` and `"dry"` in a workflow file — and only what the step states overrides the settings.
 
 Deep work takes much longer and costs much more than a normal step. The default run limits (45 minutes, 2 million tokens) allow only a few rounds, so set **Run limits** on the trigger; the planner does it for you when you use `/deep`.

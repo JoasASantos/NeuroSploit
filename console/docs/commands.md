@@ -19,7 +19,7 @@ A message that starts with anything other than the commands below is sent to the
 | `/help` | Lists the chat commands and the chat's current permissions. |
 | `/permissions [project\|full]` | Keep agents in the project, or give them the whole machine. |
 | `/mode [auto\|manual]` | Auto: approval steps approve themselves; sending, paying and deleting still ask. Manual: they wait for you. |
-| `/deep <what to do>` | Deep work: the step that investigates works in rounds until nothing new turns up. See [Deep work](workflows.md#deep-work). |
+| `/deep <what to do>` | Deep work: the step that investigates works in rounds until nothing new turns up. How many rounds, and how many empty ones end it, are in Settings → Run limits → Deep work. See [Deep work](workflows.md#deep-work). |
 | `/stop` | Stops the run in this chat. Finished steps are kept. |
 | `/resume` | Continues the last stopped or failed run from where it was. |
 | `/new` | Starts a fresh chat and workflow. |

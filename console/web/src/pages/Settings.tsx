@@ -63,7 +63,7 @@ function DeepDepthFields({ value, onSave }: { value?: { rounds?: number; dry?: n
       </div>
       <div className="grid grid-cols-3 gap-3">
         {field('rounds', 'Rounds at most', 'The most rounds one deep step may run before it writes its result.')}
-        {field('dry', 'Stop after rounds with nothing new', 'Rounds in a row without a new confirmed finding that end the work. Higher means it keeps trying after empty rounds.')}
+        {field('dry', 'Empty rounds before stopping', 'Rounds in a row without a new confirmed finding that end the work. Higher means it keeps trying new approaches after empty rounds.')}
       </div>
       <div className="text-[11.5px] text-ink-500">
         Now: up to {cur.rounds} round(s), ending after {cur.dry} in a row without a new confirmed finding. The run's own limits above still stop it first — a deep run usually needs more minutes and tokens than the defaults.

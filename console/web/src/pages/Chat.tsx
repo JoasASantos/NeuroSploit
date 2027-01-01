@@ -2,6 +2,7 @@ import { LessonNotice } from '@/components/Lessons';
 import { ChangeSummary } from '@/components/ChangeSummary';
 import { EstimateLine } from '@/components/TrackRecord';
 import { contractOf } from '@shared/contract.ts';
+import { deepDepth } from '@shared/deep.ts';
 import { ContractPreview } from '@/components/Contract';
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
@@ -416,11 +417,13 @@ export function ChatPage() {
           else await applyMode(want);
           return true;
         }
-        case 'deep':
+        case 'deep': {
           // With a request it goes to the planner like any message; the planner knows /deep.
           if (cmd.arg) return false;
-          say('Say what to dig into: `/deep <what to do>`. The step that investigates then works in rounds until two of them bring nothing new, and an independent check looks at every finding.', content);
+          const depth = deepDepth((user?.settings as any)?.deep);
+          say(`Say what to dig into: \`/deep <what to do>\`. The step that investigates then works in rounds until ${depth.dry} of them bring nothing new, and an independent check looks at every finding.\n\nHere it goes up to **${depth.rounds} round(s)** and stops after **${depth.dry}** with nothing new — change both in [Settings](/settings) → Run limits.`, content);
           return true;
+        }
         case 'stop':
           if (!runId || !status || !['running', 'waiting'].includes(status)) say('No run is going in this chat.', content);
           else {

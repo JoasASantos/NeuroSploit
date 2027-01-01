@@ -1,7 +1,7 @@
 import './helpers.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyChecks, closeRound, deepLog, deepSetting, newDeep, roundBrief } from '../src/engine/deep.ts';
+import { applyChecks, closeRound, deepDepth, deepLog, deepSetting, newDeep, roundBrief } from '../src/engine/deep.ts';
 import { mockModel, finished, lineGraph, type MockRequest } from './mock-model.ts';
 const { startRun, cancelRun, resumeRunById, finishDeep, rerunSteps } = await import('../src/engine/executor.ts');
 
@@ -9,8 +9,11 @@ const NONE = { minutes: 0, tokens: 0, usd: 0 };
 const at = (n = 0) => ({ ms: n, tokens: n, usd: 0 });
 
 test('the notebook wants proof, refuses repeats and lets a rejected finding back only with new evidence', () => {
-  assert.deepEqual([deepSetting(undefined), deepSetting(true), deepSetting({ rounds: 999 }), deepSetting({ rounds: 'x' })], [undefined, { rounds: 10 }, { rounds: 50 }, { rounds: 10 }]);
-  const d = newDeep(5);
+  assert.deepEqual(
+    [deepSetting(undefined), deepSetting(true), deepSetting({ rounds: 999 }), deepSetting({ rounds: 'x' })],
+    [undefined, { rounds: 10, dry: 2 }, { rounds: 50, dry: 2 }, { rounds: 10, dry: 2 }],
+  );
+  const d = newDeep({ rounds: 5, dry: 2 });
   d.round = 1;
   assert.throws(() => deepLog(d, { kind: 'finding', title: 'Total is wrong' }), /evidence/);
   assert.match(deepLog(d, { kind: 'finding', title: 'Total is wrong', where: 'a.csv', evidence: '1+1=3' }), /F1/);
@@ -29,17 +32,33 @@ test('the notebook wants proof, refuses repeats and lets a rejected finding back
   assert.doesNotMatch(brief, /Look at c\.csv/);
 });
 
+test("the person's own depth sets the defaults, and a step may still ask for other numbers", () => {
+  assert.deepEqual(deepDepth(undefined), { rounds: 10, dry: 2 });
+  assert.deepEqual(deepDepth({ rounds: 25, dry: 4 }), { rounds: 25, dry: 4 });
+  assert.deepEqual(deepDepth({ rounds: 999, dry: 0 }), { rounds: 50, dry: 2 }, 'capped, and 0 means "default"');
+  const mine = deepDepth({ rounds: 30, dry: 5 });
+  assert.deepEqual(deepSetting(true, mine), { rounds: 30, dry: 5 }, 'deep work on, nothing said: the settings decide');
+  assert.deepEqual(deepSetting({ rounds: 3 }, mine), { rounds: 3, dry: 5 }, 'the step overrides only what it states');
+  assert.equal(deepSetting(false, mine), undefined);
+  // And the state carries the depth, so a stubborner run does not stop after two empty rounds.
+  const d = newDeep(mine);
+  for (let r = 1; r <= 4; r++) { d.round = r; closeRound(d, at(), NONE); }
+  assert.equal(d.ended, undefined, 'four empty rounds are not enough when 5 are asked for');
+  d.round = 5; closeRound(d, at(), NONE);
+  assert.match(d.ended!, /nothing new in 5 rounds/);
+});
+
 test('rounds end when dry, when used up, or before a limit of the run', () => {
-  const dry = newDeep(9);
+  const dry = newDeep({ rounds: 9, dry: 2 });
   dry.round = 1; closeRound(dry, at(), NONE);
   assert.equal(dry.ended, undefined);
   dry.round = 2; closeRound(dry, at(), NONE);
   assert.match(dry.ended!, /nothing new/);
-  const near = newDeep(9);
+  const near = newDeep({ rounds: 9, dry: 2 });
   near.round = 1;
   closeRound(near, at(500), { ...NONE, tokens: 1000 });
   assert.match(near.ended!, /token limit/, 'half is used and another round costs as much');
-  const far = newDeep(9);
+  const far = newDeep({ rounds: 9, dry: 2 });
   far.round = 1;
   closeRound(far, at(100), { ...NONE, tokens: 1000 });
   assert.equal(far.ended, undefined);
@@ -83,6 +102,20 @@ test('a deep step works in rounds, has findings checked, and reports only what h
     const again = await finished(id);
     assert.equal(again.status, 'completed', again.error);
     assert.equal(isRound(m.requests.slice(before).find((r) => isRound(r) > 0)!), 1);
+  } finally { m.close(); }
+});
+
+test('a step with Deep work on and nothing else said runs the rounds from Settings', async () => {
+  // Settings → Run limits → Deep work: one round at most, so the run stops there even though round 1 found something.
+  const m = await mockModel('u_deep5', script, { deep: { rounds: 1, dry: 4 } });
+  try {
+    const st = await finished(startRun({ userId: 'u_deep5', workflowName: 'deep', input: 'dig', trigger: 'manual', graph: lineGraph(m.providerId, [{ deep: true }]) }));
+    assert.equal(st.status, 'completed', st.error);
+    assert.equal(st.nodes.s1.deep.round, 1);
+    assert.equal(st.nodes.s1.deep.rounds, 1);
+    assert.equal(st.nodes.s1.deep.dryMax, 4);
+    assert.match(st.nodes.s1.deep.ended, /reached its 1 rounds/);
+    assert.match(m.requests.find((r) => isRound(r) === 1)!.user, /4 in a row bring nothing new/);
   } finally { m.close(); }
 });
 

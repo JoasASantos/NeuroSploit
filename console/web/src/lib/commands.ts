@@ -36,7 +36,7 @@ export const CHAT_COMMANDS: ChatCommand[] = [
     { value: 'auto', label: 'auto', description: 'Approval steps approve themselves; sending, paying and deleting still ask' },
     { value: 'manual', label: 'manual', description: 'Approval steps wait for you to decide' },
   ] },
-  { name: 'deep', title: 'Deep work', description: 'Keep digging in rounds until nothing new turns up, with every finding checked (takes longer, costs more)', usage: '/deep <what to do>', color: '#22d3ee' },
+  { name: 'deep', title: 'Deep work', description: 'Keep digging in rounds until nothing new turns up, with every finding checked (takes longer, costs more; how many rounds and how stubbornly is in Settings → Run limits)', usage: '/deep <what to do>', color: '#22d3ee' },
   { name: 'stop', title: 'Stop run', description: 'Stop the run in this chat (finished steps are kept)', color: '#fbbf24' },
   { name: 'resume', title: 'Resume run', description: 'Continue the last stopped or failed run from where it was', color: '#34d399' },
   { name: 'new', title: 'New chat', description: 'Start a fresh chat and workflow', color: '#7c8cff' },
