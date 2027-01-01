@@ -98,6 +98,10 @@ jobs:
   console:
     name: console (node)
     runs-on: ubuntu-22.04
+    # A hanging test should fail in twenty-five minutes, not hold a runner for six
+    # hours. The suite takes about eight locally; the margin is for a cold npm ci
+    # and the container acceptance test, which pulls an image before it runs.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
