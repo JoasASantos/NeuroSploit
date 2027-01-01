@@ -1,7 +1,7 @@
 import { CHAT_COMMANDS, type ChatCommand } from '@/lib/commands';
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUp, File, FileArchive, FileAudio, FileImage, FileSpreadsheet, FileText, Loader2, Mic, MicOff, Paperclip, Presentation, Radar, Sparkles, X, AlertTriangle, Upload as UploadIcon, AtSign, MessageSquare, KeyRound } from 'lucide-react';
+import { ArrowUp, File, FileArchive, FileAudio, FileImage, FileSpreadsheet, FileText, Loader2, Mic, MicOff, Paperclip, Presentation, Radar, Sparkles, X, AlertTriangle, Upload as UploadIcon, AtSign, MessageSquare, KeyRound, History } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { auth } from '@/lib/api';
@@ -114,6 +114,7 @@ export function Composer({
   left,
   mentions = [],
   secrets = [],
+  chats = [],
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -122,6 +123,14 @@ export function Composer({
   mentions?: { id: string; title: string; sub?: string; file?: boolean }[];
   /** Vault entries, offered behind `$`. Names only: no value ever reaches this component. */
   secrets?: { name: string; sub?: string }[];
+  /**
+   * Earlier chats, offered behind `#`.
+   *
+   * Their own sigil because referencing a chat is a different act from attaching a file: it brings
+   * what that work decided and produced into this one, which is how a test continues from the last
+   * one instead of starting again.
+   */
+  chats?: { id: string; title: string; sub?: string }[];
   busy?: boolean;
   placeholder?: string;
   left?: ReactNode;
@@ -159,18 +168,34 @@ export function Composer({
   // `$` opens the vault. It is its own trigger rather than a section of the `@` menu because the two are
   // substituted by different things at different moments, and the sigil is the only place that is visible.
   const [dollar, setDollar] = useState<{ q: string; start: number } | null>(null);
+  const [hash, setHash] = useState<{ q: string; start: number } | null>(null);
+  /*
+   * Keep the highlighted row in view.
+   *
+   * Arrowing down moved the highlight and nothing else: past the visible rows the selection was
+   * somewhere below the fold and the list looked frozen. `block: 'nearest'` scrolls only when the row
+   * is actually outside, so moving within view does not jerk the list about.
+   */
+  const keepInView = (on: boolean) => (el: HTMLElement | null) => {
+    if (on && el) el.scrollIntoView({ block: 'nearest' });
+  };
   const [picked, setPicked] = useState<{ id: string; title: string }[]>([]);
   const mentionMatches = useMemo(() => {
     if (!mention) return [];
     const q = mention.q.toLowerCase();
     return mentions.filter((m) => m.title.toLowerCase().includes(q)).slice(0, 8);
   }, [mention, mentions]);
+  const hashMatches = useMemo(() => {
+    if (!hash) return [];
+    const q = hash.q.toLowerCase();
+    return chats.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 8);
+  }, [hash, chats]);
   const dollarMatches = useMemo(() => {
     if (!dollar) return [];
     const q = dollar.q.toLowerCase();
     return secrets.filter((x) => x.name.includes(q)).slice(0, 8);
   }, [dollar, secrets]);
-  const refsUsed = picked.filter((r) => value.includes(`@${r.title}`));
+  const refsUsed = picked.filter((r) => value.includes(`@${r.title}`) || value.includes(`#${r.title}`));
 
   const builtinCommands: Skill[] = useMemo(() => CHAT_COMMANDS.map((c) => ({
     id: `__${c.name}`, name: c.name, title: c.title, description: c.usage ? `${c.description} · ${c.usage}` : c.description,
@@ -234,6 +259,11 @@ export function Composer({
       setSlash({ q: m[1], start: caret - m[1].length - 1 });
       setHi(0);
     } else setSlash(null);
+    const hsh = chats.length ? before.match(/(?:^|\s)#([^\n#]{0,120})$/) : null;
+    if (hsh) {
+      setHash({ q: hsh[1] || '', start: caret - (hsh[1] || '').length - 1 });
+      setHi(0);
+    } else setHash(null);
     const d = secrets.length ? before.match(/(?<![\w$])\$([a-z0-9][a-z0-9._-]{0,47})?$/i) : null;
     if (d) {
       setDollar({ q: d[1] || '', start: caret - (d[1] || '').length - 1 });
@@ -244,6 +274,19 @@ export function Composer({
       setMention({ q: a[1], start: caret - a[1].length - 1 });
       setHi(0);
     } else setMention(null);
+  };
+  const pickChat = (c: { id: string; title: string }) => {
+    if (!hash) return;
+    const caret = ta.current?.selectionStart ?? value.length;
+    const next = `${value.slice(0, hash.start)}#${c.title} ${value.slice(caret)}`;
+    onChange(next);
+    setPicked((p) => (p.some((x) => x.id === c.id) ? p : [...p, { id: c.id, title: c.title }]));
+    setHash(null);
+    requestAnimationFrame(() => {
+      const pos = hash.start + c.title.length + 2;
+      ta.current?.focus();
+      ta.current?.setSelectionRange(pos, pos);
+    });
   };
   const pickSecret = (x: { name: string }) => {
     if (!dollar) return;
@@ -392,10 +435,11 @@ export function Composer({
               <span style={{ color: argMenu.cmd.color }} className="font-mono normal-case tracking-normal text-[11.5px]">/{argMenu.cmd.name}</span> {argMenu.cmd.title}
               <span className="ml-auto normal-case tracking-normal">↑↓ to choose · Enter to {argMenu.cmd.insert ? 'add' : 'run'}</span>
             </div>
-            <div className="p-1">
+            <div className="max-h-[280px] overflow-auto p-1">
               {argMatches.map((a, i) => (
                 <button
                   key={a.label}
+                  ref={keepInView(i === hi)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     pickArg(a);
@@ -430,6 +474,7 @@ export function Composer({
               {matches.map((s, i) => (
                 <button
                   key={s.id}
+                  ref={keepInView(i === hi)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     pick(s);
@@ -460,6 +505,40 @@ export function Composer({
       </AnimatePresence>
 
       <AnimatePresence>
+        {hash && hashMatches.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.12 }}
+            className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-edge/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
+          >
+            <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
+              <History className="size-3" /> Continue from an earlier chat
+              <span className="ml-auto normal-case tracking-normal">What it decided and produced comes with it</span>
+            </div>
+            <div className="max-h-[280px] overflow-auto p-1">
+              {hashMatches.map((c, i) => (
+                <button
+                  key={c.id}
+                  ref={keepInView(i === hi)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    pickChat(c);
+                  }}
+                  onMouseEnter={() => setHi(i)}
+                  className={clsx('w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left', i === hi ? 'bg-edge/[0.07]' : '')}
+                >
+                  <span className="size-6 rounded-md grid place-items-center shrink-0 bg-acc-400/15">
+                    <History className="size-3 text-acc-300" />
+                  </span>
+                  <span className="text-[12.5px] text-ink-50 truncate">{c.title}</span>
+                  {c.sub && <span className="ml-auto pl-2 text-[11px] text-ink-400 shrink-0">{c.sub}</span>}
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
         {dollar && dollarMatches.length > 0 && (
           <motion.div
             initial={{ opacity: 0, y: 6 }}
@@ -476,6 +555,7 @@ export function Composer({
               {dollarMatches.map((x, i) => (
                 <button
                   key={x.name}
+                  ref={keepInView(i === hi)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     pickSecret(x);
@@ -509,6 +589,7 @@ export function Composer({
               {mentionMatches.map((m, i) => (
                 <button
                   key={m.id}
+                  ref={keepInView(i === hi)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     pickMention(m);
@@ -584,8 +665,14 @@ export function Composer({
           detectSlash(e.target.value, e.target.selectionStart);
         }}
         onClick={(e) => detectSlash(value, (e.target as HTMLTextAreaElement).selectionStart)}
-        onBlur={() => setTimeout(() => (setSlash(null), setMention(null), setDollar(null), setArgMenu(null)), 120)}
+        onBlur={() => setTimeout(() => (setSlash(null), setMention(null), setDollar(null), setHash(null), setArgMenu(null)), 120)}
         onKeyDown={(e) => {
+          if (hash && hashMatches.length) {
+            if (e.key === 'ArrowDown') return e.preventDefault(), setHi((h) => (h + 1) % hashMatches.length);
+            if (e.key === 'ArrowUp') return e.preventDefault(), setHi((h) => (h - 1 + hashMatches.length) % hashMatches.length);
+            if (e.key === 'Enter' || e.key === 'Tab') return e.preventDefault(), pickChat(hashMatches[hi] || hashMatches[0]);
+          }
+          if (e.key === 'Escape' && hash) return setHash(null);
           if (dollar && dollarMatches.length) {
             if (e.key === 'ArrowDown') return e.preventDefault(), setHi((h) => (h + 1) % dollarMatches.length);
             if (e.key === 'ArrowUp') return e.preventDefault(), setHi((h) => (h - 1 + dollarMatches.length) % dollarMatches.length);

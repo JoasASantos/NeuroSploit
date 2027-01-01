@@ -32,6 +32,14 @@
         "title": "Findings and the attack path"
       },
       {
+        "file": "pivots.md",
+        "title": "Pivots"
+      },
+      {
+        "file": "memory.md",
+        "title": "Memory"
+      },
+      {
         "file": "chat.md",
         "title": "The chat"
       },
@@ -76,6 +84,14 @@
   {
     "title": "Tools & integrations",
     "pages": [
+      {
+        "file": "arsenal.md",
+        "title": "Arsenal and vault"
+      },
+      {
+        "file": "toolbox.md",
+        "title": "The toolbox"
+      },
       {
         "file": "tools.md",
         "title": "Agent tools"

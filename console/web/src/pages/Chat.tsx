@@ -268,10 +268,20 @@ export function ChatPage() {
       // chat this message is attached to. Secrets are not here at all — they have their own `$` menu.
       ...arsenal.artefacts.map((a) => ({ id: `art:${a.id}`, title: a.name, file: true, sub: `Artefact · ${a.kind}${a.note ? ` · ${a.note}` : ''}` })),
       ...paths.map(title => ({ id: `file:${title}`, title, file: true, sub: 'File' })),
+    ];
+  }, [paths, arsenal]);
+
+  /** Earlier chats, for the # menu: what they decided and produced can be carried into this one. */
+  const chattable = useMemo(() => {
+    const others = sessions.filter((x) => x.id !== session?.id && x.runs > 0);
+    const inProject = currentProjectId ? others.filter((x) => x.projectId === currentProjectId) : [];
+    const rest = others.filter((x) => !inProject.includes(x)).slice(0, 20);
+    const pname = projects.find((p) => p.id === currentProjectId)?.name;
+    return [
       ...inProject.map((x) => ({ id: x.id, title: x.title, sub: pname ? `in ${pname}` : undefined })),
       ...rest.map((x) => ({ id: x.id, title: x.title, sub: timeAgo(x.updatedAt) })),
     ];
-  }, [paths, sessions, session?.id, currentProjectId, projects, arsenal]);
+  }, [sessions, session?.id, currentProjectId, projects]);
 
   /** Events of a planning job, from the POST that started it or from re-attaching after coming back. */
   const onPlannerLine = useCallback((o: any) => {
@@ -698,7 +708,8 @@ export function ChatPage() {
             onSend={(text, ids, refs) => send(text, ids, refs)}
             mentions={mentionable}
             secrets={arsenal.secrets.map((v) => ({ name: v.name, sub: [v.kind, v.username, v.scope].filter(Boolean).join(' · ') }))}
-            placeholder={latestWorkflow ? 'Ask for changes, or describe new work…  (/ playbooks · @ files & artefacts · $ secrets)' : 'Name the target and what you want proved…  (/ playbooks · @ files & artefacts · $ secrets · drop files)'}
+            chats={chattable}
+            placeholder={latestWorkflow ? 'Ask for changes, or describe new work…  (/ playbooks · @ files · $ secrets · # chats)' : 'Name the target and what you want proved…  (/ playbooks · @ files · $ secrets · # chats · drop files)'}
             left={
               <>
                 <div className="min-w-0 flex-1 flex items-center @max-[375px]:order-first @max-[375px]:flex-none @max-[375px]:w-full [&>div]:max-w-full">

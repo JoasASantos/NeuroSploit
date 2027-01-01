@@ -17,6 +17,7 @@
 import type { ToolImpl } from './index.ts';
 import { confirm as confirmFinding, drop as dropFinding, report as reportFinding } from '../offensive/findings.ts';
 import { record as recordStep, SEVERITIES, type Severity } from '../offensive/attack-path.ts';
+import { NODE_KINDS, recall, relate, remember, type EdgeKind, type NodeKind } from '../offensive/memory.ts';
 import { offensiveSettings } from '../offensive/settings.ts';
 import { getEngagement } from '../offensive/engagement.ts';
 import { check as inScope, hostOf } from '../offensive/scope.ts';
@@ -124,8 +125,91 @@ export const RUN_LOCAL_TOOL: ToolImpl = {
   },
 };
 
+const EDGE_KINDS = ['hosts', 'serves', 'runs', 'authenticates', 'belongs_to', 'same_as', 'seen_with'];
+
+export const MEMORY_TOOLS: ToolImpl[] = [
+  {
+    label: 'Remember',
+    category: 'security',
+    def: {
+      name: 'remember',
+      description:
+        'Write something you learned into the shared memory, so later steps and later runs start from it instead of finding it again. ' +
+        'Hosts, services, endpoints, identities, credentials (by name, never a value), technologies, and notes. ' +
+        'Everything written here is shared across this account\'s runs: the next engagement against the same estate opens knowing what this one found.',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: NODE_KINDS as unknown as string[] },
+          value: { type: 'string', description: 'The thing itself: a hostname, host:port, a URL path, a username, a product and version.' },
+          label: { type: 'string', description: 'How to show it, if the raw value is unreadable.' },
+          note: { type: 'string', description: 'What is worth knowing about it next time.' },
+          related_to: { type: 'string', description: 'Something already remembered that this one belongs with.' },
+          relation: { type: 'string', enum: EDGE_KINDS, description: 'How the two are related. Default: seen_with.' },
+        },
+        required: ['kind', 'value'],
+      },
+    },
+    run: async (a, _signal, opts) => {
+      if (!opts?.userId) throw new Error('This tool can only be used inside a run.');
+      const kind = (NODE_KINDS as string[]).includes(String(a.kind)) ? (a.kind as NodeKind) : 'note';
+      const node = await remember({
+        userId: opts.userId,
+        runId: opts.runId,
+        kind,
+        value: String(a.value),
+        label: a.label ? String(a.label) : undefined,
+        props: a.note ? { note: String(a.note).slice(0, 600) } : undefined,
+      });
+      let edge: string | undefined;
+      if (a.related_to) {
+        // The other end has to exist already. Inventing it here would let a typo create a second node
+        // for something memory already knows, which is how a graph stops being one.
+        const other = await recall(opts.userId, [String(a.related_to)], 2);
+        const dst = other.nodes.find((n) => n.id !== node.id);
+        if (dst) {
+          await relate({
+            userId: opts.userId,
+            src: node.id,
+            dst: dst.id,
+            kind: (EDGE_KINDS.includes(String(a.relation)) ? a.relation : 'seen_with') as EdgeKind,
+          });
+          edge = dst.key;
+        }
+      }
+      return { remembered: node.key, kind: node.kind, firstSeen: node.firstSeen, relatedTo: edge ?? (a.related_to ? `not found: ${a.related_to}` : undefined) };
+    },
+  },
+
+  {
+    label: 'Recall',
+    category: 'security',
+    def: {
+      name: 'recall',
+      description:
+        'What is already known about these targets, from earlier steps and earlier runs. Ask before you start looking: a port scan that repeats last week\'s is time the engagement does not have, and something that used to be there and is not any more is itself a finding.',
+      parameters: {
+        type: 'object',
+        properties: { targets: { type: 'array', items: { type: 'string' }, description: 'Hosts, domains or addresses.' } },
+        required: ['targets'],
+      },
+    },
+    run: async (a, _signal, opts) => {
+      if (!opts?.userId) throw new Error('This tool can only be used inside a run.');
+      const targets = (Array.isArray(a.targets) ? a.targets : [a.targets]).map(String).filter(Boolean);
+      const r = await recall(opts.userId, targets);
+      return {
+        known: r.nodes.map((n) => ({ kind: n.kind, what: n.key, label: n.label, firstSeen: n.firstSeen, lastSeen: n.lastSeen, ...n.props })),
+        links: r.edges.map((e) => ({ from: e.src, to: e.dst, how: e.kind })),
+        note: r.nodes.length ? 'Dates matter: something last seen long ago may be gone, and that is worth checking rather than assuming.' : 'Nothing known about these yet.',
+      };
+    },
+  },
+];
+
 export const OFFENSIVE_TOOLS: ToolImpl[] = [
   RUN_LOCAL_TOOL,
+  ...MEMORY_TOOLS,
   {
     label: 'Report a finding',
     category: 'security',

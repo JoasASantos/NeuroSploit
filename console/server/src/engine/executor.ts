@@ -9,6 +9,8 @@ import { authorizationInForce, engagementBlocked, getEngagement, ScopeError } fr
 import { append as auditAppend } from '../offensive/audit.ts';
 import { engagementOf, guard, refusal } from '../offensive/gate.ts';
 import { pivotBlock } from '../offensive/pivot.ts';
+import { recallBlock } from '../offensive/memory.ts';
+
 import { activeLessons, lessonBlock, suggestLessons } from './learning.ts';
 import { chooseModel, recordRun } from './track-record.ts';
 import { contractOf, contractSummary, parseVerdicts, stepContract, withProof, type ContractItem, type Verdict } from './contract.ts';
@@ -39,6 +41,7 @@ import { contextBudget, fitConversation, fitResults, leftOut, needsRecall, proje
 import { imageOf, recentImages } from '../tools/tool-images.ts';
 import { browserConnected } from '../browser-bridge.ts';
 import { BRIDGE_SERVER, openBridge } from '../tools/bridge.ts';
+import { blockerNote, diagnose } from './blockers.ts';
 import { ARTIFACT_DIR, chatFilesSummary, registerArtifact, snapshotMedia } from './artifacts.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -867,6 +870,13 @@ interface ExecCtx {
    * next agent report a host as down when it was simply never addressed.
    */
   pivots?: string;
+  /**
+   * What this account already knows about these targets, from earlier runs.
+   *
+   * Read at the start of each step like the tunnels are, because a step that has just found something
+   * should have it available to the next one without waiting for the run to end.
+   */
+  knows?: string;
   /** The user let tools reach private networks (Settings). */
   allowPrivate?: boolean;
   /** Built-in, media and MCP tools available to this run. */
@@ -1515,6 +1525,26 @@ async function runWithRetry(ctx: ExecCtx, n: GraphNode) {
           attempt--;
           continue;
         }
+        /*
+         * Repair did not work. Before the run stops, say why in terms the person can act on.
+         *
+         * A step that could not reach its tools, could not run a program here, or had no authorization
+         * reads in the log as the same flat failure, and the commonest cause of all three is a switch
+         * that is off. This names the switch. It never flips one: every switch it knows about is a
+         * decision about what this instance may do to somebody's systems, and a program that turns
+         * those on by itself to reach a greener result is one nobody should run against a client.
+         */
+        const cause = await diagnose({
+          userId: ctx.userId,
+          why,
+          hadEngagement: !!engagementOf(ctx.graph),
+          // The provider this step would have used: which CLI it is decides whether it can reach tools at all.
+          providerKind: resolveModel(ctx.userId, n.data, ctx.defaultModel).provider.kind,
+        }).catch(() => null);
+        if (cause) {
+          ctx.log(`${label(n)}: ${blockerNote(cause)}`, cause.deliberate ? 'warn' : 'error', n.id);
+          throw new BlockedError(`${why}\n\n— ${blockerNote(cause)}`);
+        }
         throw new BlockedError(why);
       }
       await mergeStep(ctx, n);
@@ -1668,6 +1698,10 @@ async function runNode(ctx: ExecCtx, node: GraphNode) {
   emit({ type: 'node:status', nodeId: node.id, status: 'running', ts: now() });
   const engagement = engagementOf(ctx.graph);
   ctx.pivots = engagement ? await pivotBlock(engagement) : '';
+  // Memory is shared across this account's runs, so the targets come from the engagement's own
+  // boundary — the scope is the list of things this work is about — and from the run's input.
+  const known = engagement ? getEngagement(engagement)?.scope.inScope ?? [] : [];
+  ctx.knows = await recallBlock(ctx.userId, [...known, ...ctx.input.split(/\s+/).slice(0, 12)]).catch(() => '');
   // An offensive step other than `engagement` runs as the agent or output step it is made of, with its
   // playbooks and tools already on it. Its own data wins, so an operator's edit is never overwritten.
   const n = resolveNode(node);
@@ -1806,6 +1840,7 @@ function agentSystem(n: GraphNode, ctx: ExecCtx, extra = ''): string {
     ctx.lessons ? `RULES THE PERSON SET — corrections and preferences from earlier work. Follow the ones that apply to this step, unless its task says otherwise:\n${ctx.lessons}` : '',
     stepContract(ctx.graph, n.id),
     agentSection(d.agents),
+    ctx.knows || '',
     ctx.pivots || '',
     skillSection(ctx, d.skills),
     toolSection(ctx, d),

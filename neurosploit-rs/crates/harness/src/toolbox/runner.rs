@@ -114,12 +114,23 @@ async fn host_version(binary: &str) -> String {
         let line = crate::hostcmd::first_line(&text);
         // A usage message is the tool telling us the flag is wrong, not telling us its version.
         let lower = line.to_lowercase();
+        // A complaint about the flag, however it is phrased. Some tools prefix it with their own path
+        // (`/usr/bin/ldapsearch: illegal option -- -`), so the start of the line is not enough to go on.
         if line.is_empty()
-            || lower.starts_with("flag provided but not defined")
             || lower.starts_with("usage")
-            || lower.starts_with("unknown option")
             || lower.starts_with("error:")
+            || lower.contains("flag provided but not defined")
+            || lower.contains("unknown option")
             || lower.contains("unrecognized option")
+            || lower.contains("illegal option")
+            || lower.contains("invalid option")
+            || lower.contains("unknown argument")
+            || lower.contains("unrecognized argument")
+            || lower.starts_with("invalid")
+            // A version banner has a number in it. Without this, a tool that answers a flag it does not
+            // understand with a sentence (`Invalid general control name: rsion`) has that sentence
+            // reported as its version — worse than reporting no version, because it reads as real.
+            || !line.chars().any(|c| c.is_ascii_digit())
         {
             continue;
         }
