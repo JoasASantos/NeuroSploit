@@ -37,11 +37,13 @@ interface SessionDetail extends Omit<SessionSummary, "runs"> {
   queue?: { id: string; content: string; createdAt: number }[];
 }
 
+// What this console is for, said in the four things an operator actually starts with. Each one names the
+// scope, because a prompt that does not is a prompt the engagement check will stop anyway.
 const SUGGESTIONS = [
-  { icon: Globe, text: 'Build a landing page for a specialty coffee shop called Lumen — warm, minimal, with a menu and booking CTA' },
-  { icon: Shield, text: 'Run a security recon on example.com: DNS, TLS, headers and common ports, then write a findings report' },
-  { icon: Radar, text: 'Every Monday, research what Tines, n8n and Zapier shipped this week and send me a 5-point brief' },
-  { icon: LayoutDashboard, text: 'Build an interactive kanban board app with drag and drop and local storage' },
+  { icon: Radar, text: 'Map the surface of staging.example.com under engagement SOW-2026-114: DNS, TLS, ports, directories and parameters — recon only, nothing touched' },
+  { icon: Shield, text: 'Test the authorization model of api.staging.example.com with /vulns: every object id, every role, and proof for anything you report' },
+  { icon: Globe, text: 'Re-test the three confirmed findings from the last run and say plainly which are fixed, which are not, and what changed' },
+  { icon: LayoutDashboard, text: 'Write the report for this engagement from the confirmed findings only: impact, evidence, remediation, and the attack path that chains them' },
 ];
 
 /** Each space has its own providers, so the models picked last are kept per space. */
@@ -687,7 +689,7 @@ export function ChatPage() {
             busy={false}
             onSend={(text, ids, refs) => send(text, ids, refs)}
             mentions={mentionable}
-            placeholder={latestWorkflow ? 'Ask for changes, or describe a new workflow…  (/ commands & skills · @ files or chats)' : 'Describe what your agents should do…  (/ commands & skills · @ files or chats · drop files)'}
+            placeholder={latestWorkflow ? 'Ask for changes, or describe new work…  (/ playbooks & skills · @ files, artefacts or chats)' : 'Name the target and what you want proved…  (/ playbooks & skills · @ files, artefacts or chats · drop files)'}
             left={
               <>
                 <div className="min-w-0 flex-1 flex items-center @max-[375px]:order-first @max-[375px]:flex-none @max-[375px]:w-full [&>div]:max-w-full">
@@ -786,7 +788,7 @@ function EmptyChat({ onPick }: { onPick: (t: string) => void }) {
         <Sparkles className="size-5 text-acc-300" />
       </div>
       <h2 className="text-[22px] font-semibold tracking-tight text-ink-50 leading-tight">What should your agents do?</h2>
-      <p className="text-[13px] text-ink-300 mt-2 leading-relaxed">Describe a goal. NeuroSploit designs a workflow of specialised agents, wires their models and tools, and runs it live.</p>
+      <p className="text-[13px] text-ink-300 mt-2 leading-relaxed">Name a target and what you want proved. NeuroSploit designs the workflow, picks playbooks from the library, and runs it inside the scope you authorized — type <span className="font-mono text-acc-300">/</span> to choose playbooks yourself.</p>
       <div className="mt-6 space-y-2">
         {SUGGESTIONS.map((s, i) => (
           <motion.button

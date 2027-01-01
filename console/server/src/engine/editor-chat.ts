@@ -5,6 +5,7 @@
 import { all, get, id as newId, now, parse, run as sqlRun } from '../db.ts';
 import { userSettings } from '../providers/registry.ts';
 import { invokedSkills, skillsByName, skillsForPlanner } from '../routes/library.ts';
+import { arsenalForPlanner, invokedAgents } from '../offensive/agent-pack.ts';
 import type { Graph, ModelRef } from '../types.ts';
 import { activeLessons, lessonBlock, lessonFromPlanner } from './learning.ts';
 import { planWorkflow } from './planner.ts';
@@ -48,10 +49,13 @@ async function work(o: { userId: string; workflowId: string; content: string; re
   const blank = isBlank(before);
   const named = invokedSkills(o.userId, o.content);
   const inUse = skillsByName(o.userId, [...new Set(before.nodes.flatMap((n) => (Array.isArray(n.data?.skills) ? n.data.skills.map(String) : [])))]);
+  // `/playbook` and `/category` from the offensive library, which lives on disk rather than in the skills table.
+  const arsenal = arsenalForPlanner(invokedAgents(o.content, new Set(named.map((k) => k.name))));
   const rules = lessonBlock(activeLessons(o.userId, { workflowId: o.workflowId }), true);
   const message = [
     'The person is in the visual editor, building this workflow with you message by message. A change is saved when you answer, and nothing runs until they press Run: never say that it is running or ran. A schedule or event you set stays off until the person turns it on in the Trigger: never say that it is armed or active. When a request is open, make a sensible choice and say which.',
     skillsForPlanner(named, inUse),
+    arsenal,
     rules && `Rules this user set in earlier work. Design with them (every agent is given them too, so do not copy them into instructions):\n${rules}`,
     o.content,
   ].filter(Boolean).join('\n\n---\n\n');

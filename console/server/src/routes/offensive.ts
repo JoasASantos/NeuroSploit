@@ -13,6 +13,7 @@ import { hostExecAllowed } from '../security.ts';
 import { cleanOffensiveSettings, offensiveSettings } from '../offensive/settings.ts';
 import { confirm, drop, findingsOfEngagement, findingsOfRun, ProofError, report, tally } from '../offensive/findings.ts';
 import { graph as attackGraph, paths, summary } from '../offensive/attack-path.ts';
+import { agentByName, agents, categories, suggest } from '../offensive/agent-pack.ts';
 
 export const offensive = Router();
 
@@ -101,6 +102,50 @@ offensive.post('/offensive/findings/:id/confirm', async (req, res) => {
 
 offensive.post('/offensive/findings/:id/drop', async (req, res) => {
   res.json(await drop({ id: req.params.id, userId: spaceOf(req), why: String(req.body?.why ?? '') }));
+});
+
+/**
+ * The playbook library, for the page that lists it.
+ *
+ * The methodology itself is left out of the list. There are over five hundred of them and the largest is a
+ * quarter of a megabyte, so sending them all to draw a list would cost more than the page it draws; one
+ * playbook at a time is fetched when the operator opens it.
+ */
+offensive.get('/offensive/playbooks', (_req, res) => {
+  const all = [...agents().values()].map((a) => ({
+    name: a.name,
+    title: a.title,
+    category: a.category,
+    triggers: a.triggers,
+    chains: a.chains,
+    priority: a.priority,
+    size: a.instructions.length,
+  }));
+  res.json({
+    playbooks: all.sort((x, y) => x.category.localeCompare(y.category) || y.priority - x.priority || x.name.localeCompare(y.name)),
+    categories: categories().map((c) => ({ name: c.name, count: c.count })),
+  });
+});
+
+offensive.get('/offensive/playbooks/:name', (req, res) => {
+  const a = agentByName(req.params.name);
+  if (!a) return res.status(404).json({ error: 'No playbook by that name.' });
+  res.json(a);
+});
+
+/**
+ * Which playbooks the recon text justifies.
+ *
+ * This is the suggestion an operator can check, not a selection: it returns what matched and why, and
+ * nothing here puts a playbook on a step.
+ */
+offensive.post('/offensive/playbooks/suggest', (req, res) => {
+  const recon = String(req.body?.recon ?? '').slice(0, 20_000);
+  const category = req.body?.category ? String(req.body.category) : undefined;
+  const limit = Math.min(Math.max(Number(req.body?.limit ?? 12) || 12, 1), 40);
+  res.json({
+    playbooks: suggest(recon, category, limit).map((a) => ({ name: a.name, title: a.title, category: a.category, triggers: a.triggers, chains: a.chains })),
+  });
 });
 
 /**

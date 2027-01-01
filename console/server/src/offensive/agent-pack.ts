@@ -158,3 +158,119 @@ export function suggest(recon: string, category?: string, limit = 12): Agent[] {
     .slice(0, limit)
     .map((x) => x.a);
 }
+
+// ---------------------------------------------------------------------------
+// Choosing playbooks for a run
+// ---------------------------------------------------------------------------
+
+/** How much of a named playbook the planner is shown. The agent that runs gets all of it. */
+const EXTRACT_CHARS = 2_600;
+/** Above this many named playbooks, the rest are listed rather than extracted. */
+const EXTRACT_MAX = 12;
+
+export interface Invocation {
+  /** Playbooks named outright: `/bola`. */
+  named: Agent[];
+  /** Categories named: `/vulns` — every playbook in them, as a list. */
+  categories: { name: string; agents: Agent[] }[];
+  /** Playbooks the named ones hand off to, which were not named themselves. */
+  complements: Agent[];
+  /** Tokens that matched nothing, so the caller can say so instead of silently ignoring them. */
+  unknown: string[];
+}
+
+/**
+ * What `/tokens` in a message ask for.
+ *
+ * A token is read as a playbook first and a category second, because a name is the more specific thing to
+ * have typed: the library has both a `recon` category and a `recon` playbook, and someone who types
+ * `/recon` means the one they can point at. Tokens that match neither are returned rather than dropped —
+ * a typo that silently selects nothing is worse than one that is named back to you.
+ */
+export function invokedAgents(text: string, knownSkills: Set<string> = new Set()): Invocation {
+  const pack = agents();
+  const cats = new Map<string, Agent[]>();
+  for (const a of pack.values()) (cats.get(a.category) ?? cats.set(a.category, []).get(a.category)!).push(a);
+
+  const named: Agent[] = [];
+  const picked: { name: string; agents: Agent[] }[] = [];
+  const unknown: string[] = [];
+  const seen = new Set<string>();
+
+  for (const m of text.matchAll(/(?:^|\s)\/([a-z0-9][a-z0-9_-]{0,47})\b/gi)) {
+    const raw = m[1].toLowerCase();
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    // A user's own skill by that name is handled by the skills path; it is not unknown here.
+    if (knownSkills.has(raw)) continue;
+    const agent = pack.get(agentName(raw));
+    if (agent) {
+      named.push(agent);
+      continue;
+    }
+    const inCat = cats.get(raw);
+    if (inCat) {
+      picked.push({ name: raw, agents: [...inCat].sort((x, y) => y.priority - x.priority || x.name.localeCompare(y.name)) });
+      continue;
+    }
+    unknown.push(raw);
+  }
+
+  // A playbook that hands off to another is only half a method without it, so the partners are offered —
+  // listed, never forced: the planner decides whether the handoff is part of this engagement.
+  const have = new Set(named.map((a) => a.name));
+  const complements: Agent[] = [];
+  for (const a of named)
+    for (const c of a.chains) {
+      const partner = pack.get(c);
+      if (partner && !have.has(partner.name) && !complements.some((x) => x.name === partner.name)) complements.push(partner);
+    }
+
+  return { named, categories: picked, complements, unknown };
+}
+
+const line = (a: Agent) => `- ${a.name} — ${a.title}${a.triggers.length ? ` (looks for: ${a.triggers.slice(0, 6).join(', ')})` : ''}`;
+
+/**
+ * The planner's view of what was asked for.
+ *
+ * Named playbooks get an extract, not the whole text: a single playbook in this library runs to 240 KB, and
+ * the planner's job is to decide which step carries it, not to carry it itself. The step that names it is
+ * handed the methodology in full at run time, which is said here so the planner does not try to copy rules
+ * it has only seen the start of.
+ */
+export function arsenalForPlanner(inv: Invocation): string {
+  if (!inv.named.length && !inv.categories.length) return '';
+  const out: string[] = [
+    'The operator chose playbooks for this work with `/`. Put each one on the step that does that kind of testing, in its "agents". Do not copy a methodology into an instruction: the step is handed the whole playbook when it runs, and what you see below is only an extract of the start.',
+  ];
+
+  if (inv.named.length) {
+    const each = Math.floor(Math.min(EXTRACT_CHARS * EXTRACT_MAX, EXTRACT_CHARS * Math.max(inv.named.length, 1)) / Math.max(inv.named.length, 1));
+    out.push(
+      '# Named outright — every one of these must be on a step',
+      ...inv.named.slice(0, EXTRACT_MAX).map((a) => {
+        const body = a.instructions.length <= each ? a.instructions : `${a.instructions.slice(0, each)}\n… (extract ends here; the step that runs it gets the rest)`;
+        return `## ${a.name} — ${a.title}\n${a.chains.length ? `Hands off to: ${a.chains.join(', ')}\n` : ''}${body}`;
+      }),
+    );
+    if (inv.named.length > EXTRACT_MAX) out.push(`Also named, without an extract here: ${inv.named.slice(EXTRACT_MAX).map((a) => a.name).join(', ')}. Put them on steps too.`);
+  }
+
+  for (const c of inv.categories)
+    out.push(
+      `# Category /${c.name} (${c.agents.length} playbooks)`,
+      'The operator asked for this class of testing, not for all of these. Pick the ones that what recon actually found justifies — a handful, chosen for the surface, not for coverage — and put them on steps.',
+      ...c.agents.slice(0, 60).map(line),
+      c.agents.length > 60 ? `… and ${c.agents.length - 60} more in this category.` : '',
+    );
+
+  if (inv.complements.length)
+    out.push(
+      '# Hand-offs of the playbooks above',
+      'Each of these is where a chosen playbook passes its work on. Add the ones this engagement justifies; leave out the ones it does not.',
+      ...inv.complements.slice(0, 24).map(line),
+    );
+
+  return out.filter(Boolean).join('\n\n');
+}

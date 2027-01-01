@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { motion } from 'motion/react';
-import { Archive, Check, ChevronRight, FileUp, FolderOpen, Layers, Plus, RefreshCw, Search, Sparkles, Terminal, Trash2, Wand2 } from 'lucide-react';
+import { Archive, BookOpen, Check, ChevronRight, FileUp, FolderOpen, Layers, Plus, RefreshCw, Search, Sparkles, Terminal, Trash2, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, auth } from '@/lib/api';
 import { useApp } from '@/lib/store';
@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/Shell';
 import { Button, Modal, toast } from '@/components/ui';
 import { toolChipLabel, toolIcon } from '@/canvas/meta';
 import { ToolPicker } from '@/components/ToolPicker';
+import { PlaybookLibrary } from '@/components/PlaybookLibrary';
 
 const COLORS = ['#45b4ff', '#7cc7ff', '#5fd4a0', '#ffc66d', '#ff8a7a', '#f472b6', '#a1a1aa'];
 const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
@@ -74,6 +75,9 @@ export function SkillsPage() {
   const [editing, setEditing] = useState<Skill | 'new' | null>(null);
   const [q, setQ] = useState('');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  // Two libraries, kept apart on purpose: the playbooks NeuroSploit ships (read-only, on disk) and the
+  // skills this operator wrote. Merging them would make it unclear which of the two a `/name` resolves to.
+  const [pane, setPane] = useState<'playbooks' | 'mine'>('playbooks');
   // Categories folded with their arrow (remembered on this browser).
   const [folded, setFolded] = useState<Set<string>>(() => {
     try {
@@ -166,8 +170,13 @@ export function SkillsPage() {
       <div className="max-w-[1080px] mx-auto px-8 py-9">
         <PageHeader
           title="Skills"
-          sub="Reusable instructions for any agent. Upload .md files, .zip archives (with multiple skills inside), or import a folder. Drag & drop to import."
+          sub={
+            pane === 'playbooks'
+              ? 'The reviewed playbooks NeuroSploit ships: one methodology per class of finding, each with its own rules about what counts as proof. Put one on the work with /name, or a whole class with /category.'
+              : 'Your own reusable instructions for any agent. Upload .md files, .zip archives (with multiple skills inside), or import a folder. Drag & drop to import.'
+          }
           actions={
+            pane === 'mine' ? (
             <>
               <input ref={fileInput} type="file" accept=".md,.markdown,.txt,.zip" multiple hidden onChange={(e) => (upload(e.target.files), (e.target.value = ''))} />
               <Button icon={<FolderOpen className="size-4" />} onClick={() => setFolderOpen(true)}>
@@ -180,9 +189,33 @@ export function SkillsPage() {
                 New skill
               </Button>
             </>
+            ) : undefined
           }
         />
 
+        <div className="mb-6 flex items-center gap-1 rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-1 w-fit">
+          {([
+            ['playbooks', 'Playbook library', BookOpen],
+            ['mine', `My skills${skills.length ? ` (${skills.length})` : ''}`, Sparkles],
+          ] as const).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              onClick={() => setPane(id)}
+              className={clsx(
+                'inline-flex h-8 items-center gap-2 rounded-md px-3 text-[12.5px] font-medium transition',
+                pane === id ? 'bg-edge/[0.08] text-ink-50' : 'text-ink-400 hover:text-ink-100',
+              )}
+            >
+              <Icon className="size-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {pane === 'playbooks' && <PlaybookLibrary />}
+
+        {pane === 'mine' && (
+        <>
         {skills.length > 0 && (
           <div className="flex items-center gap-3 mb-5">
             <div className="flex items-center gap-2 field !py-0 max-w-[320px] flex-1">
@@ -306,6 +339,8 @@ export function SkillsPage() {
               </span>
             </button>
           </div>
+        )}
+        </>
         )}
       </div>
       <SkillEditor value={editing} onClose={() => setEditing(null)} onSaved={refreshSkills} categories={categories.map(([c]) => c).filter(Boolean)} />

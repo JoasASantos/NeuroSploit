@@ -40,6 +40,7 @@ import { templates } from '../engine/templates.ts';
 import { DEMO_PRESET, PRESETS, presetOf } from '../providers/catalog.ts';
 import { listModels, streamChat } from '../providers/llm.ts';
 import { applyReplacements, bumpSkillUse, invokedSkills, library, skillsByName, skillsForPlanner, uploadsFor } from './library.ts';
+import { arsenalForPlanner, invokedAgents } from '../offensive/agent-pack.ts';
 import { attachmentsBlock } from '../uploads.ts';
 import { bundleHtml, runFiles } from '../engine/reducer.ts';
 import { allCliStatus, cliLogin, cliStatus, isCliKind } from '../providers/cli.ts';
@@ -1944,11 +1945,19 @@ async function processMessage(uid: string, sid: string, b: MessageInput & { _loc
   const userMsgId = newId('msg_');
   const files = uploadsFor(uid, b.attachments);
   const skills = invokedSkills(uid, b.content);
+  // `/playbook` and `/category` from the offensive library. It is read from disk, not from the skills table,
+  // so a token that is one of the user's own skills is left to the line above rather than claimed twice.
+  const invoked = invokedAgents(b.content, new Set(skills.map((k) => k.name)));
   for (const f of files) sqlRun('UPDATE uploads SET session_id=? WHERE id=?', s.id, f.id);
   const userMeta = {
     refs: b.refs.map((id) => ({ id, title: get('SELECT title FROM sessions WHERE id=? AND user_id=?', id, uid)?.title })).filter((r) => r.title),
     attachments: files.map(({ text: _t, ...f }) => f),
     skills: skills.map((k) => ({ name: k.name, title: k.title, color: k.color })),
+    // What the operator chose is shown back on their own message: a `/token` that matched nothing is named
+    // rather than dropped, so a typo does not quietly become "no playbook".
+    playbooks: invoked.named.map((a) => ({ name: a.name, title: a.title, category: a.category })),
+    categories: invoked.categories.map((c) => ({ name: c.name, count: c.agents.length })),
+    unknownTokens: invoked.unknown,
     author: author(),
   };
   sqlRun('INSERT INTO messages (id,session_id,role,content,meta_json,created_at) VALUES (?,?,?,?,?,?)', userMsgId, s.id, 'user', b.content, JSON.stringify(userMeta), now());
@@ -1973,6 +1982,8 @@ async function processMessage(uid: string, sid: string, b: MessageInput & { _loc
     const inUse = b.mode === 'ask' ? [] : skillsByName(uid, [...new Set((current?.nodes || []).flatMap((x) => (Array.isArray(x.data?.skills) ? x.data.skills.map(String) : [])))]);
     const skillText = skillsForPlanner(skills, inUse);
     if (skillText) parts.push(skillText);
+    const arsenal = arsenalForPlanner(invoked);
+    if (arsenal) parts.push(arsenal);
     const rules = lessonBlock(activeLessons(uid, { projectId: s.project_id, workflowId: s.workflow_id }), b.mode !== 'ask');
     if (rules) parts.push(`Rules this user set in earlier work. Design with them (every agent is given them too, so do not copy them into instructions):\n${rules}`);
     if (refsBlock) parts.push(`The user referenced earlier work with @ — use it:\n${refsBlock}`);

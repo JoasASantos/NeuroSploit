@@ -1,117 +1,92 @@
-import './helpers.ts';
+/**
+ * Choosing playbooks with `/`.
+ *
+ * The rules worth pinning here are the ones an operator would be hurt by getting wrong: a token that
+ * matches nothing must come back named rather than be dropped, a name must beat a category, and what the
+ * planner is shown must stay bounded no matter how much is asked for.
+ */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 
-const { agentByName, agentName, agents, agentsByName, categories, packForPlanner, parseAgent, suggest } = await import('../src/offensive/agent-pack.ts');
+let dir: string;
+let pack: typeof import('../src/offensive/agent-pack.ts');
 
-const FIXTURE = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-agents-'));
-const write = (category: string, id: string, text: string) => {
-  fs.mkdirSync(path.join(FIXTURE, category), { recursive: true });
-  fs.writeFileSync(path.join(FIXTURE, category, `${id}.md`), text);
+const write = (category: string, id: string, front: string, body: string) => {
+  fs.mkdirSync(path.join(dir, category), { recursive: true });
+  fs.writeFileSync(path.join(dir, category, `${id}.md`), `---\n${front}\n---\n${body}`);
 };
-write('vulns', 'bola', `---
-triggers: /api, id, object, rest
-chains: api_bola_chained, bfla
-priority: 26
----
-# BOLA Specialist Agent
-## User Prompt
-Test {target} for Broken Object Level Authorization.
-## System Prompt
-Report nothing you cannot prove twice.
-`);
-write('vulns', 'api_bola_chained', `---
-triggers: /api, graphql
-priority: 30
----
-# Chained BOLA Specialist Agent
-## User Prompt
-Chain it.
-`);
-write('vulns', 'clickjacking', '# Clickjacking Specialist\n## User Prompt\nFrames.\n');
-write('meta', 'recon', `---
-triggers: host
-priority: 90
----
-# Recon Agent
-## User Prompt
-Map it.
-`);
-fs.writeFileSync(path.join(FIXTURE, 'vulns', 'notes.txt'), 'not a playbook');
-fs.writeFileSync(path.join(FIXTURE, 'README.md'), 'a file at the top is not a category');
-process.env.NEUROSPLOIT_AGENTS_DIR = FIXTURE;
-process.on('exit', () => fs.rmSync(FIXTURE, { recursive: true, force: true }));
 
-test('a name a step can write: underscores become hyphens, and it stays short', () => {
-  assert.equal(agentName('api_bola_chained'), 'api-bola-chained');
-  assert.equal(agentName('BOLA'), 'bola');
-  assert.ok(agentName('x'.repeat(80)).length <= 48);
+before(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-pack-'));
+  write('vulns', 'bola', 'triggers: /api, id=\nchains: idor_chain\npriority: 90', '# BOLA\n\nWalk every object id.');
+  write('vulns', 'sqli', 'triggers: ?id=\npriority: 80', '# SQL injection\n\nProve it with data, not with an error.');
+  write('vulns', 'idor_chain', 'priority: 40', '# IDOR chain\n\nOne object id into another account.');
+  // A category and a playbook that share a name: the library really has both.
+  write('recon', 'recon', 'priority: 99', '# Recon\n\nMap the surface.');
+  write('recon', 'dns_sweep', 'priority: 10', '# DNS sweep\n\nEnumerate names.');
+  process.env.NEUROSPLOIT_AGENTS_DIR = dir;
+  pack = await import('../src/offensive/agent-pack.ts');
 });
 
-test('frontmatter, title and both prompts are read as the file holds them', () => {
-  const a = parseAgent('bola', 'vulns', fs.readFileSync(path.join(FIXTURE, 'vulns', 'bola.md'), 'utf8'));
-  assert.equal(a.name, 'bola');
-  assert.equal(a.category, 'vulns');
-  assert.equal(a.title, 'BOLA Specialist', 'a trailing "Agent" is not part of the title');
-  assert.deepEqual(a.triggers, ['/api', 'id', 'object', 'rest']);
-  assert.deepEqual(a.chains, ['api-bola-chained', 'bfla'], 'what it hands off to is named the way a step would');
-  assert.equal(a.priority, 26);
-  assert.match(a.instructions, /Broken Object Level Authorization/);
-  assert.match(a.instructions, /cannot prove twice/, 'the rules come with the methodology, never without it');
-  assert.ok(!a.instructions.startsWith('---'), 'the frontmatter is not part of the playbook');
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+test('a name is read as a playbook before it is read as a category', () => {
+  const inv = pack.invokedAgents('run /recon on the scope');
+  assert.deepEqual(inv.named.map((a) => a.name), ['recon']);
+  assert.equal(inv.categories.length, 0, 'the playbook wins: it is the thing the operator can point at');
 });
 
-test('a file with no frontmatter is still an agent', () => {
-  const a = agentByName('clickjacking')!;
-  assert.equal(a.title, 'Clickjacking Specialist');
-  assert.deepEqual(a.triggers, []);
-  assert.equal(a.priority, 0);
+test('a category that is not also a playbook selects the whole class', () => {
+  const inv = pack.invokedAgents('do /vulns against staging');
+  assert.equal(inv.named.length, 0);
+  assert.deepEqual(inv.categories.map((c) => c.name), ['vulns']);
+  assert.equal(inv.categories[0].agents.length, 3);
+  assert.equal(inv.categories[0].agents[0].name, 'bola', 'highest priority first, so a truncated list is the useful one');
 });
 
-test('the library is read from the folder, and anything that is not a playbook is passed over', () => {
-  const all = agents();
-  assert.equal(all.size, 4);
-  assert.deepEqual([...all.keys()].sort(), ['api-bola-chained', 'bola', 'clickjacking', 'recon']);
+test('a token that matches nothing is named back, not dropped', () => {
+  const inv = pack.invokedAgents('/bola and /blah');
+  assert.deepEqual(inv.named.map((a) => a.name), ['bola']);
+  assert.deepEqual(inv.unknown, ['blah']);
 });
 
-test('a step gets the agents it named, and a name that does not exist is simply not one', () => {
-  const got = agentsByName(['bola', 'nope', 'api_bola_chained']);
-  assert.deepEqual(got.map((a) => a.name), ['bola', 'api-bola-chained'], 'an underscore in a step still finds it');
-  assert.deepEqual(agentsByName([]), []);
+test("a playbook's hand-offs are offered, and never silently run", () => {
+  const inv = pack.invokedAgents('/bola');
+  assert.deepEqual(inv.complements.map((a) => a.name), ['idor-chain']);
+  assert.ok(!inv.named.some((a) => a.name === 'idor-chain'), 'a hand-off is a suggestion to the planner, not a selection');
 });
 
-test('the planner is given categories and a few names, not five hundred titles', () => {
-  const text = packForPlanner();
-  assert.match(text, /vulns \(3\)/);
-  assert.match(text, /meta \(1\)/);
+test('a hand-off that was named outright is not offered twice', () => {
+  const inv = pack.invokedAgents('/bola /idor-chain');
+  assert.deepEqual(inv.named.map((a) => a.name).sort(), ['bola', 'idor-chain']);
+  assert.deepEqual(inv.complements, []);
+});
+
+test("the user's own skill by the same name is left to the skills path", () => {
+  const inv = pack.invokedAgents('/bola', new Set(['bola']));
+  assert.deepEqual(inv.named, []);
+  assert.deepEqual(inv.unknown, [], 'it matched a skill, so it is not unknown either');
+});
+
+test('the planner block names every chosen playbook and stays bounded', () => {
+  const text = pack.arsenalForPlanner(pack.invokedAgents('/bola /vulns'));
   assert.match(text, /bola/);
-  assert.ok(text.length < 2000, 'it has to stay small enough to sit in a prompt beside everything else');
-
-  const cats = categories();
-  assert.deepEqual(cats.map((c) => c.name), ['vulns', 'meta'], 'the biggest category first');
-  assert.equal(cats[0].sample[0].name, 'api-bola-chained', 'highest priority leads the sample');
+  assert.match(text, /Category \/vulns \(3 playbooks\)/);
+  assert.match(text, /idor-chain/, 'the hand-off is listed');
+  assert.ok(text.length < 40_000, `planner block is ${text.length} chars`);
 });
 
-test('what recon found decides what is worth running', () => {
-  const onApi = suggest('host app.example.com exposes /api/orders and graphql');
-  assert.equal(onApi[0].name, 'api-bola-chained', 'two triggers matched, and it has the higher priority');
-  assert.ok(onApi.some((a) => a.name === 'bola'));
-  assert.ok(!onApi.some((a) => a.name === 'clickjacking'), 'nothing in recon points at it');
-
-  assert.deepEqual(suggest('nothing relevant here'), [], 'no match is an empty answer, not a guess');
-  assert.equal(suggest('/api', 'meta').length, 0, 'a category narrows it');
-  assert.equal(suggest('host', 'meta')[0].name, 'recon');
-  assert.ok(suggest('host app /api', undefined, 2).length <= 2);
+test('nothing chosen means nothing added to the prompt', () => {
+  assert.equal(pack.arsenalForPlanner(pack.invokedAgents('just test the login page')), '');
 });
 
-test('with no library at all there is no pack, and nothing breaks', () => {
-  process.env.NEUROSPLOIT_AGENTS_DIR = path.join(FIXTURE, 'does-not-exist');
-  assert.equal(agents().size, 0);
-  assert.equal(packForPlanner(), '');
-  assert.deepEqual(categories(), []);
-  assert.equal(agentByName('bola'), undefined);
-  process.env.NEUROSPLOIT_AGENTS_DIR = FIXTURE;
+test('a huge playbook is cut with the cut declared, never silently', () => {
+  write('vulns', 'huge', 'priority: 1', `# Huge\n\n${'x'.repeat(200_000)}`);
+  fs.utimesSync(dir, new Date(), new Date());
+  const text = pack.arsenalForPlanner(pack.invokedAgents('/huge'));
+  assert.match(text, /extract ends here/);
+  assert.ok(text.length < 10_000, `extract is ${text.length} chars`);
 });

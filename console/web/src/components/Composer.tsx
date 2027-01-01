@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useNavigate } from 'react-router-dom';
 import { auth } from '@/lib/api';
 import { useApp } from '@/lib/store';
+import { usePlaybooks } from '@/lib/playbooks';
 import type { Skill, Upload } from '@/lib/types';
 
 interface Pending {
@@ -146,12 +147,26 @@ export function Composer({
     id: `__${c.name}`, name: c.name, title: c.title, description: c.usage ? `${c.description} · ${c.usage}` : c.description,
     instructions: '', tools: [], color: c.color, uses: 0, createdAt: 0, updatedAt: 0,
   })), []);
+  // The shipped playbooks, offered in the same menu. A category comes first among them, because choosing a
+  // class of testing and letting the planner pick inside it is the commoner move than naming one playbook.
+  const pack = usePlaybooks();
+  const packEntries: Skill[] = useMemo(() => {
+    const row = (id: string, name: string, title: string, description: string, color: string): Skill => ({
+      id, name, title, description, instructions: '', tools: [], color, uses: 0, createdAt: 0, updatedAt: 0,
+    });
+    return [
+      ...pack.categories.map((c) => row(`__cat_${c.name}`, c.name, `${c.name} — whole class`, `${c.count} playbooks. The planner picks the ones recon justifies.`, '#ffc66d')),
+      ...pack.playbooks.map((p) => row(`__pb_${p.name}`, p.name, p.title, p.triggers.length ? `${p.category} · looks for ${p.triggers.slice(0, 4).join(', ')}` : p.category, '#45b4ff')),
+    ];
+  }, [pack]);
   const matches = useMemo(() => {
     if (!slash) return [];
     const q = slash.q.toLowerCase();
-    const all = [...builtinCommands, ...skills];
-    return all.filter((s) => s.name.includes(q) || s.title.toLowerCase().includes(q)).slice(0, 8);
-  }, [slash, skills, builtinCommands]);
+    // A name the operator wrote wins over a shipped one, because that is the one they can point at.
+    const mine = new Set(skills.map((k) => k.name));
+    const all = [...builtinCommands, ...skills, ...packEntries.filter((p) => !mine.has(p.name))];
+    return all.filter((s) => s.name.includes(q) || s.title.toLowerCase().includes(q)).slice(0, 10);
+  }, [slash, skills, builtinCommands, packEntries]);
   const used = useMemo(() => {
     const names = new Set([...value.matchAll(/(?:^|\s)\/([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]));
     return skills.filter((s) => names.has(s.name));
@@ -352,7 +367,7 @@ export function Composer({
             className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-edge/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
           >
             <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
-              <Sparkles className="size-3" /> Commands & skills
+              <Sparkles className="size-3" /> Commands, skills & playbooks
               <span className="ml-auto normal-case tracking-normal">↑↓ to choose · Enter to insert</span>
             </div>
             <div className="max-h-[260px] overflow-auto p-1">
@@ -377,9 +392,9 @@ export function Composer({
               ))}
               {!matches.length && (
                 <div className="px-3 py-4 text-[12px] text-ink-400 text-center">
-                  {skills.length ? 'No matching skill.' : 'Your skill library is empty.'}{' '}
+                  {skills.length || packEntries.length ? 'No command, skill or playbook by that name.' : 'No skills yet, and no playbook library on this machine.'}{' '}
                   <button onMouseDown={(e) => (e.preventDefault(), nav('/skills'))} className="text-acc-300 hover:text-acc-200">
-                    {skills.length ? 'Manage skills' : 'Create one'} →
+                    {packEntries.length ? 'Browse the library' : skills.length ? 'Manage skills' : 'Create one'} →
                   </button>
                 </div>
               )}
