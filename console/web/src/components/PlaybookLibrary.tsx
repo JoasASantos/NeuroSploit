@@ -106,7 +106,7 @@ export function PlaybookCard({ p, i, onClick }: { p: PlaybookRef; i: number; onC
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: Math.min(i, 12) * 0.02 }}
       onClick={onClick}
-      className="group relative flex min-h-[150px] flex-col overflow-hidden rounded-xl border border-edge/[0.06] bg-ink-850 p-4 text-left transition hover:border-edge/[0.12] hover:bg-ink-800"
+      className="group relative flex min-h-[150px] flex-col overflow-hidden rounded-xl border border-edge/[0.06] bg-ink-850 p-4 text-start transition hover:border-edge/[0.12] hover:bg-ink-800"
     >
       <div className="pointer-events-none absolute -right-8 -top-8 size-24 rounded-full bg-acc-400 opacity-[0.08] blur-2xl transition group-hover:opacity-[0.16]" />
       <div className="flex items-start gap-2.5">
@@ -135,7 +135,7 @@ export function PlaybookCard({ p, i, onClick }: { p: PlaybookRef; i: number; onC
             <ArrowRight className="size-3" /> {p.chains.length}
           </span>
         )}
-        <span className="ml-auto font-mono">{Math.max(1, Math.round(p.size / 1024))}k</span>
+        <span className="ms-auto font-mono">{Math.max(1, Math.round(p.size / 1024))}k</span>
       </div>
     </motion.button>
   );

@@ -49,7 +49,7 @@ const PRESETS: Record<Exclude<OffensiveType, 'engagement'>, { as: 'agent' | 'out
       instruction:
         'Work the candidates from recon in order of what the evidence supports, not in order of severity. For each one: attempt it, then prove it independently before calling it a finding — a second request, a second identity, a marker you placed yourself. Stop on the first thing you can prove and report it with the exchange that proves it. A candidate you cannot demonstrate is reported as not demonstrated, never as probable.',
       agents: ['exploit-validator', 'false-positive-filter'],
-      tools: ['run_tool', 'neurosploit_run', 'neurosploit_validate', 'http_request', 'browser_control', 'report_finding', 'record_attack_step'],
+      tools: ['run_tool', 'neurosploit_run', 'neurosploit_validate', 'http_request', 'browser_control', 'list_findings', 'report_finding', 'record_attack_step'],
       effort: 'high',
       maxSteps: 30,
     },
@@ -62,7 +62,7 @@ const PRESETS: Record<Exclude<OffensiveType, 'engagement'>, { as: 'agent' | 'out
       instruction:
         'Re-run the exact steps recorded for each finding given to you and say, per finding, whether it still reproduces. Use the original evidence as the script: same request, same identity, same marker. Report fixed, still open, or could not tell — and for "could not tell" say what stopped you. Never infer that something was fixed because it now behaves differently; show the exchange.',
       agents: ['exploit-validator'],
-      tools: ['run_tool', 'neurosploit_retest', 'http_request', 'report_finding', 'confirm_finding', 'drop_finding', 'record_attack_step'],
+      tools: ['run_tool', 'neurosploit_retest', 'http_request', 'list_findings', 'attack_path', 'report_finding', 'confirm_finding', 'drop_finding', 'record_attack_step'],
       effort: 'medium',
       maxSteps: 20,
     },

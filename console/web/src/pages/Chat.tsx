@@ -656,7 +656,7 @@ export function ChatPage() {
           ))}
           {planning && !liveCmd && <PlanningBubble text={planning.text} />}
           {liveCmd && (
-            <div className="pl-10">
+            <div className="ps-10">
               <ShellOutput live command={liveCmd.command} cwd={liveCmd.cwd} output={liveCmd.output} onStop={stopShell} />
             </div>
           )}
@@ -686,7 +686,7 @@ export function ChatPage() {
             <button
               onClick={() => runCommand('/mode manual')}
               title="Approval steps approve themselves (/mode auto); sending, paying and deleting still ask. Click to go back to manual."
-              className="mb-2 mr-2 inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20"
+              className="mb-2 me-2 inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20"
             >
               ⚡ Auto mode
             </button>
@@ -748,13 +748,13 @@ export function ChatPage() {
           <button
             title={chatCollapsed ? 'Show chat' : 'Hide chat'}
             onClick={() => setChatCollapsed((c) => !c)}
-            className="size-8 grid place-items-center rounded-lg text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06] mr-1"
+            className="size-8 grid place-items-center rounded-lg text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06] me-1"
           >
             {chatCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
           </button>
           <WsTab active={tab === 'canvas'} onClick={() => setTab('canvas')} icon={Workflow} label="Canvas" />
           <WsTab active={tab !== 'canvas'} onClick={() => setTab(tab === 'canvas' ? (liveHtml.html || liveHtml.streaming ? 'preview' : 'output') : tab)} icon={Layers} label="Results" dot={liveHtml.streaming} />
-          <div className="flex-1 min-w-0 ml-3">{live.state && activeRunId && <RunHeader run={live.state} runId={activeRunId} />}</div>
+          <div className="flex-1 min-w-0 ms-3">{live.state && activeRunId && <RunHeader run={live.state} runId={activeRunId} />}</div>
           {session?.workflowId && (
             <Button size="sm" variant="ghost" icon={<ExternalLink className="size-3.5" />} onClick={() => nav(`/workflows/${session.workflowId}`)}>
               Editor
@@ -817,7 +817,7 @@ function EmptyChat({ onPick }: { onPick: (t: string) => void }) {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.06 * i }}
             onClick={() => onPick(s.text)}
-            className="w-full text-left flex gap-3 rounded-xl border border-edge/[0.06] bg-ink-800/60 hover:bg-ink-750 hover:border-edge/10 px-3.5 py-3 transition"
+            className="w-full text-start flex gap-3 rounded-xl border border-edge/[0.06] bg-ink-800/60 hover:bg-ink-750 hover:border-edge/10 px-3.5 py-3 transition"
           >
             <s.icon className="size-4 text-acc-300 shrink-0 mt-0.5" />
             <span className="text-[12.5px] text-ink-200 leading-snug">{s.text}</span>
@@ -988,7 +988,7 @@ function Message({
                   Patch · {m.meta.patch.files} files
                 </span>
               )}
-              <span className="ml-auto text-[10.5px] text-ink-400">{wf.graph.nodes.length} steps</span>
+              <span className="ms-auto text-[10.5px] text-ink-400">{wf.graph.nodes.length} steps</span>
             </div>
             <div className="flex flex-wrap gap-1 mt-2.5">
               {[...wf.graph.nodes]
@@ -1067,7 +1067,7 @@ function RunCard({ runId, active, state, summary, onSelect, onApprove, onResume,
       <div className="flex items-center gap-2">
         <StatusBadge status={shown} />
         <span className="font-mono text-[10.5px] text-ink-400">{runId.slice(0, 12)}</span>
-        <span className="ml-auto font-mono text-[10.5px] text-ink-400">{fmtDuration(dur)}</span>
+        <span className="ms-auto font-mono text-[10.5px] text-ink-400">{fmtDuration(dur)}</span>
       </div>
       {state && total > 0 && (
         <div className="mt-2.5 h-1 rounded-full bg-edge/[0.05] overflow-hidden">
@@ -1114,7 +1114,7 @@ function RunCard({ runId, active, state, summary, onSelect, onApprove, onResume,
                         onRedo(n.id, guidance);
                         setGuidance('');
                       }}
-                      className="w-full flex items-center gap-2 h-7 px-2 rounded-md text-[12px] text-ink-100 hover:bg-edge/[0.06] text-left"
+                      className="w-full flex items-center gap-2 h-7 px-2 rounded-md text-[12px] text-ink-100 hover:bg-edge/[0.06] text-start"
                     >
                       <meta.icon className="size-3 shrink-0" style={{ color: meta.color }} />
                       <span className="truncate">{n.data.label}</span>
@@ -1181,7 +1181,7 @@ function DesigningCanvas({ text }: { text: string }) {
             const meta = NODE_META[s.type as keyof typeof NODE_META];
             return (
               <motion.div key={i} initial={{ opacity: 0, scale: 0.7, y: 20, filter: 'blur(8px)' }} animate={{ opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }} transition={{ type: 'spring', stiffness: 300, damping: 22 }} className="flex items-center gap-6">
-                {i > 0 && <motion.div initial={{ width: 0 }} animate={{ width: 40 }} className="h-px bg-gradient-to-r from-acc-400/20 to-acc-400 -ml-6 -mr-6" />}
+                {i > 0 && <motion.div initial={{ width: 0 }} animate={{ width: 40 }} className="h-px bg-gradient-to-r from-acc-400/20 to-acc-400 -ms-6 -me-6" />}
                 <div className="rounded-xl bg-ink-800 border border-edge/[0.08] px-4 py-3 min-w-[120px] shadow-2xl">
                   <div className="flex items-center gap-1.5 text-[10.5px] text-ink-400 mb-1">
                     <meta.icon className="size-3" style={{ color: meta.color }} /> {meta.label}

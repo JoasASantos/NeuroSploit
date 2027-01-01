@@ -138,7 +138,7 @@ export function ProjectPage() {
                 {(close) => (
                   <div className="p-1">
                     {targets.map((s) => (
-                      <button key={s.id} className="w-full px-2.5 py-1.5 rounded-md text-left text-[12.5px] text-ink-100 hover:bg-edge/5 truncate" onClick={() => { close(); copyToSpace('project', p.id, s); }}>
+                      <button key={s.id} className="w-full px-2.5 py-1.5 rounded-md text-start text-[12.5px] text-ink-100 hover:bg-edge/5 truncate" onClick={() => { close(); copyToSpace('project', p.id, s); }}>
                         {s.name}
                       </button>
                     ))}
@@ -167,7 +167,7 @@ export function ProjectPage() {
               className={clsx('h-9 px-3 text-[12.5px] border-b-2 -mb-px transition', tab === t.key ? 'border-acc-400 text-ink-50' : 'border-transparent text-ink-400 hover:text-ink-100')}
             >
               {t.label}
-              {t.count !== undefined && <span className="ml-1.5 text-ink-500">{t.count}</span>}
+              {t.count !== undefined && <span className="ms-1.5 text-ink-500">{t.count}</span>}
             </button>
           ))}
         </div>
@@ -196,7 +196,7 @@ function OverviewTab({ ov, onTab, onNewChat }: { ov: Overview; onTab: (t: Tab) =
           {ov.sessions.length ? (
             <div className="space-y-1.5">
               {ov.sessions.map((s) => (
-                <button key={s.id} onClick={() => nav(`/chat/${s.id}`)} className="w-full flex items-center gap-3 rounded-xl border border-edge/[0.06] bg-ink-850 hover:bg-ink-800 px-3.5 py-2.5 text-left transition">
+                <button key={s.id} onClick={() => nav(`/chat/${s.id}`)} className="w-full flex items-center gap-3 rounded-xl border border-edge/[0.06] bg-ink-850 hover:bg-ink-800 px-3.5 py-2.5 text-start transition">
                   <MessageSquare className="size-4 text-ink-400 shrink-0" />
                   <span className="text-[13px] text-ink-50 truncate flex-1">{s.title}</span>
                   <span className="text-[11px] text-ink-400 shrink-0">{s.runs} run{s.runs === 1 ? '' : 's'} · {timeAgo(s.updatedAt)}</span>
@@ -220,7 +220,7 @@ function OverviewTab({ ov, onTab, onNewChat }: { ov: Overview; onTab: (t: Tab) =
                   <div key={n.id} className="rounded-xl border border-edge/[0.06] bg-ink-850 px-3.5 py-2.5">
                     <div className="flex items-center gap-2">
                       <span className="text-[12.5px] text-ink-50 font-medium truncate">{n.title}</span>
-                      <span className="ml-auto text-[10.5px] text-ink-500 shrink-0">{timeAgo(n.createdAt)}</span>
+                      <span className="ms-auto text-[10.5px] text-ink-500 shrink-0">{timeAgo(n.createdAt)}</span>
                     </div>
                     <div className="text-[11.5px] text-ink-400 mt-1 line-clamp-2">{n.content.replace(/[#*`>-]/g, '')}</div>
                   </div>
@@ -257,7 +257,7 @@ function Heading({ icon: I, title, sub, action }: { icon: any; title: string; su
         </div>
         <div className="text-[11.5px] text-ink-400 mt-0.5">{sub}</div>
       </div>
-      <div className="ml-auto">{action}</div>
+      <div className="ms-auto">{action}</div>
     </div>
   );
 }
@@ -281,11 +281,11 @@ function ChangeRow({ c, open, onClick }: { c: Change; open?: boolean; onClick?: 
       <div className="flex items-center gap-2">
         <span className={clsx('text-[10px] font-medium rounded px-1.5 py-px shrink-0', c.source === 'run' ? 'bg-acc-400/15 text-acc-200' : c.source === 'edit' ? 'bg-warn/15 text-warn' : 'bg-edge/[0.06] text-ink-300')}>{SOURCE[c.source]}</span>
         <span className="text-[12.5px] text-ink-50 truncate">{c.summary}</span>
-        <span className="ml-auto text-[10.5px] text-ink-500 shrink-0">{timeAgo(c.createdAt)}</span>
+        <span className="ms-auto text-[10.5px] text-ink-500 shrink-0">{timeAgo(c.createdAt)}</span>
       </div>
       <div className="flex items-center gap-2 mt-1 text-[11px] text-ink-400">
         {c.sessionTitle && <span className="truncate">in “{c.sessionTitle}”</span>}
-        <span className="ml-auto shrink-0 font-mono">
+        <span className="ms-auto shrink-0 font-mono">
           {counts.A > 0 && <span className="text-ok">+{counts.A} </span>}
           {counts.C > 0 && <span className="text-acc-300">~{counts.C} </span>}
           {counts.D > 0 && <span className="text-bad">−{counts.D}</span>}
@@ -351,7 +351,7 @@ function Timeline({ projectId, changes, onChanged }: { projectId: string; change
   if (!changes.length) return <div className="p-8"><Empty text="Nothing has changed the project's code yet." /></div>;
   return (
     <div className="h-full grid grid-cols-[380px_1fr] min-h-0">
-      <div className="overflow-auto border-r border-edge/[0.06] p-3 space-y-1.5">
+      <div className="overflow-auto border-e border-edge/[0.06] p-3 space-y-1.5">
         {changes.map((c) => (
           <ChangeRow key={c.id} c={c} open={open === c.id} onClick={() => { setPreview(false); setOpen(c.id); }} />
         ))}
@@ -363,21 +363,21 @@ function Timeline({ projectId, changes, onChanged }: { projectId: string; change
               <div className="w-full flex items-center gap-2 px-1 pb-1">
                 <span className="text-[12px] text-ink-300 truncate">{changes.find((c) => c.id === detail.id)?.summary}</span>
                 {detail.id !== changes[0]?.id && (
-                  <button className="ml-auto shrink-0 text-xs text-acc-300" onClick={() => setPreview(!preview)}>
+                  <button className="ms-auto shrink-0 text-xs text-acc-300" onClick={() => setPreview(!preview)}>
                     {preview ? 'Back to change' : 'Compare with current'}
                   </button>
                 )}
                 {!preview && cur && detail.files.length > 1 && (
-                  <button className="ml-auto shrink-0 text-xs text-ink-300 hover:text-white" onClick={() => {
+                  <button className="ms-auto shrink-0 text-xs text-ink-300 hover:text-white" onClick={() => {
                     if (window.confirm(`Restore ${cur.path} to the version before this change?`)) revert(detail.id, cur.path);
                   }}>Revert file</button>
                 )}
                 {!detail.files.length ? <span className="text-xs text-ink-300">Already current</span> : confirm ? (
-                  <button onClick={() => revert(detail.id)} onMouseLeave={() => setConfirm(false)} className="ml-auto h-7 px-2.5 rounded-md text-[11.5px] text-bad bg-bad/10 shrink-0">
+                  <button onClick={() => revert(detail.id)} onMouseLeave={() => setConfirm(false)} className="ms-auto h-7 px-2.5 rounded-md text-[11.5px] text-bad bg-bad/10 shrink-0">
                     {preview ? 'Restore this version?' : 'Revert this change?'} ({detail.files.length} files)
                   </button>
                 ) : (
-                  <button onClick={() => setConfirm(true)} className="ml-auto h-7 px-2.5 rounded-md text-[11.5px] text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06] inline-flex items-center gap-1.5 shrink-0">
+                  <button onClick={() => setConfirm(true)} className="ms-auto h-7 px-2.5 rounded-md text-[11.5px] text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06] inline-flex items-center gap-1.5 shrink-0">
                     <Undo2 className="size-3.5" /> {preview ? 'Restore version' : 'Revert this change'}
                   </button>
                 )}
@@ -434,7 +434,7 @@ function MemoryTab({ projectId, notes, onChange }: { projectId: string; notes: N
           <div className="text-[12.5px] text-ink-400 max-w-[560px]">
             After every run a short note records what was decided and delivered. When they pile up they are folded into one <b className="text-ink-200 font-medium">project brief</b>, checked against the actual code. Agents in every chat read the brief, pinned notes and the newest notes; archived notes are kept for reference only.
           </div>
-          <div className="ml-auto flex gap-2 shrink-0">
+          <div className="ms-auto flex gap-2 shrink-0">
             <Button loading={busy} onClick={consolidate} icon={<Sparkles className="size-3.5" />}>
               Consolidate now
             </Button>
@@ -462,7 +462,7 @@ function MemoryTab({ projectId, notes, onChange }: { projectId: string; notes: N
                   <span className="text-[10.5px] text-ink-500">
                     {n.kind === 'brief' ? 'consolidated' : n.runId ? 'from a run' : 'added by you'} · {timeAgo(n.updatedAt)}
                   </span>
-                  <div className="ml-auto flex gap-0.5 opacity-0 group-hover:opacity-100 transition">
+                  <div className="ms-auto flex gap-0.5 opacity-0 group-hover:opacity-100 transition">
                     {n.kind !== 'brief' && (
                       <button title={n.pinned ? 'Unpin' : 'Pin: always give this note to agents'} onClick={() => patch(n, { pinned: !n.pinned })} className="h-7 px-2 rounded-md text-[11px] text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
                         {n.pinned ? 'Unpin' : 'Pin'}
@@ -616,7 +616,7 @@ function GitTab({ projectId, onImported }: { projectId: string; onImported: () =
                   <span className="font-mono text-[11px] text-acc-300 shrink-0">{c.sha}</span>
                   <span className="text-[12.5px] text-ink-100 truncate flex-1">{c.message}</span>
                   <span className="text-[10.5px] text-ink-500 font-mono shrink-0">{c.stat.replace(/ files? changed/, 'f').replace(/ insertions?\(\+\)/, '+').replace(/ deletions?\(-\)/, '−')}</span>
-                  <span className="text-[10.5px] text-ink-500 shrink-0 w-16 text-right">{timeAgo(c.at)}</span>
+                  <span className="text-[10.5px] text-ink-500 shrink-0 w-16 text-end">{timeAgo(c.at)}</span>
                 </div>
               ))}
             </div>
@@ -645,7 +645,7 @@ function GitTab({ projectId, onImported }: { projectId: string; onImported: () =
                     Remove token
                   </Button>
                 )}
-                <Button variant="accent" className="ml-auto" loading={pushing} disabled={!g.remoteUrl} icon={<UploadCloud className="size-3.5" />} onClick={push}>
+                <Button variant="accent" className="ms-auto" loading={pushing} disabled={!g.remoteUrl} icon={<UploadCloud className="size-3.5" />} onClick={push}>
                   Push now
                 </Button>
               </div>

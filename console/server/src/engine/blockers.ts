@@ -47,9 +47,35 @@ const has = (why: string, ...needles: (string | RegExp)[]) =>
  * Order matters: the specific causes come first, because "no tools" is true of several of them and the
  * unhelpful general answer must not win over the helpful specific one.
  */
-export async function diagnose(o: { userId: string; why: string; hadEngagement: boolean; providerKind?: string }): Promise<Blocker | null> {
+export async function diagnose(o: {
+  userId: string;
+  why: string;
+  hadEngagement: boolean;
+  providerKind?: string;
+  /** How many tools the step actually had. Zero is its own diagnosis, and not the one below. */
+  toolCount?: number;
+}): Promise<Blocker | null> {
   const why = o.why || '';
   const settings = offensiveSettings(o.userId);
+
+  /*
+   * 0. The step had no tools at all.
+   *
+   * This reads exactly like a tool that failed, and it is not: the instructions named tools the step
+   * was never given, the agent tried them, and the environment answered "unavailable tool" for each.
+   * It then reported that this environment has no network tools — true of what it could see. Saying
+   * "check your MCP servers" here sends somebody to look at a page where nothing is wrong.
+   *
+   * The executor now takes the names from the instructions, so this should be rare. When it is not,
+   * the step asked for names no tool has.
+   */
+  if (o.toolCount === 0 && has(why, 'unavailable tool', 'tool is unavailable', 'tools are unavailable', 'no network tools', 'tool not available'))
+    return {
+      title: 'The step had no tools, and the names in its instructions match none that exist.',
+      fix: 'Open the step and give it its tools, or fix the names: a planner can write a name no tool has (run_script, for one — the tool is run_tool). The agent was right that it could reach nothing; it was reading a list of names that go nowhere.',
+      where: 'the step, in the workflow canvas',
+      deliberate: false,
+    };
 
   // 1. A tool the step had on paper and could not call. The cause is almost never the tool.
   if (has(why, 'unavailable tool', 'tool is unavailable', 'tools are unavailable', 'no network tools', 'tool not available', /unknown or unavailable tool/i)) {

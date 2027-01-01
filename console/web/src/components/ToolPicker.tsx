@@ -33,8 +33,8 @@ export function ToolPicker({ value, onChange, accent = 'cyan' }: { value: string
             <button key={t.name} title={t.description} onClick={() => toggle(t.name)} className={clsx('flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px] text-left transition', on(t.name) ? onCls : 'border-edge/[0.06] text-ink-300 hover:text-ink-100')}>
               <TI className="size-3.5 shrink-0" />
               <span className="truncate">{t.label}</span>
-              {t.category === 'security' && <span className="ml-auto text-[9px] uppercase text-ink-400">sec</span>}
-              {t.category === 'host' && <span className="ml-auto text-[9px] uppercase text-warn/80">host</span>}
+              {t.category === 'security' && <span className="ms-auto text-[9px] uppercase text-ink-400">sec</span>}
+              {t.category === 'host' && <span className="ms-auto text-[9px] uppercase text-warn/80">host</span>}
             </button>
           );
         })}
@@ -76,7 +76,7 @@ function ServerGroup({ server, value, onChange, onCls }: { server: { slug: strin
   return (
     <div className={clsx('rounded-lg border', all || picked ? onCls.split(' ').filter((c) => c.startsWith('border')).join(' ') : 'border-edge/[0.06]')}>
       <div className="flex items-center gap-2 px-2.5 py-2">
-        <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 min-w-0 flex-1 text-left">
+        <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 min-w-0 flex-1 text-start">
           {open ? <ChevronDown className="size-3 text-ink-400" /> : <ChevronRight className="size-3 text-ink-400" />}
           <Blocks className="size-3.5 text-acc-300 shrink-0" />
           <span className="text-[12px] text-ink-100 truncate">{server.name}</span>

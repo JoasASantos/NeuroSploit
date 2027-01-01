@@ -73,7 +73,7 @@ export function Budgets() {
             <div className="flex items-center gap-3 text-[12.5px]">
               <span className="text-ink-100">{nameOf(b)}</span>
               {b.subscriptions && <span className="text-[11px] text-ink-400">subscriptions included</span>}
-              <span className="ml-auto text-ink-300 tabular-nums">
+              <span className="ms-auto text-ink-300 tabular-nums">
                 {[b.usd && `${money(b.spentUsd)} of ${money(b.usd)}`, b.tokens && `${fmtTokens(b.spentTokens)} of ${fmtTokens(b.tokens)} tokens`].filter(Boolean).join(' · ')}
               </span>
               <span className="flex">
@@ -90,20 +90,20 @@ export function Budgets() {
       {spenders.length > 0 && (
         <table className="w-full text-[12.5px] mt-5">
           <thead>
-            <tr className="text-left text-ink-400 border-b border-edge/[0.05]">
+            <tr className="text-start text-ink-400 border-b border-edge/[0.05]">
               <th className="font-medium py-1.5">This month, by project</th>
-              <th className="font-medium py-1.5 text-right">Tokens</th>
-              <th className="font-medium py-1.5 text-right">Billed by API</th>
-              <th className="font-medium py-1.5 text-right" title="Including subscriptions, at what the same work costs through the API">At API prices</th>
+              <th className="font-medium py-1.5 text-end">Tokens</th>
+              <th className="font-medium py-1.5 text-end">Billed by API</th>
+              <th className="font-medium py-1.5 text-end" title="Including subscriptions, at what the same work costs through the API">At API prices</th>
             </tr>
           </thead>
           <tbody>
             {spenders.map((p) => (
               <tr key={p.id || 'none'} className="border-b border-edge/[0.03] last:border-0">
                 <td className="py-1.5 text-ink-100">{p.name || (p.id ? 'Deleted project' : 'No project')}</td>
-                <td className="text-right font-mono text-ink-300">{fmtTokens(p.tokens)}</td>
-                <td className="text-right font-mono text-ink-200">{money(p.billed || 0)}</td>
-                <td className="text-right font-mono text-ink-400">{money(p.cost || 0)}</td>
+                <td className="text-end font-mono text-ink-300">{fmtTokens(p.tokens)}</td>
+                <td className="text-end font-mono text-ink-200">{money(p.billed || 0)}</td>
+                <td className="text-end font-mono text-ink-400">{money(p.cost || 0)}</td>
               </tr>
             ))}
           </tbody>

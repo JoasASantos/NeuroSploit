@@ -240,6 +240,20 @@ export function parse<T>(s: unknown, fallback: T): T {
 }
 
 export type Row = Record<string, any>;
-export const get = (sql: string, ...args: any[]) => db.prepare(sql).get(...args) as Row | undefined;
-export const all = (sql: string, ...args: any[]) => db.prepare(sql).all(...args) as Row[];
-export const run = (sql: string, ...args: any[]) => db.prepare(sql).run(...args);
+
+/**
+ * `undefined` means the same as SQL NULL here, and is written as NULL.
+ *
+ * Node 22's node:sqlite refuses to bind `undefined` and throws "Provided value cannot be bound to
+ * SQLite parameter 1"; Node 24 and later bind it as NULL. The project supports 22.18 and newer, so
+ * the two must not disagree — and they disagreed in a way that only showed up under CI, on a code
+ * path that had already been green on a newer Node for weeks.
+ *
+ * NULL is the honest reading: an optional argument that nobody passed has no value. It is not a way
+ * around a NOT NULL column, which still rejects the row on every version.
+ */
+const bind = (args: any[]) => args.map((a) => (a === undefined ? null : a));
+
+export const get = (sql: string, ...args: any[]) => db.prepare(sql).get(...bind(args)) as Row | undefined;
+export const all = (sql: string, ...args: any[]) => db.prepare(sql).all(...bind(args)) as Row[];
+export const run = (sql: string, ...args: any[]) => db.prepare(sql).run(...bind(args));

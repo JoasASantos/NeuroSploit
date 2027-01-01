@@ -45,11 +45,11 @@ export function PullRequests({ projectId, remoteUrl, branch, hasToken }: { proje
           <ul className="rounded-xl border border-edge/[0.06] divide-y divide-edge/[0.05] bg-ink-850">
             {list.map((p) => (
               <li key={p.number}>
-                <button type="button" onClick={() => setOpen(p.number)} className="w-full text-left flex items-center gap-3 px-3.5 py-2.5 hover:bg-edge/[0.03]">
+                <button type="button" onClick={() => setOpen(p.number)} className="w-full text-start flex items-center gap-3 px-3.5 py-2.5 hover:bg-edge/[0.03]">
                   <span className="font-mono text-[11px] text-acc-300 shrink-0">#{p.number}</span>
-                  <span className="text-[12.5px] text-ink-100 truncate flex-1">{p.title}{p.draft && <span className="ml-2 text-ink-400">Draft</span>}</span>
+                  <span className="text-[12.5px] text-ink-100 truncate flex-1">{p.title}{p.draft && <span className="ms-2 text-ink-400">Draft</span>}</span>
                   <span className="text-[11px] text-ink-400 truncate max-w-[220px]">{p.head} → {p.base}</span>
-                  <span className="text-[10.5px] text-ink-500 shrink-0 w-16 text-right">{timeAgo(p.updatedAt)}</span>
+                  <span className="text-[10.5px] text-ink-500 shrink-0 w-16 text-end">{timeAgo(p.updatedAt)}</span>
                 </button>
               </li>
             ))}
@@ -238,7 +238,7 @@ function PullDialog({ projectId, number, canWrite, onClose, onChanged }: { proje
               {ask === null ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <Button variant="ghost" onClick={() => setAsk('close')}>Close without merging</Button>
-                  <span className="flex-1 text-right text-[12px] text-ink-400">{p.draft ? 'This is a draft.' : p.mergeable === false ? 'It has conflicts with the base branch.' : p.blocked ? 'The repository\'s rules do not allow merging yet.' : ''}</span>
+                  <span className="flex-1 text-end text-[12px] text-ink-400">{p.draft ? 'This is a draft.' : p.mergeable === false ? 'It has conflicts with the base branch.' : p.blocked ? 'The repository\'s rules do not allow merging yet.' : ''}</span>
                   <Button variant="primary" disabled={p.draft || p.mergeable === false} onClick={() => setAsk('merge')}>Merge…</Button>
                 </div>
               ) : ask === 'close' ? (

@@ -102,7 +102,7 @@ export function McpGenerator({ hostExec, onClose, onAdded }: { hostExec: boolean
           </>
         ) : (
           <>
-            <Button variant="ghost" className="mr-auto" onClick={() => setBuilt(null)}>Back</Button>
+            <Button variant="ghost" className="me-auto" onClick={() => setBuilt(null)}>Back</Button>
             <Button icon={<Download className="size-3.5" />} onClick={download}>Download</Button>
             {hostExec && <Button variant="primary" loading={busy === 'add'} disabled={!built.report.ok || !name.trim() || (needsUrl && !env.API_BASE_URL?.trim())} onClick={() => work('add', async () => {
               const r = await api.post<{ server: McpServer; warning?: string }>(`/mcp/generate/${built.id}/add`, { name: name.trim(), env: settings() });
@@ -152,7 +152,7 @@ export function McpGenerator({ hostExec, onClose, onAdded }: { hostExec: boolean
           <div className="flex items-center gap-2 mb-2">
             <div className="relative flex-1">
               <Search className="size-3.5 text-ink-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input className="field !pl-8" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={`Search ${draft.operations.length} operations`} />
+              <input className="field !ps-8" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={`Search ${draft.operations.length} operations`} />
             </div>
             <Button size="sm" variant="ghost" onClick={() => pick(shown.map((o) => o.name), !allShown)}>{allShown ? 'Clear' : 'Choose'} {filter.trim() ? 'these' : 'all'}</Button>
           </div>

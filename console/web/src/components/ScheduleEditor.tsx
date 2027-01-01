@@ -60,12 +60,12 @@ export function ScheduleEditor({ value, onChange, compact }: { value: Schedule |
           <input type="datetime-local" className="field" value={s.at || ''} onChange={(e) => set({ at: e.target.value })} />
         ) : every === 'interval' ? (
           <div className="relative">
-            <input type="number" min={1} max={10080} className="field pr-12" value={s.minutes || 60} onChange={(e) => set({ minutes: Math.max(1, Number(e.target.value) || 1) })} />
+            <input type="number" min={1} max={10080} className="field pe-12" value={s.minutes || 60} onChange={(e) => set({ minutes: Math.max(1, Number(e.target.value) || 1) })} />
             <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11.5px] text-ink-400">min</span>
           </div>
         ) : every === 'hourly' ? (
           <div className="relative">
-            <input type="number" min={0} max={59} className="field pl-7" value={Number((s.time || '00:00').split(':')[1]) || 0} onChange={(e) => set({ time: `00:${pad(Math.min(59, Math.max(0, Number(e.target.value) || 0)))}` })} />
+            <input type="number" min={0} max={59} className="field ps-7" value={Number((s.time || '00:00').split(':')[1]) || 0} onChange={(e) => set({ time: `00:${pad(Math.min(59, Math.max(0, Number(e.target.value) || 0)))}` })} />
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[12px] text-ink-400">:</span>
           </div>
         ) : (

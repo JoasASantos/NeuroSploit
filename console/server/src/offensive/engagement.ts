@@ -138,6 +138,46 @@ export function authorizationInForce(engagementId: string, at = now()): Authoriz
  * Open an engagement, in draft. `grant` is the operator's own boundary and `proposal` is what this engagement
  * asks to work within; the proposal is checked against the grant here and refused if it widens it.
  */
+/**
+ * The engagement a run gets when the operator has turned the requirement off.
+ *
+ * Turning off "a run must belong to an authorized engagement" says: I take responsibility for what
+ * this instance reaches. It does not say: record nothing. Before this, a run without an engagement
+ * could still work, and then every report_finding and every record_attack_step threw, so four hours
+ * of testing produced an empty Findings tab and "This run has no engagement" under Attack path. The
+ * work was done and thrown away.
+ *
+ * So the run gets one of its own, on demand. It is marked `unauthorized` in its name and is never
+ * `active`: nothing here grants anything, and with the requirement back on it is the graph's
+ * engagement step that decides, as before. Its scope is open because the operator has already said
+ * so by turning the requirement off — narrowing it here would only make findings vanish again, for
+ * a different reason and with a worse message.
+ */
+export function implicitFor(userId: string, runId: string): Engagement {
+  const id = `eng_run_${runId}`;
+  const existing = getEngagement(id);
+  if (existing) return existing;
+
+  const scope: Scope = { inScope: ['*'], outOfScope: [] };
+  const e: Engagement = {
+    id,
+    userId,
+    name: `Run ${runId} (no authorization on file)`,
+    objective: 'Opened automatically because this instance does not require an engagement. Nothing here records anyone\u2019s authorization.',
+    letter: null,
+    grant: scope,
+    scope,
+    state: 'draft',
+    createdAt: now(),
+    closedAt: null,
+  };
+  sqlRun(
+    'INSERT INTO engagements (id, user_id, name, objective, grant_json, scope_json, state, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    e.id, e.userId, e.name, e.objective, JSON.stringify(e.grant), JSON.stringify(e.scope), e.state, e.createdAt,
+  );
+  return e;
+}
+
 export function createEngagement(o: { userId: string; name: string; objective?: string; grant: Scope; proposal?: Scope }): Engagement {
   const problem = scopeProblem(o.grant);
   if (problem) throw new ScopeError(problem);

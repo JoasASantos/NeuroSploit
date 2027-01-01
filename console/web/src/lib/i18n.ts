@@ -24,12 +24,18 @@ export interface Language {
   english: string;
   /** How complete it is, honestly. Shown in the picker. */
   note?: string;
+  /** Written right to left. The whole page turns around, not the text alone. */
+  rtl?: boolean;
 }
 
 export const LANGUAGES: Language[] = [
   { code: 'en', name: 'English', english: 'English' },
   { code: 'pt-BR', name: 'Português (Brasil)', english: 'Portuguese (Brazil)', note: 'Navigation, the settings list and the toolbox. The rest is English, and says so rather than going blank.' },
+  { code: 'es', name: 'Español', english: 'Spanish', note: 'Navigation, the settings list and the toolbox. Machine-assisted: wants a native review before you rely on it.' },
+  { code: 'zh', name: '简体中文', english: 'Chinese (Simplified)', note: 'Navigation, the settings list and the toolbox. Machine-assisted: wants a native review before you rely on it.' },
+  { code: 'ja', name: '日本語', english: 'Japanese', note: 'Navigation, the settings list and the toolbox. Machine-assisted: wants a native review before you rely on it.' },
   { code: 'ru', name: 'Русский', english: 'Russian', note: 'Navigation, the settings list and the toolbox. Machine-assisted: wants a native review before you rely on it.' },
+  { code: 'ar', name: 'العربية', english: 'Arabic', rtl: true, note: 'Navigation, the settings list and the toolbox, right to left. Machine-assisted: wants a native review before you rely on it.' },
 ];
 
 /** A catalogue maps an English string to its translation. A missing entry is not an error. */
@@ -52,6 +58,25 @@ export function language(): string {
   return current;
 }
 
+/*
+ * The page turns around, not the text.
+ *
+ * `dir` on the root is what moves the sidebar to the other side, flips every padding-inline and the
+ * arrow keys in a text box, and mirrors the layout. Setting the text direction alone would leave an
+ * Arabic interface reading right to left inside a frame built left to right, which is worse than
+ * leaving it in English.
+ *
+ * It is applied on boot as well as on a change: a reload with Arabic saved must come up mirrored,
+ * and the first version of this set it only on the change, so it did not.
+ *
+ * Latin that people type — /skill, @name, $name, a host, a CIDR — keeps its own direction inside an
+ * Arabic sentence, which is the browser's own bidi behaviour and wants nothing from us.
+ */
+function apply(): void {
+  document.documentElement.lang = current;
+  document.documentElement.dir = LANGUAGES.find((l) => l.code === current)?.rtl ? 'rtl' : 'ltr';
+}
+
 export function setLanguage(code: string): void {
   current = LANGUAGES.some((l) => l.code === code) ? code : 'en';
   try {
@@ -59,7 +84,7 @@ export function setLanguage(code: string): void {
   } catch {
     // A browser with storage denied still gets the language for this page.
   }
-  document.documentElement.lang = current;
+  apply();
   notify();
 }
 
@@ -83,7 +108,7 @@ function preferred(): string {
 /** Decide the language before the first paint, so nothing is drawn twice. */
 export function startI18n(): void {
   current = preferred();
-  document.documentElement.lang = current;
+  apply();
 }
 
 /**

@@ -56,7 +56,7 @@ export function ProviderKeys({ p, onChange }: { p: Provider; onChange: () => Pro
             <span className="text-ink-100 truncate">{k.label}</span>
             <span className="font-mono text-[11px] text-ink-400">{k.preview}</span>
             {k.restUntil && <span className="text-warn text-[11px]" title={k.why}>Resting until {new Date(k.restUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
-            <span className="ml-auto text-ink-400 tabular-nums" title="This month">
+            <span className="ms-auto text-ink-400 tabular-nums" title="This month">
               {use[k.id] ? `${use[k.id].calls} calls · ${fmtTokens(use[k.id].tokens)} tokens${use[k.id].cost != null ? ` · $${use[k.id].cost!.toFixed(2)}` : ''}` : 'Not used this month'}
             </span>
             {k.id !== 'main' ? (

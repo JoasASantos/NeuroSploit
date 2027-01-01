@@ -72,7 +72,7 @@ export function BrowserPreview({ html, streaming, title = 'preview', className }
     <div className={clsx('flex flex-col h-full rounded-xl overflow-hidden border border-edge/[0.07] bg-ink-850 shadow-2xl shadow-black/50', className)}>
       {/* chrome */}
       <div className="flex items-center gap-2 px-3 h-11 border-b border-edge/[0.06] bg-ink-800">
-        <div className="flex gap-1.5 mr-1">
+        <div className="flex gap-1.5 me-1">
           <span className="size-3 rounded-full bg-[#ff5f57]" />
           <span className="size-3 rounded-full bg-[#febc2e]" />
           <span className="size-3 rounded-full bg-[#28c840]" />

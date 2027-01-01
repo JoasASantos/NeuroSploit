@@ -252,7 +252,7 @@ export function ToolboxPage() {
               ))}
             </div>
 
-            {engine && <div className="mb-4 truncate font-mono text-[11px] text-ink-500">engine: {engine}</div>}
+            {engine && <div dir="ltr" className="mb-4 truncate font-mono text-[11px] text-ink-500">engine: {engine}</div>}
 
             {counts.failed > 0 && (
               <div className="mb-4 flex gap-2.5 rounded-lg border border-warn/20 bg-warn/[0.06] px-3 py-2.5 text-[12.5px] leading-relaxed text-ink-200">
@@ -280,7 +280,7 @@ export function ToolboxPage() {
                       <Terminal className={clsx('mt-0.5 size-3.5 shrink-0', c?.installed ? 'text-ok' : c?.error ? 'text-warn' : 'text-ink-500')} />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-[13px] text-ink-50">{t.name}</div>
-                        <div className="truncate font-mono text-[11px] text-ink-400">{t.binary || t.id}</div>
+                        <div dir="ltr" className="truncate font-mono text-[11px] text-ink-400">{t.binary || t.id}</div>
                       </div>
                       {t.intrusive && (
                         <span title="Intrusive: gated by the engagement scope" className="shrink-0">
@@ -294,7 +294,7 @@ export function ToolboxPage() {
                       ) : c.error ? (
                         <span className="block truncate text-warn" title={c.error}>{c.error}</span>
                       ) : c.installed ? (
-                        <span className="block truncate text-ok" title={c.version}>{c.version || tr('here')}</span>
+                        <span className="block truncate text-ok" title={c.version}><span dir="ltr">{c.version || tr('here')}</span></span>
                       ) : (
                         <span className="block truncate text-ink-400" title={t.installHint}>{t.installHint || tr('not on this machine')}</span>
                       )}

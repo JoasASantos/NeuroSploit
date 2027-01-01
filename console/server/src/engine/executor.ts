@@ -1540,6 +1540,8 @@ async function runWithRetry(ctx: ExecCtx, n: GraphNode) {
           hadEngagement: !!engagementOf(ctx.graph),
           // The provider this step would have used: which CLI it is decides whether it can reach tools at all.
           providerKind: resolveModel(ctx.userId, n.data, ctx.defaultModel).provider.kind,
+          // Zero tools is its own diagnosis, and it is not "a tool failed".
+          toolCount: ctx.toolset.expand(n.data?.tools).length || ctx.toolset.named(`${n.data?.instructions || ''}`).length,
         }).catch(() => null);
         if (cause) {
           ctx.log(`${label(n)}: ${blockerNote(cause)}`, cause.deliberate ? 'warn' : 'error', n.id);
@@ -1911,7 +1913,13 @@ async function agentLoop(
   // Where full-access work happens when there is no project copy: the folder the run's files are in.
   const hostDir = ctx.fullAccess && !ctx.project ? terminalFolder(ctx.userId, ctx.runId).dir : undefined;
   // Route third-party MCP tools through the same tracked bridge as built-ins.
-  const impls = [...ctx.toolset.expand(opts.tools), ...(opts.round?.tools || [])];
+  let impls = [...ctx.toolset.expand(opts.tools), ...(opts.round?.tools || [])];
+  // A step given no tools, whose instructions name some: take the instructions at their word. See
+  // Toolset.named. Without this the agent reports the environment as empty and the run stops.
+  if (!impls.length && !opts.repair && provider.kind !== 'sandbox') {
+    impls = ctx.toolset.named(`${opts.system}\n${opts.user}`);
+    if (impls.length) ctx.log(`${label(n)}: the step named ${impls.map((t) => t.def.name).join(', ')} but was given no tools — using the ones it named`, 'warn', n.id);
+  }
   let mcp: { config: any; allowedTools: string[] } | undefined;
   const prior = recovery(ctx.lr.state.nodes[n.id].tools.slice(opts.round?.toolsAt || 0), opts.workerId);
   let collectNativeEdits: (() => void) | undefined;
@@ -2379,7 +2387,8 @@ async function askVerifier(ctx: ExecCtx, list: ContractItem[], facts: string, ch
     ...ctx,
     project: undefined,
     fullAccess: false,
-    toolset: { list: tools, byName, expand: (names) => (Array.isArray(names) ? names : []).map((x) => byName.get(String(x))).filter((t) => !!t) },
+    // The verifier is handed its tools deliberately, so it never takes names from instructions.
+    toolset: { list: tools, byName, expand: (names) => (Array.isArray(names) ? names : []).map((x) => byName.get(String(x))).filter((t) => !!t), named: () => [] },
     lr: { ...ctx.lr, state },
     log: (m, level) => ctx.log(m, level),
     // Its work stays out of the steps; what it costs counts for the run.

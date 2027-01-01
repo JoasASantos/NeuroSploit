@@ -65,7 +65,7 @@ function RunEntry({ row, open, onToggle }: { row: RunRow; open: boolean; onToggl
   const live = ['running', 'waiting'].includes(row.status);
   return (
     <div className="border-b border-edge/[0.05]">
-      <button onClick={onToggle} className="w-full flex items-center gap-3 py-3.5 text-left hover:bg-edge/[0.015] px-1 -mx-1 rounded-lg">
+      <button onClick={onToggle} className="w-full flex items-center gap-3 py-3.5 text-start hover:bg-edge/[0.015] px-1 -mx-1 rounded-lg">
         <ChevronRight className={clsx('size-3.5 text-ink-500 transition-transform', open && 'rotate-90')} />
         <span className="text-[13.5px] text-ink-100">{when(row.startedAt)}</span>
         {!['schedule', 'event'].includes(row.trigger) && <span className="text-[12px] text-ink-500">· {row.trigger === 'manual' ? 'Run now' : row.trigger}</span>}
@@ -75,7 +75,7 @@ function RunEntry({ row, open, onToggle }: { row: RunRow; open: boolean; onToggl
         {row.status === 'completed' && <span className="size-1.5 rounded-full bg-ok" title="Completed" />}
       </button>
       {open && (
-        <div className="pb-5 pl-7 space-y-3">
+        <div className="pb-5 ps-7 space-y-3">
           {row.error && row.status !== 'completed' && <div className="text-[12.5px] text-bad bg-bad/[0.06] border border-bad/15 rounded-lg px-3 py-2">{row.error}</div>}
           {!full ? (
             <div className="text-[12.5px] text-ink-400">Loading…</div>

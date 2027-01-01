@@ -46,7 +46,7 @@ export function MediaList({ list, active, onOpen }: { list: Artifact[]; active?:
         {open ? <ChevronDown className="size-3 text-ink-400" /> : <ChevronRight className="size-3 text-ink-400" />}
         <FileVideo className="size-3.5 text-pink-300" />
         <span>Media</span>
-        <span className="ml-auto text-[10.5px] text-ink-400">{list.length}</span>
+        <span className="ms-auto text-[10.5px] text-ink-400">{list.length}</span>
       </button>
       {open &&
         list.map((a) => {
@@ -60,7 +60,7 @@ export function MediaList({ list, active, onOpen }: { list: Artifact[]; active?:
             >
               <k.icon className="size-3.5 shrink-0" style={{ color: k.color }} />
               <span className="truncate">{a.name}</span>
-              <span className="ml-auto text-[10px] text-ink-500 shrink-0">{fmtSize(a.size)}</span>
+              <span className="ms-auto text-[10px] text-ink-500 shrink-0">{fmtSize(a.size)}</span>
             </button>
           );
         })}
@@ -75,7 +75,7 @@ export function MediaViewer({ a, onRemove }: { a: Artifact; onRemove: () => void
       <div className="h-8 flex items-center gap-2 px-3 border-b border-edge/[0.05] text-[11.5px] text-ink-400 shrink-0">
         <span className="font-mono truncate" title={a.location}>{a.location}</span>
         <span className="shrink-0">· {fmtSize(a.size)} · {a.mime}</span>
-        <div className="ml-auto flex items-center gap-0.5">
+        <div className="ms-auto flex items-center gap-0.5">
           <button title="Copy path" onClick={() => navigator.clipboard.writeText(a.location).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <Copy className="size-3.5" />
           </button>

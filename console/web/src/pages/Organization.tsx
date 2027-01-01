@@ -134,7 +134,7 @@ export function OrganizationPage() {
                   ) : (
                     <span className="text-[12.5px] text-ink-300 w-32 px-3">{label(m.role)}</span>
                   )}
-                  <div className="w-20 text-right">
+                  <div className="w-20 text-end">
                     {editable && !m.you && <Button size="sm" onClick={() => setAsking({ kind: 'remove', id: m.id, name: m.name })}>Remove</Button>}
                   </div>
                 </div>
@@ -147,7 +147,7 @@ export function OrganizationPage() {
                   <div className="text-[11.5px] text-ink-400">{i.expired ? 'Invitation expired' : `Invited, until ${fmtDate(i.expiresAt)}`}</div>
                 </div>
                 <span className="text-[12.5px] text-ink-300 w-32 px-3">{label(i.role)}</span>
-                <div className="w-20 text-right">
+                <div className="w-20 text-end">
                   <Button size="sm" onClick={() => act(() => api.del(`/orgs/${id}/invites/${i.id}`), 'Invitation cancelled')}>Cancel</Button>
                 </div>
               </div>

@@ -103,7 +103,7 @@ export function McpServersPage() {
         })}
         <div className="mt-8 rounded-xl border border-edge/[0.07] bg-ink-800/60 p-4 flex items-center gap-4">
           <div className="flex-1">
-            <div className="text-[13.5px] font-medium text-ink-50">Make a server from an API <span className="text-[11px] font-normal text-ink-400 ml-1">Beta</span></div>
+            <div className="text-[13.5px] font-medium text-ink-50">Make a server from an API <span className="text-[11px] font-normal text-ink-400 ms-1">Beta</span></div>
             <div className="text-[12px] text-ink-300 mt-1">From an OpenAPI file, documentation or the code of a project. Every tool is tested before you use it.</div>
           </div>
           <Button icon={<Plus className="size-3.5" />} onClick={() => setMaking(true)}>Make a server</Button>
@@ -163,7 +163,7 @@ function PresetCard({ p, hostExec, found, onPick }: { p: McpPreset; hostExec: bo
         <McpLogo icon={p.logo} glyph={p.icon} name={p.custom ? p.label.replace(/^Custom\s*/, '') || 'MCP' : p.label} color={p.color} />
         <span className="text-[13.5px] font-medium text-ink-50">{p.label}</span>
         {found && (
-          <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded bg-ok/10 px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] text-ok">
+          <span className="ms-auto inline-flex shrink-0 items-center gap-1 rounded bg-ok/10 px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] text-ok">
             <Check className="size-2.5" /> here
           </span>
         )}
@@ -414,7 +414,7 @@ function ServerForm({ preset, server, hostExec, onClose, onSaved }: { preset?: M
       footer={
         <>
           {preset?.docs && (
-            <a href={preset.docs} target="_blank" rel="noreferrer" className="mr-auto self-center text-[12px] text-ink-400 hover:text-ink-100 inline-flex items-center gap-1">
+            <a href={preset.docs} target="_blank" rel="noreferrer" className="me-auto self-center text-[12px] text-ink-400 hover:text-ink-100 inline-flex items-center gap-1">
               Docs <ExternalLink className="size-3" />
             </a>
           )}

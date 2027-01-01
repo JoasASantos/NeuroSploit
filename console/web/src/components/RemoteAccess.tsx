@@ -148,7 +148,7 @@ function SetupModal({ kind, status, onClose, onStarted }: { kind: Kind | null; s
       width={540}
       footer={
         <div className="flex items-center justify-end gap-2">
-          <a href={tool.docs} target="_blank" rel="noreferrer" className="mr-auto text-[12px] text-ink-400 hover:text-ink-100 inline-flex items-center gap-1">Docs <ExternalLink className="size-3" /></a>
+          <a href={tool.docs} target="_blank" rel="noreferrer" className="me-auto text-[12px] text-ink-400 hover:text-ink-100 inline-flex items-center gap-1">Docs <ExternalLink className="size-3" /></a>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" loading={busy} disabled={needsSecret || (publicLink && !ok)} onClick={start}>Start tunnel</Button>
         </div>
@@ -175,7 +175,7 @@ function SetupModal({ kind, status, onClose, onStarted }: { kind: Kind | null; s
           <label className="flex gap-2.5 items-start rounded-lg bg-warn/[0.07] border border-warn/25 px-3 py-2.5 text-[12px] text-ink-100 cursor-pointer">
             <input type="checkbox" className="mt-0.5" checked={ok} onChange={(e) => setOk(e.target.checked)} />
             <span>
-              <TriangleAlert className="inline size-3.5 -mt-0.5 mr-1 text-warn" />
+              <TriangleAlert className="inline size-3.5 -mt-0.5 me-1 text-warn" />
               Anyone with the link can reach NeuroSploit's sign-in page. Use a strong password: a signed-in session can start runs — with full machine access, on this whole machine.
             </span>
           </label>

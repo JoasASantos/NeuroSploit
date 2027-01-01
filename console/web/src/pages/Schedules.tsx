@@ -122,7 +122,7 @@ export function SchedulesPage() {
             </div>
             <div className="mt-4 space-y-1.5 max-w-[560px] mx-auto">
               {EXAMPLES.map((e) => (
-                <button key={e} onClick={() => nav('/chat', { state: { prompt: e } })} className="w-full text-left rounded-lg border border-edge/[0.06] bg-edge/[0.02] hover:bg-edge/[0.05] px-3 py-2 text-[12.5px] text-ink-200 transition">
+                <button key={e} onClick={() => nav('/chat', { state: { prompt: e } })} className="w-full text-start rounded-lg border border-edge/[0.06] bg-edge/[0.02] hover:bg-edge/[0.05] px-3 py-2 text-[12.5px] text-ink-200 transition">
                   {e}
                 </button>
               ))}
@@ -155,7 +155,7 @@ export function SchedulesPage() {
                     <div className="text-[12.5px] text-ink-300 mt-0.5">{it.describe}</div>
                     {it.error && <div className="text-[12px] text-warn mt-0.5">{it.error}</div>}
                   </div>
-                  <div className="w-[190px] shrink-0 text-right">
+                  <div className="w-[190px] shrink-0 text-end">
                     <div className="text-[10.5px] uppercase tracking-wider text-ink-500">{it.kind === 'event' ? 'Next check' : 'Next run'}</div>
                     {!it.enabled ? (
                       <div className="text-[12.5px] text-warn">Paused</div>
@@ -167,7 +167,7 @@ export function SchedulesPage() {
                       <div className="text-[12.5px] text-ink-400">Finished</div>
                     )}
                   </div>
-                  <div className="w-[150px] shrink-0 text-right">
+                  <div className="w-[150px] shrink-0 text-end">
                     <div className="text-[10.5px] uppercase tracking-wider text-ink-500">Last run</div>
                     {it.lastRun ? (
                       <button onClick={() => nav(`/schedules/${it.workflowId}`)} className="inline-flex items-center gap-1.5 text-[12px] text-ink-300 hover:text-ink-100">
@@ -225,11 +225,11 @@ function Stat({ label, value, sub }: { label: string; value: string; sub: string
 function RemoveButton({ onConfirm }: { onConfirm: () => void }) {
   const [sure, setSure] = useState(false);
   return sure ? (
-    <button onClick={onConfirm} onMouseLeave={() => setSure(false)} className="ml-auto h-7 px-2.5 rounded-md text-[11.5px] text-bad bg-bad/10">
+    <button onClick={onConfirm} onMouseLeave={() => setSure(false)} className="ms-auto h-7 px-2.5 rounded-md text-[11.5px] text-bad bg-bad/10">
       Stop scheduling it?
     </button>
   ) : (
-    <button onClick={() => setSure(true)} title="Remove the schedule (the workflow stays)" className="ml-auto size-7 grid place-items-center rounded-md text-ink-400 hover:text-bad hover:bg-bad/10">
+    <button onClick={() => setSure(true)} title="Remove the schedule (the workflow stays)" className="ms-auto size-7 grid place-items-center rounded-md text-ink-400 hover:text-bad hover:bg-bad/10">
       <Trash2 className="size-3.5" />
     </button>
   );

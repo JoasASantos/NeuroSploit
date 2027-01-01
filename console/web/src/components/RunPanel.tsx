@@ -67,14 +67,14 @@ export function RunHeader({ run, runId, title, extra }: { run: RunState; runId: 
       <span className="font-mono text-[11px] text-ink-300" title="Input / output tokens">
         <span className="text-ink-500">in</span> {run.usage.input.toLocaleString()}
         {!!run.usage.cached && <span className="text-ink-500" title="Input served from the provider's prompt cache, billed at a fraction of fresh input"> ({Math.round((run.usage.cached / Math.max(1, run.usage.input)) * 100)}% cached)</span>}
-        <span className="text-ink-500 ml-1">out</span> {run.usage.output.toLocaleString()}
+        <span className="text-ink-500 ms-1">out</span> {run.usage.output.toLocaleString()}
       </span>
       {run.costUsd ? (
         <span className="font-mono text-[11px] text-ink-300" title={`Estimated at API list prices${run.unpriced?.length ? ` — not counted (no price): ${run.unpriced.join(', ')}` : ''}`}>
           ≈ {fmtUsd(run.costUsd)}{run.unpriced?.length ? '+' : ''}
         </span>
       ) : null}
-      <div className="ml-auto flex items-center gap-2 shrink-0 sticky right-0">
+      <div className="ms-auto flex items-center gap-2 shrink-0 sticky right-0">
         {extra}
         {(live || (run.status === 'failed' && /resumes this run by itself/.test(run.error || ''))) && (
           <Button size="sm" variant="danger" icon={<Square className="size-3" />} onClick={() => api.post(`/runs/${runId}/cancel`).catch((e) => toast(e.message, 'error'))} title={live ? undefined : 'Call off the automatic resume'}>
@@ -115,7 +115,15 @@ export function RunPanel({
    * The boundary this run was authorized under, taken from its trigger — the same place the server reads it,
    * so a resumed or retried run shows the path of the engagement it actually ran under.
    */
-  const engagementId: string | null = (graph?.nodes.find((n) => n.type === 'trigger')?.data?.engagementId as string) || null;
+  /*
+   * The engagement this run's findings and attack path belong to.
+   *
+   * Normally the one the graph's engagement step authorized. When the instance does not require an
+   * engagement, the run opens one of its own on first use, named after the run — without this the
+   * tabs said "This run has no engagement" while the findings sat in the store.
+   */
+  const engagementId: string =
+    (graph?.nodes.find((n) => n.type === 'trigger')?.data?.engagementId as string) || `eng_run_${runId}`;
   const running = !!run && ['running', 'waiting'].includes(run.status);
 
   const tabs: { key: RunTab; label: string; icon: any; hidden?: boolean; badge?: ReactNode }[] = [
@@ -267,7 +275,7 @@ function OutputTab({ run, graph, runId }: { run: RunState; graph: Graph; runId: 
         <span className="text-[11px] uppercase tracking-wider text-ink-400">{current.from}</span>
         {current.streaming && <Loader2 className="size-3 animate-spin text-acc-300" />}
         {current.text && (
-          <div className="ml-auto flex gap-1">
+          <div className="ms-auto flex gap-1">
             {!live && run.output && (
               <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(true)}>
                 Edit
@@ -324,7 +332,7 @@ function StepRow({ node, st, open, onToggle }: { node: GraphNode; st?: NodeRunSt
   const now = useNow(st?.status === 'running');
   return (
     <div className="rounded-xl border border-edge/[0.06] bg-ink-800/60">
-      <button onClick={onToggle} className="w-full flex items-center gap-3 px-3 py-2.5 text-left">
+      <button onClick={onToggle} className="w-full flex items-center gap-3 px-3 py-2.5 text-start">
         <ChevronRight className={clsx('size-3.5 text-ink-400 transition', open && 'rotate-90')} />
         <Icon className="size-4 shrink-0" style={{ color: meta.color }} />
         <div className="min-w-0 flex-1">
@@ -335,7 +343,7 @@ function StepRow({ node, st, open, onToggle }: { node: GraphNode; st?: NodeRunSt
           {st?.model && <div className="text-[11px] font-mono text-ink-400 truncate">{st.provider} / {st.model}</div>}
         </div>
         {st && (st.usage.input > 0 || st.usage.output > 0) && <span className="font-mono text-[10.5px] text-ink-400">↑{fmtTokens(st.usage.input)} ↓{fmtTokens(st.usage.output)}</span>}
-        {st?.startedAt && <span className="font-mono text-[10.5px] text-ink-400 w-12 text-right">{fmtDuration((st.finishedAt || now) - st.startedAt)}</span>}
+        {st?.startedAt && <span className="font-mono text-[10.5px] text-ink-400 w-12 text-end">{fmtDuration((st.finishedAt || now) - st.startedAt)}</span>}
         <StatusBadge status={st?.status || 'idle'} />
       </button>
       {open && st && (
@@ -349,7 +357,7 @@ function StepRow({ node, st, open, onToggle }: { node: GraphNode; st?: NodeRunSt
                     <Bot className="size-3.5 text-acc-300" />
                     {w.name}
                     <span className="font-mono text-[10.5px] text-ink-400">{w.model}</span>
-                    <span className="ml-auto font-mono text-[10.5px] text-ink-400">↑{fmtTokens(w.usage.input)} ↓{fmtTokens(w.usage.output)}</span>
+                    <span className="ms-auto font-mono text-[10.5px] text-ink-400">↑{fmtTokens(w.usage.input)} ↓{fmtTokens(w.usage.output)}</span>
                     <StatusBadge status={w.status} />
                   </summary>
                   <div className="px-3 pb-3">
@@ -427,7 +435,7 @@ function TokensTab({ run, graph }: { run: RunState; graph: Graph }) {
               </span>
               <span className="font-mono text-[11px] text-ink-300">
                 ↑{st!.usage.input.toLocaleString()} ↓{st!.usage.output.toLocaleString()}
-                {st!.costUsd ? <span className="text-ink-100 ml-2">{fmtUsd(st!.costUsd)}</span> : null}
+                {st!.costUsd ? <span className="text-ink-100 ms-2">{fmtUsd(st!.costUsd)}</span> : null}
               </span>
             </div>
             <div className="h-2 rounded-full bg-edge/[0.04] overflow-hidden flex">
@@ -435,7 +443,7 @@ function TokensTab({ run, graph }: { run: RunState; graph: Graph }) {
               <div className="h-full bg-acc-300" style={{ width: `${(st!.usage.output / max) * 100}%` }} />
             </div>
             {Object.values(st!.workers).map((w) => (
-              <div key={w.name} className="flex justify-between text-[11px] text-ink-400 pl-3 mt-1">
+              <div key={w.name} className="flex justify-between text-[11px] text-ink-400 ps-3 mt-1">
                 <span>↳ {w.name} <span className="font-mono">{w.model}</span></span>
                 <span className="font-mono">↑{w.usage.input.toLocaleString()} ↓{w.usage.output.toLocaleString()}</span>
               </div>

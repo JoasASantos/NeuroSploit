@@ -51,7 +51,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
 
   return (
     <div className="h-full flex min-h-0">
-      <div className="w-[300px] shrink-0 border-r border-edge/[0.06] flex flex-col min-h-0">
+      <div className="w-[300px] shrink-0 border-e border-edge/[0.06] flex flex-col min-h-0">
         <div className="p-2 border-b border-edge/[0.05] space-y-1.5">
           {root && (
             <div className="flex items-center gap-1">
@@ -77,7 +77,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
           </div>
           <div className="relative">
             <Search className="size-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-ink-500" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="w-full h-7 pl-7 pr-2 rounded-md bg-edge/[0.04] border border-edge/[0.06] text-[12px] text-ink-100 outline-none focus:border-acc-400/40" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="w-full h-7 ps-7 pe-2 rounded-md bg-edge/[0.04] border border-edge/[0.06] text-[12px] text-ink-100 outline-none focus:border-acc-400/40" />
           </div>
         </div>
         <div className="flex-1 overflow-auto py-1">
@@ -93,7 +93,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
                   {isClosed ? <ChevronRight className="size-3 text-ink-400 shrink-0" /> : <ChevronDown className="size-3 text-ink-400 shrink-0" />}
                   {isClosed ? <Folder className="size-3.5 text-acc-300 shrink-0" /> : <FolderOpen className="size-3.5 text-acc-300 shrink-0" />}
                   <span className="truncate">{dir || '.'}</span>
-                  <span className="ml-auto text-[10.5px] text-ink-500">{items.length}</span>
+                  <span className="ms-auto text-[10.5px] text-ink-500">{items.length}</span>
                 </button>
                 {!isClosed &&
                   items.map((a) => {
@@ -107,7 +107,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
                       >
                         <k.icon className="size-3.5 shrink-0" style={{ color: k.color }} />
                         <span className="truncate">{a.name.slice(a.name.lastIndexOf('/') + 1)}</span>
-                        <span className="ml-auto text-[10px] text-ink-500 shrink-0">{fmtSize(a.size)}</span>
+                        <span className="ms-auto text-[10px] text-ink-500 shrink-0">{fmtSize(a.size)}</span>
                       </button>
                     );
                   })}
@@ -159,9 +159,9 @@ export function DocViewer({ a }: { a: Artifact }) {
       <div className="h-8 flex items-center gap-2 px-3 border-b border-edge/[0.05] text-[11.5px] text-ink-400 shrink-0">
         <span className="font-mono truncate" title={a.location}>{a.location}</span>
         <span className="shrink-0">· {fmtSize(a.size)}</span>
-        <div className="ml-auto flex items-center gap-0.5">
+        <div className="ms-auto flex items-center gap-0.5">
           {previewable && (
-            <div className="flex items-center rounded-md bg-edge/[0.04] p-0.5 mr-1">
+            <div className="flex items-center rounded-md bg-edge/[0.04] p-0.5 me-1">
               {(['preview', 'source'] as const).map((v) => (
                 <button key={v} onClick={() => setView(v)} className={`h-5 px-2 rounded text-[11px] capitalize ${view === v ? 'bg-edge/[0.1] text-ink-50' : 'text-ink-400 hover:text-ink-100'}`}>
                   {v}

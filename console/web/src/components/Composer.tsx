@@ -433,7 +433,7 @@ export function Composer({
           >
             <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
               <span style={{ color: argMenu.cmd.color }} className="font-mono normal-case tracking-normal text-[11.5px]">/{argMenu.cmd.name}</span> {argMenu.cmd.title}
-              <span className="ml-auto normal-case tracking-normal">↑↓ to choose · Enter to {argMenu.cmd.insert ? 'add' : 'run'}</span>
+              <span className="ms-auto normal-case tracking-normal">↑↓ to choose · Enter to {argMenu.cmd.insert ? 'add' : 'run'}</span>
             </div>
             <div className="max-h-[280px] overflow-auto p-1">
               {argMatches.map((a, i) => (
@@ -468,7 +468,7 @@ export function Composer({
           >
             <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
               <Sparkles className="size-3" /> Commands & skills
-              <span className="ml-auto normal-case tracking-normal">↑↓ to choose · Enter to insert</span>
+              <span className="ms-auto normal-case tracking-normal">↑↓ to choose · Enter to insert</span>
             </div>
             <div className="max-h-[260px] overflow-auto p-1">
               {matches.map((s, i) => (
@@ -515,7 +515,7 @@ export function Composer({
           >
             <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
               <History className="size-3" /> Continue from an earlier chat
-              <span className="ml-auto normal-case tracking-normal">What it decided and produced comes with it</span>
+              <span className="ms-auto normal-case tracking-normal">What it decided and produced comes with it</span>
             </div>
             <div className="max-h-[280px] overflow-auto p-1">
               {hashMatches.map((c, i) => (
@@ -533,7 +533,7 @@ export function Composer({
                     <History className="size-3 text-acc-300" />
                   </span>
                   <span className="text-[12.5px] text-ink-50 truncate">{c.title}</span>
-                  {c.sub && <span className="ml-auto pl-2 text-[11px] text-ink-400 shrink-0">{c.sub}</span>}
+                  {c.sub && <span className="ms-auto ps-2 text-[11px] text-ink-400 shrink-0">{c.sub}</span>}
                 </button>
               ))}
             </div>
@@ -549,7 +549,7 @@ export function Composer({
           >
             <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
               <KeyRound className="size-3" /> From the vault
-              <span className="ml-auto normal-case tracking-normal">The value is put in when the command runs</span>
+              <span className="ms-auto normal-case tracking-normal">The value is put in when the command runs</span>
             </div>
             <div className="max-h-[260px] overflow-auto p-1">
               {dollarMatches.map((x, i) => (
@@ -567,7 +567,7 @@ export function Composer({
                     <KeyRound className="size-3 text-warn" />
                   </span>
                   <span className="text-[12.5px] font-mono text-ink-50 truncate">${x.name}</span>
-                  {x.sub && <span className="ml-auto pl-2 text-[11px] text-ink-400 shrink-0 truncate">{x.sub}</span>}
+                  {x.sub && <span className="ms-auto ps-2 text-[11px] text-ink-400 shrink-0 truncate">{x.sub}</span>}
                 </button>
               ))}
             </div>
@@ -583,7 +583,7 @@ export function Composer({
           >
             <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
               <AtSign className="size-3" /> Reference a file or chat
-              <span className="ml-auto normal-case tracking-normal">Up to 4 files</span>
+              <span className="ms-auto normal-case tracking-normal">Up to 4 files</span>
             </div>
             <div className="max-h-[260px] overflow-auto p-1">
               {mentionMatches.map((m, i) => (
@@ -601,7 +601,7 @@ export function Composer({
                     {m.file ? <File className="size-3 text-acc-300" /> : <MessageSquare className="size-3 text-acc-300" />}
                   </span>
                   <span className="text-[12.5px] text-ink-50 truncate">{m.title}</span>
-                  {m.sub && <span className="ml-auto pl-2 text-[11px] text-ink-400 shrink-0">{m.sub}</span>}
+                  {m.sub && <span className="ms-auto ps-2 text-[11px] text-ink-400 shrink-0">{m.sub}</span>}
                 </button>
               ))}
               {!mentionMatches.length && <div className="px-3 py-4 text-[12px] text-ink-400 text-center">No file or chat matches “{mention.q}”.</div>}
@@ -654,7 +654,7 @@ export function Composer({
         <div aria-hidden className="pointer-events-none absolute left-0 right-0 top-0 px-4 pt-3 text-[13.5px] whitespace-pre-wrap break-words">
           <span className="invisible">{value}</span>
           <span className="text-ink-500">{ghost}</span>
-          <span className="ml-2 text-[10.5px] text-ink-600 align-middle">Tab</span>
+          <span className="ms-2 text-[10.5px] text-ink-600 align-middle">Tab</span>
         </div>
       )}
       <textarea
@@ -749,7 +749,7 @@ export function Composer({
           }}
         />
         {left}
-        <button aria-label="Send message" onClick={send} disabled={!canSend} className="ml-auto size-8 shrink-0 rounded-xl bg-ink-50 text-ink-950 grid place-items-center hover:bg-white disabled:opacity-30 transition">
+        <button aria-label="Send message" onClick={send} disabled={!canSend} className="ms-auto size-8 shrink-0 rounded-xl bg-ink-50 text-ink-950 grid place-items-center hover:bg-white disabled:opacity-30 transition">
           {busy || uploading ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
         </button>
       </div>

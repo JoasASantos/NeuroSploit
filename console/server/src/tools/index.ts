@@ -9,7 +9,13 @@ export interface ToolRunOpts {
   allowPrivate?: boolean;
   userId?: string;
   runId?: string;
-  /** The engagement this run belongs to. Offensive tools refuse to file anything without one. */
+  /**
+   * The engagement this run belongs to.
+   *
+   * Offensive tools refuse to file anything without one — unless the operator has turned the
+   * requirement off, in which case the run gets an implicit engagement so the work is still
+   * recorded. See engagementOf in tools/offensive.ts.
+   */
   engagementId?: string;
   /** Long-running tools stream progress lines here (shown in the run log). */
   onLog?: (line: string) => void;

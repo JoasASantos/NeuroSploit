@@ -38,11 +38,11 @@ function Shell({
   const status = st?.status;
   return (
     <div style={{ width }} className={clsx('group relative', status === 'skipped' && 'opacity-45')}>
-      <div className="flex items-center gap-1.5 mb-1.5 pl-1 text-[12px] text-ink-300 select-none">
+      <div className="flex items-center gap-1.5 mb-1.5 ps-1 text-[12px] text-ink-300 select-none">
         <Icon className="size-3.5" style={{ color: meta.color }} />
         <span className="font-medium">{meta.label}</span>
         {title && title !== meta.label && <span className="text-ink-400 truncate">· {title}</span>}
-        {st?.startedAt && st.finishedAt && <span className="ml-auto pr-1 font-mono text-[10px] text-ink-400">{fmtDuration(st.finishedAt - st.startedAt)}</span>}
+        {st?.startedAt && st.finishedAt && <span className="ms-auto pe-1 font-mono text-[10px] text-ink-400">{fmtDuration(st.finishedAt - st.startedAt)}</span>}
       </div>
       <div
         className={clsx(
@@ -122,7 +122,7 @@ function ResultBox({ st, placeholder = 'Waiting for upstream…' }: { st?: NodeR
         Result
         {st.html && <span className="text-[10px] text-acc-300 bg-acc-400/10 rounded px-1.5">HTML preview</span>}
         {(st.usage.input > 0 || st.usage.output > 0) && (
-          <span className="ml-auto font-mono text-[10px] text-ink-400">
+          <span className="ms-auto font-mono text-[10px] text-ink-400">
             ↑{st.usage.input.toLocaleString()} ↓{st.usage.output.toLocaleString()}
           </span>
         )}
@@ -155,7 +155,7 @@ export const TriggerNode = memo(function TriggerNode({ id, data, selected }: Nod
           </span>
           {editable ? (
             <div className="relative nodrag">
-              <select value={mode} onChange={(e) => onUpdate?.(id, { mode: e.target.value })} className="appearance-none bg-transparent pr-5 outline-none cursor-pointer">
+              <select value={mode} onChange={(e) => onUpdate?.(id, { mode: e.target.value })} className="appearance-none bg-transparent pe-5 outline-none cursor-pointer">
                 <option value="manual" className="bg-ink-800">Manual</option>
                 <option value="schedule" className="bg-ink-800">Schedule</option>
                 <option value="event" className="bg-ink-800">Event</option>
@@ -246,7 +246,7 @@ export const AgentNode = memo(function AgentNode({ id, data, selected }: NodePro
                 <WorkerDot status={ws?.status} />
                 <span className="text-ink-100 truncate">{w.name}</span>
                 {ws?.status === 'error' && ws.error && <span className="text-bad text-[10px] truncate max-w-[120px]">{ws.error.split(':')[0]}</span>}
-                <span className="ml-auto text-ink-400 truncate max-w-[110px] font-mono text-[10px]">{ws?.model || (w.providerId ? wml.text : 'inherits')}</span>
+                <span className="ms-auto text-ink-400 truncate max-w-[110px] font-mono text-[10px]">{ws?.model || (w.providerId ? wml.text : 'inherits')}</span>
               </div>
             );
           })}
@@ -405,7 +405,7 @@ export const ApprovalNode = memo(function ApprovalNode({ id, data, selected }: N
       {st?.status === 'waiting' && onApprove && !!st.choices?.length && (
         <div className="mt-2 flex flex-col gap-1 nodrag">
           {st.choices.map((c) => (
-            <button key={c} onClick={() => onApprove(id, true, c)} className="min-h-7 rounded-lg border border-edge/[0.08] bg-edge/[0.04] px-2 py-1 text-left text-[11.5px] text-ink-100 hover:bg-acc-400/15">
+            <button key={c} onClick={() => onApprove(id, true, c)} className="min-h-7 rounded-lg border border-edge/[0.08] bg-edge/[0.04] px-2 py-1 text-start text-[11.5px] text-ink-100 hover:bg-acc-400/15">
               {c}
             </button>
           ))}

@@ -90,13 +90,13 @@ function PresetTile({ p, onClick, added }: { p: Preset; onClick: () => void; add
   return (
     <button
       onClick={onClick}
-      className="group relative flex items-center gap-2.5 rounded-xl border border-edge/[0.06] bg-ink-800/60 hover:bg-ink-750 hover:border-edge/[0.14] px-3 py-2.5 text-left transition"
+      className="group relative flex items-center gap-2.5 rounded-xl border border-edge/[0.06] bg-ink-800/60 hover:bg-ink-750 hover:border-edge/[0.14] px-3 py-2.5 text-start transition"
     >
       <span className="size-8 rounded-lg grid place-items-center bg-edge/[0.04] border border-edge/[0.05] group-hover:scale-105 transition-transform">
         <ProviderGlyph color={p.color} logo={p.logo} className="!size-4.5" />
       </span>
       <span className="text-[12.5px] text-ink-100 leading-tight min-w-0 truncate">{p.label}</span>
-      {added && <Check className="size-3.5 text-ok ml-auto shrink-0" />}
+      {added && <Check className="size-3.5 text-ok ms-auto shrink-0" />}
     </button>
   );
 }
@@ -261,7 +261,7 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
           )}
           {state === 'connected' && <span className="text-[11.5px] text-ink-300">{provider!.models.length} models available in every model picker</span>}
           {preset.docs && (
-            <a href={preset.docs} target="_blank" rel="noreferrer" className="ml-auto text-[11px] text-ink-400 hover:text-ink-100 inline-flex items-center gap-1">
+            <a href={preset.docs} target="_blank" rel="noreferrer" className="ms-auto text-[11px] text-ink-400 hover:text-ink-100 inline-flex items-center gap-1">
               Docs <ExternalLink className="size-3" />
             </a>
           )}
@@ -330,7 +330,7 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
           <div className="text-[11.5px] text-ink-400 truncate">
             {p.builtin ? 'Built-in simulator — explore the platform without any API key.' : <span className="font-mono">{isCli ? `$ ${p.baseUrl}` : p.baseUrl}</span>}
             {p.hasKey && (
-              <span className="ml-2 inline-flex items-center gap-1">
+              <span className="ms-2 inline-flex items-center gap-1">
                 <KeyRound className="size-3" /> {(p.keys?.length || 0) > 1 ? `${p.keys!.length} keys` : p.keyPreview}
               </span>
             )}
@@ -569,7 +569,7 @@ function AddProvider({ open, initial, onClose, presets, onAdded, providers }: { 
             <Search className="size-3.5 text-ink-400" />
             <input autoFocus className="bg-transparent outline-none flex-1 py-2" placeholder={`Search ${presets.length} providers…`} value={filter} onChange={(e) => setFilter(e.target.value)} />
           </div>
-          <div className="max-h-[56vh] overflow-auto -mr-2 pr-2 space-y-4">
+          <div className="max-h-[56vh] overflow-auto -me-2 pe-2 space-y-4">
             {GROUPS.map((g) => {
               const list = shown.filter((p) => p.group === g.key);
               if (!list.length) return null;

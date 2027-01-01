@@ -46,7 +46,7 @@ function Call({ t, calls, who, nested }: { t: ToolTrace; calls?: ToolTrace[]; wh
         <Icon className="size-3.5 shrink-0 text-cyan-300" />
         <span className="text-[12.5px] text-ink-100 shrink-0 max-w-[45%] truncate">{script ? 'Script' : t.name}</span>
         <span className={clsx('min-w-0 truncate text-[11px] text-ink-400', !script && 'font-mono')}>{summary(t)}</span>
-        <span className="ml-auto flex items-center gap-2 shrink-0 font-mono text-[10.5px] text-ink-400">
+        <span className="ms-auto flex items-center gap-2 shrink-0 font-mono text-[10.5px] text-ink-400">
           {who}
           {script && <span>{calls?.length || 0} call{calls?.length === 1 ? '' : 's'}{failed ? <span className="text-bad"> · {failed} failed</span> : ''}</span>}
           {t.status === 'running' ? <Loader2 className="size-3 animate-spin text-acc-300" /> : t.status === 'error' ? <X className="size-3 text-bad" /> : <Check className="size-3 text-ok" />}

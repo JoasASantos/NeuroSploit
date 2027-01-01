@@ -80,7 +80,7 @@ export function SessionSidebar({
         <span className="text-[12.5px] text-ink-100 truncate flex-1">{s.title}</span>
         <SessionMenu s={s} projects={projects} onMove={move} onDelete={onDelete} />
       </div>
-      <div className="flex items-center gap-2 pl-5.5 mt-0.5 text-[10.5px] text-ink-400">
+      <div className="flex items-center gap-2 ps-5.5 mt-0.5 text-[10.5px] text-ink-400">
         {s.status && STATUS[s.status] && (
           <>
             <span className={clsx('font-medium', STATUS[s.status].text)}>{STATUS[s.status].label}</span>
@@ -92,13 +92,13 @@ export function SessionSidebar({
         <span>
           {s.runs} run{s.runs === 1 ? '' : 's'}
         </span>
-        <span className="ml-auto font-mono">{fmtTokens(s.tokensIn + s.tokensOut)} tok</span>
+        <span className="ms-auto font-mono">{fmtTokens(s.tokensIn + s.tokensOut)} tok</span>
       </div>
     </div>
   );
 
   return (
-    <div className="w-[260px] shrink-0 border-r border-edge/[0.05] flex flex-col bg-ink-900/50 min-h-0">
+    <div className="w-[260px] shrink-0 border-e border-edge/[0.05] flex flex-col bg-ink-900/50 min-h-0">
       <div className="p-3">
         <Button variant="secondary" className="w-full justify-start" icon={<Plus className="size-4" />} onClick={() => onNew(null)}>
           New session
@@ -108,12 +108,12 @@ export function SessionSidebar({
         {/* projects */}
         <div className="flex items-center px-1 pb-1 pt-1">
           <span className="label">Projects</span>
-          <button title="New project" onClick={() => setEditing('new')} className="ml-auto size-6 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
+          <button title="New project" onClick={() => setEditing('new')} className="ms-auto size-6 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <FolderPlus className="size-3.5" />
           </button>
         </div>
         {!projects.length && (
-          <button onClick={() => setEditing('new')} className="w-full rounded-lg border border-dashed border-edge/[0.08] px-3 py-2.5 mb-2 text-[11.5px] text-ink-400 hover:text-ink-200 hover:border-edge/[0.16] text-left">
+          <button onClick={() => setEditing('new')} className="w-full rounded-lg border border-dashed border-edge/[0.08] px-3 py-2.5 mb-2 text-[11.5px] text-ink-400 hover:text-ink-200 hover:border-edge/[0.16] text-start">
             Group related sessions into a project folder — with shared guidelines for every workflow inside.
           </button>
         )}
@@ -147,7 +147,7 @@ export function SessionSidebar({
                       <div className="relative space-y-0.5 pb-1 before:absolute before:left-[13px] before:top-0 before:bottom-1 before:w-px before:bg-edge/[0.06]">
                         {items.map((s) => row(s, true))}
                         {!items.length && (
-                          <button onClick={() => onNew(p.id)} className="ml-6 my-1 text-[11.5px] text-ink-400 hover:text-acc-300 inline-flex items-center gap-1">
+                          <button onClick={() => onNew(p.id)} className="ms-6 my-1 text-[11.5px] text-ink-400 hover:text-acc-300 inline-flex items-center gap-1">
                             <Plus className="size-3" /> Start a session
                           </button>
                         )}
@@ -277,11 +277,11 @@ function ProjectModal({ value, onClose, onSaved }: { value: Project | 'new' | nu
         <>
           {!isNew &&
             (confirmDel ? (
-              <Button variant="danger" className="mr-auto" onClick={remove}>
+              <Button variant="danger" className="me-auto" onClick={remove}>
                 Delete project (keeps sessions)
               </Button>
             ) : (
-              <Button variant="ghost" className="mr-auto !text-ink-400 hover:!text-bad" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirmDel(true)}>
+              <Button variant="ghost" className="me-auto !text-ink-400 hover:!text-bad" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirmDel(true)}>
                 Delete
               </Button>
             ))}

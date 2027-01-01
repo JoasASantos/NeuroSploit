@@ -43,7 +43,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const connected = providers.filter((p) => !p.builtin).length;
   return (
     <div className="h-full flex">
-      <aside className="w-[220px] shrink-0 h-full flex flex-col border-r border-edge/[0.05] bg-ink-900">
+      <aside className="w-[220px] shrink-0 h-full flex flex-col border-e border-edge/[0.05] bg-ink-900">
         <div className="h-14 flex items-center px-4">
           <Logo />
         </div>
@@ -68,7 +68,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
         <div className="mt-auto p-3 space-y-2">
           {connected === 0 && canManage && (
-            <button onClick={() => nav('/providers')} className="w-full text-left rounded-xl border border-acc-400/20 bg-acc-400/[0.06] p-3 hover:bg-acc-400/10 transition">
+            <button onClick={() => nav('/providers')} className="w-full text-start rounded-xl border border-acc-400/20 bg-acc-400/[0.06] p-3 hover:bg-acc-400/10 transition">
               <div className="flex items-center gap-2 text-[12.5px] font-medium text-acc-200">
                 <Boxes className="size-3.5" /> Connect a model
               </div>
@@ -99,7 +99,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col">
         {settings.passwordGenerated && !settings.passwordNoticeHidden && (
           <div className="shrink-0 w-full flex items-center bg-warn/10 border-b border-warn/20 text-[12px] text-warn">
-            <button onClick={() => setChanging(true)} className="flex-1 min-w-0 px-4 py-1.5 text-left hover:bg-warn/10">
+            <button onClick={() => setChanging(true)} className="flex-1 min-w-0 px-4 py-1.5 text-start hover:bg-warn/10">
               You are signed in with the password generated at setup. <span className="underline underline-offset-2">Change it now</span>
             </button>
             <button onClick={hideNotice} title="Don't show this again" aria-label="Don't show this again" className="px-3 py-1.5 opacity-70 hover:opacity-100">

@@ -275,14 +275,14 @@ export function ModelPicker({
                     <span className={clsx('truncate', m.status === 'unavailable' && 'opacity-50')}>{m.name}</span>
                     {m.status === 'ok' && <span className="size-1.5 rounded-full bg-ok shrink-0" title="Verified for this account" />}
                     {m.status === 'unavailable' && <span className="text-[10px] text-ink-500 shrink-0" title={m.note}>not on plan</span>}
-                    {m.name !== m.id && <span className="ml-auto pl-2 font-mono text-[10px] text-ink-400 truncate max-w-[120px]">{m.id}</span>}
+                    {m.name !== m.id && <span className="ms-auto ps-2 font-mono text-[10px] text-ink-400 truncate max-w-[120px]">{m.id}</span>}
                   </PickRow>
                 ))}
               </div>
             ))}
             {!groups.length && <div className="px-3 py-6 text-center text-[12px] text-ink-400">No models. Connect a provider first.</div>}
             {hiddenCount > 0 && (
-              <button onMouseDown={(e) => e.preventDefault()} onClick={() => setShowAll((v) => !v)} className="w-full mt-1 px-2.5 py-2 text-left text-[11.5px] text-ink-400 hover:text-ink-100 border-t border-edge/[0.05]">
+              <button onMouseDown={(e) => e.preventDefault()} onClick={() => setShowAll((v) => !v)} className="w-full mt-1 px-2.5 py-2 text-start text-[11.5px] text-ink-400 hover:text-ink-100 border-t border-edge/[0.05]">
                 {showAll ? 'Hide' : 'Show'} {hiddenCount} model{hiddenCount === 1 ? '' : 's'} your plans can't use
               </button>
             )}
@@ -354,7 +354,7 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
             {!!labels.length && (
               <div className="flex flex-wrap gap-1 mt-2">
                 {labels.map((l) => (
-                  <span key={l.key} className="inline-flex items-center gap-1 rounded-md bg-edge/[0.05] border border-edge/[0.07] pl-1.5 pr-1 py-0.5 text-[11px] text-ink-100">
+                  <span key={l.key} className="inline-flex items-center gap-1 rounded-md bg-edge/[0.05] border border-edge/[0.07] ps-1.5 pe-1 py-0.5 text-[11px] text-ink-100">
                     <ProviderGlyph color={l.color} logo={l.logo} className="!size-3" />
                     {l.name}
                     {l.key === labels[0].key && labels.length > 1 && <span className="text-[9.5px] uppercase tracking-wide text-acc-300">plans</span>}
@@ -383,14 +383,14 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
                     <span className={clsx('truncate', m.status === 'unavailable' && 'opacity-50')}>{m.name}</span>
                     {m.status === 'ok' && <span className="size-1.5 rounded-full bg-ok shrink-0" title="Verified for this account" />}
                     {m.status === 'unavailable' && <span className="text-[10px] text-ink-500 shrink-0" title={m.note}>not on plan</span>}
-                    {m.name !== m.id && <span className="ml-auto pl-2 font-mono text-[10px] text-ink-400 truncate max-w-[110px]">{m.id}</span>}
+                    {m.name !== m.id && <span className="ms-auto ps-2 font-mono text-[10px] text-ink-400 truncate max-w-[110px]">{m.id}</span>}
                   </PickRow>
                 ))}
               </div>
             ))}
             {!groups.length && <div className="px-3 py-6 text-center text-[12px] text-ink-400">No models. Connect a provider first.</div>}
             {hiddenCount > 0 && (
-              <button onMouseDown={(e) => e.preventDefault()} onClick={() => setShowAll((v) => !v)} className="w-full mt-1 px-2.5 py-2 text-left text-[11.5px] text-ink-400 hover:text-ink-100 border-t border-edge/[0.05]">
+              <button onMouseDown={(e) => e.preventDefault()} onClick={() => setShowAll((v) => !v)} className="w-full mt-1 px-2.5 py-2 text-start text-[11.5px] text-ink-400 hover:text-ink-100 border-t border-edge/[0.05]">
                 {showAll ? 'Hide' : 'Show'} {hiddenCount} model{hiddenCount === 1 ? '' : 's'} your plans can't use
               </button>
             )}
@@ -405,7 +405,7 @@ function PickRow({ active, children, onClick }: { active?: boolean; children: Re
   return (
     <button onClick={onClick} className={clsx('w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-left hover:bg-edge/[0.06]', active ? 'text-ink-50' : 'text-ink-200')}>
       {children}
-      {active && <Check className="size-3.5 text-acc-400 shrink-0 ml-1" />}
+      {active && <Check className="size-3.5 text-acc-400 shrink-0 ms-1" />}
     </button>
   );
 }
@@ -419,7 +419,7 @@ export function ProviderGlyph({ color, logo, className }: { color: string; logo?
 export function Select({ value, onChange, options, className }: { value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; className?: string }) {
   return (
     <div className={clsx('relative', className)}>
-      <select value={value} onChange={(e) => onChange(e.target.value)} className="field appearance-none pr-8 cursor-pointer">
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="field appearance-none pe-8 cursor-pointer">
         {options.map((o) => (
           <option key={o.value} value={o.value} className="bg-ink-800">
             {o.label}

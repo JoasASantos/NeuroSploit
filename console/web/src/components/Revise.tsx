@@ -121,7 +121,7 @@ export function TextReviser({ name, text, onSave, onClose, workflowId }: { name:
     <div className="h-full flex flex-col min-h-0">
       <div className="h-9 flex items-center gap-2 px-3 border-b border-edge/[0.06] shrink-0 text-[12px] text-ink-400">
         <span className="truncate">Edit it here, or select a part and say what to change.</span>
-        <div className="ml-auto flex gap-1.5">
+        <div className="ms-auto flex gap-1.5">
           <Button size="sm" variant="ghost" onClick={onClose}>Done</Button>
           <Button size="sm" variant={draft !== saved ? 'accent' : 'secondary'} disabled={draft === saved} loading={busy}
             onClick={async () => {

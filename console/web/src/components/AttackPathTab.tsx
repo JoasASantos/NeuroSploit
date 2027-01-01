@@ -171,7 +171,7 @@ function Pivots({ engagementId, live }: { engagementId: string; live: boolean })
               {p.status}
             </span>
             {!p.proven && p.status === 'up' && <span className="text-[11px] text-warn">claimed, not yet proved</span>}
-            <span className="ml-auto truncate font-mono text-[11px] text-ink-500">{p.reaches.join(', ') || 'nothing reported'}</span>
+            <span className="ms-auto truncate font-mono text-[11px] text-ink-500">{p.reaches.join(', ') || 'nothing reported'}</span>
           </div>
         ))}
       </div>
@@ -199,13 +199,12 @@ function StepRow({ s, names }: { s: Step; names: (id: string) => string }) {
   );
 }
 
-export function AttackPathTab({ engagementId, live }: { engagementId: string | null; live: boolean }) {
+export function AttackPathTab({ engagementId, live }: { engagementId: string; live: boolean }) {
   const [d, setD] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const [view, setView] = useState<'whole' | 'finding'>('whole');
 
   useEffect(() => {
-    if (!engagementId) return;
     let stop = false;
     const load = () =>
       api.get<Data>(`/offensive/engagements/${engagementId}/attack-graph`)
@@ -217,18 +216,25 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string | n
     return () => { stop = true; clearInterval(t); };
   }, [engagementId, live]);
 
-  if (!engagementId)
+  /*
+   * A 404 here means nothing was recorded, not that something is broken.
+   *
+   * A run opens its own engagement on the first thing it records. Until then there is no such
+   * engagement, and the old code called that "This run has no engagement" — which read as a refusal
+   * and sent people looking for a workflow step that was not the problem.
+   */
+  if (error && !/not found|404/i.test(error)) return <div className="p-4 text-[13px] text-bad">{error}</div>;
+  if (error)
     return (
       <div className="h-full grid place-items-center px-8">
         <div className="text-center max-w-sm">
-          <div className="text-[13px] text-ink-300">This run has no engagement.</div>
+          <div className="text-[13px] text-ink-300">No attack path yet.</div>
           <div className="text-[11.5px] text-ink-500 mt-1.5 leading-snug">
-            An attack path belongs to one: proven access is only meaningful under the authorization it was obtained with.
+            A step records one with <span className="font-mono">record_attack_step</span> as it proves each hop. Until a hop is proved there is nothing to draw.
           </div>
         </div>
       </div>
     );
-  if (error) return <div className="p-4 text-[13px] text-bad">{error}</div>;
   if (!d) return <div className="p-4 text-[13px] text-ink-400">Loading…</div>;
 
   const by = new Map(d.nodes.map((n) => [n.id, n]));
@@ -272,7 +278,7 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string | n
         <span>{d.steps.length} steps</span>
         <span>{d.steps.filter((s) => s.proven).length} proven</span>
         <span>{d.nodes.length} things</span>
-        <div className="ml-auto flex items-center gap-1 rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-0.5">
+        <div className="ms-auto flex items-center gap-1 rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-0.5">
           {([
             ['whole', 'Whole path'],
             ['finding', 'By finding'],

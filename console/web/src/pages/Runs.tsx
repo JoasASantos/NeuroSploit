@@ -51,13 +51,13 @@ export function RunsPage() {
           ) : (
             <table className="w-full text-[12.5px]">
               <thead>
-                <tr className="text-left text-ink-400 border-b border-edge/[0.05]">
+                <tr className="text-start text-ink-400 border-b border-edge/[0.05]">
                   <th className="font-medium px-4 py-2.5">Status</th>
                   <th className="font-medium px-4 py-2.5">Workflow</th>
                   <th className="font-medium px-4 py-2.5">Trigger</th>
-                  <th className="font-medium px-4 py-2.5 text-right">Input tok</th>
-                  <th className="font-medium px-4 py-2.5 text-right">Output tok</th>
-                  <th className="font-medium px-4 py-2.5 text-right">Duration</th>
+                  <th className="font-medium px-4 py-2.5 text-end">Input tok</th>
+                  <th className="font-medium px-4 py-2.5 text-end">Output tok</th>
+                  <th className="font-medium px-4 py-2.5 text-end">Duration</th>
                   <th className="font-medium px-4 py-2.5">Started</th>
                   <th />
                 </tr>
@@ -80,9 +80,9 @@ export function RunsPage() {
                           {r.trigger}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-ink-200">{r.tokensIn.toLocaleString()}</td>
-                      <td className="px-4 py-3 text-right font-mono text-ink-200">{r.tokensOut.toLocaleString()}</td>
-                      <td className="px-4 py-3 text-right font-mono text-ink-300">{r.finishedAt ? fmtDuration(r.finishedAt - r.startedAt) : '…'}</td>
+                      <td className="px-4 py-3 text-end font-mono text-ink-200">{r.tokensIn.toLocaleString()}</td>
+                      <td className="px-4 py-3 text-end font-mono text-ink-200">{r.tokensOut.toLocaleString()}</td>
+                      <td className="px-4 py-3 text-end font-mono text-ink-300">{r.finishedAt ? fmtDuration(r.finishedAt - r.startedAt) : '…'}</td>
                       <td className="px-4 py-3 text-ink-300">{fmtDate(r.startedAt)}{r.startedBy && <span className="block text-[11px] text-ink-400">{r.startedBy}</span>}</td>
                       <td className="px-2">
                         {!['running', 'waiting'].includes(r.status) && (

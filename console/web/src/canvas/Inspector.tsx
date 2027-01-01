@@ -54,7 +54,7 @@ export function Inspector({
           <meta.icon className="size-3.5" style={{ color: meta.color }} />
         </span>
         <span className="text-[13px] font-medium text-ink-50">{meta.label}</span>
-        <div className="ml-auto flex">
+        <div className="ms-auto flex">
           <IconButton title="Duplicate" onClick={onDuplicate}>
             <Copy className="size-3.5" />
           </IconButton>

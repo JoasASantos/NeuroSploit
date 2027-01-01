@@ -45,10 +45,10 @@ function Player({ a }: { a: Artifact }) {
 function FileRow({ a, active, onClick }: { a: Artifact; active: boolean; onClick: () => void }) {
   const k = KIND_ICON[a.kind];
   return (
-    <button onClick={onClick} title={a.location} className={`w-full flex items-center gap-1.5 h-[26px] px-2 rounded-md text-[12px] text-left ${active ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-edge/[0.04]'}`}>
+    <button onClick={onClick} title={a.location} className={`w-full flex items-center gap-1.5 h-[26px] px-2 rounded-md text-[12px] text-start ${active ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-edge/[0.04]'}`}>
       <k.icon className="size-3.5 shrink-0" style={{ color: k.color }} />
       <span className="truncate">{a.name.split('/').at(-1)}</span>
-      <span className="ml-auto text-[10px] text-ink-500 shrink-0">{fmtSize(a.size)}</span>
+      <span className="ms-auto text-[10px] text-ink-500 shrink-0">{fmtSize(a.size)}</span>
     </button>
   );
 }
@@ -72,7 +72,7 @@ export function ResultFiles({ runId, text, live, fallbackToRun }: { runId: strin
     <section>
       <div className="flex items-center gap-1.5 mb-1.5 text-[10.5px] uppercase tracking-[0.12em] text-ink-400">
         {current.id === final?.id ? 'Final file' : 'File'}
-        <div className="ml-auto flex items-center gap-0.5 normal-case tracking-normal">
+        <div className="ms-auto flex items-center gap-0.5 normal-case tracking-normal">
           <button title="Copy path" onClick={() => navigator.clipboard.writeText(current.location).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <Copy className="size-3.5" />
           </button>

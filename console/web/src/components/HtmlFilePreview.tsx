@@ -32,7 +32,7 @@ export function HtmlFilePreview({ src, className, toolbar = true }: { src: strin
           <button className={btn(mode === 'page')} onClick={() => setMode('page')} title="Lay out at the panel's width (websites)">
             <Maximize2 className="size-3.5" /> Page
           </button>
-          <div className="ml-auto flex items-center gap-0.5">
+          <div className="ms-auto flex items-center gap-0.5">
             <button className={btn(false)} onClick={() => setNonce((n) => n + 1)} title="Replay from the start">
               <RotateCw className="size-3.5" />
             </button>

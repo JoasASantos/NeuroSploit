@@ -17,15 +17,15 @@ export function TrackRecord() {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-[12.5px]">
-        <thead><tr className="text-left text-[11px] text-ink-400"><th className="font-normal py-1.5">Work</th><th className="font-normal">Model</th><th className="font-normal text-right">Right first time</th><th className="font-normal text-right">Typical cost</th><th className="font-normal text-right">Typical time</th></tr></thead>
+        <thead><tr className="text-start text-[11px] text-ink-400"><th className="font-normal py-1.5">Work</th><th className="font-normal">Model</th><th className="font-normal text-end">Right first time</th><th className="font-normal text-end">Typical cost</th><th className="font-normal text-end">Typical time</th></tr></thead>
         <tbody className="divide-y divide-edge/[0.05] border-y border-edge/[0.06]">
           {list.map((r) => (
             <tr key={r.kind + r.providerId + r.model}>
               <td className="py-1.5 text-ink-200">{KIND[r.kind] || r.kind}</td>
               <td className="text-ink-50">{r.model} <span className="text-ink-500">{r.provider}</span></td>
-              <td className="text-right tabular-nums text-ink-100">{Math.round(r.rate * r.n)} of {r.n}</td>
-              <td className="text-right tabular-nums text-ink-200">{r.cost === null ? '–' : usd(r.cost)}</td>
-              <td className="text-right tabular-nums text-ink-200">{mins(r.ms / 60_000)}</td>
+              <td className="text-end tabular-nums text-ink-100">{Math.round(r.rate * r.n)} of {r.n}</td>
+              <td className="text-end tabular-nums text-ink-200">{r.cost === null ? '–' : usd(r.cost)}</td>
+              <td className="text-end tabular-nums text-ink-200">{mins(r.ms / 60_000)}</td>
             </tr>
           ))}
         </tbody>

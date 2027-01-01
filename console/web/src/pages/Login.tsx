@@ -135,7 +135,7 @@ function HeroCanvas() {
     <path d={d} fill="none" stroke={step > i ? '#45b4ff' : '#35414d'} strokeWidth={1.6} strokeDasharray={step > i ? undefined : '5 6'} style={{ transition: 'stroke .4s', filter: step === i + 1 ? 'drop-shadow(0 0 6px #45b4ff)' : undefined }} />
   );
   return (
-    <div className="relative hidden lg:block overflow-hidden bg-ink-900 dots-bg border-r border-edge/[0.05]">
+    <div className="relative hidden lg:block overflow-hidden bg-ink-900 dots-bg border-e border-edge/[0.05]">
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_20%,rgba(69,180,255,.12),transparent_55%)]" />
       <div className="absolute left-12 top-12 max-w-md z-10">
         <div className="text-[12px] uppercase tracking-[0.18em] text-acc-300/80 mb-3">Agentic offensive framework</div>

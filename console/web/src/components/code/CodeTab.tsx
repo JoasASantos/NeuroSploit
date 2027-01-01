@@ -170,7 +170,7 @@ function Tree({ nodes, depth, active, open, toggle, onOpen }: { nodes: TreeNode[
           const isOpen = open.has(n.path);
           return (
             <div key={n.path}>
-              <button onClick={() => toggle(n.path)} className="w-full flex items-center gap-1 h-[24px] pr-2 text-[12.5px] text-ink-200 hover:bg-edge/[0.04]" style={{ paddingLeft: 6 + depth * 12 }}>
+              <button onClick={() => toggle(n.path)} className="w-full flex items-center gap-1 h-[24px] pe-2 text-[12.5px] text-ink-200 hover:bg-edge/[0.04]" style={{ paddingLeft: 6 + depth * 12 }}>
                 {isOpen ? <ChevronDown className="size-3 text-ink-400 shrink-0" /> : <ChevronRight className="size-3 text-ink-400 shrink-0" />}
                 {isOpen ? <FolderOpen className="size-3.5 text-acc-300 shrink-0" /> : <Folder className="size-3.5 text-acc-300 shrink-0" />}
                 <span className="truncate">{n.name}</span>
@@ -190,9 +190,9 @@ function Tree({ nodes, depth, active, open, toggle, onOpen }: { nodes: TreeNode[
           >
             <ic.icon className="size-3.5 shrink-0" style={{ color: ic.color }} />
             <span className="truncate">{n.name}</span>
-            {f.partial && <Loader2 className="size-3 ml-auto text-acc-300 animate-spin shrink-0" />}
+            {f.partial && <Loader2 className="size-3 ms-auto text-acc-300 animate-spin shrink-0" />}
             {!f.partial && (f.edited || f.created) ? (
-              <span className="ml-auto text-[10px] font-semibold text-warn" title={f.created ? 'Created by you' : 'Edited by you'}>{f.created ? 'U' : 'M'}</span>
+              <span className="ms-auto text-[10px] font-semibold text-warn" title={f.created ? 'Created by you' : 'Edited by you'}>{f.created ? 'U' : 'M'}</span>
             ) : !f.partial && (f.added || f.changed) ? (
               <span className={clsx('ml-auto text-[10px] font-semibold', f.added ? 'text-ok' : 'text-acc-300')} title={f.added ? 'Added in this run' : 'Changed in this run'}>{f.added ? 'A' : 'C'}</span>
             ) : null}
@@ -399,10 +399,10 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
   return (
     <div className="h-full flex min-h-0 bg-[#0b0e12]">
       {/* explorer */}
-      <div className="w-[230px] shrink-0 border-r border-edge/[0.06] flex flex-col min-h-0 bg-ink-900">
+      <div className="w-[230px] shrink-0 border-e border-edge/[0.06] flex flex-col min-h-0 bg-ink-900">
         <div className="h-8 flex items-center px-3 text-[10.5px] uppercase tracking-[0.14em] text-ink-400 shrink-0">
           Explorer
-          <span className="ml-auto" />
+          <span className="ms-auto" />
           {rf.hasBase && (
             <button
               title={onlyChanged ? 'Show every file' : 'Show only the files this run changed'}
@@ -496,7 +496,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
         {cur && (
           <div className="h-8 flex items-center gap-1 px-3 border-b border-edge/[0.05] text-[11.5px] text-ink-400 shrink-0">
             <span className="font-mono truncate">{cur.path.split('/').join(' › ')}</span>
-            <div className="ml-auto flex items-center gap-0.5">
+            <div className="ms-auto flex items-center gap-0.5">
               {cur.base !== undefined && cur.base !== value && (
                 <button
                   title={diff ? 'Show the file' : 'Compare with the version before this run'}
@@ -535,7 +535,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
                   <Trash2 className="size-3.5" />
                 </IconBtn>
               )}
-              <Button size="sm" variant={dirty ? 'accent' : 'secondary'} className="!h-6 ml-1" disabled={!dirty || cur.partial} loading={saving} icon={<Save className="size-3" />} onClick={save}>
+              <Button size="sm" variant={dirty ? 'accent' : 'secondary'} className="!h-6 ms-1" disabled={!dirty || cur.partial} loading={saving} icon={<Save className="size-3" />} onClick={save}>
                 Save
               </Button>
             </div>
@@ -583,7 +583,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
           ) : (
             <span>{cur ? `from ${nodeLabel(cur.nodeId) || 'agent'}` : ''}</span>
           )}
-          <span className="ml-auto">
+          <span className="ms-auto">
             Ln {cursor.line}, Col {cursor.col}
           </span>
           <span>{value.split('\n').length} lines</span>
@@ -612,7 +612,7 @@ function MediaFiles({ list, active, onOpen }: { list: Artifact[]; active?: strin
   return (
     <div className="pb-1 mb-1 border-b border-edge/[0.05]">
       <button onClick={() => setOpen((o) => !o)} className="w-full flex items-center gap-1 h-[24px] px-2 text-[11px] uppercase tracking-[0.12em] text-ink-400 hover:text-ink-200">
-        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} Run folder <span className="ml-auto normal-case tracking-normal tabular-nums">{list.length}</span>
+        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} Run folder <span className="ms-auto normal-case tracking-normal tabular-nums">{list.length}</span>
       </button>
       {open && groups.map(([dir, items]) => (
         <div key={dir}>

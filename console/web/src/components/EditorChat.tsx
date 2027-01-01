@@ -101,14 +101,14 @@ export function EditorChat({ workflowId, blank, beforeSend, onBusy, onGraph }: {
       {(msgs.length > 0 || busy) && (
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="h-8 shrink-0 px-3 flex items-center gap-2 text-[11.5px] text-ink-400 hover:text-ink-100">
           {busy ? <Loader2 className="size-3 animate-spin text-acc-400" /> : <Sparkles className="size-3 text-acc-400" />}
-          <span className="flex-1 text-left truncate">{busy ? (blank ? 'Building the workflow…' : 'Changing the workflow…') : 'Workflow chat'}</span>
+          <span className="flex-1 text-start truncate">{busy ? (blank ? 'Building the workflow…' : 'Changing the workflow…') : 'Workflow chat'}</span>
           {open ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
         </button>
       )}
       {open && msgs.length > 0 && (
         <div ref={list} className="max-h-[24vh] overflow-auto px-3 pb-2 space-y-3 border-b border-edge/[0.06]">
           {msgs.map((m) => m.role === 'user' ? (
-            <div key={m.id} className="ml-auto w-fit max-w-[85%] rounded-xl bg-ink-700 px-3 py-2 text-[12.5px] text-ink-50 whitespace-pre-wrap break-words">{m.content}</div>
+            <div key={m.id} className="ms-auto w-fit max-w-[85%] rounded-xl bg-ink-700 px-3 py-2 text-[12.5px] text-ink-50 whitespace-pre-wrap break-words">{m.content}</div>
           ) : (
             <div key={m.id} className="space-y-2">
               <Markdown className={clsx('!text-[12.5px]', m.meta.error && 'text-bad')}>{m.content}</Markdown>
@@ -121,7 +121,7 @@ export function EditorChat({ workflowId, blank, beforeSend, onBusy, onGraph }: {
       )}
       {!msgs.length && blank && !busy && (
         <div className="px-3 pt-3 flex flex-wrap gap-1.5">
-          {IDEAS.map((i) => <button key={i} type="button" onClick={() => { setText(i); ta.current?.focus(); }} className="rounded-lg border border-edge/[0.07] px-2.5 py-1 text-[11.5px] text-ink-300 hover:text-ink-50 hover:bg-edge/[0.04] text-left">{i}</button>)}
+          {IDEAS.map((i) => <button key={i} type="button" onClick={() => { setText(i); ta.current?.focus(); }} className="rounded-lg border border-edge/[0.07] px-2.5 py-1 text-[11.5px] text-ink-300 hover:text-ink-50 hover:bg-edge/[0.04] text-start">{i}</button>)}
         </div>
       )}
       <div className="p-2">

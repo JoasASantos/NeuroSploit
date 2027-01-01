@@ -52,9 +52,9 @@ export function ActivityPage() {
                         <span className="block text-[11.5px] text-ink-400 truncate">{a.step} in {a.workflow || 'a run'} · {DECISION[a.decision]}</span>
                       </span>
                       <span className={clsx('text-[11.5px] shrink-0', a.outcome === 'failed' ? 'text-bad' : a.outcome === 'unknown' ? 'text-warn' : 'text-ink-400')}>{OUTCOME[a.outcome]}</span>
-                      <span className="text-[11.5px] text-ink-500 tabular-nums shrink-0 w-32 text-right">{fmtWhen(a.createdAt)}</span>
+                      <span className="text-[11.5px] text-ink-500 tabular-nums shrink-0 w-32 text-end">{fmtWhen(a.createdAt)}</span>
                     </summary>
-                    <div className="pb-4 pl-[76px] space-y-2">
+                    <div className="pb-4 ps-[76px] space-y-2">
                       <pre className="text-[11.5px] font-mono text-ink-200 bg-ink-900 rounded-lg p-3 overflow-auto max-h-72 whitespace-pre-wrap break-words">{JSON.stringify(a.args, null, 2)}</pre>
                       {a.detail && <pre className="text-[11.5px] font-mono text-ink-400 whitespace-pre-wrap break-words max-h-48 overflow-auto">{a.detail}</pre>}
                       <Link to={`/runs/${a.runId}`} className="text-[12px] text-acc-300 hover:underline">Open the run</Link>

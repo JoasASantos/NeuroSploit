@@ -74,7 +74,7 @@ export function ShellOutput({ command, cwd, output, code, ms, stopped, truncated
               {output || (live ? ' ' : '')}
             </pre>
           ) : (
-            <button onClick={() => setOpen(true)} className="w-full px-3 py-2 text-left text-[11.5px] text-ink-400 hover:text-ink-100 inline-flex items-center gap-1">
+            <button onClick={() => setOpen(true)} className="w-full px-3 py-2 text-start text-[11.5px] text-ink-400 hover:text-ink-100 inline-flex items-center gap-1">
               <ChevronDown className="size-3.5" /> Show output ({lines} lines)
             </button>
           )}

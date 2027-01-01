@@ -27,7 +27,7 @@ export function DeepWork({ deep, live, runId, nodeId }: { deep: DeepState; live:
       <div className="flex items-center gap-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400">
         Deep work · round {deep.round} of {deep.rounds}
         {live && !deep.ended && runId && (
-          <button disabled={asked} onClick={finish} className="ml-auto h-6 px-2 rounded-md text-[11px] normal-case tracking-normal text-ink-200 border border-edge/[0.08] hover:bg-edge/[0.06] disabled:opacity-60">
+          <button disabled={asked} onClick={finish} className="ms-auto h-6 px-2 rounded-md text-[11px] normal-case tracking-normal text-ink-200 border border-edge/[0.08] hover:bg-edge/[0.06] disabled:opacity-60">
             {asked ? 'Finishing after this round' : 'Finish after this round'}
           </button>
         )}
@@ -46,7 +46,7 @@ function Finding({ f }: { f: DeepFinding }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="rounded-xl border border-edge/[0.06] bg-ink-800/50">
-      <button onClick={() => setOpen(!open)} className="w-full flex items-start gap-2 px-3 py-2 text-left hover:bg-edge/[0.02]">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-start gap-2 px-3 py-2 text-start hover:bg-edge/[0.02]">
         {open ? <ChevronDown className="size-3 mt-1 text-ink-400 shrink-0" /> : <ChevronRight className="size-3 mt-1 text-ink-400 shrink-0" />}
         <span className={clsx('text-[12.5px] min-w-0 break-words flex-1', f.status === 'rejected' ? 'text-ink-400' : 'text-ink-100')}>{f.title}</span>
         <span className={clsx('text-[11px] shrink-0 mt-px', LOOK[f.status].cls)}>{LOOK[f.status].label}</span>

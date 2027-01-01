@@ -126,7 +126,7 @@ export function EngagementsPage() {
             <button
               key={e.id}
               onClick={() => api.get<Engagement>(`/engagements/${e.id}`).then(setOpen).catch((x) => toast(x.message, 'error'))}
-              className="text-left rounded-xl border border-edge/[0.07] bg-ink-800/60 hover:bg-ink-800 p-4 transition"
+              className="text-start rounded-xl border border-edge/[0.07] bg-ink-800/60 hover:bg-ink-800 p-4 transition"
             >
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">

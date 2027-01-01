@@ -15,23 +15,35 @@
  *     not is a claim about somebody's system with nothing saying we were allowed to look.
  */
 import type { ToolImpl } from './index.ts';
-import { confirm as confirmFinding, drop as dropFinding, report as reportFinding } from '../offensive/findings.ts';
-import { record as recordStep, SEVERITIES, type Severity } from '../offensive/attack-path.ts';
+import { confirm as confirmFinding, drop as dropFinding, findingsOfEngagement, report as reportFinding } from '../offensive/findings.ts';
+import { paths as attackPaths, record as recordStep, SEVERITIES, stepsOf, type Severity } from '../offensive/attack-path.ts';
 import { NODE_KINDS, recall, relate, remember, type EdgeKind, type NodeKind } from '../offensive/memory.ts';
 import { offensiveSettings } from '../offensive/settings.ts';
-import { getEngagement } from '../offensive/engagement.ts';
+import { getEngagement, implicitFor } from '../offensive/engagement.ts';
 import { check as inScope, hostOf } from '../offensive/scope.ts';
 import { runOnHost } from '../engine/sandbox.ts';
 import { hostExecAllowed } from '../security.ts';
 import { terminalFolder } from '../terminal/terminal.ts';
 
 /** The engagement this run belongs to, or a refusal that says what is missing. */
-function engagementOf(opts: { userId?: string; engagementId?: string } | undefined): { id: string; userId: string } {
+function engagementOf(opts: { userId?: string; engagementId?: string; runId?: string } | undefined): { id: string; userId: string } {
   if (!opts?.userId) throw new Error('This tool can only be used inside a run.');
-  if (!opts.engagementId)
-    throw new Error(
-      'This run has no engagement, so there is nothing to file a finding against. Add an engagement step to the workflow and authorize it, then run again.',
-    );
+  if (!opts.engagementId) {
+    /*
+     * No engagement on the run.
+     *
+     * With the requirement on, that is a real refusal and the message says what to do. With it off,
+     * the run was allowed to start and must be allowed to record: throwing here is how four hours of
+     * testing ended with an empty Findings tab and "This run has no engagement" under Attack path.
+     * Turning off the requirement says "I take responsibility", not "record nothing".
+     */
+    if (offensiveSettings(opts.userId).requireEngagement || !opts.runId)
+      throw new Error(
+        'This run has no engagement, so there is nothing to file a finding against. Add an engagement step to the workflow and authorize it, then run again.',
+      );
+    const e = implicitFor(opts.userId, opts.runId);
+    return { id: e.id, userId: opts.userId };
+  }
   const e = getEngagement(opts.engagementId);
   if (!e) throw new Error('The engagement on this run no longer exists.');
   return { id: e.id, userId: opts.userId };
@@ -356,4 +368,98 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
       return { id: step.id, proven: step.proven, from: a.from, to: a.to };
     },
   },
+  /*
+   * Reading back what was written.
+   *
+   * Without these, a finding goes into the store and is never seen again by any agent. The step that
+   * writes the report looked for `results/findings.json`, found an empty workspace, and reported —
+   * correctly — that it had nothing validated to write about. Findings live in the database, not in
+   * files, so there has to be a way to ask for them.
+   *
+   * Both are read-only and scoped to the engagement the run belongs to.
+   */
+  {
+    label: 'List the findings',
+    category: 'security',
+    def: {
+      name: 'list_findings',
+      description:
+        'The findings of this engagement, as they stand. Use this before writing a report or deciding what to retest — findings are stored, not written to files, and this is the only way to see them. ' +
+        'Each carries its status: candidate (filed, not yet reproduced enough), confirmed (proved), dropped (ruled out, with the reason). Report only what is confirmed unless you are explicitly asked for candidates.',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: {
+            type: 'string',
+            enum: ['confirmed', 'candidate', 'dropped', 'all'],
+            description: 'Which to return. Defaults to confirmed, which is what a report may contain.',
+          },
+        },
+      },
+    },
+    run: async (a, _signal, opts) => {
+      const { id, userId } = engagementOf(opts);
+      const all = await findingsOfEngagement(userId, id);
+      const want = String(a.status || 'confirmed');
+      const list = want === 'all' ? all : all.filter((f) => f.status === want);
+      return {
+        engagement: id,
+        asked: want,
+        counts: { confirmed: all.filter((f) => f.status === 'confirmed').length, candidate: all.filter((f) => f.status === 'candidate').length, dropped: all.filter((f) => f.status === 'dropped').length },
+        findings: list.map((f) => ({
+          id: f.id,
+          status: f.status,
+          reproductions: f.votes,
+          target: f.target,
+          technique: f.technique,
+          title: f.title,
+          summary: f.summary,
+          severity: f.severity,
+          evidence: f.evidence,
+          impact: f.impact,
+          remediation: f.remediation,
+          ...(f.status === 'dropped' ? { droppedBecause: f.droppedWhy } : {}),
+        })),
+        note: list.length
+          ? 'Write about these and nothing else. A finding that is not here was not proved.'
+          : want === 'confirmed' && all.length
+            ? 'Nothing is confirmed yet. There are candidates — say so plainly rather than reporting them as findings.'
+            : 'No findings in this engagement. Say so; do not fill the gap.',
+      };
+    },
+  },
+
+  {
+    label: 'Read the attack path',
+    category: 'security',
+    def: {
+      name: 'attack_path',
+      description:
+        'The routes recorded for this engagement: which step led to which, and which of them were proved. Use it to write the path section of a report, or to see what a new foothold now reaches. ' +
+        'A route with one unproven link is a hypothesis, and is returned as one.',
+      parameters: {
+        type: 'object',
+        properties: {
+          provenOnly: { type: 'boolean', description: 'Only routes where every link was proved. Defaults to true.' },
+        },
+      },
+    },
+    run: async (a, _signal, opts) => {
+      const { id, userId } = engagementOf(opts);
+      const provenOnly = a.provenOnly === undefined ? true : !!a.provenOnly;
+      const [steps, routes] = await Promise.all([stepsOf(id), attackPaths(id, { provenOnly })]);
+      void userId;
+      return {
+        engagement: id,
+        steps: steps.map((st) => ({ from: st.src, to: st.dst, technique: st.technique, proven: st.proven, severity: st.severity, findingId: st.findingId })),
+        paths: routes.map((r) => ({ hops: r.steps.length, proven: r.proven, severity: r.severity, route: r.steps.map((st) => `${st.src} --${st.technique}--> ${st.dst}`) })),
+        note: routes.length
+          ? provenOnly
+            ? 'Every route here was proved end to end.'
+            : 'Some of these contain links that were not proved. Label those as hypotheses.'
+          : 'No route recorded. Record one with record_attack_step as you prove each hop.',
+      };
+    },
+  },
+
 ];

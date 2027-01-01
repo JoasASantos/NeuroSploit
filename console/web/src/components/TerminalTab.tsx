@@ -99,7 +99,7 @@ export function TerminalTab({ runId, visible }: { runId: string; visible: boolea
           {cwd ? cwd.dir : 'Connecting…'}
         </span>
         {cwd && <span className="shrink-0 text-ink-500">· {cwd.why}</span>}
-        <div className="ml-auto flex items-center gap-0.5">
+        <div className="ms-auto flex items-center gap-0.5">
           {cwd && (
             <button title="Copy folder path" onClick={() => navigator.clipboard.writeText(cwd.dir).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded hover:text-ink-50 hover:bg-edge/[0.06]">
               <Copy className="size-3.5" />

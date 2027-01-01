@@ -70,7 +70,7 @@ export function WorkflowsPage() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.04 }}
                 onClick={() => create(t)}
-                className="flex flex-col items-start justify-start text-left rounded-xl border border-edge/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-acc-400/25 p-4 transition group"
+                className="flex flex-col items-start justify-start text-start rounded-xl border border-edge/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-acc-400/25 p-4 transition group"
               >
                 <div className="size-8 rounded-lg bg-acc-400/10 grid place-items-center mb-3 group-hover:bg-acc-400/20 transition">
                   <I className="size-4 text-acc-300" />
@@ -189,7 +189,7 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
                 {spaces.map((s) => (
                   <button
                     key={s.id}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-edge/5 text-left"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-edge/5 text-start"
                     onClick={() => {
                       close();
                       copyToSpace('workflow', w.id, s);
@@ -217,7 +217,7 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
             <TI className="size-3" /> {w.trigger?.mode || 'manual'}
           </span>
           {w.lastRun && <StatusBadge status={w.lastRun.status} />}
-          <span className="ml-auto">{w.lastRun ? `${fmtTokens(w.lastRun.tokensIn + w.lastRun.tokensOut)} tok · ` : ''}{timeAgo(w.updatedAt)}</span>
+          <span className="ms-auto">{w.lastRun ? `${fmtTokens(w.lastRun.tokensIn + w.lastRun.tokensOut)} tok · ` : ''}{timeAgo(w.updatedAt)}</span>
         </div>
       </div>
     </div>

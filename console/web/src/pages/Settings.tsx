@@ -76,7 +76,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
   return (
     <div className="h-full flex">
       {/* tab sidebar */}
-      <div className="w-[220px] shrink-0 border-r border-edge/[0.05] bg-ink-900/50 py-6 px-3 space-y-0.5 overflow-y-auto">
+      <div className="w-[220px] shrink-0 border-e border-edge/[0.05] bg-ink-900/50 py-6 px-3 space-y-0.5 overflow-y-auto">
         <div className="text-[11px] uppercase tracking-[0.12em] text-ink-500 px-2.5 mb-3 font-medium">Settings</div>
         {tabs.map((t) => (
           <button

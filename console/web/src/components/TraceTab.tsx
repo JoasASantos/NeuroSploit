@@ -79,7 +79,7 @@ export function TraceTab({ runId, live }: { runId: string; live: boolean }) {
         {FILTERS.map((f) => (
           <button key={f.id} onClick={() => setFilter(f.id)} className={clsx('h-7 px-2.5 rounded-md text-[12px]', filter === f.id ? 'bg-edge/[0.08] text-ink-50' : 'text-ink-300 hover:text-ink-50')}>{f.label}</button>
         ))}
-        <span className="ml-auto text-[11.5px] text-ink-400 tabular-nums">{fmtDuration(total)}</span>
+        <span className="ms-auto text-[11.5px] text-ink-400 tabular-nums">{fmtDuration(total)}</span>
       </div>
       <div className="border-y border-edge/[0.05] divide-y divide-edge/[0.03]">
         {rows.map(({ s, depth, kids }) => {
@@ -102,7 +102,7 @@ export function TraceTab({ runId, live }: { runId: string; live: boolean }) {
                 <div className="relative h-2 rounded-full bg-edge/[0.03]">
                   <div className={clsx('absolute h-full rounded-full', s.status === 'error' ? 'bg-bad' : KIND[s.kind].bar, !s.ended && 'animate-pulse')} style={{ left: `${((s.started - from) / total) * 100}%`, width: `max(3px, ${width * 100}%)`, maxWidth: `${100 - ((s.started - from) / total) * 100}%` }} />
                 </div>
-                <span className="text-[11.5px] text-ink-400 text-right tabular-nums">{fmtDuration((s.ended ?? now) - s.started)}</span>
+                <span className="text-[11.5px] text-ink-400 text-end tabular-nums">{fmtDuration((s.ended ?? now) - s.started)}</span>
               </div>
               {open && <Details s={s} from={from} />}
             </div>

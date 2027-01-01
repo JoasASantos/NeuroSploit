@@ -304,7 +304,7 @@ function ServerList({
         <div className="h-44 shrink-0 border-t border-edge/[0.06] flex flex-col min-h-0">
           <div className="h-7 flex items-center px-3 text-[11px] text-ink-400 shrink-0">
             {logsOf} · {watched?.status || 'stopped'}
-            <button onClick={() => setLogsOf(null)} className="ml-auto hover:text-ink-100">Hide</button>
+            <button onClick={() => setLogsOf(null)} className="ms-auto hover:text-ink-100">Hide</button>
           </div>
           <pre className="flex-1 min-h-0 overflow-auto px-3 pb-2 text-[11px] leading-relaxed font-mono text-ink-200 whitespace-pre-wrap">{logs.join('\n') || 'No output yet.'}</pre>
         </div>

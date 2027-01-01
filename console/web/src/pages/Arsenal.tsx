@@ -469,7 +469,7 @@ export function ArsenalPage() {
                           {a.path} · {size(a.size)} · sha256 {a.sha256.slice(0, 16)}…
                         </div>
                       </div>
-                      <div className="hidden shrink-0 text-right text-[11px] text-ink-500 sm:block">used {when(a.usedAt)}</div>
+                      <div className="hidden shrink-0 text-end text-[11px] text-ink-500 sm:block">used {when(a.usedAt)}</div>
                       <button onClick={() => del('arsenal', a.id, a.name)} title="Remove" className="shrink-0 rounded-md p-1.5 text-ink-500 opacity-0 transition hover:bg-bad/10 hover:text-bad group-hover:opacity-100">
                         <Trash2 className="size-4" />
                       </button>
@@ -530,7 +530,7 @@ export function ArsenalPage() {
                         {s.note ? ` · ${s.note}` : ''}
                       </div>
                     </div>
-                    <div className="hidden shrink-0 text-right text-[11px] text-ink-500 sm:block">used {when(s.usedAt)}</div>
+                    <div className="hidden shrink-0 text-end text-[11px] text-ink-500 sm:block">used {when(s.usedAt)}</div>
                     <button onClick={() => del('vault', s.id, s.name)} title="Remove" className="shrink-0 rounded-md p-1.5 text-ink-500 opacity-0 transition hover:bg-bad/10 hover:text-bad group-hover:opacity-100">
                       <Trash2 className="size-4" />
                     </button>

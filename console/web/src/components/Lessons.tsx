@@ -138,7 +138,7 @@ export function LessonManager() {
         <div className="flex gap-2">
           <div className="relative flex-1 min-w-0">
             <Search className="size-3.5 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input className="field !pl-9" value={q} onChange={(e) => go(() => setQ(e.target.value))} placeholder="Search rules" aria-label="Search rules" />
+            <input className="field !ps-9" value={q} onChange={(e) => go(() => setQ(e.target.value))} placeholder="Search rules" aria-label="Search rules" />
           </div>
           {places.length > 1 && <Select className="w-52 shrink-0" value={at} onChange={(v) => go(() => setPlace(v))} options={[{ value: '', label: 'All places' }, ...places.map(([k, p]) => ({ value: k, label: `${p.label} (${p.n})` }))]} />}
         </div>
@@ -175,7 +175,7 @@ export function LessonManager() {
               return (
                 <li key={l.id} className={clsx('group flex items-start gap-3 px-3 py-2.5', picked.has(l.id) ? 'bg-acc-400/[0.06]' : 'hover:bg-edge/[0.02]')}>
                   <input type="checkbox" className="size-3.5 mt-[3px] accent-acc-400 cursor-pointer shrink-0" checked={picked.has(l.id)} aria-label={`Select: ${l.text}`} onChange={() => toggle(l.id)} />
-                  <button type="button" aria-expanded={full} onClick={() => setOpen(full ? null : l.id)} className="min-w-0 flex-1 text-left">
+                  <button type="button" aria-expanded={full} onClick={() => setOpen(full ? null : l.id)} className="min-w-0 flex-1 text-start">
                     <div className={clsx('text-[13px] text-ink-50 leading-snug break-words', !full && 'line-clamp-2')}>{l.text}</div>
                     <div className={clsx('text-[11.5px] text-ink-400 mt-1', !full && 'truncate')}>
                       {l.leftOut && <span className="text-warn">Not being read · </span>}{where(l)}{full && ` · ${timeAgo(l.createdAt)}`}

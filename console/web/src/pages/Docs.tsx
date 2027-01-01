@@ -38,7 +38,7 @@ const heading = (Tag: 'h2' | 'h3') => ({ children }: { children?: ReactNode }) =
   return (
     <Tag id={id} className="group scroll-mt-20">
       {children}
-      <a href={`#${id}`} className="ml-2 opacity-0 group-hover:opacity-60 text-ink-500 no-underline" aria-label="Link to this section">#</a>
+      <a href={`#${id}`} className="ms-2 opacity-0 group-hover:opacity-60 text-ink-500 no-underline" aria-label="Link to this section">#</a>
     </Tag>
   );
 };
@@ -82,16 +82,16 @@ export function DocsPage() {
     <div className="h-full overflow-y-auto bg-ink-950" id="doc-scroll">
       <header className="sticky top-0 z-10 h-14 border-b border-edge/[0.06] bg-ink-950/90 backdrop-blur flex items-center gap-4 px-5">
         <Link to="/docs" className="flex items-center gap-2"><Logo /><span className="text-[13px] text-ink-400 font-medium">Docs</span></Link>
-        <div className="relative ml-auto w-full max-w-sm">
+        <div className="relative ms-auto w-full max-w-sm">
           <Search className="size-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the docs" className="field !pl-8 !h-9 !text-[13px] w-full" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the docs" className="field !ps-8 !h-9 !text-[13px] w-full" />
           {results.length > 0 && (
             <div className="absolute top-11 left-0 right-0 rounded-xl border border-edge/[0.08] bg-ink-850 shadow-2xl p-1.5 max-h-[60vh] overflow-y-auto">
               {results.map((r) => (
                 <button
                   key={r.slug + r.snippet}
                   onClick={() => { setQ(''); nav(`/docs/${r.slug}${r.section ? `#${slugify(r.section)}` : ''}`); }}
-                  className="w-full text-left rounded-lg px-3 py-2 hover:bg-edge/[0.05]"
+                  className="w-full text-start rounded-lg px-3 py-2 hover:bg-edge/[0.05]"
                 >
                   <div className="text-[12.5px] text-ink-100 font-medium">{titleOf(r.slug)}{r.section ? <span className="text-ink-400 font-normal"> · {r.section}</span> : null}</div>
                   <div className="text-[11.5px] text-ink-400 truncate">…{r.snippet}…</div>
@@ -104,7 +104,7 @@ export function DocsPage() {
       </header>
 
       <div id="doc-top" className="max-w-[1240px] mx-auto flex gap-10 px-5">
-        <nav className="hidden md:block w-[220px] shrink-0 sticky top-14 self-start max-h-[calc(100vh-3.5rem)] overflow-y-auto py-8 pr-2">
+        <nav className="hidden md:block w-[220px] shrink-0 sticky top-14 self-start max-h-[calc(100vh-3.5rem)] overflow-y-auto py-8 pe-2">
           {GROUPS.map((g) => (
             <div key={g.title} className="mb-6">
               <div className="text-[11px] uppercase tracking-[0.12em] text-ink-500 font-medium mb-2 px-2">{g.title}</div>
@@ -133,7 +133,7 @@ export function DocsPage() {
           {text && (prev || next) && (
             <div className="max-w-[760px] mt-14 pt-6 border-t border-edge/[0.06] flex justify-between gap-4">
               {prev ? <Link to={`/docs/${prev}`} className="rounded-xl border border-edge/[0.08] px-4 py-3 hover:border-acc-400/30 transition"><div className="text-[11px] text-ink-500">Previous</div><div className="text-[13.5px] text-ink-100">{titleOf(prev)}</div></Link> : <span />}
-              {next ? <Link to={`/docs/${next}`} className="rounded-xl border border-edge/[0.08] px-4 py-3 text-right hover:border-acc-400/30 transition"><div className="text-[11px] text-ink-500">Next</div><div className="text-[13.5px] text-ink-100">{titleOf(next)}</div></Link> : <span />}
+              {next ? <Link to={`/docs/${next}`} className="rounded-xl border border-edge/[0.08] px-4 py-3 text-end hover:border-acc-400/30 transition"><div className="text-[11px] text-ink-500">Next</div><div className="text-[13.5px] text-ink-100">{titleOf(next)}</div></Link> : <span />}
             </div>
           )}
         </main>

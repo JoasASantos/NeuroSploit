@@ -20,7 +20,11 @@ Object.defineProperty(globalThis, 'navigator', { value: { languages: [] }, confi
 
 const i18n = await import('../src/lib/i18n.ts');
 await import('../src/lib/i18n/pt-BR.ts');
+await import('../src/lib/i18n/es.ts');
+await import('../src/lib/i18n/zh.ts');
+await import('../src/lib/i18n/ja.ts');
 await import('../src/lib/i18n/ru.ts');
+await import('../src/lib/i18n/ar.ts');
 
 beforeEach(() => {
   store.clear();
@@ -30,7 +34,7 @@ beforeEach(() => {
 test('every shipped catalogue parses and registers something', () => {
   // Importing them above is most of this test: a catalogue that does not parse takes the whole app
   // down at start-up, and a catalogue that parses but registers nothing is a silent no-op.
-  for (const code of ['pt-BR', 'ru']) {
+  for (const code of ['pt-BR', 'es', 'zh', 'ja', 'ru', 'ar']) {
     i18n.setLanguage(code);
     assert.notEqual(i18n.t('Engagements'), 'Engagements', `${code} did not register`);
   }
@@ -67,8 +71,8 @@ test('placeholders are filled after the lookup, so a translator may move them', 
 });
 
 test('the choice survives a reload', () => {
-  i18n.setLanguage('ru');
-  assert.equal(store.get('ns.language'), 'ru');
+  i18n.setLanguage('ja');
+  assert.equal(store.get('ns.language'), 'ja');
 });
 
 test('every catalogue translates only strings the app actually uses', async () => {
@@ -90,7 +94,7 @@ test('every catalogue translates only strings the app actually uses', async () =
   walk(root);
   const source = files.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
 
-  for (const code of ['pt-BR', 'ru']) {
+  for (const code of ['pt-BR', 'es', 'zh', 'ja', 'ru', 'ar']) {
     const text = fs.readFileSync(path.join(root, 'lib', 'i18n', `${code}.ts`), 'utf8');
     // The keys: either a bare identifier or a quoted string, before a colon at the start of a line.
     const keys = [...text.matchAll(/^\s{2}(?:'((?:[^'\\]|\\.)*)'|([A-Za-z][\w]*)):/gm)].map((m) => m[1] ?? m[2]);
@@ -102,4 +106,23 @@ test('every catalogue translates only strings the app actually uses', async () =
     });
     assert.deepEqual(unused, [], `${code} translates strings the app never shows: ${unused.join(' | ')}`);
   }
+});
+
+test('Arabic turns the page around, and every other language turns it back', () => {
+  i18n.setLanguage('ar');
+  assert.equal((globalThis as any).document.documentElement.dir, 'rtl');
+  assert.equal((globalThis as any).document.documentElement.lang, 'ar');
+
+  // Not sticky: leaving Arabic must restore the direction, or the next language renders mirrored.
+  i18n.setLanguage('ja');
+  assert.equal((globalThis as any).document.documentElement.dir, 'ltr');
+  i18n.setLanguage('en');
+  assert.equal((globalThis as any).document.documentElement.dir, 'ltr');
+});
+
+test('all seven languages are offered, and only one is right to left', () => {
+  assert.deepEqual(i18n.LANGUAGES.map((l) => l.code), ['en', 'pt-BR', 'es', 'zh', 'ja', 'ru', 'ar']);
+  assert.deepEqual(i18n.LANGUAGES.filter((l) => l.rtl).map((l) => l.code), ['ar']);
+  // English is the fallback, so it never carries a note about being incomplete.
+  assert.equal(i18n.LANGUAGES[0].note, undefined);
 });

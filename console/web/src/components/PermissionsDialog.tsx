@@ -46,7 +46,7 @@ export function PermissionsDialog({ open, current, initial, canFull, onClose, on
     >
       <Icon className={clsx('size-5 mt-0.5 shrink-0', value === 'full' ? 'text-red-300' : 'text-acc-300')} />
       <div className="min-w-0">
-        <div className="text-[13.5px] font-medium text-ink-50">{title}{current === value && <span className="ml-2 text-[11px] text-ink-400">current</span>}</div>
+        <div className="text-[13.5px] font-medium text-ink-50">{title}{current === value && <span className="ms-2 text-[11px] text-ink-400">current</span>}</div>
         <div className="text-[12px] text-ink-300 mt-0.5 leading-relaxed">{text}</div>
       </div>
     </button>
@@ -81,7 +81,7 @@ export function PermissionsDialog({ open, current, initial, canFull, onClose, on
           <label className="flex gap-2.5 items-start rounded-lg bg-red-500/[0.08] border border-red-400/30 px-3 py-2.5 text-[12px] text-red-100 cursor-pointer">
             <input type="checkbox" className="mt-0.5" checked={ok} onChange={(e) => setOk(e.target.checked)} />
             <span>
-              <TriangleAlert className="inline size-3.5 -mt-0.5 mr-1" />
+              <TriangleAlert className="inline size-3.5 -mt-0.5 me-1" />
               I understand the agents in this chat can read, change and delete any of my files and run any program, without asking. It applies to this chat's next runs, its schedule and resumes, until I set it back with /permissions project.
             </span>
           </label>

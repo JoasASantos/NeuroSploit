@@ -18,7 +18,7 @@ export function ConnectAgent({ secret }: { secret: string }) {
         <Segmented value={app} onChange={setApp} options={[{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }]} />
       </div>
       <div className="relative">
-        <pre className="rounded-lg border border-edge/[0.06] bg-ink-900 p-3 pr-10 text-[11.5px] font-mono text-ink-200 whitespace-pre-wrap break-all">{command}</pre>
+        <pre className="rounded-lg border border-edge/[0.06] bg-ink-900 p-3 pe-10 text-[11.5px] font-mono text-ink-200 whitespace-pre-wrap break-all">{command}</pre>
         <IconButton className="absolute top-1.5 right-1.5" title="Copy command" aria-label="Copy command" onClick={() => copyText(command, 'Command copied')}><Copy className="size-3.5" /></IconButton>
       </div>
       <p className="text-[11.5px] text-ink-500">Run it in a terminal on the machine where the agent runs. The command contains the key.</p>

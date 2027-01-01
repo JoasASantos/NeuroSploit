@@ -92,13 +92,13 @@ export function UsagePage() {
           <div className="px-5 pt-4 pb-3 text-[13.5px] font-medium text-ink-50">By model</div>
           <table className="w-full text-[12.5px]">
             <thead>
-              <tr className="text-left text-ink-400 border-y border-edge/[0.05]">
+              <tr className="text-start text-ink-400 border-y border-edge/[0.05]">
                 <th className="font-medium px-5 py-2">Model</th>
                 <th className="font-medium px-5 py-2 w-[34%]" />
-                <th className="font-medium px-5 py-2 text-right">Calls</th>
-                <th className="font-medium px-5 py-2 text-right">Input</th>
-                <th className="font-medium px-5 py-2 text-right" title="Share of input served from the provider's prompt cache">Cached</th>
-                <th className="font-medium px-5 py-2 text-right">Output</th>
+                <th className="font-medium px-5 py-2 text-end">Calls</th>
+                <th className="font-medium px-5 py-2 text-end">Input</th>
+                <th className="font-medium px-5 py-2 text-end" title="Share of input served from the provider's prompt cache">Cached</th>
+                <th className="font-medium px-5 py-2 text-end">Output</th>
               </tr>
             </thead>
             <tbody>
@@ -114,10 +114,10 @@ export function UsagePage() {
                       <div className="bg-acc-300" style={{ width: `${(m.output / modelMax) * 100}%` }} />
                     </div>
                   </td>
-                  <td className="px-5 text-right font-mono text-ink-300">{m.calls}</td>
-                  <td className="px-5 text-right font-mono text-ink-200">{m.input.toLocaleString()}</td>
-                  <td className="px-5 text-right font-mono text-ink-400">{m.cached ? `${Math.round((m.cached / Math.max(1, m.input)) * 100)}%` : '—'}</td>
-                  <td className="px-5 text-right font-mono text-ink-200">{m.output.toLocaleString()}</td>
+                  <td className="px-5 text-end font-mono text-ink-300">{m.calls}</td>
+                  <td className="px-5 text-end font-mono text-ink-200">{m.input.toLocaleString()}</td>
+                  <td className="px-5 text-end font-mono text-ink-400">{m.cached ? `${Math.round((m.cached / Math.max(1, m.input)) * 100)}%` : '—'}</td>
+                  <td className="px-5 text-end font-mono text-ink-200">{m.output.toLocaleString()}</td>
                 </tr>
               ))}
               {s && !s.byModel.length && (

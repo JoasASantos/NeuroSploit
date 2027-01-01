@@ -59,7 +59,7 @@ function Row({ f }: { f: Finding }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="border border-edge/[0.07] rounded-lg bg-ink-850/60 overflow-hidden">
-      <button onClick={() => setOpen(!open)} className="w-full flex items-start gap-2.5 px-3 py-2.5 text-left hover:bg-edge/[0.02] transition">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-start gap-2.5 px-3 py-2.5 text-start hover:bg-edge/[0.02] transition">
         <ChevronRight className={clsx('size-3.5 text-ink-400 mt-0.5 shrink-0 transition', open && 'rotate-90')} />
         <SeverityChip severity={f.severity} />
         <span className="min-w-0 flex-1">
@@ -74,7 +74,7 @@ function Row({ f }: { f: Finding }) {
         </span>
       </button>
       {open && (
-        <div className="px-3 pb-3 pt-0 pl-[34px] space-y-2.5 text-[12px] text-ink-200">
+        <div className="px-3 pb-3 pt-0 ps-[34px] space-y-2.5 text-[12px] text-ink-200">
           {f.summary && <p className="leading-relaxed">{f.summary}</p>}
           {f.evidence ? (
             <div>

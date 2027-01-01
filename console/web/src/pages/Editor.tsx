@@ -290,7 +290,7 @@ function Editor() {
                   <StatusBadge status={r.status} />
                   <span className="text-[11.5px] text-ink-300 truncate flex-1">{r.input || r.trigger}</span>
                   <span className="font-mono text-[10.5px] text-ink-400">{fmtTokens(r.tokensIn + r.tokensOut)}</span>
-                  <span className="text-[10.5px] text-ink-400 w-14 text-right">{timeAgo(r.startedAt)}</span>
+                  <span className="text-[10.5px] text-ink-400 w-14 text-end">{timeAgo(r.startedAt)}</span>
                 </button>
               ))}
               {!runs.length && <div className="text-[12px] text-ink-400 p-4 text-center">No runs yet</div>}
@@ -352,7 +352,7 @@ function Editor() {
 
         {/* inspector */}
         {selNode && !building && (
-          <div className="w-[370px] shrink-0 border-l border-edge/[0.06] bg-ink-900">
+          <div className="w-[370px] shrink-0 border-s border-edge/[0.06] bg-ink-900">
             <Inspector
               key={selNode.id}
               node={selNode as unknown as GraphNode}
@@ -427,7 +427,7 @@ function Palette({ onAdd, onLayout }: { onAdd: (t: NodeType) => void; onLayout: 
             }}
             onClick={() => onAdd(t)}
             title={m.hint}
-            className="group flex items-center gap-2.5 h-9 pl-2 pr-3 rounded-lg hover:bg-edge/[0.06] text-left cursor-grab active:cursor-grabbing"
+            className="group flex items-center gap-2.5 h-9 ps-2 pe-3 rounded-lg hover:bg-edge/[0.06] text-start cursor-grab active:cursor-grabbing"
           >
             <span className="size-6 rounded-md grid place-items-center" style={{ background: m.color + '1f' }}>
               <m.icon className="size-3.5" style={{ color: m.color }} />
@@ -437,7 +437,7 @@ function Palette({ onAdd, onLayout }: { onAdd: (t: NodeType) => void; onLayout: 
         );
       })}
       <div className="h-px bg-edge/[0.06] my-1" />
-      <button onClick={onLayout} className="flex items-center gap-2.5 h-9 pl-2 pr-3 rounded-lg hover:bg-edge/[0.06] text-[12.5px] text-ink-300 hover:text-ink-50">
+      <button onClick={onLayout} className="flex items-center gap-2.5 h-9 ps-2 pe-3 rounded-lg hover:bg-edge/[0.06] text-[12.5px] text-ink-300 hover:text-ink-50">
         <span className="size-6 grid place-items-center">
           <LayoutGrid className="size-3.5" />
         </span>

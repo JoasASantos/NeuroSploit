@@ -36,7 +36,7 @@ function SkillCard({ s, onClick, i }: { s: Skill; onClick: () => void; i: number
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: i * 0.03 }}
       onClick={onClick}
-      className="group relative text-left rounded-xl border border-edge/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-edge/[0.12] p-4 transition overflow-hidden flex flex-col"
+      className="group relative text-start rounded-xl border border-edge/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-edge/[0.12] p-4 transition overflow-hidden flex flex-col"
     >
       <div className="pointer-events-none absolute -right-8 -top-8 size-24 rounded-full blur-2xl opacity-20 group-hover:opacity-35 transition" style={{ background: s.color }} />
       <div className="flex items-center gap-2.5">
@@ -65,7 +65,7 @@ function SkillCard({ s, onClick, i }: { s: Skill; onClick: () => void; i: number
             <Terminal className="size-3" /> {s.scripts.length} scripts
           </span>
         )}
-        <span className="ml-auto text-[10.5px] text-ink-400">{s.uses ? `used ${s.uses}\u00d7` : 'not used yet'}</span>
+        <span className="ms-auto text-[10.5px] text-ink-400">{s.uses ? `used ${s.uses}\u00d7` : 'not used yet'}</span>
       </div>
     </motion.button>
   );
@@ -285,7 +285,7 @@ export function SkillsPage() {
                       onClick={() => toggleFold(name)}
                       title={open ? 'Hide these' : 'Show these'}
                       aria-expanded={open}
-                      className="-ml-1 grid size-6 place-items-center rounded-md text-ink-500 transition hover:bg-edge/[0.05] hover:text-ink-100"
+                      className="-ms-1 grid size-6 place-items-center rounded-md text-ink-500 transition hover:bg-edge/[0.05] hover:text-ink-100"
                     >
                       <ChevronRight className={clsx('size-4 transition-transform', open && 'rotate-90')} />
                     </button>
@@ -411,11 +411,11 @@ function SkillEditor({ value, onClose, onSaved, categories }: { value: Skill | '
         <>
           {!isNew &&
             (confirmDel ? (
-              <Button variant="danger" className="mr-auto" onClick={remove}>
+              <Button variant="danger" className="me-auto" onClick={remove}>
                 Delete /{cur?.name}
               </Button>
             ) : (
-              <Button variant="ghost" className="mr-auto !text-ink-400 hover:!text-bad" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirmDel(true)}>
+              <Button variant="ghost" className="me-auto !text-ink-400 hover:!text-bad" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirmDel(true)}>
                 Delete
               </Button>
             ))}

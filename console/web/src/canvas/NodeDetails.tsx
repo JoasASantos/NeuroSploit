@@ -177,7 +177,7 @@ function Section({ title, right, icon, children }: { title: string; right?: Reac
       <div className="flex items-center gap-1.5 mb-1.5 text-[10.5px] uppercase tracking-[0.12em] text-ink-400">
         {icon}
         {title}
-        <div className="ml-auto normal-case tracking-normal">{right}</div>
+        <div className="ms-auto normal-case tracking-normal">{right}</div>
       </div>
       {children}
     </section>
@@ -192,13 +192,13 @@ function Collapsible({ title, icon, status, meta, defaultOpen, children }: { tit
   const [open, setOpen] = useState(defaultOpen ?? false);
   return (
     <div className="rounded-xl border border-edge/[0.06] bg-ink-800/50 overflow-hidden">
-      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-edge/[0.02]">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 px-3 py-2 text-start hover:bg-edge/[0.02]">
         {open ? <ChevronDown className="size-3 text-ink-400" /> : <ChevronRight className="size-3 text-ink-400" />}
         {icon}
         <span className="text-[12.5px] text-ink-100 truncate">{title}</span>
         {status === 'done' && <Check className="size-3 text-ok shrink-0" />}
         {status === 'error' && <X className="size-3 text-bad shrink-0" />}
-        <span className="ml-auto font-mono text-[10.5px] text-ink-400 truncate max-w-[200px]">{meta}</span>
+        <span className="ms-auto font-mono text-[10.5px] text-ink-400 truncate max-w-[200px]">{meta}</span>
       </button>
       {open && <div className="px-3 pb-3 pt-1 border-t border-edge/[0.04]">{children}</div>}
     </div>

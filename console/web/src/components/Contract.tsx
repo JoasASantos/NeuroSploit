@@ -64,7 +64,7 @@ function Shots({ ids, shots, onOpen }: { ids: string[]; shots: Map<string, Pictu
       {list.map((p) => {
         const label = p.name.replace(/\.png$/, '').replace(/-/g, ' ');
         return (
-          <button key={p.id} type="button" onClick={() => onOpen(p)} aria-label={`Open the screenshot: ${label}`} className="group w-28 text-left">
+          <button key={p.id} type="button" onClick={() => onOpen(p)} aria-label={`Open the screenshot: ${label}`} className="group w-28 text-start">
             <img src={p.url} alt="" loading="lazy" className="h-[70px] w-28 rounded-md border border-edge/[0.1] bg-white object-cover object-top group-hover:border-acc-300" />
             <span className="mt-1 block truncate text-[11px] text-ink-400">{label}</span>
           </button>
@@ -132,7 +132,7 @@ export function DeliveryTab({ run, graph, onOpenFiles }: { run: RunState; graph:
       <div className="mt-3 rounded-xl border border-edge/[0.07] overflow-hidden">
         <div className="hidden md:grid grid-cols-2 bg-edge/[0.02] border-b border-edge/[0.06] text-[11.5px] text-ink-400">
           <div className="px-4 py-2">Asked</div>
-          <div className="px-4 py-2 border-l border-edge/[0.06]">Delivered</div>
+          <div className="px-4 py-2 border-s border-edge/[0.06]">Delivered</div>
         </div>
         <ul className="divide-y divide-edge/[0.06]">
           {rows.map((i) => {
@@ -140,11 +140,11 @@ export function DeliveryTab({ run, graph, onOpenFiles }: { run: RunState; graph:
             return (
               <li key={i.id} className="grid md:grid-cols-2">
                 <div className="min-w-0 px-4 py-3">
-                  <div className="text-[13.5px] text-ink-50 break-words">{i.requirement && <span className="mr-2 font-mono text-[11px] text-ink-400">{i.requirement}</span>}{i.title}</div>
+                  <div className="text-[13.5px] text-ink-50 break-words">{i.requirement && <span className="me-2 font-mono text-[11px] text-ink-400">{i.requirement}</span>}{i.title}</div>
                   <div className="text-[11.5px] text-ink-400 mt-0.5">{KIND_LABEL[i.kind]}{i.optional ? ' · optional' : ''}</div>
-                  {i.criteria.length > 0 && <ul className="mt-1.5 list-disc pl-4 text-[12px] text-ink-300 space-y-0.5">{i.criteria.map((c, k) => <li key={k}>{c}</li>)}</ul>}
+                  {i.criteria.length > 0 && <ul className="mt-1.5 list-disc ps-4 text-[12px] text-ink-300 space-y-0.5">{i.criteria.map((c, k) => <li key={k}>{c}</li>)}</ul>}
                 </div>
-                <div className="min-w-0 px-4 py-3 md:border-l border-edge/[0.06]">
+                <div className="min-w-0 px-4 py-3 md:border-s border-edge/[0.06]">
                   <div className={clsx('flex items-center gap-1.5 text-[13px] font-medium', g.cls)}><StatusMark status={i.status} />{i.status === 'checking' ? 'Checking…' : i.status === 'pending' ? 'Checked at the end' : g.label}</div>
                   {i.status === 'met' && i.proof && <div className="mt-1 text-[12px] text-ink-300">{PROOF_TEXT[i.proof]}</div>}
                   {i.missing && <div className="mt-1 text-[12.5px] text-bad break-words">{i.missing}</div>}
@@ -152,7 +152,7 @@ export function DeliveryTab({ run, graph, onOpenFiles }: { run: RunState; graph:
                   {i.shots && <Shots ids={i.shots} shots={shots} onOpen={setOpen} />}
                   <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-ink-400">
                     {(i.files?.length ? i.files : i.path ? [i.path] : []).map((f) => (
-                      <button key={f} onClick={onOpenFiles} className="font-mono hover:text-ink-100 break-all text-left">{f}</button>
+                      <button key={f} onClick={onOpenFiles} className="font-mono hover:text-ink-100 break-all text-start">{f}</button>
                     ))}
                     {i.step && <span>made by {graph.nodes.find((n) => n.id === i.step)?.data.label || 'a removed step'}</span>}
                   </div>
@@ -184,7 +184,7 @@ export function ContractPreview({ workflowId, initial, graph, items }: { workflo
       <div className="flex items-center text-[11px] text-ink-400">
         You will get
         {workflowId && (
-          <button onClick={() => setEditing(true)} className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-ink-100 hover:bg-edge/[0.05]">
+          <button onClick={() => setEditing(true)} className="ms-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-ink-100 hover:bg-edge/[0.05]">
             <Pencil className="size-3" /> Edit
           </button>
         )}
@@ -193,7 +193,7 @@ export function ContractPreview({ workflowId, initial, graph, items }: { workflo
         {list.map((d) => (
           <li key={d.id} title={d.criteria.join('\n') || KIND_HINT[d.kind]} className="flex items-start gap-2 text-[12.5px] text-ink-100">
             <span className="mt-[3px] shrink-0"><StatusMark status={status.get(d.id) || 'pending'} /></span>
-            <span className="min-w-0">{d.requirement && <span className="mr-1.5 font-mono text-[11px] text-ink-400">{d.requirement}</span>}{d.title}{d.optional && <span className="text-ink-500"> (optional)</span>}</span>
+            <span className="min-w-0">{d.requirement && <span className="me-1.5 font-mono text-[11px] text-ink-400">{d.requirement}</span>}{d.title}{d.optional && <span className="text-ink-500"> (optional)</span>}</span>
           </li>
         ))}
       </ul>

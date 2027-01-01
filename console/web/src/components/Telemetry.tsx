@@ -80,7 +80,7 @@ export function Telemetry() {
       <div className="flex items-center gap-3 pt-1">
         <label className="flex items-center gap-3 text-[13px] text-ink-100 cursor-pointer"><Toggle checked={s.enabled} onChange={(enabled) => save({ enabled, ...(url !== s.url ? { url } : {}) }, enabled ? 'New runs are sent' : 'Nothing more is sent')} /> Send traces</label>
         <Button size="sm" loading={testing} disabled={!url.trim()} onClick={test}>Test connection</Button>
-        <span className="ml-auto text-[11.5px] text-ink-400">{s.sentAt ? `Last sent ${fmtDate(s.sentAt)}` : 'Nothing sent yet'}{s.waiting > 0 && `, ${s.waiting} waiting`}</span>
+        <span className="ms-auto text-[11.5px] text-ink-400">{s.sentAt ? `Last sent ${fmtDate(s.sentAt)}` : 'Nothing sent yet'}{s.waiting > 0 && `, ${s.waiting} waiting`}</span>
       </div>
       {s.error && <div className="text-[12px] text-bad">{s.error}. NeuroSploit keeps trying for a day.</div>}
     </section>
