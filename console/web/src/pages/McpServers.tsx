@@ -3,7 +3,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, ExternalLink, KeyRound
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useApp } from '@/lib/store';
-import type { McpAuth, McpConfig, McpPreset, McpServer, McpTransport } from '@/lib/types';
+import type { McpAuth, McpConfig, McpPreset, McpServer, McpTransport, PresetGroup } from '@/lib/types';
 import { PageHeader } from '@/components/Shell';
 import { McpLogo } from '@/components/logos';
 import { McpGenerator } from '@/components/McpGenerator';
@@ -15,15 +15,17 @@ const AUTH_LABEL: Record<McpAuth, string> = { none: 'No auth', bearer: 'Token', 
 export function McpServersPage() {
   const [servers, setServers] = useState<McpServer[] | null>(null);
   const [presets, setPresets] = useState<McpPreset[]>([]);
+  const [groups, setGroups] = useState<PresetGroup[]>([]);
   const [hostExec, setHostExec] = useState(false);
   const [editing, setEditing] = useState<{ preset?: McpPreset; server?: McpServer } | null>(null);
   const [making, setMaking] = useState(false);
   const refreshTools = useApp((s) => s.refreshTools);
 
   const load = useCallback(async () => {
-    const [list, meta] = await Promise.all([api.get<McpServer[]>('/mcp/servers'), api.get<{ presets: McpPreset[]; hostExec: boolean }>('/mcp/presets')]);
+    const [list, meta] = await Promise.all([api.get<McpServer[]>('/mcp/servers'), api.get<{ presets: McpPreset[]; groups: PresetGroup[]; hostExec: boolean }>('/mcp/presets')]);
     setServers(list);
     setPresets(meta.presets);
+    setGroups(meta.groups || []);
     setHostExec(meta.hostExec);
   }, []);
   useEffect(() => {
@@ -73,10 +75,20 @@ export function McpServersPage() {
         )}
 
         <div className="text-[11px] uppercase tracking-[0.14em] text-ink-400">Ready-made servers</div>
-        <div className="text-[12px] text-ink-400 mt-1 mb-3">Services NeuroSploit already knows how to connect: pick one, then sign in or paste its key.</div>
-        <div className="grid grid-cols-3 gap-2.5">
-          {presets.filter((p) => !p.custom).map((p) => <PresetCard key={p.key} p={p} hostExec={hostExec} onPick={() => setEditing({ preset: p })} />)}
-        </div>
+        <div className="text-[12px] text-ink-400 mt-1 mb-3">Servers NeuroSploit already knows how to connect: pick one, then sign in or paste its key.</div>
+        {groups.map((g) => {
+          const items = presets.filter((p) => !p.custom && (p.group ?? 'tools') === g.key);
+          if (!items.length) return null;
+          return (
+            <div key={g.key} className="mb-6">
+              <div className="text-[12.5px] font-medium text-ink-100">{g.label}</div>
+              <div className="text-[12px] text-ink-400 mt-0.5 mb-2.5">{g.blurb}</div>
+              <div className="grid grid-cols-3 gap-2.5">
+                {items.map((p) => <PresetCard key={p.key} p={p} hostExec={hostExec} onPick={() => setEditing({ preset: p })} />)}
+              </div>
+            </div>
+          );
+        })}
         <div className="mt-8 rounded-2xl border border-white/[0.07] bg-ink-800/60 p-4 flex items-center gap-4">
           <div className="flex-1">
             <div className="text-[13.5px] font-medium text-ink-50">Make a server from an API <span className="text-[11px] font-normal text-ink-400 ml-1">Beta</span></div>

@@ -9,7 +9,7 @@ import { all, get, parse, run as sqlRun } from '../db.ts';
 import { roleAllows } from '../actor.ts';
 import { hostExecAllowed, isOwner, userIdOf, verifyUrl } from '../security.ts';
 import { artifactRow, artifactsOfProject, artifactsOfRun, artifactsOfSession, removeArtifact, shotsOfRun } from '../engine/artifacts.ts';
-import { createServer, deleteServer, disconnectOAuth, finishOAuth, getServer, listServers, MCP_PRESETS, publicServer, refreshTools, startOAuth, updateServer } from '../tools/mcp.ts';
+import { createServer, deleteServer, disconnectOAuth, finishOAuth, getServer, listServers, MCP_PRESETS, PRESET_GROUPS, publicServer, refreshTools, startOAuth, updateServer } from '../tools/mcp.ts';
 import { buildServer, builtFile, builtOf, draftOf, MAX_TOOLS, readApi, removeBuilt, tryServer } from '../mcpgen/generate.ts';
 import { mediaStatus } from '../tools/media.ts';
 import { canMakeImages, IMAGE_MODELS, imageCandidates, imageDoctor, imageModelLabel, imageConfig, makeImages, markImageFailure } from '../tools/image.ts';
@@ -119,7 +119,7 @@ const ServerBody = z.object({
   logo: z.string().max(300_000).regex(/^(data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+|https:\/\/\S+)$/, 'The logo must be an image upload or an https:// image URL').nullish(),
 });
 
-mcpRoutes.get('/mcp/presets', (req, res) => res.json({ presets: MCP_PRESETS, hostExec: hostExecAllowed(userIdOf(req)) }));
+mcpRoutes.get('/mcp/presets', (req, res) => res.json({ presets: MCP_PRESETS, groups: PRESET_GROUPS, hostExec: hostExecAllowed(userIdOf(req)) }));
 /** Addresses and arguments often carry a key of their own: only admins of an organization see them. */
 const hideConfig = (c: { url?: string }) => ({ url: c.url && URL.canParse(c.url) ? new URL(c.url).origin : undefined });
 mcpRoutes.get('/mcp/servers', (req, res) => res.json(listServers(userIdOf(req)).map(publicServer).map((s) => (roleAllows('admin') ? s : { ...s, config: hideConfig(s.config) }))));

@@ -154,6 +154,15 @@ export interface McpPreset {
   /** Bundled icon name. */
   logo?: string;
   custom?: boolean;
+  /** Which section of the ready-made list it belongs to. */
+  group?: 'c2' | 'tools' | 'research';
+}
+
+/** A section of the ready-made list, as the server orders them. */
+export interface PresetGroup {
+  key: 'c2' | 'tools' | 'research';
+  label: string;
+  blurb: string;
 }
 
 export interface Artifact {
