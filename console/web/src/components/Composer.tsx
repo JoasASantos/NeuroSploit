@@ -1,7 +1,7 @@
 import { CHAT_COMMANDS, type ChatCommand } from '@/lib/commands';
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUp, File, FileArchive, FileAudio, FileImage, FileSpreadsheet, FileText, Loader2, Mic, MicOff, Paperclip, Presentation, Radar, Sparkles, X, AlertTriangle, Upload as UploadIcon, AtSign, MessageSquare } from 'lucide-react';
+import { ArrowUp, File, FileArchive, FileAudio, FileImage, FileSpreadsheet, FileText, Loader2, Mic, MicOff, Paperclip, Presentation, Radar, Sparkles, X, AlertTriangle, Upload as UploadIcon, AtSign, MessageSquare, KeyRound } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { auth } from '@/lib/api';
@@ -113,12 +113,15 @@ export function Composer({
   placeholder,
   left,
   mentions = [],
+  secrets = [],
 }: {
   value: string;
   onChange: (v: string) => void;
   onSend: (text: string, attachmentIds: string[], refs: string[]) => void;
   /** File mentions stay in the text. Only chat IDs go into refs. */
   mentions?: { id: string; title: string; sub?: string; file?: boolean }[];
+  /** Vault entries, offered behind `$`. Names only: no value ever reaches this component. */
+  secrets?: { name: string; sub?: string }[];
   busy?: boolean;
   placeholder?: string;
   left?: ReactNode;
@@ -153,12 +156,20 @@ export function Composer({
   }, [argMenu, skillArgs]);
   const [hi, setHi] = useState(0);
   const [mention, setMention] = useState<{ q: string; start: number } | null>(null);
+  // `$` opens the vault. It is its own trigger rather than a section of the `@` menu because the two are
+  // substituted by different things at different moments, and the sigil is the only place that is visible.
+  const [dollar, setDollar] = useState<{ q: string; start: number } | null>(null);
   const [picked, setPicked] = useState<{ id: string; title: string }[]>([]);
   const mentionMatches = useMemo(() => {
     if (!mention) return [];
     const q = mention.q.toLowerCase();
     return mentions.filter((m) => m.title.toLowerCase().includes(q)).slice(0, 8);
   }, [mention, mentions]);
+  const dollarMatches = useMemo(() => {
+    if (!dollar) return [];
+    const q = dollar.q.toLowerCase();
+    return secrets.filter((x) => x.name.includes(q)).slice(0, 8);
+  }, [dollar, secrets]);
   const refsUsed = picked.filter((r) => value.includes(`@${r.title}`));
 
   const builtinCommands: Skill[] = useMemo(() => CHAT_COMMANDS.map((c) => ({
@@ -223,11 +234,28 @@ export function Composer({
       setSlash({ q: m[1], start: caret - m[1].length - 1 });
       setHi(0);
     } else setSlash(null);
+    const d = secrets.length ? before.match(/(?<![\w$])\$([a-z0-9][a-z0-9._-]{0,47})?$/i) : null;
+    if (d) {
+      setDollar({ q: d[1] || '', start: caret - (d[1] || '').length - 1 });
+      setHi(0);
+    } else setDollar(null);
     const a = mentions.length ? before.match(/(?:^|\s)@([^\s@]{0,300})$/) : null;
     if (a) {
       setMention({ q: a[1], start: caret - a[1].length - 1 });
       setHi(0);
     } else setMention(null);
+  };
+  const pickSecret = (x: { name: string }) => {
+    if (!dollar) return;
+    const caret = ta.current?.selectionStart ?? value.length;
+    const next = `${value.slice(0, dollar.start)}$${x.name}${value.slice(caret)}`;
+    onChange(next);
+    setDollar(null);
+    requestAnimationFrame(() => {
+      const pos = dollar.start + x.name.length + 1;
+      ta.current?.focus();
+      ta.current?.setSelectionRange(pos, pos);
+    });
   };
   const pickMention = (m: { id: string; title: string; file?: boolean }) => {
     if (!mention) return;
@@ -432,6 +460,39 @@ export function Composer({
       </AnimatePresence>
 
       <AnimatePresence>
+        {dollar && dollarMatches.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.12 }}
+            className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-edge/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
+          >
+            <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
+              <KeyRound className="size-3" /> From the vault
+              <span className="ml-auto normal-case tracking-normal">The value is put in when the command runs</span>
+            </div>
+            <div className="max-h-[260px] overflow-auto p-1">
+              {dollarMatches.map((x, i) => (
+                <button
+                  key={x.name}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    pickSecret(x);
+                  }}
+                  onMouseEnter={() => setHi(i)}
+                  className={clsx('w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left', i === hi ? 'bg-edge/[0.07]' : '')}
+                >
+                  <span className="size-6 rounded-md grid place-items-center shrink-0 bg-warn/15">
+                    <KeyRound className="size-3 text-warn" />
+                  </span>
+                  <span className="text-[12.5px] font-mono text-ink-50 truncate">${x.name}</span>
+                  {x.sub && <span className="ml-auto pl-2 text-[11px] text-ink-400 shrink-0 truncate">{x.sub}</span>}
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
         {mention && (
           <motion.div
             initial={{ opacity: 0, y: 6 }}
@@ -523,8 +584,14 @@ export function Composer({
           detectSlash(e.target.value, e.target.selectionStart);
         }}
         onClick={(e) => detectSlash(value, (e.target as HTMLTextAreaElement).selectionStart)}
-        onBlur={() => setTimeout(() => (setSlash(null), setMention(null), setArgMenu(null)), 120)}
+        onBlur={() => setTimeout(() => (setSlash(null), setMention(null), setDollar(null), setArgMenu(null)), 120)}
         onKeyDown={(e) => {
+          if (dollar && dollarMatches.length) {
+            if (e.key === 'ArrowDown') return e.preventDefault(), setHi((h) => (h + 1) % dollarMatches.length);
+            if (e.key === 'ArrowUp') return e.preventDefault(), setHi((h) => (h - 1 + dollarMatches.length) % dollarMatches.length);
+            if (e.key === 'Enter' || e.key === 'Tab') return e.preventDefault(), pickSecret(dollarMatches[hi] || dollarMatches[0]);
+          }
+          if (e.key === 'Escape' && dollar) return setDollar(null);
           if (mention && mentionMatches.length) {
             if (e.key === 'ArrowDown') return e.preventDefault(), setHi((h) => (h + 1) % mentionMatches.length);
             if (e.key === 'ArrowUp') return e.preventDefault(), setHi((h) => (h - 1 + mentionMatches.length) % mentionMatches.length);

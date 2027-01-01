@@ -7,12 +7,12 @@
  * a run reaches a target. What this file adds is the ownership check: an engagement belongs to the space it
  * was opened in, and a request from another one simply does not find it.
  */
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { userIdOf, actorIdOf, signInOf } from '../security.ts';
 import {
-  authorize, authorizationsOf, authorizationInForce, closeEngagement, createEngagement,
-  engagementBlocked, getEngagement, listEngagements, revoke, ScopeError, setScope,
+  attachLetter, authorize, authorizationsOf, authorizationInForce, closeEngagement, createEngagement,
+  engagementBlocked, getEngagement, listEngagements, MAX_LETTER, readLetter, revoke, ScopeError, setScope,
 } from '../offensive/engagement.ts';
 import { chainOf, auditPublicKey, signHead, verify } from '../offensive/audit.ts';
 
@@ -70,6 +70,28 @@ engagements.get('/engagements/:id', (req, res) => {
 engagements.patch('/engagements/:id/scope', (req, res) => {
   mine(req);
   res.json(summary(setScope(String(req.params.id), Scope.parse(req.body))));
+});
+
+/**
+ * Attach the authorization letter.
+ *
+ * The body is the document itself, so a signed PDF is not base64 inside a JSON envelope. There is no route
+ * that replaces one: a letter that can be swapped is not evidence that the work was authorized.
+ */
+engagements.post('/engagements/:id/letter', express.raw({ type: () => true, limit: MAX_LETTER }), (req, res) => {
+  const e = mine(req);
+  const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  res.json(attachLetter({ engagementId: e.id, name: String((req.query as any).name ?? 'letter'), bytes }));
+});
+
+/** The letter back, to the operator whose engagement it is. */
+engagements.get('/engagements/:id/letter', (req, res) => {
+  const e = mine(req);
+  const doc = readLetter(e.id);
+  if (!doc) return res.status(404).json({ error: e.letter ? 'The letter is recorded but missing from this machine.' : 'No letter on this engagement.' });
+  res.setHeader('content-type', 'application/octet-stream');
+  res.setHeader('content-disposition', `attachment; filename="${doc.name.replace(/"/g, '')}"`);
+  res.send(doc.bytes);
 });
 
 engagements.post('/engagements/:id/authorize', (req, res) => {

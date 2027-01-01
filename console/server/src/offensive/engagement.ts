@@ -12,7 +12,10 @@
  * authorized it and until when, and it loses that power when the window closes, with its evidence still
  * readable. There is no path in this module that gives an engagement a boundary wider than the operator's.
  */
-import { all, db, get, id as newId, now, parse, run as sqlRun } from '../db.ts';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { all, DATA_DIR, db, get, id as newId, now, parse, run as sqlRun } from '../db.ts';
 import { check, fits, narrow, scopeProblem, type Decision, type Scope } from './scope.ts';
 
 db.exec(`
@@ -33,6 +36,21 @@ CREATE TABLE IF NOT EXISTS authorizations (
 CREATE INDEX IF NOT EXISTS idx_authorizations_eng ON authorizations(engagement_id, created_at DESC);
 `);
 
+// The letter: the document itself, not a reference to one. Added after the first release, so it arrives as
+// columns rather than a rewrite of the table.
+for (const col of ['letter_name TEXT', 'letter_path TEXT', 'letter_sha256 TEXT', 'letter_size INTEGER', 'letter_at INTEGER'])
+  try {
+    db.exec(`ALTER TABLE engagements ADD COLUMN ${col}`);
+  } catch {
+    // It is already there. SQLite has no ADD COLUMN IF NOT EXISTS, and reading the schema back to find out
+    // costs more than letting the failure say so.
+  }
+
+/** Where the letters live: beside the data directory, never inside a run's artefacts. */
+export const LETTER_DIR = path.join(DATA_DIR, 'engagement-letters');
+/** A letter is a document, not a disk image. */
+export const MAX_LETTER = 25 * 1024 * 1024;
+
 export type State = 'draft' | 'active' | 'closed';
 
 export interface Engagement {
@@ -45,6 +63,8 @@ export interface Engagement {
   /** What this engagement actually works within: the grant, narrowed. */
   scope: Scope;
   state: State;
+  /** The authorization letter held on this machine, if one was attached. Never its contents. */
+  letter: { name: string; sha256: string; size: number; at: number } | null;
   createdAt: number;
   closedAt: number | null;
 }
@@ -78,6 +98,7 @@ const toEngagement = (r: Record<string, any>): Engagement => ({
   grant: parse<Scope>(r.grant_json, { inScope: [], outOfScope: [] }),
   scope: parse<Scope>(r.scope_json, { inScope: [], outOfScope: [] }),
   state: r.state,
+  letter: r.letter_sha256 ? { name: r.letter_name, sha256: r.letter_sha256, size: Number(r.letter_size ?? 0), at: Number(r.letter_at ?? 0) } : null,
   createdAt: r.created_at,
   closedAt: r.closed_at ?? null,
 });
@@ -129,6 +150,7 @@ export function createEngagement(o: { userId: string; name: string; objective?: 
     userId: o.userId,
     name: o.name.trim() || 'Engagement',
     objective: (o.objective ?? '').trim(),
+    letter: null,
     grant: o.grant,
     scope: narrow(o.grant, proposal),
     state: 'draft',
@@ -238,4 +260,51 @@ export function mayTouch(engagementId: string, target: string, at = now()): Deci
   const why = engagementBlocked(engagementId, at);
   if (why) return { allowed: false, why };
   return check(getEngagement(engagementId)!.scope, target);
+}
+
+// ---------------------------------------------------------------- the letter
+
+/**
+ * Attach the document that authorizes the work.
+ *
+ * It is optional: plenty of engagements are authorized by a ticket or a programme page that has no file,
+ * and `authorize()` already records that reference. What a file adds is the thing itself, kept on this
+ * machine with its hash, so that months later the record does not merely say a statement of work existed.
+ *
+ * It cannot be replaced. A letter that can be swapped is not evidence of anything — the one on file at the
+ * time the work was authorized has to be the one that is still on file. A new letter means a new
+ * engagement, which is the same rule the boundary already follows.
+ */
+export function attachLetter(o: { engagementId: string; name: string; bytes: Buffer }): Engagement {
+  const e = getEngagement(o.engagementId);
+  if (!e) throw new ScopeError('No engagement by that id.');
+  if (e.letter) throw new ScopeError('This engagement already has a letter. A letter on file cannot be swapped: close this engagement and open another.');
+  if (e.state === 'closed') throw new ScopeError('This engagement is closed.');
+  if (!o.bytes.length) throw new ScopeError('The file is empty.');
+  if (o.bytes.length > MAX_LETTER) throw new ScopeError('That file is larger than 25 MB.');
+
+  const clean = (o.name || 'letter').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^[-.]+/, '').slice(0, 120) || 'letter';
+  const sha256 = crypto.createHash('sha256').update(o.bytes).digest('hex');
+  fs.mkdirSync(LETTER_DIR, { recursive: true });
+  const file = path.join(LETTER_DIR, `${o.engagementId}-${clean}`);
+  fs.writeFileSync(file, o.bytes, { mode: 0o600 });
+
+  sqlRun(
+    'UPDATE engagements SET letter_name=?, letter_path=?, letter_sha256=?, letter_size=?, letter_at=? WHERE id=?',
+    clean, file, sha256, o.bytes.length, now(), o.engagementId,
+  );
+  return getEngagement(o.engagementId)!;
+}
+
+/** The letter itself, for the one place that hands it back: the operator downloading their own document. */
+export function readLetter(engagementId: string): { name: string; bytes: Buffer } | null {
+  const r = get('SELECT letter_name, letter_path FROM engagements WHERE id=?', engagementId);
+  if (!r?.letter_path) return null;
+  try {
+    return { name: String(r.letter_name), bytes: fs.readFileSync(String(r.letter_path)) };
+  } catch {
+    // The row says there is a letter and the disk disagrees. Saying "no letter" would quietly turn a
+    // missing document into one that was never attached; the caller reports it as missing instead.
+    return null;
+  }
 }

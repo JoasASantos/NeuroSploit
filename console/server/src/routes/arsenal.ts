@@ -1,0 +1,95 @@
+/**
+ * The operator's own files and credentials, over HTTP.
+ *
+ * Two things that look alike and are not. An artefact is a file this machine holds: the routes hand out its
+ * path, its size and its hash, and never its bytes — a 64 MB implant has no business travelling through a
+ * JSON response, and a payload read into an answer is a payload in a transcript.
+ *
+ * A secret has no route that returns it at all. Not a redacted one, not an owner-only one: the value leaves
+ * the database in exactly one place, the tool layer, at the moment a command runs. That is why there is no
+ * `GET /vault/:id/reveal` below and no query string that produces one.
+ */
+import { Router } from 'express';
+import express from 'express';
+import {
+  addArtefact,
+  addSecret,
+  ARTEFACT_KINDS,
+  type ArtefactKind,
+  cleanName,
+  listArsenal,
+  listVault,
+  MAX_ARTEFACT,
+  removeArtefact,
+  removeSecret,
+  SECRET_KINDS,
+  type SecretKind,
+} from '../offensive/arsenal.ts';
+
+export const arsenal = Router();
+
+/** Who they belong to: the space, which in an organization is the org's account, not the person's. */
+const spaceOf = (req: any): string => req.signIn?.userId || req.userId;
+
+arsenal.get('/arsenal', (req, res) => res.json({ artefacts: listArsenal(spaceOf(req)), kinds: ARTEFACT_KINDS, maxBytes: MAX_ARTEFACT }));
+
+/**
+ * Upload one artefact. The body is the file itself, and everything about it comes in the query string,
+ * so a 64 MB binary is never base64 in a JSON envelope.
+ */
+arsenal.post('/arsenal', express.raw({ type: () => true, limit: MAX_ARTEFACT }), (req, res) => {
+  const q = req.query as Record<string, string | undefined>;
+  const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (!bytes.length) return res.status(400).json({ error: 'The file is empty.' });
+  const kind = (ARTEFACT_KINDS as string[]).includes(String(q.kind)) ? (q.kind as ArtefactKind) : 'other';
+  try {
+    res.json(
+      addArtefact({
+        userId: spaceOf(req),
+        name: String(q.name ?? ''),
+        kind,
+        bytes,
+        mime: q.mime ? String(q.mime) : undefined,
+        note: q.note ? String(q.note).slice(0, 300) : undefined,
+      }),
+    );
+  } catch (e: any) {
+    res.status(400).json({ error: String(e?.message || e) });
+  }
+});
+
+arsenal.delete('/arsenal/:id', (req, res) => {
+  if (!removeArtefact(spaceOf(req), req.params.id)) return res.status(404).json({ error: 'No artefact by that id.' });
+  res.json({ ok: true });
+});
+
+/** Every secret the space holds, as everything about it except the secret. */
+arsenal.get('/vault', (req, res) => res.json({ secrets: listVault(spaceOf(req)), kinds: SECRET_KINDS }));
+
+arsenal.post('/vault', (req, res) => {
+  const b = req.body ?? {};
+  const kind = (SECRET_KINDS as string[]).includes(String(b.kind)) ? (b.kind as SecretKind) : 'password';
+  try {
+    const ref = addSecret({
+      userId: spaceOf(req),
+      name: String(b.name ?? ''),
+      kind,
+      username: b.username ? String(b.username).slice(0, 200) : undefined,
+      secret: String(b.secret ?? ''),
+      note: b.note ? String(b.note).slice(0, 300) : undefined,
+      scope: b.scope ? String(b.scope).slice(0, 200) : undefined,
+    });
+    // The answer is the reference, which has no field for a value: there is nothing here to leak back.
+    res.json(ref);
+  } catch (e: any) {
+    res.status(400).json({ error: String(e?.message || e) });
+  }
+});
+
+arsenal.delete('/vault/:id', (req, res) => {
+  if (!removeSecret(spaceOf(req), req.params.id)) return res.status(404).json({ error: 'No secret by that id.' });
+  res.json({ ok: true });
+});
+
+/** What a name would become once cleaned, so the page can show the reference before it is saved. */
+arsenal.get('/arsenal/name', (req, res) => res.json({ name: cleanName(String((req.query as any).of ?? '')) }));

@@ -1,7 +1,7 @@
 import clsx from 'clsx';
-import { CheckCircle2, CircleSlash, FileCheck2, Lock, Plus, ScrollText, ShieldAlert, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { CheckCircle2, CircleSlash, Download, FileCheck2, FileText, Lock, Plus, ScrollText, ShieldAlert, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { api, auth } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import { PageHeader } from '@/components/Shell';
 import { Button, Empty, Modal, Spinner, toast } from '@/components/ui';
@@ -31,6 +31,8 @@ interface Engagement {
   state: 'draft' | 'active' | 'closed';
   createdAt: number;
   closedAt: number | null;
+  /** The document held on this machine, if one was attached. Never its contents. */
+  letter: { name: string; sha256: string; size: number; at: number } | null;
   authorization: Authorization | null;
   /** Why it may not run right now, in the server's own words. Null when it may. */
   blocked: string | null;
@@ -157,19 +159,40 @@ function NewEngagementModal({ open, onClose, onDone }: { open: boolean; onClose:
   const [objective, setObjective] = useState('');
   const [inScope, setInScope] = useState('');
   const [outOfScope, setOutOfScope] = useState('');
+  const [letter, setLetter] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const letterInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) (setName(''), setObjective(''), setInScope(''), setOutOfScope(''));
+    if (open) (setName(''), setObjective(''), setInScope(''), setOutOfScope(''), setLetter(null));
   }, [open]);
 
-  const submit = () => {
+  const submit = async () => {
     setBusy(true);
-    api
-      .post<Engagement>('/engagements', { name, objective, grant: { inScope: lines(inScope), outOfScope: lines(outOfScope) } })
-      .then(() => (toast('Engagement opened. Record who authorized it before it can run.', 'ok'), onDone()))
-      .catch((e) => toast(e.message, 'error'))
-      .finally(() => setBusy(false));
+    try {
+      const e = await api.post<Engagement>('/engagements', { name, objective, grant: { inScope: lines(inScope), outOfScope: lines(outOfScope) } });
+      if (letter) {
+        // The engagement exists either way. A letter that fails to upload is said out loud rather than
+        // rolling back the boundary the operator just wrote.
+        const res = await fetch(`/api/engagements/${e.id}/letter?name=${encodeURIComponent(letter.name)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/octet-stream', ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}) },
+          body: letter,
+        });
+        if (!res.ok) {
+          const why = await res.json().catch(() => ({}));
+          toast(`The engagement is open, but the letter did not upload: ${why.error || res.statusText}`, 'error');
+          onDone();
+          return;
+        }
+      }
+      toast('Engagement opened. Record who authorized it before it can run.', 'ok');
+      onDone();
+    } catch (e: any) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -192,12 +215,111 @@ function NewEngagementModal({ open, onClose, onDone }: { open: boolean; onClose:
         <Field label="Out of scope" hint="An exclusion always wins. Nobody can approve past one, not even you.">
           <textarea className="field min-h-[56px] font-mono text-[12.5px]" value={outOfScope} onChange={(e) => setOutOfScope(e.target.value)} placeholder={'payments.example.com'} />
         </Field>
+        <Field label="Authorization letter (optional)" hint="The signed statement of work, order or permission-to-test, if you have the file. It cannot be replaced later — a letter that can be swapped is not evidence.">
+          <input ref={letterInput} type="file" hidden onChange={(e) => setLetter(e.target.files?.[0] ?? null)} />
+          {letter ? (
+            <div className="flex items-center gap-2 rounded-lg border border-edge/[0.08] bg-edge/[0.02] px-3 py-2">
+              <FileText className="size-4 shrink-0 text-acc-300" />
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-100">{letter.name}</span>
+              <span className="shrink-0 font-mono text-[11px] text-ink-500">{Math.max(1, Math.round(letter.size / 1024))} KB</span>
+              <button onClick={() => setLetter(null)} className="shrink-0 text-ink-400 hover:text-ink-100" title="Remove">
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => letterInput.current?.click()}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-edge/[0.12] bg-edge/[0.02] px-3 py-3 text-[12.5px] text-ink-300 transition hover:border-acc-400/40 hover:text-ink-50"
+            >
+              <Upload className="size-3.5" /> Choose a file
+            </button>
+          )}
+        </Field>
         <p className="text-[12.5px] text-ink-300 leading-relaxed">
           This is the boundary you authorize. A workflow can narrow it and can never widen it — the server
           refuses anything outside, before anyone is asked to approve.
         </p>
       </div>
     </Modal>
+  );
+}
+
+/**
+ * The authorization letter on an engagement: attach one, or see the one on file with its hash.
+ *
+ * The hash is shown because that is what makes the document evidence rather than a copy — months later
+ * the record says which bytes were on file when the work was authorized, and nothing here can swap them.
+ */
+function LetterRow({ e, onAttached }: { e: Engagement; onAttached: (e: Engagement) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const send = async (file: File) => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/engagements/${e.id}/letter?name=${encodeURIComponent(file.name)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream', ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}) },
+        body: file,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      toast('Letter attached.', 'ok');
+      onAttached(data);
+    } catch (x: any) {
+      toast(x.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const download = async () => {
+    try {
+      const res = await fetch(`/api/engagements/${e.id}/letter`, { headers: auth.token ? { authorization: `Bearer ${auth.token}` } : {} });
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as any).error || res.statusText);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = e.letter?.name || 'letter';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (x: any) {
+      toast(x.message, 'error');
+    }
+  };
+
+  return (
+    <div>
+      <div className="label mb-1.5">Authorization letter</div>
+      {e.letter ? (
+        <div className="flex items-center gap-2 rounded-lg border border-edge/[0.08] bg-edge/[0.02] px-3 py-2.5">
+          <FileText className="size-4 shrink-0 text-acc-300" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12.5px] text-ink-100">{e.letter.name}</div>
+            <div className="truncate font-mono text-[11px] text-ink-500">
+              sha256 {e.letter.sha256.slice(0, 24)}… · {Math.max(1, Math.round(e.letter.size / 1024))} KB · attached {timeAgo(e.letter.at)}
+            </div>
+          </div>
+          <button onClick={download} title="Download" className="shrink-0 rounded-md p-1.5 text-ink-400 transition hover:bg-edge/[0.06] hover:text-ink-100">
+            <Download className="size-4" />
+          </button>
+        </div>
+      ) : e.state === 'closed' ? (
+        <div className="text-[12.5px] text-ink-400">No letter was attached, and this engagement is closed.</div>
+      ) : (
+        <>
+          <input ref={input} type="file" hidden onChange={(ev) => ev.target.files?.[0] && send(ev.target.files[0])} />
+          <button
+            disabled={busy}
+            onClick={() => input.current?.click()}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-edge/[0.12] bg-edge/[0.02] px-3 py-2.5 text-[12.5px] text-ink-300 transition hover:border-acc-400/40 hover:text-ink-50 disabled:opacity-60"
+          >
+            <Upload className="size-3.5" /> {busy ? 'Uploading…' : 'Attach the signed document'}
+          </button>
+          <div className="mt-1 text-[11.5px] leading-snug text-ink-400">Optional, and it cannot be replaced once attached: a letter that can be swapped is not evidence.</div>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -237,6 +359,7 @@ function EngagementModal({ e, onClose, onChange }: { e: Engagement; onClose: () 
           )}
           <RuleList title="In scope" rules={e.scope.inScope} tone="in" />
           <RuleList title="Out of scope" rules={e.scope.outOfScope} tone="out" />
+          <LetterRow e={e} onAttached={onChange} />
           <div>
             <div className="text-[11px] uppercase tracking-[0.14em] text-ink-400 mb-1.5">Authorized by</div>
             {e.authorization ? (

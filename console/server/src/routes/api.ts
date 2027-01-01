@@ -66,6 +66,8 @@ export const api = Router();
 
 import { engagements } from './engagements.ts';
 import { offensive } from './offensive.ts';
+import { arsenal } from './arsenal.ts';
+import { referenceBlock, referenced } from '../offensive/arsenal.ts';
 import { ScopeError } from '../offensive/engagement.ts';
 
 const wrap = (fn: (req: Request, res: Response) => Promise<any> | any) => async (req: Request, res: Response) => {
@@ -196,6 +198,7 @@ api.use(orgRoutes);
 // and change who may touch what, so an unauthenticated request must not reach them at all.
 api.use(engagements);
 api.use(offensive);
+api.use(arsenal);
 api.use(library);
 api.use(mcpRoutes);
 api.use(devServerRoutes);
@@ -1982,8 +1985,12 @@ async function processMessage(uid: string, sid: string, b: MessageInput & { _loc
     const inUse = b.mode === 'ask' ? [] : skillsByName(uid, [...new Set((current?.nodes || []).flatMap((x) => (Array.isArray(x.data?.skills) ? x.data.skills.map(String) : [])))]);
     const skillText = skillsForPlanner(skills, inUse);
     if (skillText) parts.push(skillText);
-    const arsenal = arsenalForPlanner(invoked);
-    if (arsenal) parts.push(arsenal);
+    const arsenalText = arsenalForPlanner(invoked);
+    if (arsenalText) parts.push(arsenalText);
+    // `@file` and `$secret`: the agent is told the path and the hash of a file, and the name of a secret
+    // with no value. The value is put in by the tool layer when a command runs, never by the model.
+    const referencedHere = referenceBlock(referenced(uid, b.content));
+    if (referencedHere) parts.push(referencedHere);
     const rules = lessonBlock(activeLessons(uid, { projectId: s.project_id, workflowId: s.workflow_id }), b.mode !== 'ask');
     if (rules) parts.push(`Rules this user set in earlier work. Design with them (every agent is given them too, so do not copy them into instructions):\n${rules}`);
     if (refsBlock) parts.push(`The user referenced earlier work with @ — use it:\n${refsBlock}`);

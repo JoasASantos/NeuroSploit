@@ -72,14 +72,14 @@ test('a secret with no value, or no name, is refused', () => {
 
 // ---------------------------------------------------------------- references
 
-test('@name finds a file, @@name finds a secret, and the two do not collide', () => {
+test('@name finds a file, $name finds a secret, and the two do not collide', () => {
   A.addSecret({ userId: U, name: 'api-key', secret: 'sk-live-aaaaaaaa', kind: 'api-key' });
-  const r = A.referenced(U, 'run @implant.elf against it and use @@api-key for the header');
+  const r = A.referenced(U, 'run @implant.elf against it and use $api-key for the header');
   assert.deepEqual(r.artefacts.map((a) => a.name), ['implant.elf']);
   assert.deepEqual(r.secrets.map((s) => s.name), ['api-key']);
 
-  const only = A.referenced(U, 'use @@api-key');
-  assert.deepEqual(only.artefacts, [], '@@api-key is not also read as the file @api-key');
+  const only = A.referenced(U, 'use $api-key');
+  assert.deepEqual(only.artefacts, [], '$api-key is not also read as the file @api-key');
   assert.deepEqual(only.secrets.map((s) => s.name), ['api-key']);
 
   assert.deepEqual(A.referenced(U, 'nothing here').artefacts, []);
@@ -88,25 +88,25 @@ test('@name finds a file, @@name finds a secret, and the two do not collide', ()
 });
 
 test('the agent is given a path for a file and no value at all for a secret', () => {
-  const block = A.referenceBlock(A.referenced(U, '@implant.elf with @@staging-admin'));
+  const block = A.referenceBlock(A.referenced(U, '@implant.elf with $staging-admin'));
   assert.match(block, /ARTEFACTS/);
   assert.match(block, /implant\.elf/);
   assert.match(block, /sha256/, 'so a report can say which build was used');
   assert.match(block, /SECRETS/);
-  assert.match(block, /@@staging-admin/);
+  assert.match(block, /\$staging-admin/);
   assert.match(block, /user svc_test/);
   assert.equal(block.includes('Correct-Horse-Battery'), false, 'the value is not in what the model reads');
   assert.match(block, /must not ask for them/);
 });
 
 test('values are put in when the command runs, and what is missing is named', () => {
-  const r = A.fill(U, 'curl -u svc_test:@@staging-admin https://staging.example.com');
+  const r = A.fill(U, 'curl -u svc_test:$staging-admin https://staging.example.com');
   assert.match(r.text, /svc_test:Correct-Horse-Battery/);
   assert.deepEqual(r.used, ['staging-admin']);
   assert.deepEqual(r.missing, []);
 
-  const gap = A.fill(U, 'curl -H "Key: @@no-such-secret"');
-  assert.match(gap.text, /@@no-such-secret/, 'a name the vault does not hold is left alone, not blanked');
+  const gap = A.fill(U, 'curl -H "Key: $no-such-secret"');
+  assert.match(gap.text, /\$no-such-secret/, 'a name the vault does not hold is left alone, not blanked');
   assert.deepEqual(gap.missing, ['no-such-secret']);
 });
 
@@ -114,9 +114,27 @@ test('a value that reached a log on its way out is hidden again', () => {
   const masked = A.mask(U, 'login ok with Correct-Horse-Battery and sk-live-aaaaaaaa');
   assert.ok(!masked.includes('Correct-Horse-Battery'));
   assert.ok(!masked.includes('sk-live-aaaaaaaa'));
-  assert.match(masked, /@@staging-admin/);
-  assert.match(masked, /@@api-key/);
+  assert.match(masked, /\$staging-admin/);
+  assert.match(masked, /\$api-key/);
 
   A.addSecret({ userId: U, name: 'tiny', secret: 'abc' });
   assert.match(A.mask(U, 'the alphabet starts abc'), /starts abc/, 'a very short secret is not masked: it would redact prose');
+});
+
+test('an ordinary shell dollar is not a secret reference', () => {
+  // `$` is what a command already looks like, so the rule has to be that a name the vault does not hold
+  // is left exactly as written — otherwise putting a vault entry called `home` in would rewrite $HOME.
+  const r = A.referenced(U, 'cd $HOME && echo "$1" > $TMPDIR/out');
+  assert.deepEqual(r.secrets, []);
+  const out = A.fill(U, 'cd $HOME && curl -u svc:$staging-admin $URL');
+  assert.match(out.text, /cd \$HOME/, 'an environment variable is not touched');
+  assert.match(out.text, /\$URL/);
+  assert.ok(!out.text.includes('$staging-admin'), 'the one that is in the vault is filled in');
+  assert.deepEqual(out.used, ['staging-admin']);
+});
+
+test('${name} is the same reference, for a name butted against other text', () => {
+  const out = A.fill(U, 'Authorization: Bearer ${api-key}Z');
+  assert.ok(!out.text.includes('${api-key}'));
+  assert.deepEqual(out.used, ['api-key']);
 });

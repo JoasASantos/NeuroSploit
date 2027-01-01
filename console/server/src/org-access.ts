@@ -26,6 +26,9 @@ const RULES: { when: (method: string) => boolean; path: RegExp; needs: Role | 'p
   // The instance's own rules for offensive work: an admin decision, like the rest of the settings. Reading
   // them is admin too, because `requireEngagement` tells a reader how much this instance will do unasked.
   { when: () => true, path: /^\/offensive\/settings(\/|$)/i, needs: 'admin' },
+  // The vault is credentials. Reading the list is admin too: the usernames and the hosts a secret is for
+  // are themselves a map of the engagement, and this console already treats /keys that way.
+  { when: () => true, path: /^\/vault(\/|$)/i, needs: 'admin' },
   // Everything else under /offensive is the work itself: findings and the attack graph. A viewer may read
   // them (that is what a report reviewer does) and changing one needs the member role, as everywhere else.
   { when: (m) => !reads(m), path: /^\/(sessions|workflows)\/[^/]+\/access\/?$/i, needs: 'admin' },

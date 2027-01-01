@@ -10,6 +10,7 @@ import { ShellOutput, SuggestedCommand } from '@/components/ShellOutput';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, currentSpace, streamNdjson } from '@/lib/api';
+import { useArsenal } from '@/lib/arsenal';
 import { fmtDuration, fmtTokens, timeAgo } from '@/lib/format';
 import { useApp, useCan } from '@/lib/store';
 import type { ChatMessage, Graph, ModelRef, Project, RunState, RunSummary, SessionSummary } from '@/lib/types';
@@ -257,13 +258,21 @@ export function ChatPage() {
     api.get<string[]>(url, ctrl.signal).then(p => { if (!ctrl.signal.aborted) setPaths(p); }).catch(() => {});
     return () => ctrl.abort();
   }, [currentProjectId, session?.id, live.state?.status, activeRunId]);
+  const arsenal = useArsenal();
   const mentionable = useMemo(() => {
     const others = sessions.filter((x) => x.id !== session?.id && x.runs > 0);
     const inProject = currentProjectId ? others.filter((x) => x.projectId === currentProjectId) : [];
     const rest = others.filter((x) => !inProject.includes(x)).slice(0, 20);
     const pname = projects.find((p) => p.id === currentProjectId)?.name;
-    return [...paths.map(title => ({ id: `file:${title}`, title, file: true, sub: 'File' })), ...inProject.map((x) => ({ id: x.id, title: x.title, sub: pname ? `in ${pname}` : undefined })), ...rest.map((x) => ({ id: x.id, title: x.title, sub: timeAgo(x.updatedAt) }))];
-  }, [paths, sessions, session?.id, currentProjectId, projects]);
+    return [
+      // An artefact is inserted verbatim (`file: true`): a reference is a name the server resolves, not a
+      // chat this message is attached to. Secrets are not here at all — they have their own `$` menu.
+      ...arsenal.artefacts.map((a) => ({ id: `art:${a.id}`, title: a.name, file: true, sub: `Artefact · ${a.kind}${a.note ? ` · ${a.note}` : ''}` })),
+      ...paths.map(title => ({ id: `file:${title}`, title, file: true, sub: 'File' })),
+      ...inProject.map((x) => ({ id: x.id, title: x.title, sub: pname ? `in ${pname}` : undefined })),
+      ...rest.map((x) => ({ id: x.id, title: x.title, sub: timeAgo(x.updatedAt) })),
+    ];
+  }, [paths, sessions, session?.id, currentProjectId, projects, arsenal]);
 
   /** Events of a planning job, from the POST that started it or from re-attaching after coming back. */
   const onPlannerLine = useCallback((o: any) => {
@@ -689,7 +698,8 @@ export function ChatPage() {
             busy={false}
             onSend={(text, ids, refs) => send(text, ids, refs)}
             mentions={mentionable}
-            placeholder={latestWorkflow ? 'Ask for changes, or describe new work…  (/ playbooks & skills · @ files, artefacts or chats)' : 'Name the target and what you want proved…  (/ playbooks & skills · @ files, artefacts or chats · drop files)'}
+            secrets={arsenal.secrets.map((v) => ({ name: v.name, sub: [v.kind, v.username, v.scope].filter(Boolean).join(' · ') }))}
+            placeholder={latestWorkflow ? 'Ask for changes, or describe new work…  (/ playbooks · @ files & artefacts · $ secrets)' : 'Name the target and what you want proved…  (/ playbooks · @ files & artefacts · $ secrets · drop files)'}
             left={
               <>
                 <div className="min-w-0 flex-1 flex items-center @max-[375px]:order-first @max-[375px]:flex-none @max-[375px]:w-full [&>div]:max-w-full">

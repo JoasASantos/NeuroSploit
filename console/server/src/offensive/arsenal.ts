@@ -9,7 +9,7 @@
  * wants a path anyway.
  *
  * The **vault** is secrets — a test account's password, an API key, a token for the target's own staging.
- * Those are encrypted at rest, and what an agent sees is a reference (`@@name`), never the value. The value
+ * Those are encrypted at rest, and what an agent sees is a reference (`$name`), never the value. The value
  * is put in by the tool layer at the moment of the call, so it is in the prompt of no model and in the
  * transcript of no run. Secrets leak through logs and context far more often than through storage, which is
  * why the interesting work here is in what is *not* returned.
@@ -179,9 +179,17 @@ export function revealSecret(userId: string, name: string): string | null {
   return decrypt(r.secret_enc);
 }
 
-/** `@name` for files, `@@name` for secrets. Two sigils because they are substituted at different moments. */
+/**
+ * `@name` for a file, `$name` for a secret.
+ *
+ * Two sigils because the two are substituted at different moments and by different things: a file's path
+ * is written into the prompt by the console, and a secret's value is written into the command by the tool
+ * layer. `$name` is also what a shell already looks like, so an operator typing a command reaches for it
+ * without being taught — and a `$` that is not a secret in the vault is left exactly as it was, so an
+ * ordinary `$HOME` or `$1` in a command is untouched.
+ */
 const ARTEFACT_REF = /(?<![@\w])@([a-z0-9][a-z0-9._-]{0,47})/gi;
-const SECRET_REF = /@@([a-z0-9][a-z0-9._-]{0,47})/gi;
+const SECRET_REF = /(?<![\w$])\$\{?([a-z0-9][a-z0-9._-]{0,47})\}?/gi;
 
 export interface Referenced {
   artefacts: Artefact[];
@@ -191,8 +199,7 @@ export interface Referenced {
 /** What a message refers to. Unknown names are simply not references, and stay as the person typed them. */
 export function referenced(userId: string, text: string): Referenced {
   const secretNames = [...text.matchAll(SECRET_REF)].map((m) => cleanName(m[1]));
-  // Strip the secret references first, so `@@key` is not also read as the artefact `@key`.
-  const artefactNames = [...text.replace(SECRET_REF, ' ').matchAll(ARTEFACT_REF)].map((m) => cleanName(m[1]));
+  const artefactNames = [...text.matchAll(ARTEFACT_REF)].map((m) => cleanName(m[1]));
   const vault = listVault(userId);
   return {
     artefacts: [...new Set(artefactNames)].map((n) => artefactByName(userId, n)).filter((a): a is Artefact => !!a),
@@ -205,7 +212,7 @@ export function referenced(userId: string, text: string): Referenced {
  *
  * Artefacts get their path, their size and their hash — enough to use one and to say in a report exactly
  * which build was used. Secrets get their name and what they are for, and no value: the agent asks for
- * `@@name` in a command, and the tool layer puts the value in when the command runs. An agent that never
+ * `$name` in a command, and the tool layer puts the value in when the command runs. An agent that never
  * holds a secret cannot log one.
  */
 export function referenceBlock(r: Referenced): string {
@@ -218,8 +225,8 @@ export function referenceBlock(r: Referenced): string {
     );
   if (r.secrets.length)
     parts.push(
-      `SECRETS the person referenced. You do not have their values and must not ask for them. Write @@name where the value belongs in a command or request, exactly as below, and it is put in when the command runs. Never copy a value into your answer, a file or a log.\n${r.secrets
-        .map((s) => `- @@${s.name} (${s.kind}${s.username ? `, user ${s.username}` : ''}${s.scope ? `, for ${s.scope}` : ''})${s.note ? ` — ${s.note}` : ''}`)
+      `SECRETS the person referenced. You do not have their values and must not ask for them. Write $name where the value belongs in a command or request, exactly as below, and it is put in when the command runs. Never copy a value into your answer, a file or a log.\n${r.secrets
+        .map((s) => `- $${s.name} (${s.kind}${s.username ? `, user ${s.username}` : ''}${s.scope ? `, for ${s.scope}` : ''})${s.note ? ` — ${s.note}` : ''}`)
         .join('\n')}`,
     );
   return parts.join('\n\n');
@@ -254,7 +261,7 @@ export function mask(userId: string, text: string): string {
     const value = get('SELECT secret_enc FROM vault WHERE id=?', s.id)?.secret_enc;
     const plain = decrypt(value);
     // Very short secrets are not masked: replacing every "a" in a transcript helps nobody.
-    if (plain && plain.length >= 6) out = out.split(plain).join(`@@${s.name}`);
+    if (plain && plain.length >= 6) out = out.split(plain).join(`$${s.name}`);
   }
   return out;
 }
