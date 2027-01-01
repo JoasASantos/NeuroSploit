@@ -63,12 +63,16 @@ import type { Graph } from '../types.ts';
 
 export const api = Router();
 
+import { engagements } from './engagements.ts';
+import { ScopeError } from '../offensive/engagement.ts';
+
 const wrap = (fn: (req: Request, res: Response) => Promise<any> | any) => async (req: Request, res: Response) => {
   try {
     await fn(req, res);
   } catch (e: any) {
     if (e instanceof z.ZodError) return res.status(400).json({ error: e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
     if (e instanceof OrgError) return res.status(e.status).json({ error: e.message });
+    if (e instanceof ScopeError) return res.status(e.status).json({ error: e.message });
     console.error(e);
     if (!res.headersSent) res.status(500).json({ error: String(e?.message || e) });
   }
@@ -186,6 +190,9 @@ api.use(mcpPublic); // OAuth callback and signed media URLs: no Authorization he
 api.use(requireAuth);
 api.use(orgAccess); // in an organization: what this person's role may do, and the record of what they changed
 api.use(orgRoutes);
+// Engagements, scope and the audit chain. After requireAuth and orgAccess, never before: these routes read
+// and change who may touch what, so an unauthenticated request must not reach them at all.
+api.use(engagements);
 api.use(library);
 api.use(mcpRoutes);
 api.use(devServerRoutes);

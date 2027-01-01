@@ -20,6 +20,9 @@ const RULES: { when: (method: string) => boolean; path: RegExp; needs: Role | 'p
   // Credentials, money and connections to the outside.
   { when: () => true, path: /^\/(keys|telemetry)(\/|$)/i, needs: 'admin' },
   { when: (m) => !reads(m), path: /^\/(providers|budgets|mcp|notifications)(\/|$)/i, needs: 'admin' },
+  // An engagement says who may touch what, and its authorization record says who agreed to it. A member must
+  // not open one or move a boundary, and a viewer must not read who authorized the work: both need an admin.
+  { when: () => true, path: /^\/engagements(\/|$)/i, needs: 'admin' },
   { when: (m) => !reads(m), path: /^\/(sessions|workflows)\/[^/]+\/access\/?$/i, needs: 'admin' },
   { when: (m) => m === 'PUT', path: /^\/projects\/[^/]+\/git\/?$/i, needs: 'admin' },
   { when: (m) => m === 'DELETE', path: /^\/projects\/[^/]+\/?$/i, needs: 'admin' },
