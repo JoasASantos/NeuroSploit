@@ -288,7 +288,7 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
       // What is still blank, said while the agent still has the context to fill it. Coming back for
       // a reproduction command an hour later means re-deriving it, or inventing one.
       const blank = (['summary', 'evidence', 'reproduction', 'poc', 'impact', 'remediation', 'cwe'] as const).filter((k) => !String(f[k] ?? '').trim());
-      const need = offensiveSettings(userId).votingQuorum;
+      const { proof, votingQuorum: need } = offensiveSettings(userId);
       return {
         id: f.id,
         status: f.status,
@@ -297,8 +297,9 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
         ...(blank.length
           ? { missing: blank, fix: `Report it again with the same target, technique and title to fill in: ${blank.join(', ')}. That is an update, not a duplicate.` }
           : {}),
-        note:
-          f.votes >= need
+        note: !proof
+          ? 'Recorded. The proof rules are off on this instance, so nothing has to re-prove it and it goes in the report as reported rather than as proved — a person reviews it and decides. Fill in what you actually observed and say in the summary when something is a guess.'
+          : f.votes >= need
             ? 'Enough agents have reproduced this. It can be confirmed with confirm_finding, if you have the evidence.'
             : `Filed as a candidate. ${need - f.votes} more agent(s) must reproduce it before it can be confirmed.`,
       };
@@ -431,14 +432,14 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
       name: 'list_findings',
       description:
         'The findings of this engagement, as they stand. Use this before writing a report or deciding what to retest — findings are stored, not written to files, and this is the only way to see them. ' +
-        'Each carries its status: candidate (filed, not yet reproduced enough), confirmed (proved), dropped (ruled out, with the reason). Report only what is confirmed unless you are explicitly asked for candidates.',
+        'Each carries its status: candidate (filed, not yet reproduced enough), confirmed (proved), dropped (ruled out, with the reason). Report only what is confirmed unless you are explicitly asked for candidates — except where this instance has the proof rules off, which the reply says, and then a candidate is simply a finding nobody has re-proved.',
       parameters: {
         type: 'object',
         properties: {
           status: {
             type: 'string',
             enum: ['confirmed', 'candidate', 'dropped', 'all'],
-            description: 'Which to return. Defaults to confirmed, which is what a report may contain.',
+            description: 'Which to return. Defaults to confirmed, which is what a report may contain — or, where the proof rules are off, to everything that was not dropped, because then nothing confirms anything.',
           },
         },
       },
@@ -446,11 +447,16 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
     run: async (a, _signal, opts) => {
       const { id, userId } = engagementOf(opts);
       const all = await findingsOfEngagement(userId, id);
-      const want = String(a.status || 'confirmed');
-      const list = want === 'all' ? all : all.filter((f) => f.status === want);
+      const { proof } = offensiveSettings(userId);
+      // Proof off, 'confirmed' would answer nothing for ever: no validator runs and no quorum closes,
+      // so every finding stays a candidate. The default follows the setting rather than leaving the
+      // agent to discover the emptiness and conclude the engagement found nothing.
+      const want = String(a.status || (proof ? 'confirmed' : 'reported'));
+      const list = want === 'all' ? all : want === 'reported' ? all.filter((f) => f.status !== 'dropped') : all.filter((f) => f.status === want);
       return {
         engagement: id,
         asked: want,
+        proofRules: proof,
         counts: { confirmed: all.filter((f) => f.status === 'confirmed').length, candidate: all.filter((f) => f.status === 'candidate').length, dropped: all.filter((f) => f.status === 'dropped').length },
         findings: list.map((f) => ({
           id: f.id,
@@ -470,7 +476,9 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
           ...(f.status === 'dropped' ? { droppedBecause: f.droppedWhy } : {}),
         })),
         note: list.length
-          ? 'Write about these and nothing else. A finding that is not here was not proved.'
+          ? proof
+            ? 'Write about these and nothing else. A finding that is not here was not proved.'
+            : 'Write about these and nothing else. The proof rules are off here, so none of them was re-proved: report each as it stands, with what was observed, and do not describe it as confirmed.'
           : want === 'confirmed' && all.length
             ? 'Nothing is confirmed yet. There are candidates — say so plainly rather than reporting them as findings.'
             : 'No findings in this engagement. Say so; do not fill the gap.',

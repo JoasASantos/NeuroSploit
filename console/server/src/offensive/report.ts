@@ -11,6 +11,13 @@
  * A reader skimming a client report must not be able to mistake one for the other, and the only way
  * to guarantee that is to keep them in different parts of the document.
  *
+ * That rule assumes the proof rules are in force. With them off (Settings → Proof) nothing ever
+ * confirms a candidate — there is no validator, no quorum and no skeptic — so a report that printed
+ * only confirmed findings would be empty, and the appendix would hold the whole engagement. So the
+ * document changes shape instead of going blank: everything not dropped is a finding, there is no
+ * appendix of candidates, and the headings say outright that none of it was held to the proof rules.
+ * The one thing that never happens is a document implying validation that did not occur.
+ *
  * The structure follows what a penetration-test report conventionally carries: who it is for and who
  * wrote it, what was authorized, what was tested and how, a summary for somebody who will not read
  * the rest, then finding by finding with the evidence and the fix, then the path they chain into.
@@ -26,6 +33,7 @@ import { get } from '../db.ts';
 import { authorizationsOf, getEngagement, type Engagement } from './engagement.ts';
 import { findingsOfEngagement, tally, type Finding, type Tally } from './findings.ts';
 import { graph as attackGraph, paths as attackPaths, type AttackStep, type Severity } from './attack-path.ts';
+import { offensiveSettings } from './settings.ts';
 
 const run = promisify(execFile);
 
@@ -56,8 +64,17 @@ export interface Report {
     letter: { name: string; sha256: string } | null;
   } | null;
   tally: Tally;
+  /**
+   * Whether the proof rules were in force when this was gathered.
+   *
+   * It travels with the document because every reader of it — the renderers here, and whatever
+   * consumes the JSON — has to know whether "finding" means "proved" or "reported". A consumer that
+   * ignores this field and treats the list as validated findings is the exact mistake the flag exists
+   * to prevent, which is why it is not inferred from the counts.
+   */
+  proof: boolean;
   findings: Finding[];
-  /** Reported, not validated. Kept apart from `findings` on purpose. */
+  /** Reported, not validated. Kept apart from `findings` on purpose. Empty when the proof rules are off: there is nothing to keep it apart from. */
   candidates: Finding[];
   dropped: Finding[];
   /** Routes where every hop was demonstrated. */
@@ -75,7 +92,10 @@ export async function gather(userId: string, engagementId: string): Promise<Repo
   if (e.userId !== userId) throw new ReportError('No such engagement.');
 
   const all = await findingsOfEngagement(userId, engagementId);
-  const confirmed = all.filter((f) => f.status === 'confirmed');
+  const { proof } = offensiveSettings(userId);
+  // Proof on: the report is what was proved. Proof off: nothing proves anything, so the report is
+  // what was found and not ruled out, and every heading below says so.
+  const reported = proof ? all.filter((f) => f.status === 'confirmed') : all.filter((f) => f.status !== 'dropped');
   const byWorst = (a: Finding, b: Finding) => SEV_ORDER.indexOf(a.severity) - SEV_ORDER.indexOf(b.severity);
 
   const auths = authorizationsOf(engagementId);
@@ -111,9 +131,10 @@ export async function gather(userId: string, engagementId: string): Promise<Repo
           letter: e.letter ? { name: e.letter.name, sha256: e.letter.sha256 } : null,
         }
       : null,
-    tally: tally(all),
-    findings: [...confirmed].sort(byWorst),
-    candidates: all.filter((f) => f.status === 'candidate').sort(byWorst),
+    tally: tally(all, { proof }),
+    proof,
+    findings: [...reported].sort(byWorst),
+    candidates: proof ? all.filter((f) => f.status === 'candidate').sort(byWorst) : [],
     dropped: all.filter((f) => f.status === 'dropped'),
     provenPaths: routes.map((p) => p.steps.map(hop)),
   };
@@ -136,10 +157,18 @@ function overview(r: Report): string {
   const worst = r.findings[0]?.severity;
   const bits: string[] = [];
   bits.push(
-    n === 0
-      ? 'No finding was validated in this engagement.'
-      : `${n} finding${n === 1 ? ' was' : 's were'} validated${worst ? `, the most serious of them ${worst}` : ''}.`,
+    r.proof
+      ? n === 0
+        ? 'No finding was validated in this engagement.'
+        : `${n} finding${n === 1 ? ' was' : 's were'} validated${worst ? `, the most serious of them ${worst}` : ''}.`
+      : n === 0
+        ? 'Nothing was reported in this engagement.'
+        : `${n} finding${n === 1 ? ' was' : 's were'} reported${worst ? `, the most serious of them ${worst}` : ''}.`,
   );
+  if (!r.proof)
+    bits.push(
+      'The proof rules were off for this engagement: nothing below was required to carry evidence, to be reproduced by a second agent or to survive review. Read it as what the work found, not as what it proved.',
+    );
   if (r.provenPaths.length)
     bits.push(
       `${r.provenPaths.length} route${r.provenPaths.length === 1 ? '' : 's'} through them ${r.provenPaths.length === 1 ? 'was' : 'were'} demonstrated end to end, each hop proved rather than assumed.`,
@@ -150,6 +179,13 @@ function overview(r: Report): string {
     );
   return bits.join(' ');
 }
+
+/** The severity table's column, and the empty-findings line. Both say which of the two documents this is. */
+const SEV_HEAD = (r: Report) => (r.proof ? 'Validated findings' : 'Findings reported');
+const NOTHING = (r: Report) =>
+  r.proof
+    ? 'Nothing was validated. Anything reported during the engagement is in the appendix, marked as not validated.'
+    : 'Nothing was reported in this engagement.';
 
 const SEV_LABEL: Record<Severity, string> = {
   critical: 'Critical',
@@ -218,13 +254,14 @@ export function toMarkdown(r: Report): string {
 
   h(2, 'Summary');
   p(overview(r));
-  L.push('| Severity | Validated findings |', '| --- | ---: |');
+  L.push(`| Severity | ${SEV_HEAD(r)} |`, '| --- | ---: |');
   for (const s of SEV_ORDER) L.push(`| ${SEV_LABEL[s]} | ${r.tally.bySeverity[s]} |`);
   L.push('', '');
 
   h(2, 'Findings');
+  if (!r.proof) p('_The proof rules were off: these were reported, not proved. Each is below exactly as the work recorded it._');
   if (!r.findings.length) {
-    p('_Nothing was validated. Anything reported during the engagement is in the appendix, marked as not validated._');
+    p(`_${NOTHING(r)}_`);
   }
   r.findings.forEach((f, i) => {
     h(3, `${findingRef(i)} — ${f.title}`);
@@ -366,12 +403,13 @@ export function toHtml(r: Report): string {
 
   <h2>Summary</h2>
   <p>${esc(overview(r))}</p>
-  <table><thead><tr><th>Severity</th><th>Validated findings</th></tr></thead><tbody>
+  <table><thead><tr><th>Severity</th><th>${esc(SEV_HEAD(r))}</th></tr></thead><tbody>
   ${SEV_ORDER.map((s) => `<tr><td>${SEV_LABEL[s]}</td><td class="n">${r.tally.bySeverity[s]}</td></tr>`).join('')}
   </tbody></table>
 
   <h2>Findings</h2>
-  ${r.findings.length ? r.findings.map(sect).join('') : '<p><em>Nothing was validated. Anything reported during the engagement is in the appendix, marked as not validated.</em></p>'}
+  ${r.proof ? '' : '<p><em>The proof rules were off: these were reported, not proved. Each is below exactly as the work recorded it.</em></p>'}
+  ${r.findings.length ? r.findings.map(sect).join('') : `<p><em>${esc(NOTHING(r))}</em></p>`}
 
   ${
     r.provenPaths.length
@@ -577,12 +615,13 @@ ${tc(overview(r))}
   align: (left, right),
   stroke: 0.5pt + rgb("#dcdfe4"),
   inset: 6pt,
-  table.header(text(weight: "bold", size: 9pt)[Severity], text(weight: "bold", size: 9pt)[Validated findings]),
+  table.header(text(weight: "bold", size: 9pt)[Severity], text(weight: "bold", size: 9pt)[${SEV_HEAD(r)}]),
 ${SEV_ORDER.map((sv) => `  text(9pt)[${SEV_LABEL[sv]}], text(9pt)[${r.tally.bySeverity[sv]}],`).join('\n')}
 )
 
 = Findings
-${r.findings.length ? findings : '#text(9.5pt, style: "italic")[Nothing was validated. Anything reported during the engagement is in the appendix, marked as not validated.]'}
+${r.proof ? '' : '#text(9.5pt, style: "italic")[The proof rules were off: these were reported, not proved. Each is below exactly as the work recorded it.]\n'}
+${r.findings.length ? findings : `#text(9.5pt, style: "italic")[${NOTHING(r)}]`}
 
 ${
   r.provenPaths.length

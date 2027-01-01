@@ -15,6 +15,7 @@ import { alertsOn, chime, setAlerts } from '@/lib/alerts';
 import { OffensiveRules } from '@/components/OffensiveRules';
 import { Appearance } from '@/components/Appearance';
 import { useT } from '@/lib/i18n';
+import { DEEP_CAPS, DEEP_DEFAULTS, deepDepth } from '@shared/deep.ts';
 
 function Section({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   return (
@@ -24,6 +25,49 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
         {sub && <div className="text-[12px] text-ink-400 mt-1 leading-snug max-w-xl">{sub}</div>}
       </div>
       <div className="space-y-3">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * How far deep work goes by default: the most rounds a deep step may run, and how many rounds without a new
+ * confirmed finding end it. `/deep`, the planner and a step with Deep work on all start from these.
+ */
+function DeepDepthFields({ value, onSave }: { value?: { rounds?: number; dry?: number }; onSave: (v: { rounds?: number; dry?: number }, msg: string) => void }) {
+  const cur = deepDepth(value);
+  const field = (key: 'rounds' | 'dry', label: string, hint: string) => (
+    <div>
+      <label className="label" title={hint}>{label}</label>
+      <input
+        className="field mt-1.5"
+        type="number"
+        min={1}
+        max={DEEP_CAPS[key]}
+        defaultValue={value?.[key] ?? ''}
+        placeholder={String(DEEP_DEFAULTS[key])}
+        onBlur={(e) => {
+          const v = e.target.value === '' ? undefined : Math.min(DEEP_CAPS[key], Math.max(1, Math.round(Number(e.target.value))));
+          if (v === (value?.[key] ?? undefined) || (v !== undefined && !Number.isFinite(v))) return;
+          onSave({ ...(value || {}), [key]: v }, `${label}: ${v ?? `default (${DEEP_DEFAULTS[key]})`}`);
+        }}
+      />
+    </div>
+  );
+  return (
+    <div className="space-y-3 pt-2 border-t border-edge/[0.06]">
+      <div>
+        <div className="text-[13px] text-ink-100">Deep work</div>
+        <div className="text-[11.5px] text-ink-400 mt-0.5 leading-snug">
+          A deep step (<span className="font-mono">/deep</span>, or Deep work on a step) tries new angles round after round until nothing new holds up. These are its defaults; a step or a workflow file may ask for other numbers.
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-3">
+        {field('rounds', 'Rounds at most', 'The most rounds one deep step may run before it writes its result.')}
+        {field('dry', 'Stop after rounds with nothing new', 'Rounds in a row without a new confirmed finding that end the work. Higher means it keeps trying after empty rounds.')}
+      </div>
+      <div className="text-[11.5px] text-ink-500">
+        Now: up to {cur.rounds} round(s), ending after {cur.dry} in a row without a new confirmed finding. The run's own limits above still stop it first — a deep run usually needs more minutes and tokens than the defaults.
+      </div>
     </div>
   );
 }
@@ -329,6 +373,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
                 </div>
               </div>
               <PriceList value={((s as any).limits?.prices || []) as PriceRow[]} onSave={(prices, msg) => save({ settings: { limits: { ...((s as any).limits || {}), prices } } }, msg)} />
+              <DeepDepthFields value={(s as any).deep} onSave={(deep, msg) => save({ settings: { deep } }, msg)} />
             </Section>
           )}
 

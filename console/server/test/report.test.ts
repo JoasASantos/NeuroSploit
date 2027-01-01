@@ -138,3 +138,64 @@ test('an engagement belonging to somebody else is not readable', async () => {
   q("INSERT INTO users (id, email, name, password_hash, created_at) VALUES ('u_report2','b@example.com','B','x',0)");
   await assert.rejects(() => gather('u_report2', e.id), /No such engagement/);
 });
+
+// ---------------------------------------------------------------------------------------------
+// The proof rules off.
+//
+// Everything above assumes them on, and then "confirmed findings are the report" is the whole rule.
+// Off, nothing ever confirms a candidate — no validator, no quorum, no skeptic — so that same rule
+// would hand the client an empty document with the engagement in an appendix. The report changes
+// shape instead, and says on its face that none of it was proved.
+
+test('with proof off the findings are what was reported, and the document says so', async () => {
+  q("INSERT INTO users (id, email, name, password_hash, created_at) VALUES ('u_report_np','np@example.com','N','x',0)");
+  q('UPDATE users SET settings_json=? WHERE id=?', JSON.stringify({ offensive: { proof: false } }), 'u_report_np');
+
+  const eng = createEngagement({
+    userId: 'u_report_np', name: 'Triage sweep', objective: 'see everything',
+    grant: { inScope: ['*.example.test'], outOfScope: [] },
+  });
+  authorize({
+    engagementId: eng.id, ref: 'LAB-1', authorizedBy: 'Self',
+    untilAt: Date.now() + 86400_000, actorId: 'u_report_np', actor: 'np@example.com',
+  });
+  await file({
+    userId: 'u_report_np', engagementId: eng.id, runId: 'run_np', target: 'shop.example.test',
+    technique: 'sqli', title: 'Possible injection in /search', severity: 'critical',
+    summary: 'The error text changes with a quote; not demonstrated further.', evidence: "q=' → 500",
+  });
+
+  const r = await gather('u_report_np', eng.id);
+  assert.equal(r.proof, false);
+  // It is a finding of this report even though nothing confirmed it, and no appendix hides it.
+  assert.equal(r.findings.length, 1);
+  assert.equal(r.candidates.length, 0);
+  // And it is counted, or the severity table would read zero against a critical on the page.
+  assert.equal(r.tally.bySeverity.critical, 1);
+  assert.equal(r.tally.confirmed, 0, 'the status itself is not rewritten: nothing confirmed it');
+
+  for (const text of [toMarkdown(r), toHtml(r), toTypst(r)]) {
+    assert.match(text, /proof rules were off/i, 'every rendering must say the rules were off');
+    assert.ok(!/Validated findings/.test(text), 'nothing may be headed as validated');
+    assert.match(text, /Possible injection/);
+  }
+  assert.equal(JSON.parse(toJson(r)).proof, false, 'a pipeline reading the JSON must see it too');
+});
+
+test('a dropped finding stays out of the report with the rules off', async () => {
+  const { drop } = await import('../src/offensive/findings.ts');
+  const eng = createEngagement({
+    userId: 'u_report_np', name: 'Triage sweep two', objective: 'see everything',
+    grant: { inScope: ['*.example.test'], outOfScope: [] },
+  });
+  const f = await file({
+    userId: 'u_report_np', engagementId: eng.id, runId: 'run_np2', target: 'shop.example.test',
+    technique: 'xss', title: 'Reflected parameter', severity: 'medium', evidence: 'reflected',
+  });
+  await drop({ id: f.id, userId: 'u_report_np', why: 'The response is text/plain.' });
+  const r = await gather('u_report_np', eng.id);
+  // "Off" means nobody re-proves it, not that a decision already made is undone.
+  assert.equal(r.findings.length, 0);
+  assert.equal(r.dropped.length, 1);
+  assert.equal(r.tally.bySeverity.medium, 0);
+});

@@ -79,12 +79,13 @@ function Route({ p, names, kinds }: { p: Path; names: (id: string) => string; ki
         {!p.proven && <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-warn">hypothesis</span>}
       </div>
       {/*
-        * A hop per line, rather than a single wrapping run of chips.
+        * A line per hop, and only chains get here.
         *
         * Laid out inline, every part competed for the same row: the technique was clipped mid-word
-        * and the endpoint it led to was cut to "GET /rest/" — which is not a route anybody can read,
-        * and "GET /rest/" is three different endpoints in this engagement alone. A line per hop
-        * costs vertical space and gives back the words.
+        * and the endpoint was cut to "GET /rest/", which is three different endpoints in this
+        * engagement alone. A line per hop costs vertical space and gives back the words — and since
+        * a one-hop route no longer reaches this component, the space is spent on something that
+        * earns it.
         */}
       <div className="space-y-1">
         <div dir="ltr">
@@ -278,6 +279,18 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
   const provenKeys = new Set(d.proven.map((p) => p.steps.map((s) => s.id).join('>')));
   const guesses = d.paths.filter((p) => !provenKeys.has(p.steps.map((s) => s.id).join('>')));
 
+  /*
+   * A route earns its own section when it is a chain.
+   *
+   * A one-hop "route" is a step. It was being drawn three times over — once in the graph, once here
+   * as a route, once below in the list — and five facts printed three ways is not thoroughness, it
+   * is a page nobody finishes. What a route adds over a step is the chaining: `anonymous → host →
+   * credential → database` is worth more than any link in it, and that is the thing worth its own
+   * heading. Below two hops there is nothing to say that the step list does not already say.
+   */
+  const chains = d.proven.filter((p) => p.steps.length > 1);
+  const guessChains = guesses.filter((p) => p.steps.length > 1);
+
   if (!d.steps.length)
     return (
       <div className="p-4 space-y-6 max-w-3xl">
@@ -333,7 +346,7 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
           <h3 className="text-[13px] font-semibold text-ink-50">Everything, together</h3>
           {/* What the lines mean is in the legend under the canvas; saying it twice crowded the graph. */}
           <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">
-            Every thing a step reached, and every step between them. Drag a node, scroll to zoom.
+            Every thing a step reached, and every step between them. Drag a node; hold ctrl and scroll, or use the buttons, to zoom.
           </p>
           <AttackGraph things={onPath} steps={d.steps} findings={d.findings} height={Math.max(420, Math.min(620, 180 + onPath.length * 80))} />
         </section>
@@ -437,36 +450,50 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
       {view === 'whole' && (
         <>
 
-      <section className="space-y-2">
-        <div className="flex items-baseline gap-2">
-          <GitBranch className="size-3.5 text-ok translate-y-0.5" />
-          <h3 className="text-[13px] font-semibold text-ink-50">Proven access</h3>
-          <span className="text-[11px] text-ink-400 font-mono tabular-nums">{d.proven.length}</span>
-        </div>
-        <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">Every step on these was demonstrated. This is what the engagement actually obtained.</p>
-        {d.proven.length ? (
-          <div className="space-y-1.5 pt-0.5">{d.proven.map((p, i) => <Route key={i} p={p} names={names} kinds={kinds} />)}</div>
-        ) : (
-          <div className="text-[12px] text-ink-500 py-1">Nothing has been proved end to end yet.</div>
-        )}
-      </section>
-
-      {guesses.length > 0 && (
+      {chains.length > 0 && (
         <section className="space-y-2">
           <div className="flex items-baseline gap-2">
-            <Lightbulb className="size-3.5 text-warn translate-y-0.5" />
-            <h3 className="text-[13px] font-semibold text-ink-50">Hypotheses</h3>
-            <span className="text-[11px] text-ink-400 font-mono tabular-nums">{guesses.length}</span>
+            <GitBranch className="size-3.5 text-ok translate-y-0.5" />
+            <h3 className="text-[13px] font-semibold text-ink-50">Chains that were proved</h3>
+            <span className="text-[11px] text-ink-400 font-mono tabular-nums">{chains.length}</span>
           </div>
           <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">
-            At least one link on each of these was never demonstrated. They are worth trying; they are not access.
+            Every hop on these was demonstrated, and each one leads into the next. This is worth more than any finding in it.
           </p>
-          <div className="space-y-1.5 pt-0.5">{guesses.map((p, i) => <Route key={i} p={p} names={names} kinds={kinds} />)}</div>
+          <div className="space-y-1.5 pt-0.5">{chains.map((p, i) => <Route key={i} p={p} names={names} kinds={kinds} />)}</div>
         </section>
       )}
 
+      {guessChains.length > 0 && (
+        <section className="space-y-2">
+          <div className="flex items-baseline gap-2">
+            <Lightbulb className="size-3.5 text-warn translate-y-0.5" />
+            <h3 className="text-[13px] font-semibold text-ink-50">Chains that are not proved</h3>
+            <span className="text-[11px] text-ink-400 font-mono tabular-nums">{guessChains.length}</span>
+          </div>
+          <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">
+            At least one hop on each of these was never demonstrated. They are worth trying; they are not access.
+          </p>
+          <div className="space-y-1.5 pt-0.5">{guessChains.map((p, i) => <Route key={i} p={p} names={names} kinds={kinds} />)}</div>
+        </section>
+      )}
+
+      {!chains.length && !guessChains.length && (
+        <p className="max-w-2xl text-[11.5px] leading-snug text-ink-500">
+          Nothing chains yet. Every proved step starts and stops in one hop, so each is its own piece of access rather
+          than a route through several — the graph above and the steps below are the whole picture. A chain appears here
+          the moment something reached from one of these leads somewhere else.
+        </p>
+      )}
+
       <section className="space-y-2">
-        <h3 className="text-[13px] font-semibold text-ink-50">Steps</h3>
+        <div className="flex items-baseline gap-2">
+          <h3 className="text-[13px] font-semibold text-ink-50">Every step</h3>
+          <span className="font-mono text-[11px] text-ink-400 tabular-nums">{d.steps.length}</span>
+        </div>
+        <p className="max-w-2xl text-[11.5px] leading-snug text-ink-400">
+          One line per hop that was recorded, proved or not, with what it was and what it showed.
+        </p>
         <div className="space-y-1.5">
           {d.steps.map((x) => (
             <StepRow key={x.id} s={x} names={names} />

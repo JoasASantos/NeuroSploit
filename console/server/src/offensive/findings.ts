@@ -253,14 +253,22 @@ export interface Tally {
   confirmed: number;
   candidates: number;
   dropped: number;
-  /** Confirmed findings by severity. Candidates are not counted: they are not findings yet. */
+  /** Confirmed findings by severity. Candidates are not counted: they are not findings yet — unless the proof rules are off, when nothing confirms anything and everything not dropped counts. */
   bySeverity: Record<Severity, number>;
 }
 
-/** The one-line state of a run or an engagement, counting only what has been proved as proved. */
-export function tally(list: Finding[]): Tally {
+/**
+ * The one-line state of a run or an engagement, counting only what has been proved as proved.
+ *
+ * `proof: false` is the operator having switched the proof rules off, and then "proved" has nothing
+ * behind it: no validator re-proves a candidate and no quorum ever closes, so the severity table counts
+ * everything that was not dropped. The confirmed/candidate/dropped counts are untouched — they say what
+ * each finding's status literally is, which is still true however the rules were set.
+ */
+export function tally(list: Finding[], opts?: { proof?: boolean }): Tally {
+  const counts = opts?.proof === false ? (f: Finding) => f.status !== 'dropped' : (f: Finding) => f.status === 'confirmed';
   const bySeverity: Record<Severity, number> = { info: 0, low: 0, medium: 0, high: 0, critical: 0 };
-  for (const f of list) if (f.status === 'confirmed') bySeverity[f.severity]++;
+  for (const f of list) if (counts(f)) bySeverity[f.severity]++;
   return {
     total: list.length,
     confirmed: list.filter((f) => f.status === 'confirmed').length,

@@ -25,6 +25,8 @@ export interface DeepState {
   phase: 'work' | 'check' | 'report';
   /** Rounds in a row without anything new that held up. */
   dry: number;
+  /** How many of those in a row end the work. Older runs have none: the default applies. */
+  dryMax?: number;
   findings: DeepFinding[];
   tried: DeepTried[];
   leads: DeepLead[];
@@ -40,20 +42,45 @@ export interface DeepState {
 }
 
 export const DEEP_TOOL = 'deep_log';
-/** Rounds in a row without news that end the work. */
-export const DRY_ROUNDS = 2;
-const MAX_ROUNDS = 50;
 const MAX_ITEMS = 300;
 
-/** The setting on a step (`true`, a number of rounds, or `{ rounds }`), cleaned; undefined = off. */
-export function deepSetting(v: unknown): { rounds: number } | undefined {
-  if (!v) return undefined;
-  const n = Math.round(Number(typeof v === 'object' ? (v as any).rounds : v === true ? 0 : v));
-  return { rounds: n > 0 ? Math.min(n, MAX_ROUNDS) : 10 };
+/** How far deep work goes: the most rounds it may run, and how many in a row without news end it. */
+export interface DeepDepth {
+  /** Rounds at most. */
+  rounds: number;
+  /** Rounds in a row without a new confirmed finding that end the work. */
+  dry: number;
 }
 
-export const newDeep = (rounds: number): DeepState => ({
-  round: 0, rounds, phase: 'work', dry: 0, findings: [], tried: [], leads: [], toolsAt: 0,
+/** What a person gets who never touched the setting. */
+export const DEEP_DEFAULTS: DeepDepth = { rounds: 10, dry: 2 };
+/** The ceiling on each number, whoever asks for more: a step, a workflow file or the settings. */
+export const DEEP_CAPS: DeepDepth = { rounds: 50, dry: 10 };
+
+const whole = (v: unknown, fallback: number, max: number) => {
+  const n = Math.round(Number(v));
+  return n > 0 ? Math.min(n, max) : fallback;
+};
+
+/** The person's own depth (Settings → Run limits → Deep work), cleaned; anything missing is the default. */
+export function deepDepth(v: unknown): DeepDepth {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  return { rounds: whole(o.rounds, DEEP_DEFAULTS.rounds, DEEP_CAPS.rounds), dry: whole(o.dry, DEEP_DEFAULTS.dry, DEEP_CAPS.dry) };
+}
+
+/**
+ * The setting on a step (`true`, a number of rounds, or `{ rounds, dry }`), cleaned; undefined = off.
+ * What the step does not say, the person's own depth decides.
+ */
+export function deepSetting(v: unknown, depth: DeepDepth = DEEP_DEFAULTS): DeepDepth | undefined {
+  if (!v) return undefined;
+  const o = (typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const rounds = typeof v === 'object' ? o.rounds : v === true ? undefined : v;
+  return { rounds: whole(rounds, depth.rounds, DEEP_CAPS.rounds), dry: whole(o.dry, depth.dry, DEEP_CAPS.dry) };
+}
+
+export const newDeep = (depth: DeepDepth): DeepState => ({
+  round: 0, rounds: depth.rounds, dryMax: depth.dry, phase: 'work', dry: 0, findings: [], tried: [], leads: [], toolsAt: 0,
   startedWith: { ms: 0, tokens: 0, usd: 0 }, dearest: { ms: 0, tokens: 0, usd: 0 },
 });
 
@@ -142,7 +169,7 @@ export function roundBrief(d: DeepState): string {
   const weak = by(['unproven', 'rejected']);
   return [
     `# Deep work: round ${d.round} of at most ${d.rounds}`,
-    `This step runs in rounds until nothing new turns up. Your notebook is the tool ${DEEP_TOOL}; only what is saved there reaches the next round and the final result. Text in your answer does not count as saved.`,
+    `This step runs in rounds until ${d.dryMax || DEEP_DEFAULTS.dry} in a row bring nothing new that holds up. Your notebook is the tool ${DEEP_TOOL}; only what is saved there reaches the next round and the final result. Text in your answer does not count as saved.`,
     [
       `- Save every finding with ${DEEP_TOOL} as soon as you have it, with proof. An independent check looks at each one.`,
       `- Save what you examined (kind "tried") and what is worth examining later (kind "lead").`,
@@ -216,7 +243,8 @@ export function closeRound(d: DeepState, now: Spent, limits: { minutes: number; 
   for (const k of ['ms', 'tokens', 'usd'] as const) d.dearest[k] = Math.max(d.dearest[k], spent[k]);
   // Leave room for the final result: stop before another round like the dearest one would hit a limit of the run.
   const tight = (used: number, round: number, max: number) => max > 0 && used + round * 1.2 > max * 0.9;
-  if (d.dry >= DRY_ROUNDS) d.ended = `nothing new in ${DRY_ROUNDS} rounds`;
+  const dryMax = d.dryMax || DEEP_DEFAULTS.dry;
+  if (d.dry >= dryMax) d.ended = `nothing new in ${dryMax} round${dryMax === 1 ? '' : 's'}`;
   else if (d.round >= d.rounds) d.ended = `reached its ${d.rounds} rounds`;
   else if (tight(now.ms, d.dearest.ms, limits.minutes * 60_000)) d.ended = "another round would pass the run's time limit";
   else if (tight(now.tokens, d.dearest.tokens, limits.tokens)) d.ended = "another round would pass the run's token limit";

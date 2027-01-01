@@ -20,7 +20,7 @@ import { Check, ChevronDown, ChevronRight, ShieldQuestion, X } from 'lucide-reac
 import { api } from '@/lib/api';
 import { PageHeader } from '@/components/Shell';
 import { Modal, Select } from '@/components/ui';
-import { FindingCard, type Finding, type Tally } from '@/components/FindingsTab';
+import { FindingCard, SEV, sevClass, type Finding, type Tally } from '@/components/FindingsTab';
 
 type GroupBy = 'technique' | 'site' | 'day' | 'run';
 type Show = 'all' | 'confirmed' | 'candidate' | 'dropped';
@@ -262,17 +262,38 @@ export function FindingsPage() {
               const k = f.target || 'no target recorded';
               (byEndpoint.get(k) ?? byEndpoint.set(k, []).get(k)!).push(f);
             }
+            /*
+             * Worst endpoint first, and worst finding within it.
+             *
+             * The outer list is newest-first, which is right for a page you scan for what changed.
+             * Inside one site it is wrong: it opened on /robots.txt because that was reported last,
+             * and the two mediums were below the fold. Somebody opening a site wants to know how bad
+             * it is, and the answer should be the first thing on screen.
+             */
+            const worst = (items: Finding[]) => Math.min(...items.map((f) => SEV.indexOf(f.severity)));
+            const endpoints = [...byEndpoint.entries()]
+              .map(([endpoint, items]) => [endpoint, [...items].sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity))] as const)
+              .sort((a, b) => worst(a[1]) - worst(b[1]));
+            const counts = SEV.map((sv) => [sv, g.items.filter((f) => f.severity === sv).length] as const).filter(([, n]) => n > 0);
             return (
               <Modal open onClose={() => setOpenSite(null)} title={siteTitle(g.name, g.items)} width={900}>
                 <div className="space-y-4">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-[11px]">
                     <span dir="ltr" className="text-ink-300">{g.name}</span>
                     <span className="text-ink-500">{byEndpoint.size} endpoints</span>
                     {g.confirmed > 0 && <span className="text-ok">{g.confirmed} validated</span>}
                     {g.waiting > 0 && <span className="text-warn">{g.waiting} waiting on you</span>}
+                    {/* How bad this site is, before you read a word of it. */}
+                    <span className="flex flex-wrap items-center gap-1">
+                      {counts.map(([sv, n]) => (
+                        <span key={sv} className={clsx('rounded-sm border px-1.5 py-px text-[10px] uppercase tracking-[0.07em] tabular-nums', sevClass[sv])}>
+                          {n} {sv}
+                        </span>
+                      ))}
+                    </span>
                   </div>
                   <div className="max-h-[68vh] space-y-4 overflow-y-auto pe-1">
-                    {[...byEndpoint.entries()].map(([endpoint, items]) => (
+                    {endpoints.map(([endpoint, items]) => (
                       <section key={endpoint} className="space-y-1.5">
                         <div dir="ltr" className="flex items-baseline gap-2 border-b border-edge/[0.06] pb-1">
                           <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-100">{pathOf(endpoint)}</span>

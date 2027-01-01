@@ -24,7 +24,14 @@ export const ARSENAL_DIR = path.join(DATA_DIR, 'arsenal');
 fs.mkdirSync(ARSENAL_DIR, { recursive: true });
 
 /** Big enough for an implant or a wordlist, small enough that a mistake is not a disk. */
-export const MAX_ARTEFACT = 64 * 1024 * 1024;
+/**
+ * 256 MB.
+ *
+ * It was 64, which is fine for a payload and a wordlist and not for the things people actually
+ * bring to a mobile engagement: an APK of a real product is 50 to 150 MB and an IPA is routinely
+ * past 200. A limit that rejects the artefact the engagement is about is the wrong limit.
+ */
+export const MAX_ARTEFACT = 256 * 1024 * 1024;
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS arsenal (
@@ -46,9 +53,69 @@ CREATE TABLE IF NOT EXISTS vault (
 );
 `);
 
-/** What an artefact is for. The kind decides how a step is told to use it, not how it is stored. */
-export type ArtefactKind = 'payload' | 'shellcode' | 'binary' | 'script' | 'wordlist' | 'certificate' | 'other';
-export const ARTEFACT_KINDS: ArtefactKind[] = ['payload', 'shellcode', 'binary', 'script', 'wordlist', 'certificate', 'other'];
+/**
+ * What an artefact is for. The kind decides how a step is told to use it, not how it is stored.
+ *
+ * `mobile-app` and `vpn-profile` are their own kinds rather than `binary` and `other`, because what
+ * an agent should do with one is completely different: an APK gets pulled apart, a VPN profile gets
+ * connected with. Filed as "binary" they would be handed to an agent with no idea which.
+ *
+ * A VPN profile is the one kind here that is not only data. Connecting changes what this machine can
+ * reach, so it is never done because a file exists — see the note the arsenal block carries.
+ */
+export type ArtefactKind =
+  | 'payload'
+  | 'shellcode'
+  | 'binary'
+  | 'mobile-app'
+  | 'library'
+  | 'script'
+  | 'wordlist'
+  | 'certificate'
+  | 'vpn-profile'
+  | 'capture'
+  | 'other';
+export const ARTEFACT_KINDS: ArtefactKind[] = [
+  'payload', 'shellcode', 'binary', 'mobile-app', 'library', 'script',
+  'wordlist', 'certificate', 'vpn-profile', 'capture', 'other',
+];
+
+/**
+ * The kind a file looks like, from its name.
+ *
+ * A guess, offered as the default when somebody uploads — they can change it, and the form shows
+ * what was chosen. Getting it right most of the time is worth far more than a dropdown nobody reads
+ * defaulting to "other" every time.
+ */
+export function kindOfFile(filename: string): ArtefactKind {
+  const n = filename.toLowerCase();
+  const ext = n.slice(n.lastIndexOf('.') + 1);
+  if (['apk', 'ipa', 'aab', 'xapk'] .includes(ext)) return 'mobile-app';
+  if (['dll', 'so', 'dylib', 'jar', 'aar'].includes(ext)) return 'library';
+  if (['exe', 'elf', 'bin', 'msi', 'macho', 'o'].includes(ext)) return 'binary';
+  if (['ovpn', 'wg', 'conf', 'mobileconfig', 'rdp', 'ica'].includes(ext)) return 'vpn-profile';
+  if (['pcap', 'pcapng', 'har', 'saz'].includes(ext)) return 'capture';
+  if (['pem', 'crt', 'cer', 'der', 'pfx', 'p12', 'jks', 'keystore'].includes(ext)) return 'certificate';
+  if (['py', 'sh', 'ps1', 'rb', 'pl', 'js', 'php', 'bat', 'vbs'].includes(ext)) return 'script';
+  if (['txt', 'lst', 'dic', 'wordlist'].includes(ext)) return 'wordlist';
+  if (n.includes('shellcode') || ['sc', 'raw'].includes(ext)) return 'shellcode';
+  return 'other';
+}
+
+/** What an agent is told a kind is good for, one line each. */
+export const KIND_USE: Record<ArtefactKind, string> = {
+  payload: 'deliver it; do not open it here',
+  shellcode: 'raw bytes for an exploit; never executed on this machine',
+  binary: 'an executable to analyse statically, or to deliver to a target',
+  'mobile-app': 'an Android or iOS package: unpack, read the manifest, look for secrets and endpoints',
+  library: 'a shared library or archive: read its exports and its strings',
+  script: 'a script to read or to run against the target, as the step says',
+  wordlist: 'input for fuzzing or spraying',
+  certificate: 'a certificate or key store, for TLS or for signing',
+  'vpn-profile': 'a network profile. It reaches a network; connecting is a person\'s decision, never an agent\'s',
+  capture: 'recorded traffic to read: requests, responses, credentials in flight',
+  other: 'the operator did not say; ask before assuming',
+};
 
 export interface Artefact {
   id: string;
@@ -220,8 +287,12 @@ export function referenceBlock(r: Referenced): string {
   if (r.artefacts.length)
     parts.push(
       `ARTEFACTS the person referenced — files already on this machine. Use them by path; do not read a binary into your answer.\n${r.artefacts
-        .map((a) => `- @${a.name} (${a.kind}${a.note ? `, ${a.note}` : ''}): ${a.path}  [${a.size} bytes, sha256 ${a.sha256.slice(0, 16)}…]`)
-        .join('\n')}`,
+        .map((a) => `- @${a.name} — ${a.kind}: ${KIND_USE[a.kind] ?? ''}${a.note ? `. ${a.note}` : ''}\n  ${a.path}  [${a.size} bytes, sha256 ${a.sha256.slice(0, 16)}…]`)
+        .join('\n')}${
+        r.artefacts.some((a) => a.kind === 'vpn-profile')
+          ? '\n\nOne of these is a network profile. Do not bring a tunnel up. A VPN changes what this whole machine can reach, for every run and every person on it, and nothing in an engagement\'s scope says it is allowed — the person connects it themselves and tells you when it is up. Read it if you need the gateway or the routes it names; say plainly that you need the tunnel if you do.'
+          : ''
+      }`,
     );
   if (r.secrets.length)
     parts.push(

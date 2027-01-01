@@ -138,3 +138,65 @@ test('${name} is the same reference, for a name butted against other text', () =
   assert.ok(!out.text.includes('${api-key}'));
   assert.deepEqual(out.used, ['api-key']);
 });
+
+// ---------------------------------------------------------------------------------------------
+// The things an engagement actually carries.
+
+test('a file is filed as what it is, from its name', async () => {
+  const { kindOfFile } = await import('../src/offensive/arsenal.ts');
+  const cases: [string, string][] = [
+    ['com.acme.shop.apk', 'mobile-app'],
+    ['Shop.ipa', 'mobile-app'],
+    ['bundle.aab', 'mobile-app'],
+    ['libnative.so', 'library'],
+    ['Helper.dll', 'library'],
+    ['agent.jar', 'library'],
+    ['implant.exe', 'binary'],
+    ['beacon.elf', 'binary'],
+    ['client.ovpn', 'vpn-profile'],
+    ['wg0.conf', 'vpn-profile'],
+    ['profile.mobileconfig', 'vpn-profile'],
+    ['session.pcapng', 'capture'],
+    ['traffic.har', 'capture'],
+    ['client.p12', 'certificate'],
+    ['spray.py', 'script'],
+    ['rockyou.txt', 'wordlist'],
+    ['something.xyz', 'other'],
+  ];
+  for (const [file, want] of cases) assert.equal(kindOfFile(file), want, file);
+});
+
+test('every kind tells an agent what it is for', async () => {
+  const { ARTEFACT_KINDS, KIND_USE } = await import('../src/offensive/arsenal.ts');
+  for (const k of ARTEFACT_KINDS) {
+    assert.ok(KIND_USE[k]?.length > 10, `${k} needs a line saying what it is for`);
+  }
+});
+
+test('a VPN profile tells the agent not to bring the tunnel up', async () => {
+  const { referenceBlock } = await import('../src/offensive/arsenal.ts');
+  const block = referenceBlock({
+    artefacts: [{
+      id: 'a1', name: 'client', kind: 'vpn-profile', note: '', mime: 'text/plain',
+      size: 1200, sha256: 'a'.repeat(64), path: '/tmp/client.ovpn', createdAt: 0, usedAt: null,
+    } as any],
+    secrets: [],
+  });
+  // A tunnel changes what the whole machine can reach, for every run on it. No engagement's scope
+  // says that is allowed, so it is never an agent's call.
+  assert.match(block, /Do not bring a tunnel up/);
+  assert.match(block, /the person connects it themselves/);
+});
+
+test('a mobile app is described as something to unpack, not to run', async () => {
+  const { KIND_USE } = await import('../src/offensive/arsenal.ts');
+  assert.match(KIND_USE['mobile-app'], /unpack/i);
+  assert.match(KIND_USE.shellcode, /never executed/i);
+});
+
+test('the size limit fits the artefacts engagements actually carry', async () => {
+  const { MAX_ARTEFACT } = await import('../src/offensive/arsenal.ts');
+  // A real product's IPA is routinely past 200 MB; a limit that rejects the thing the engagement is
+  // about is the wrong limit.
+  assert.ok(MAX_ARTEFACT >= 256 * 1024 * 1024);
+});

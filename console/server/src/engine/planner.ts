@@ -1,4 +1,4 @@
-import { deepSetting } from './deep.ts';
+import { DEEP_CAPS, deepDepth, deepSetting } from './deep.ts';
 import { layoutGraph } from './layout.ts';
 import { cleanEvent } from './event-trigger.ts';
 import { recordForPlanner } from './track-record.ts';
@@ -44,6 +44,7 @@ function plannerSystem(userId: string, current: Graph | null, team: ModelRef[] =
   const teamRule = teamRows.length
     ? `- MODEL TEAM: the user picked the ${teamRows.length} models listed below as the team for this workflow. Set "model" on EVERY agent and worker, using only these. Cast each model where it is strongest, by what you know of it: the most capable model takes the hardest work (architecture, backend logic, building or integrating the final deliverable); fast models take research, copy, data and parallel workers. Use every model in the team at least once when there are enough agents, and make the agents' roles reflect the split.\n`
     : '';
+  const depth = deepDepth((userSettings(userId) as any).deep);
   const toolset = userToolset(userId);
   const tools = toolset.list.filter((t) => !t.server).map((t) => `- ${t.def.name}: ${t.def.description}`).join('\n');
   // MCP servers can expose hundreds of tools: list each server with a sample, usable whole via its wildcard.
@@ -97,7 +98,7 @@ Design rules:
 - Approvals are for decisions only the person can make (publish, spend money, send to others, destructive changes, picking between creative options). Never use one to ask for information or material the agents can get themselves (searching, downloading, browsing): give those agents the tools instead. A question with a few possible answers lists them in "choices"; phrase it so Approve and Reject still make sense.
 - For websites, apps, games, dashboards or any UI: the final building agent must use outputFormat "html" (one self-contained file) and end with an output of kind "preview" so it renders live in the browser — unless the user asks for a real project in a framework or language (React, Next.js, Vue, a Rust/Go/Java/.NET backend…): then build that project with outputFormat "code".
 - Software in a given language or stack: use the one the user names (C, C++, Rust, Go, Java, Kotlin, C#, Swift, PHP, Ruby, Elixir, Dart/Flutter, Python, TypeScript/Node…); otherwise pick one that fits and say which. Name in every coding agent's instruction the language, version/standard, build system and test framework (e.g. "C++20 with CMake and GoogleTest", "Rust with Cargo, tests with cargo test", "Java 21 with Maven and JUnit 5"), so each agent writes the build manifest, the conventional layout and tests for that toolchain. A C++ project is compiled with CMake/Make, not run like a script; a web frontend and a native backend are separate folders (e.g. frontend/ and backend/), each with its own manifest. With Checks on, each stack is built and tested in its own toolchain container.
-- Deep work: "deep" makes an agent go round after round (new angles each time, every finding checked independently) until 2 rounds bring nothing new. Use it only when the user asks for it: the message starts with /deep, or says to be exhaustive, dig deep, leave nothing out, keep going until nothing is left. Put it on the one or two steps that explore, investigate, test or improve, never on planners, writers or formatters, and leave "workers" out of those steps. "rounds" is the maximum (5 to 20). Deep workflows need limits on the trigger: 180 to 720 maxMinutes and 10 to 50 million maxTokens, in proportion to the request. Say in "reply" that it takes longer and costs more, and what the limits are. A follow-up that asks to go deeper sets "deep" on the step concerned.
+- Deep work: "deep" makes an agent go round after round (new angles each time, every finding checked independently) until ${depth.dry} round(s) bring nothing new. Use it only when the user asks for it: the message starts with /deep, or says to be exhaustive, dig deep, leave nothing out, keep going until nothing is left. Put it on the one or two steps that explore, investigate, test or improve, never on planners, writers or formatters, and leave "workers" out of those steps. "rounds" is the maximum: this person set ${depth.rounds}, so use that unless their message asks for more or less persistence (1 to ${DEEP_CAPS.rounds}). "dry" (1 to ${DEEP_CAPS.dry}) is how many rounds without news end the work: leave it out — it is ${depth.dry} here — unless they ask for something else. Deep workflows need limits on the trigger: 180 to 720 maxMinutes and 10 to 50 million maxTokens, in proportion to the request. Say in "reply" that it takes longer and costs more, and what the limits are. A follow-up that asks to go deeper sets "deep" on the step concerned.
 - For security tasks use the security tools (they run for real) and only against the target the user named; add an approval before sharing results. When steps test a target actively (scans, fuzzing, exploit attempts) the first step establishes the scope from the user's words and, for a bug bounty or other public program, from the program's own page: what is in, what is out, and which techniques are not allowed (automated scanning often is not). An approval that shows that scope and asks whether it is right and the user is authorized comes BEFORE the first active step, not only before the report. Tell every testing agent to stay inside the approved scope.
 ${teamRule}- Prefer stronger models for synthesis/building and faster ones for workers when several models are available. Omit "model" to use the user's default.
 - Use one implementer for a small code change. Add specialists only for distinct responsibilities. Assign a single owner per file, including manifests. Order steps that must edit the same file.
@@ -204,6 +205,7 @@ export function specToGraph(spec: any, userId: string, team: ModelRef[] = [], cu
   const idMap = new Map<string, string>();
   const nodes: GraphNode[] = [];
   const providers = listProviders(userId);
+  const depth = deepDepth((userSettings(userId) as any).deep);
   team = team.filter((t) => t.model && providers.some((p) => p.id === t.providerId));
   const usedTeam = new Set<string>();
   let teamIdx = 0;
@@ -238,7 +240,7 @@ export function specToGraph(spec: any, userId: string, team: ModelRef[] = [], cu
       }
       data.tools = Array.isArray(s.tools) ? s.tools.filter((t: unknown) => typeof t === 'string' && isToolName(userId, t)) : [];
       data.outputFormat = s.outputFormat || 'markdown';
-      data.deep = deepSetting(s.deep);
+      data.deep = deepSetting(s.deep, depth);
       if (!data.deep) delete data.deep;
     }
     if (type === 'trigger') {

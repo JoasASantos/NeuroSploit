@@ -1,10 +1,10 @@
 import { author } from '../actor.ts';
-import { applyChecks, CHECK_SYSTEM, closeRound, deepLog, HARVEST_SYSTEM, harvest, DEEP_TOOL_DEF, deepSetting, DEEP_TOOL, newDeep, reportBrief, roundBrief, type DeepFinding, type DeepState } from './deep.ts';
+import { applyChecks, CHECK_SYSTEM, closeRound, deepLog, deepDepth, HARVEST_SYSTEM, harvest, DEEP_TOOL_DEF, deepSetting, DEEP_TOOL, newDeep, reportBrief, roundBrief, type DeepDepth, type DeepFinding, type DeepState } from './deep.ts';
 import { actionPolicy, actionQuestion, browserQuestion, classifyBrowser, type ActionRecord, type BrowserTarget, allowAlways, allowedActions, ALWAYS, classifyAction, closeInterruptedActions, finishAction, recordAction, type ActionKind } from './actions.ts';
 import { agentsByName } from '../offensive/agent-pack.ts';
 import { engagementQuestion, graphProblem, resolveNode } from '../offensive/nodes.ts';
 import { closeBrowserFor } from '../browser/native.ts';
-import { offensiveSettings } from '../offensive/settings.ts';
+import { evidenceRules, offensiveSettings } from '../offensive/settings.ts';
 import { authorizationInForce, engagementBlocked, getEngagement, ScopeError } from '../offensive/engagement.ts';
 import { append as auditAppend } from '../offensive/audit.ts';
 import { engagementOf, guard, refusal } from '../offensive/gate.ts';
@@ -1819,6 +1819,24 @@ function toolSection(ctx: ExecCtx, d: any): string {
   ].filter(Boolean).join(' ');
 }
 
+/**
+ * What this instance will call a finding, told to the agent that can file one.
+ *
+ * It is keyed on the tools rather than on the step's type or on whether the run has an engagement,
+ * because the rules are about findings and nothing else: a step that cannot file one has no use for
+ * them, and a step that can needs them whether it is a named offensive playbook, a lab run with the
+ * engagement requirement off, or an ordinary agent somebody handed report_finding to.
+ *
+ * With the proof rules off this is not silence — evidenceRules() returns the other instruction, which
+ * tells the agent to report what it is unsure of and say so. Leaving it out would let the model fall
+ * back on its own idea of a reporting bar, which is the one outcome neither setting asks for.
+ */
+function proofSection(ctx: ExecCtx, d: any): string {
+  const names = new Set(ctx.toolset.expand(stepTools(ctx, d)).map((t) => t.def.name));
+  if (!names.has('report_finding') && !names.has('confirm_finding')) return '';
+  return evidenceRules(offensiveSettings(ctx.userId));
+}
+
 /** The project's languages and stacks, with how each is built, tested and run, and the conventions to keep. */
 function stackSection(files: Map<string, string>): string {
   const summary = stackSummary(detectStacks(files));
@@ -1846,6 +1864,7 @@ function agentSystem(n: GraphNode, ctx: ExecCtx, extra = ''): string {
     ctx.pivots || '',
     skillSection(ctx, d.skills),
     toolSection(ctx, d),
+    proofSection(ctx, d),
     hasBrowser(stepTools(ctx, d))
       ? 'You can use the person\'s browser (browser_control). web_fetch and http_request are faster, but when a site blocks them (403, captcha, "enable JavaScript", a login wall) or the page needs clicking, scrolling or a signed-in session, open it with browser_control instead of giving up, and search or download what you need there. Do not ask the person for something you can find this way.'
       : '',
@@ -2645,8 +2664,8 @@ async function runAgentNode(ctx: ExecCtx, n: GraphNode) {
   const given = stepTools(ctx, d);
   const named = toolsNamedIn(ctx, `${d.instruction || ''}\n${d.systemPrompt || ''}`, given);
   if (named.length) ctx.log(`${label(n)}: its instructions use ${named.join(', ')}, which the step was not given — added for this run`, 'warn', n.id);
-  const deep = deepSetting(d.deep);
-  const notes = deep && provider.kind !== 'sandbox' ? await deepRounds(ctx, n, deep.rounds, { user, ref, tools: [...given, ...named] }) : undefined;
+  const deep = deepSetting(d.deep, deepDepth((userSettings(ctx.userId) as any).deep));
+  const notes = deep && provider.kind !== 'sandbox' ? await deepRounds(ctx, n, deep, { user, ref, tools: [...given, ...named] }) : undefined;
   const text = await agentLoop(ctx, n, {
     system: agentSystem(n, ctx),
     user: notes ? `${user}\n\n${reportBrief(notes)}` : user,
@@ -2665,9 +2684,9 @@ async function runAgentNode(ctx: ExecCtx, n: GraphNode) {
  * near. Every finding is saved at once and checked by an independent agent. The state is part of the run, so a
  * stop, a restart or a usage limit continues in the round where it was.
  */
-async function deepRounds(ctx: ExecCtx, n: GraphNode, rounds: number, o: { user: string; ref: ModelRef; tools: string[] }): Promise<DeepState> {
+async function deepRounds(ctx: ExecCtx, n: GraphNode, depth: DeepDepth, o: { user: string; ref: ModelRef; tools: string[] }): Promise<DeepState> {
   const st = () => ctx.lr.state.nodes[n.id];
-  const d: DeepState = st().deep ? structuredClone(st().deep!) : newDeep(rounds);
+  const d: DeepState = st().deep ? structuredClone(st().deep!) : newDeep(depth);
   const save = () => ctx.emit({ type: 'node:deep', nodeId: n.id, deep: structuredClone(d) });
   const used = () => ({ ms: ctx.lr.state.activeMs || 0, tokens: freshTokens(ctx.lr.state.usage), usd: ctx.lr.state.costUsd || 0 });
   const limits = runLimits(ctx.userId, ctx.graph);

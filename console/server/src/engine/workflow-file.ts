@@ -8,7 +8,7 @@
  * Secrets (API keys, tokens, webhook tokens) and run history are never exported.
  * Format reference: docs/workflow-format.md · JSON Schema: docs/schema/neurosploit-workflow.v1.json
  */
-import { deepSetting } from './deep.ts';
+import { deepDepth, deepSetting } from './deep.ts';
 import { parseContract, setContract } from './contract.ts';
 import crypto from 'node:crypto';
 import { all, get, id as newId, now, parse, run as sqlRun } from '../db.ts';
@@ -202,7 +202,7 @@ export function buildImport(userId: string, input: unknown): { file: WorkflowFil
       if (typeof data.agentName !== 'string') data.agentName = data.label;
       data.instruction = String(data.instruction || '');
       if (data.effort && !EFFORTS.has(data.effort)) delete data.effort;
-      if (data.deep !== undefined && !(data.deep = deepSetting(data.deep))) delete data.deep;
+      if (data.deep !== undefined && !(data.deep = deepSetting(data.deep, deepDepth((userSettings(userId) as any).deep)))) delete data.deep;
       const m = (model && matchModel(userId, model)) || defModel;
       if (m) Object.assign(data, m);
       if (model) report.models.push({ step: data.label, wanted: fmtWant(model), got: fmtGot(userId, m, !matchModel(userId, model)) });

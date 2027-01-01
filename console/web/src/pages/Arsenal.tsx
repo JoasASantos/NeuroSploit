@@ -8,7 +8,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Binary, Copy, FileCode2, FileUp, KeyRound, Lock, Package, Plus, Shield, Terminal, Trash2, Upload } from 'lucide-react';
+import { Binary, Copy, FileCode2, FileUp, KeyRound, Lock, Package, Plus, Shield, Terminal, Trash2, Upload, Smartphone, Library, Network, Radio } from 'lucide-react';
 import { api, auth } from '@/lib/api';
 import { PageHeader } from '@/components/Shell';
 import { Button, Modal, Select, toast } from '@/components/ui';
@@ -41,10 +41,51 @@ const KIND_ICON: Record<string, typeof Binary> = {
   payload: Package,
   shellcode: Binary,
   binary: Binary,
+  'mobile-app': Smartphone,
+  library: Library,
   script: FileCode2,
   wordlist: FileCode2,
   certificate: Shield,
+  'vpn-profile': Network,
+  capture: Radio,
   other: Package,
+};
+
+/**
+ * The kind a file looks like, offered as the default.
+ *
+ * The same guess the server makes, made here so the form is already right when the person looks at
+ * it. They can change it, and what was chosen is visible — a dropdown that silently says "other"
+ * every time is one nobody reads, and then every artefact is "other".
+ */
+function guessKind(filename: string): string {
+  const n = filename.toLowerCase();
+  const ext = n.slice(n.lastIndexOf('.') + 1);
+  if (['apk', 'ipa', 'aab', 'xapk'].includes(ext)) return 'mobile-app';
+  if (['dll', 'so', 'dylib', 'jar', 'aar'].includes(ext)) return 'library';
+  if (['exe', 'elf', 'bin', 'msi', 'macho', 'o'].includes(ext)) return 'binary';
+  if (['ovpn', 'wg', 'conf', 'mobileconfig', 'rdp', 'ica'].includes(ext)) return 'vpn-profile';
+  if (['pcap', 'pcapng', 'har', 'saz'].includes(ext)) return 'capture';
+  if (['pem', 'crt', 'cer', 'der', 'pfx', 'p12', 'jks', 'keystore'].includes(ext)) return 'certificate';
+  if (['py', 'sh', 'ps1', 'rb', 'pl', 'js', 'php', 'bat', 'vbs'].includes(ext)) return 'script';
+  if (['txt', 'lst', 'dic', 'wordlist'].includes(ext)) return 'wordlist';
+  if (n.includes('shellcode') || ['sc', 'raw'].includes(ext)) return 'shellcode';
+  return 'other';
+}
+
+/** What a kind is for, under the picker, so the choice is not a word with no meaning. */
+const KIND_USE: Record<string, string> = {
+  payload: 'Delivered to a target. Never opened here.',
+  shellcode: 'Raw bytes for an exploit. Never executed on this machine.',
+  binary: 'An executable to analyse, or to deliver.',
+  'mobile-app': 'An APK, AAB or IPA — unpacked and read: manifest, endpoints, secrets.',
+  library: 'A DLL, .so, .dylib or .jar — its exports and its strings.',
+  script: 'Read, or run against the target where a step says so.',
+  wordlist: 'Input for fuzzing or spraying.',
+  certificate: 'A certificate or key store, for TLS or signing.',
+  'vpn-profile': 'A network profile. Agents read it; only you connect it — a tunnel changes what this whole machine can reach.',
+  capture: 'Recorded traffic to read: requests, responses, credentials in flight.',
+  other: 'Say in the note what it is for, or an agent has to guess.',
 };
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -120,7 +161,17 @@ function UploadModal({ open, onClose, onDone, kinds }: { open: boolean; onClose:
       }
     >
       <div className="space-y-4">
-        <input ref={input} type="file" hidden onChange={(e) => (setFile(e.target.files?.[0] ?? null), !name && setName(e.target.files?.[0]?.name ?? ''))} />
+        <input
+          ref={input}
+          type="file"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0] ?? null;
+            setFile(f);
+            if (f && !name) setName(f.name);
+            if (f) setKind(guessKind(f.name));
+          }}
+        />
         <button
           onClick={() => input.current?.click()}
           className="grid w-full place-items-center rounded-lg border border-dashed border-edge/[0.12] bg-edge/[0.02] px-4 py-8 text-[13px] text-ink-300 transition hover:border-acc-400/40 hover:text-ink-50"
@@ -139,6 +190,7 @@ function UploadModal({ open, onClose, onDone, kinds }: { open: boolean; onClose:
         <div>
           <div className="label mb-1.5">What it is</div>
           <Select value={kind} onChange={setKind} options={kinds.map((k) => ({ value: k, label: k }))} />
+          {KIND_USE[kind] && <p className="mt-1 text-[11px] leading-snug text-ink-500">{KIND_USE[kind]}</p>}
         </div>
         <div>
           <div className="label mb-1.5">Note (optional)</div>

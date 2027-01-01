@@ -112,3 +112,43 @@ test('switching it back on restores the rules as they were stored', () => {
   assert.equal(s.requireEvidence, true);
   assert.equal(s.votingQuorum, 3);
 });
+
+// ---------------------------------------------------------------------------------------------
+// The rules reaching the agent.
+//
+// Settings that nothing reads are not settings. The switch is only real if a step that can file a
+// finding is told which bar it is working to — and told the other thing when the rules are off,
+// because a model with no instruction about evidence invents its own bar.
+
+const { mockModel, lineGraph, finished } = await import('./mock-model.ts');
+const { startRun } = await import('../src/engine/executor.ts');
+
+const promptFor = async (user: string, tools: string[], proofOff = false) => {
+  const m = await mockModel(user, () => 'Done.', { scriptMode: false });
+  if (proofOff) m.set({ offensive: { proof: false } });
+  const g = lineGraph(m.providerId, [{ data: undefined }]);
+  g.nodes[1].data = { ...g.nodes[1].data, instruction: 'Test the host.', providerId: m.providerId, model: 'm', tools, retries: 0 };
+  await finished(startRun({ userId: user, graph: g, workflowName: 'P', input: 'go', trigger: 'manual' } as any));
+  m.close();
+  return m.requests.map((r) => r.system).join('\n');
+};
+
+test('a step that can file a finding is told the rules in force', async () => {
+  const user = 'u_prompt_on';
+  const sys = await promptFor(user, ['report_finding']);
+  assert.match(sys, /PROOF — the operator's rules/);
+  assert.match(sys, /carries the exchange that proves it/);
+  assert.match(sys, /re-proved independently|proved a second time|second attempt/);
+});
+
+test('a step that cannot file one is not lectured about findings', async () => {
+  const sys = await promptFor('u_prompt_none', ['web_fetch']);
+  assert.ok(!/PROOF — /.test(sys), 'the rules are about findings; a step with no way to file one has no use for them');
+});
+
+test('with the rules off the step is told that, not left to guess', async () => {
+  const sys = await promptFor('u_prompt_off', ['report_finding'], true);
+  assert.match(sys, /proof rules off/);
+  assert.match(sys, /a person reviews every finding/i);
+  assert.ok(!/carries the exchange that proves it/.test(sys), 'the rules below it must not also be sent');
+});

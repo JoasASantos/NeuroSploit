@@ -430,6 +430,16 @@ export function AttackGraph({
           fitViewOptions={{ padding: 0.22, minZoom: 0.3, maxZoom: 1.1 }}
           minZoom={0.25}
           maxZoom={1.6}
+          /*
+           * The wheel scrolls the page, not the graph.
+           *
+           * By default React Flow swallows it and zooms, which turns the canvas into a trap: the
+           * graph sits in the middle of a long tab, and reaching anything below it meant scrolling
+           * the page everywhere except over the thing you were reading. Zoom is still here — hold
+           * ctrl or ⌘, or use the buttons — and that is the rarer action of the two.
+           */
+          preventScrolling={false}
+          zoomActivationKeyCode={['Control', 'Meta']}
           proOptions={{ hideAttribution: true }}
           nodesConnectable={false}
           edgesFocusable={false}

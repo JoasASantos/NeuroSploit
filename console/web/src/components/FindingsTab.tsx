@@ -47,9 +47,9 @@ export interface Tally {
   bySeverity: Record<Severity, number>;
 }
 
-const SEV: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
+export const SEV: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
-const sevClass: Record<Severity, string> = {
+export const sevClass: Record<Severity, string> = {
   critical: 'text-bad border-bad/40 bg-bad/10',
   high: 'text-bad/90 border-bad/30 bg-bad/[0.07]',
   medium: 'text-warn border-warn/35 bg-warn/[0.08]',

@@ -82,3 +82,35 @@ test('a command that names no target at all still needs host execution to be on'
   assert.equal(r.exit, 0);
   assert.match(String(r.output), /inside the boundary/);
 });
+
+// ---------------------------------------------------------------------------------------------
+// The proof rules off.
+
+test('with the rules off a finding lands, and list_findings stops answering with an empty set', async () => {
+  q("INSERT INTO users (id,email,name,password_hash,created_at) VALUES ('u_ot_np','np@example.com','NP','x',0)");
+  q('UPDATE users SET settings_json=? WHERE id=?', JSON.stringify({ offensive: { proof: false } }), 'u_ot_np');
+  const e2 = E.createEngagement({ userId: 'u_ot_np', name: 'Lab', grant: { inScope: ['*.example.com'], outOfScope: [] } });
+  E.authorize({ engagementId: e2.id, ref: 'LAB-2', authorizedBy: 'Self', untilAt: Date.now() + 86_400_000, actorId: 'u_ot_np', actor: 'NP' });
+  const o2 = { userId: 'u_ot_np', runId: 'run_np', engagementId: e2.id };
+
+  const r: any = await tool('report_finding').run(
+    { target: 'api.example.com', technique: 'idor', title: 'Maybe an IDOR on /orders', severity: 'medium' },
+    undefined,
+    o2,
+  );
+  // The status is not rewritten — nothing proved it — but the agent is told what that means here.
+  assert.equal(r.status, 'candidate');
+  assert.match(r.note, /proof rules are off/i);
+  assert.ok(!/more agent/.test(r.note), 'there is no second agent to wait for');
+
+  // The default must follow the switch: asking for "confirmed" would be empty for ever, and an agent
+  // reading that writes "the engagement found nothing".
+  const l: any = await tool('list_findings').run({}, undefined, o2);
+  assert.equal(l.proofRules, false);
+  assert.equal(l.findings.length, 1);
+  assert.match(l.note, /not confirmed|none of them was re-proved/i);
+
+  // And dropping still removes it from the default view.
+  await tool('drop_finding').run({ id: l.findings[0].id, why: 'Same order either way.' }, undefined, o2);
+  assert.equal((await tool('list_findings').run({}, undefined, o2) as any).findings.length, 0);
+});
