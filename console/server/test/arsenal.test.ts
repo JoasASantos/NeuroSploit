@@ -1,0 +1,140 @@
+import './helpers.ts';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { test } from 'node:test';
+
+const A = await import('../src/offensive/arsenal.ts');
+const { run: q } = await import('../src/db.ts');
+
+const U = 'u_ars';
+q("INSERT INTO users (id,email,name,password_hash,created_at) VALUES (?,?,?,'x',0)", U, 'ars@example.com', 'Ars');
+
+const bytes = (s: string) => Buffer.from(s, 'utf8');
+
+test('a name is what can sit after an @, and nothing else', () => {
+  assert.equal(A.cleanName('  Reverse Shell v2.elf '), 'reverse-shell-v2.elf');
+  assert.equal(A.cleanName('payload!!'), 'payload');
+  assert.equal(A.cleanName('***'), '');
+  assert.ok(A.cleanName('x'.repeat(80)).length <= 48);
+});
+
+test('a file is stored once under its name, and re-uploading a rebuild keeps the name', () => {
+  const first = A.addArtefact({ userId: U, name: 'implant.elf', kind: 'binary', bytes: bytes('ELF-v1'), note: 'linux x64' });
+  assert.equal(first.name, 'implant.elf');
+  assert.equal(first.size, 6);
+  assert.ok(fs.existsSync(first.path));
+  assert.match(first.sha256, /^[0-9a-f]{64}$/);
+
+  const rebuilt = A.addArtefact({ userId: U, name: 'Implant.ELF', kind: 'binary', bytes: bytes('ELF-v2-longer') });
+  assert.equal(rebuilt.id, first.id, 'one entry, not two');
+  assert.notEqual(rebuilt.sha256, first.sha256);
+  assert.equal(rebuilt.note, 'linux x64', 'what was said about it survives a rebuild');
+  assert.equal(A.listArsenal(U).length, 1);
+  assert.equal(fs.readFileSync(rebuilt.path, 'utf8'), 'ELF-v2-longer');
+});
+
+test('an artefact needs a usable name and a size somebody meant', () => {
+  assert.throws(() => A.addArtefact({ userId: U, name: '***', kind: 'payload', bytes: bytes('x') }), /Give the artefact a name/);
+  assert.throws(() => A.addArtefact({ userId: U, name: 'huge', kind: 'payload', bytes: Buffer.alloc(A.MAX_ARTEFACT + 1) }), /the limit is/);
+});
+
+test('removing one takes its file with it', () => {
+  const a = A.addArtefact({ userId: U, name: 'temp.py', kind: 'script', bytes: bytes('print(1)') });
+  assert.ok(fs.existsSync(a.path));
+  assert.equal(A.removeArtefact(U, a.id), true);
+  assert.equal(fs.existsSync(a.path), false);
+  assert.equal(A.removeArtefact(U, a.id), false);
+});
+
+// ---------------------------------------------------------------- the vault
+
+test('a secret goes in and never comes back out by the listing', () => {
+  const s = A.addSecret({ userId: U, name: 'staging-admin', kind: 'password', username: 'svc_test', secret: 'Correct-Horse-Battery', note: 'test account', scope: 'staging.example.com' });
+  assert.equal(s.name, 'staging-admin');
+  assert.equal(s.username, 'svc_test');
+
+  const listed = A.listVault(U);
+  assert.equal(listed.length, 1);
+  assert.equal(JSON.stringify(listed).includes('Correct-Horse-Battery'), false, 'the listing cannot leak a value, by its type');
+});
+
+test('it is stored encrypted, not as text', () => {
+  const row = JSON.stringify(A.listVault(U));
+  assert.ok(!row.includes('Correct-Horse'));
+  assert.equal(A.revealSecret(U, 'staging-admin'), 'Correct-Horse-Battery', 'and exactly one call returns it');
+  assert.equal(A.revealSecret(U, 'nope'), null);
+});
+
+test('a secret with no value, or no name, is refused', () => {
+  assert.throws(() => A.addSecret({ userId: U, name: 'x', secret: '' }), /no secret to store/);
+  assert.throws(() => A.addSecret({ userId: U, name: '!!', secret: 'v' }), /Give the secret a name/);
+});
+
+// ---------------------------------------------------------------- references
+
+test('@name finds a file, $name finds a secret, and the two do not collide', () => {
+  A.addSecret({ userId: U, name: 'api-key', secret: 'sk-live-aaaaaaaa', kind: 'api-key' });
+  const r = A.referenced(U, 'run @implant.elf against it and use $api-key for the header');
+  assert.deepEqual(r.artefacts.map((a) => a.name), ['implant.elf']);
+  assert.deepEqual(r.secrets.map((s) => s.name), ['api-key']);
+
+  const only = A.referenced(U, 'use $api-key');
+  assert.deepEqual(only.artefacts, [], '$api-key is not also read as the file @api-key');
+  assert.deepEqual(only.secrets.map((s) => s.name), ['api-key']);
+
+  assert.deepEqual(A.referenced(U, 'nothing here').artefacts, []);
+  assert.deepEqual(A.referenced(U, 'mail me at someone@example.com').artefacts, [], 'an email address is not a reference');
+  assert.deepEqual(A.referenced(U, '@unknown-thing').artefacts, [], 'an unknown name is not a reference');
+});
+
+test('the agent is given a path for a file and no value at all for a secret', () => {
+  const block = A.referenceBlock(A.referenced(U, '@implant.elf with $staging-admin'));
+  assert.match(block, /ARTEFACTS/);
+  assert.match(block, /implant\.elf/);
+  assert.match(block, /sha256/, 'so a report can say which build was used');
+  assert.match(block, /SECRETS/);
+  assert.match(block, /\$staging-admin/);
+  assert.match(block, /user svc_test/);
+  assert.equal(block.includes('Correct-Horse-Battery'), false, 'the value is not in what the model reads');
+  assert.match(block, /must not ask for them/);
+});
+
+test('values are put in when the command runs, and what is missing is named', () => {
+  const r = A.fill(U, 'curl -u svc_test:$staging-admin https://staging.example.com');
+  assert.match(r.text, /svc_test:Correct-Horse-Battery/);
+  assert.deepEqual(r.used, ['staging-admin']);
+  assert.deepEqual(r.missing, []);
+
+  const gap = A.fill(U, 'curl -H "Key: $no-such-secret"');
+  assert.match(gap.text, /\$no-such-secret/, 'a name the vault does not hold is left alone, not blanked');
+  assert.deepEqual(gap.missing, ['no-such-secret']);
+});
+
+test('a value that reached a log on its way out is hidden again', () => {
+  const masked = A.mask(U, 'login ok with Correct-Horse-Battery and sk-live-aaaaaaaa');
+  assert.ok(!masked.includes('Correct-Horse-Battery'));
+  assert.ok(!masked.includes('sk-live-aaaaaaaa'));
+  assert.match(masked, /\$staging-admin/);
+  assert.match(masked, /\$api-key/);
+
+  A.addSecret({ userId: U, name: 'tiny', secret: 'abc' });
+  assert.match(A.mask(U, 'the alphabet starts abc'), /starts abc/, 'a very short secret is not masked: it would redact prose');
+});
+
+test('an ordinary shell dollar is not a secret reference', () => {
+  // `$` is what a command already looks like, so the rule has to be that a name the vault does not hold
+  // is left exactly as written — otherwise putting a vault entry called `home` in would rewrite $HOME.
+  const r = A.referenced(U, 'cd $HOME && echo "$1" > $TMPDIR/out');
+  assert.deepEqual(r.secrets, []);
+  const out = A.fill(U, 'cd $HOME && curl -u svc:$staging-admin $URL');
+  assert.match(out.text, /cd \$HOME/, 'an environment variable is not touched');
+  assert.match(out.text, /\$URL/);
+  assert.ok(!out.text.includes('$staging-admin'), 'the one that is in the vault is filled in');
+  assert.deepEqual(out.used, ['staging-admin']);
+});
+
+test('${name} is the same reference, for a name butted against other text', () => {
+  const out = A.fill(U, 'Authorization: Bearer ${api-key}Z');
+  assert.ok(!out.text.includes('${api-key}'));
+  assert.deepEqual(out.used, ['api-key']);
+});

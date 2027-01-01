@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "NeuroSploit Browser Control",
+  "version": "0.6.0",
+  "description": "Lets NeuroSploit workflows work in browser tabs: open, read, click, fill in forms, attach files and take screenshots. Records a task to make a workflow of it.",
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "scripting",
+    "storage",
+    "tabGroups",
+    "debugger",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "commands": {
+    "open-task-bar": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
+      "description": "New NeuroSploit task about this tab"
+    }
+  },
+  "minimum_chrome_version": "111"
+}

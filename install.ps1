@@ -37,7 +37,10 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest -UseBasicParsing 
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
 $Slug = 'JoasASantos/NeuroSploit'
-$FallbackRef = 'v4.5.0'
+# Where to go when the GitHub API cannot be reached. It is two things at once — a version and an
+# admission — so it is bumped with each release and the script says, loudly, when it has been used.
+# Issue #171: this used to be v4.5.0 and slipped past people as one line in a long log.
+$FallbackRef = 'v5.0.0'
 $NodeMin = 18
 if ($env:NEUROSPLOIT_YES -eq '1') { $Yes = $true }
 if ($env:NEUROSPLOIT_BUILD -eq '1') { $Build = $true }
@@ -117,8 +120,64 @@ if (-not (Have git)) { [void](Winget-Install 'Git.Git' 'Git') }
 if (Have git) { Ok 'git' } else { Warn 'git missing — needed only for source builds' }
 
 if (-not $Ref) {
+  # `releases/latest` first, then the release list (which answers when `latest` is rate-limited or when
+  # every release is a pre-release), then the tag list over plain git, which needs no API at all.
   try { $Ref = (Invoke-RestMethod -UseBasicParsing -ErrorAction Stop "https://api.github.com/repos/$Slug/releases/latest" -TimeoutSec 20).tag_name } catch { }
-  if (-not $Ref) { $Ref = $FallbackRef }
+  if (-not $Ref) {
+    try { $Ref = (Invoke-RestMethod -UseBasicParsing -ErrorAction Stop "https://api.github.com/repos/$Slug/releases?per_page=1" -TimeoutSec 20)[0].tag_name } catch { }
+  }
+  if (-not $Ref -and (Have git)) {
+    try {
+      $tags = git ls-remote --tags --refs "https://github.com/$Slug.git" 'v*' 2>$null |
+        ForEach-Object { ($_ -split '/')[-1] } |
+        Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+        Sort-Object { [version]($_.TrimStart('v')) }
+      if ($tags) { $Ref = $tags[-1] }
+    } catch { }
+  }
+  if (-not $Ref) {
+    $Ref = $FallbackRef
+    Write-Host ""
+    Warn "GitHub could not be reached, so the version was not looked up."
+    Warn "Installing the built-in fallback $FallbackRef, which may be older than the current release."
+    Warn "To install a specific version instead, re-run with:  -Ref v5.0.0"
+    Write-Host ""
+  }
+}
+
+# --------------------------------------------------------------- integrity --
+# What was downloaded, checked against what the release says it should be.
+#
+# The release publishes SHA256SUMS (and a .sha256 per asset). A mismatch aborts: a binary that does not
+# match its published hash is not a NeuroSploit binary, whatever it was that answered the request.
+#
+# A release with no checksums at all is a different case, and an older release is exactly that. It is a
+# warning, not a refusal — refusing would make this script unable to install the versions it was written
+# to install — but the warning says plainly what was not checked.
+function Verify-Asset([string]$File, [string]$Name, [string]$Tag) {
+  $want = $null
+  foreach ($u in @(
+    "https://github.com/$Slug/releases/download/$Tag/$Name.sha256",
+    "https://github.com/$Slug/releases/download/$Tag/SHA256SUMS"
+  )) {
+    try {
+      $text = (Invoke-WebRequest -UseBasicParsing -ErrorAction Stop $u -TimeoutSec 20).Content
+      $m = [regex]::Match($text, "([0-9a-fA-F]{64})\s+\*?" + [regex]::Escape($Name) + "(\s|$)")
+      if ($m.Success) { $want = $m.Groups[1].Value.ToLower(); break }
+    } catch { }
+  }
+  $got = (Get-FileHash $File -Algorithm SHA256).Hash.ToLower()
+  if (-not $want) {
+    Warn "$Tag publishes no checksum for $Name — nothing verified this download."
+    Warn "  sha256 $got"
+    Warn "  Compare it against the release page before you trust this binary."
+    return
+  }
+  if ($got -ne $want) {
+    Remove-Item -Force $File -ErrorAction SilentlyContinue
+    Die "checksum mismatch for ${Name}: the release says $want, the download is $got. Nothing was installed."
+  }
+  Ok "sha256 verified ($got)"
 }
 
 $script:SrcTree = $null
@@ -150,12 +209,16 @@ Step "NeuroSploit CLI ($Ref)"
 $Exe = Join-Path $Dir 'neurosploit.exe'
 function Exe-Works { try { $env:NEUROSPLOIT_BASE = $Dir; & $Exe --version *> $null; return ($LASTEXITCODE -eq 0) } catch { return $false } }
 $installed = $false
-if (-not $Build -and $Arch -eq 'x64') {
-  $asset = "neurosploit-$Ref-windows-x64.zip"
+# Both architectures have a prebuilt binary now (issue #170), so ARM64 no longer falls through to a
+# source build that needs a Rust toolchain on a machine that may not have one.
+if (-not $Build) {
+  $asset = "neurosploit-$Ref-windows-$Arch.zip"
   try {
     Say "downloading $asset..."
-    Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "https://github.com/$Slug/releases/download/$Ref/$asset" -OutFile (Join-Path $Tmp 'bin.zip')
-    Expand-Archive -ErrorAction Stop (Join-Path $Tmp 'bin.zip') -DestinationPath (Join-Path $Tmp 'bin') -Force
+    $zipPath = Join-Path $Tmp 'bin.zip'
+    Invoke-WebRequest -UseBasicParsing -ErrorAction Stop "https://github.com/$Slug/releases/download/$Ref/$asset" -OutFile $zipPath
+    Verify-Asset $zipPath $asset $Ref
+    Expand-Archive -ErrorAction Stop $zipPath -DestinationPath (Join-Path $Tmp 'bin') -Force
     $f = Get-ChildItem (Join-Path $Tmp 'bin') -Recurse -Filter neurosploit.exe | Select-Object -First 1
     if (-not $f) { throw 'no neurosploit.exe in the archive' }
     Copy-Item $f.FullName $Exe -Force

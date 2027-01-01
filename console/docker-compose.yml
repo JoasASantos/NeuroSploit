@@ -1,0 +1,32 @@
+# docker compose up -d --build   →   http://localhost:8787
+services:
+  neurosploit:
+    build: .
+    image: neurosploit:latest
+    container_name: neurosploit
+    restart: unless-stopped
+    ports:
+      # Bound to this machine only. Change to "8787:8787" to expose it on your network
+      # (new accounts stay closed unless the owner allows them in Settings).
+      - "127.0.0.1:8787:8787"
+    environment:
+      NEUROSPLOIT_ALLOW_SIGNUP: ${NEUROSPLOIT_ALLOW_SIGNUP:-}
+      NEUROSPLOIT_DISABLE_SIGNUP: ${NEUROSPLOIT_DISABLE_SIGNUP:-}
+      # Optional: derive keys from your own secret instead of the generated /data/secret.key
+      NEUROSPLOIT_SECRET: ${NEUROSPLOIT_SECRET:-}
+      TZ: ${TZ:-UTC} # schedules use this time zone
+    volumes:
+      # Everything NeuroSploit keeps: database, project code + memory, uploads, encryption key.
+      - neurosploit-data:/data
+      # Sign-ins of the subscription CLIs, so you log in once (see README → Docker).
+      - cli-claude:/root/.claude
+      - cli-codex:/root/.codex
+      - cli-opencode:/root/.local/share/opencode
+      - cli-config:/root/.config
+
+volumes:
+  neurosploit-data:
+  cli-claude:
+  cli-codex:
+  cli-opencode:
+  cli-config:

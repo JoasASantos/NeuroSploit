@@ -927,21 +927,26 @@ fn read_pid(path: &PathBuf) -> Option<i32> {
         .and_then(|s| s.trim().parse::<i32>().ok())
 }
 
+/// Whether a process we started is still running.
+///
+/// `kill -0` is POSIX. On Windows the same question is `tasklist`, and asking it through a shell that
+/// does not understand the first spelling would report every live process as dead.
 fn process_alive(pid: i32) -> bool {
-    std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("kill -0 {pid} 2>/dev/null"))
+    if cfg!(windows) {
+        return std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
+            .unwrap_or(false);
+    }
+    crate::hostcmd::shell_command(&format!("kill -0 {pid} 2>/dev/null"))
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
 }
 
 async fn run_sh(command: &str, timeout_secs: u64) -> Result<(i32, String), String> {
-    let fut = tokio::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .kill_on_drop(true)
-        .output();
+    let fut = crate::hostcmd::tokio_shell_command(command).kill_on_drop(true).output();
     match tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await {
         Ok(Ok(out)) => {
             let mut text = String::from_utf8_lossy(&out.stdout).to_string();

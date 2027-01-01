@@ -1,0 +1,376 @@
+/**
+ * The attack path of this run's engagement: the routes that were walked, and the ones that are only a guess.
+ *
+ * Routes come first and the step list second, because a report is about chains. One step ("this endpoint
+ * leaks another tenant's order") is worth a paragraph; the chain through it ("from anonymous we reached the
+ * admin, then the database") is the finding a client acts on.
+ *
+ * Proven and unproven routes are drawn apart and never merged into one list. A chain with one unproven link
+ * is a hypothesis, and a page that lets the two sit together is how "we think we could" becomes "we did"
+ * somewhere between the graph and the client.
+ */
+import { useEffect, useState } from 'react';
+import clsx from 'clsx';
+import { ArrowRight, GitBranch, Lightbulb, Network } from 'lucide-react';
+import { api } from '@/lib/api';
+import { SeverityChip } from './FindingsTab';
+
+type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
+
+interface Step {
+  id: string;
+  /** The finding this step proved, when it proved one. */
+  findingId?: string | null;
+  src: string;
+  dst: string;
+  technique: string;
+  title: string;
+  severity: Severity;
+  proven: boolean;
+  evidence: string;
+}
+interface Node {
+  id: string;
+  kind: string;
+  key: string;
+  label: string;
+}
+interface Path {
+  steps: Step[];
+  severity: Severity;
+  proven: boolean;
+}
+interface FindingRef {
+  id: string;
+  title: string;
+  severity: Severity;
+  status: 'candidate' | 'confirmed' | 'dropped';
+  target: string;
+  technique: string;
+}
+interface Data {
+  nodes: Node[];
+  steps: Step[];
+  paths: Path[];
+  proven: Path[];
+  summary: string;
+  findings: FindingRef[];
+}
+
+const KIND_TONE: Record<string, string> = {
+  host: 'text-acc-300 border-acc-400/30',
+  service: 'text-acc-200 border-acc-400/25',
+  endpoint: 'text-ink-100 border-edge/15',
+  identity: 'text-warn border-warn/30',
+  credential: 'text-bad border-bad/30',
+  technology: 'text-ink-300 border-edge/10',
+  note: 'text-ink-400 border-edge/10',
+};
+
+function Route({ p, names, kinds }: { p: Path; names: (id: string) => string; kinds: (id: string) => string }) {
+  const ids = [p.steps[0].src, ...p.steps.map((s) => s.dst)];
+  return (
+    <div className={clsx('rounded-lg border px-3 py-2.5 space-y-2', p.proven ? 'border-edge/[0.09] bg-ink-850/70' : 'border-dashed border-edge/[0.09] bg-ink-850/30')}>
+      <div className="flex items-center gap-2">
+        <SeverityChip severity={p.severity} />
+        {!p.proven && <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-warn">hypothesis</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5">
+        {ids.map((id, i) => (
+          <span key={id + i} className="inline-flex items-center gap-1">
+            <span className={clsx('rounded-sm border px-1.5 py-0.5 font-mono text-[11px] bg-edge/[0.03]', KIND_TONE[kinds(id)] ?? 'text-ink-200 border-edge/10')}>
+              {names(id)}
+            </span>
+            {i < p.steps.length && (
+              <span className="inline-flex items-center gap-1 px-0.5 text-ink-400" title={p.steps[i].technique}>
+                <ArrowRight className={clsx('size-3', p.steps[i].proven ? 'text-ink-300' : 'text-warn/70')} />
+                <span className="text-[10.5px] font-mono max-w-[190px] truncate">{p.steps[i].technique}</span>
+              </span>
+            )}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+interface Pivot {
+  id: string;
+  host: string;
+  via: string | null;
+  kind: string;
+  socksPort: number | null;
+  status: string;
+  reaches: string[];
+  proven: boolean;
+  note: string;
+}
+
+/**
+ * The tunnels this engagement has open.
+ *
+ * It sits above the path because it is how the path was walked: a step that reached 10.0.6.12 did it
+ * through something, and the chain is the part a report has to be able to state. A range a pivot merely
+ * claims is marked as claimed — what the compromised host says about its own interfaces is a claim from
+ * a machine under test, and a route nobody has pushed a packet through is a plan, not a path.
+ */
+function Pivots({ engagementId, live }: { engagementId: string; live: boolean }) {
+  const [list, setList] = useState<Pivot[] | null>(null);
+
+  useEffect(() => {
+    let stop = false;
+    const load = () =>
+      api
+        .get<{ pivots: Pivot[] }>(`/offensive/engagements/${engagementId}/pivots`)
+        .then((x) => !stop && setList(x.pivots))
+        .catch(() => !stop && setList([]));
+    load();
+    if (!live) return () => void (stop = true);
+    const t = setInterval(load, 5000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [engagementId, live]);
+
+  const open = (list ?? []).filter((p) => p.status !== 'closed');
+  if (!open.length) return null;
+
+  const by = new Map(open.map((p) => [p.id, p]));
+  const chain = (p: Pivot): string[] => {
+    const out: string[] = [];
+    let cur: Pivot | undefined = p;
+    while (cur) {
+      out.unshift(cur.host);
+      cur = cur.via ? by.get(cur.via) : undefined;
+    }
+    return out;
+  };
+
+  return (
+    <section className="space-y-2">
+      <div className="flex items-baseline gap-2">
+        <Network className="size-3.5 translate-y-0.5 text-acc-400" />
+        <h3 className="text-[13px] font-semibold text-ink-50">Pivots</h3>
+        <span className="font-mono text-[11px] tabular-nums text-ink-400">{open.length}</span>
+      </div>
+      <p className="max-w-2xl text-[11.5px] leading-snug text-ink-400">
+        Networks reachable only through a host already compromised here. Reaching a host through a tunnel is still touching it: it has to be in scope on its own.
+      </p>
+      <div className="divide-y divide-edge/[0.05] overflow-hidden rounded-lg border border-edge/[0.06] bg-ink-850">
+        {open.map((p) => (
+          <div key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+            <span className="font-mono text-[12px] text-ink-100">{chain(p).join(' → ')}</span>
+            {p.socksPort && <span className="font-mono text-[11px] text-acc-300">socks5://127.0.0.1:{p.socksPort}</span>}
+            <span
+              className={clsx(
+                'rounded px-1.5 py-0.5 text-[10.5px] uppercase tracking-[0.1em]',
+                p.status === 'up' ? 'bg-ok/10 text-ok' : p.status === 'failed' ? 'bg-bad/10 text-bad' : 'bg-edge/[0.06] text-ink-400',
+              )}
+            >
+              {p.status}
+            </span>
+            {!p.proven && p.status === 'up' && <span className="text-[11px] text-warn">claimed, not yet proved</span>}
+            <span className="ml-auto truncate font-mono text-[11px] text-ink-500">{p.reaches.join(', ') || 'nothing reported'}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Severities, weakest first, so sorting by index puts the worst at the top. */
+const SEV: Severity[] = ['info', 'low', 'medium', 'high', 'critical'];
+
+/** One move, drawn the same way in both views so the eye does not have to re-learn it. */
+function StepRow({ s, names }: { s: Step; names: (id: string) => string }) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-lg border border-edge/[0.07] bg-ink-850/60 px-3 py-2">
+      <SeverityChip severity={s.severity} />
+      <div className="min-w-0 flex-1">
+        <div className="text-[12.5px] leading-snug text-ink-100">{s.title || s.technique}</div>
+        <div className="mt-0.5 truncate font-mono text-[11px] text-ink-400">
+          {names(s.src)} → {names(s.dst)}
+        </div>
+        {s.evidence && <div className="mt-1 line-clamp-2 text-[11px] leading-snug text-ink-300">{s.evidence}</div>}
+      </div>
+      <span className={clsx('shrink-0 font-mono text-[10px] uppercase tracking-[0.08em]', s.proven ? 'text-ok' : 'text-warn')}>{s.proven ? 'proven' : 'candidate'}</span>
+    </div>
+  );
+}
+
+export function AttackPathTab({ engagementId, live }: { engagementId: string | null; live: boolean }) {
+  const [d, setD] = useState<Data | null>(null);
+  const [error, setError] = useState('');
+  const [view, setView] = useState<'whole' | 'finding'>('whole');
+
+  useEffect(() => {
+    if (!engagementId) return;
+    let stop = false;
+    const load = () =>
+      api.get<Data>(`/offensive/engagements/${engagementId}/attack-graph`)
+        .then((x) => !stop && setD(x))
+        .catch((e) => !stop && setError(String(e.message || e)));
+    load();
+    if (!live) return () => { stop = true; };
+    const t = setInterval(load, 5000);
+    return () => { stop = true; clearInterval(t); };
+  }, [engagementId, live]);
+
+  if (!engagementId)
+    return (
+      <div className="h-full grid place-items-center px-8">
+        <div className="text-center max-w-sm">
+          <div className="text-[13px] text-ink-300">This run has no engagement.</div>
+          <div className="text-[11.5px] text-ink-500 mt-1.5 leading-snug">
+            An attack path belongs to one: proven access is only meaningful under the authorization it was obtained with.
+          </div>
+        </div>
+      </div>
+    );
+  if (error) return <div className="p-4 text-[13px] text-bad">{error}</div>;
+  if (!d) return <div className="p-4 text-[13px] text-ink-400">Loading…</div>;
+
+  const by = new Map(d.nodes.map((n) => [n.id, n]));
+  const names = (id: string) => by.get(id)?.key ?? id.slice(0, 10);
+  const kinds = (id: string) => by.get(id)?.kind ?? '';
+  // A route that is only a hypothesis is everything minus what was proven, matched on its step ids.
+  const provenKeys = new Set(d.proven.map((p) => p.steps.map((s) => s.id).join('>')));
+  const guesses = d.paths.filter((p) => !provenKeys.has(p.steps.map((s) => s.id).join('>')));
+
+  if (!d.steps.length)
+    return (
+      <div className="p-4 space-y-6 max-w-3xl">
+        <Pivots engagementId={engagementId} live={live} />
+        <div className="text-center max-w-sm mx-auto py-10">
+          <div className="text-[13px] text-ink-300">No step has been recorded yet.</div>
+          <div className="text-[11.5px] text-ink-500 mt-1.5 leading-snug">
+            A step appears when something is reached from something else. Until then this engagement has recon, not a path.
+          </div>
+        </div>
+      </div>
+    );
+
+  /*
+   * The same graph, read two ways.
+   *
+   * "Whole path" is what a client acts on: the chain from anonymous to whatever it ended at, which is
+   * worth more than any one link in it. "By finding" is what an engineer acts on: this bug, and the piece
+   * of the path it bought. A report needs both, and they are genuinely different questions — so they are
+   * two views rather than one list that tries to be both and reads as neither.
+   */
+  const byFinding = d.findings
+    .map((f) => ({ finding: f, steps: d.steps.filter((x) => x.findingId === f.id) }))
+    .filter((g) => g.steps.length)
+    .sort((a, b) => SEV.indexOf(b.finding.severity) - SEV.indexOf(a.finding.severity));
+  const orphans = d.steps.filter((x) => !x.findingId || !d.findings.some((f) => f.id === x.findingId));
+
+  return (
+    <div className="p-4 space-y-6 max-w-3xl">
+      <Pivots engagementId={engagementId} live={live} />
+      <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-ink-400 font-mono tabular-nums">
+        <span>{d.steps.length} steps</span>
+        <span>{d.steps.filter((s) => s.proven).length} proven</span>
+        <span>{d.nodes.length} things</span>
+        <div className="ml-auto flex items-center gap-1 rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-0.5">
+          {([
+            ['whole', 'Whole path'],
+            ['finding', 'By finding'],
+          ] as const).map(([k, lbl]) => (
+            <button
+              key={k}
+              onClick={() => setView(k)}
+              className={clsx('h-6 rounded-md px-2.5 text-[11.5px] font-medium normal-case transition', view === k ? 'bg-edge/[0.08] text-ink-50' : 'text-ink-400 hover:text-ink-100')}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {view === 'finding' && (
+        <>
+          {byFinding.map(({ finding, steps }) => (
+            <section key={finding.id} className="space-y-2">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <SeverityChip severity={finding.severity} />
+                <h3 className="text-[13px] font-semibold text-ink-50">{finding.title}</h3>
+                <span
+                  className={clsx(
+                    'rounded px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em]',
+                    finding.status === 'confirmed' ? 'bg-ok/10 text-ok' : finding.status === 'dropped' ? 'bg-edge/[0.06] text-ink-500' : 'bg-warn/10 text-warn',
+                  )}
+                >
+                  {finding.status}
+                </span>
+                <span className="truncate font-mono text-[11px] text-ink-400">{finding.target}</span>
+              </div>
+              <div className="space-y-1.5">
+                {steps.map((x) => (
+                  <StepRow key={x.id} s={x} names={names} />
+                ))}
+              </div>
+            </section>
+          ))}
+          {!!orphans.length && (
+            <section className="space-y-2">
+              <h3 className="text-[13px] font-semibold text-ink-50">Not tied to a finding</h3>
+              <p className="max-w-2xl text-[11.5px] leading-snug text-ink-400">
+                Movement that nothing was reported for: access obtained on the way, or a step whose finding was dropped. Worth a look before the report goes out —
+                a path through here is a path nobody has written up.
+              </p>
+              <div className="space-y-1.5">
+                {orphans.map((x) => (
+                  <StepRow key={x.id} s={x} names={names} />
+                ))}
+              </div>
+            </section>
+          )}
+          {!byFinding.length && !orphans.length && <div className="py-2 text-[12px] text-ink-500">No step belongs to a finding yet.</div>}
+        </>
+      )}
+
+      {view === 'whole' && (
+        <>
+
+      <section className="space-y-2">
+        <div className="flex items-baseline gap-2">
+          <GitBranch className="size-3.5 text-ok translate-y-0.5" />
+          <h3 className="text-[13px] font-semibold text-ink-50">Proven access</h3>
+          <span className="text-[11px] text-ink-400 font-mono tabular-nums">{d.proven.length}</span>
+        </div>
+        <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">Every step on these was demonstrated. This is what the engagement actually obtained.</p>
+        {d.proven.length ? (
+          <div className="space-y-1.5 pt-0.5">{d.proven.map((p, i) => <Route key={i} p={p} names={names} kinds={kinds} />)}</div>
+        ) : (
+          <div className="text-[12px] text-ink-500 py-1">Nothing has been proved end to end yet.</div>
+        )}
+      </section>
+
+      {guesses.length > 0 && (
+        <section className="space-y-2">
+          <div className="flex items-baseline gap-2">
+            <Lightbulb className="size-3.5 text-warn translate-y-0.5" />
+            <h3 className="text-[13px] font-semibold text-ink-50">Hypotheses</h3>
+            <span className="text-[11px] text-ink-400 font-mono tabular-nums">{guesses.length}</span>
+          </div>
+          <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">
+            At least one link on each of these was never demonstrated. They are worth trying; they are not access.
+          </p>
+          <div className="space-y-1.5 pt-0.5">{guesses.map((p, i) => <Route key={i} p={p} names={names} kinds={kinds} />)}</div>
+        </section>
+      )}
+
+      <section className="space-y-2">
+        <h3 className="text-[13px] font-semibold text-ink-50">Steps</h3>
+        <div className="space-y-1.5">
+          {d.steps.map((x) => (
+            <StepRow key={x.id} s={x} names={names} />
+          ))}
+        </div>
+      </section>
+        </>
+      )}
+    </div>
+  );
+}

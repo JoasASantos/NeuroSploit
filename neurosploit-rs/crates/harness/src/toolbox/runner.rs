@@ -87,13 +87,56 @@ fn sandbox_for(cfg: &ToolRunConfig) -> Result<Option<Sandbox>, String> {
     Sandbox::new(sc).map(Some)
 }
 
+/// Whether the host has this program.
+///
+/// Resolved against PATH in Rust rather than by spawning `which`, which stock Windows does not have —
+/// the failed spawn came back as `false`, so a machine with nmap on PATH reported every one of the 240
+/// tools missing and said nothing about why. It is also 240 directory lookups instead of 240 processes,
+/// which is the difference between `tools check --all` taking a second and taking a minute.
 async fn host_has(binary: &str) -> bool {
-    tokio::process::Command::new("which")
-        .arg(binary)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    crate::hostcmd::has(binary)
+}
+
+/// The first line a program prints when asked its version, or an empty string.
+///
+/// Run directly rather than through a shell: no pipe, no `head`, nothing that has to exist on the host.
+/// Output on stderr counts — plenty of tools print their banner there — and a tool that rejects one flag
+/// is asked the next, because "installed, version unknown" reads to an operator as "half broken".
+async fn host_version(binary: &str) -> String {
+    let Some(path) = crate::hostcmd::which(binary) else { return String::new() };
+    for flag in ["--version", "-version", "-V"] {
+        let fut = tokio::process::Command::new(&path).arg(flag).kill_on_drop(true).output();
+        let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(8), fut).await else { continue };
+        let raw = if out.stdout.is_empty() { String::from_utf8_lossy(&out.stderr).to_string() } else { String::from_utf8_lossy(&out.stdout).to_string() };
+        // Colour first: a tool that colours its output would otherwise have its escape codes compared
+        // against "usage:" and pass the check, then be drawn in the console as `[1;34musage:`.
+        let text = crate::hostcmd::strip_ansi(&raw);
+        let line = crate::hostcmd::first_line(&text);
+        // A usage message is the tool telling us the flag is wrong, not telling us its version.
+        let lower = line.to_lowercase();
+        // A complaint about the flag, however it is phrased. Some tools prefix it with their own path
+        // (`/usr/bin/ldapsearch: illegal option -- -`), so the start of the line is not enough to go on.
+        if line.is_empty()
+            || lower.starts_with("usage")
+            || lower.starts_with("error:")
+            || lower.contains("flag provided but not defined")
+            || lower.contains("unknown option")
+            || lower.contains("unrecognized option")
+            || lower.contains("illegal option")
+            || lower.contains("invalid option")
+            || lower.contains("unknown argument")
+            || lower.contains("unrecognized argument")
+            || lower.starts_with("invalid")
+            // A version banner has a number in it. Without this, a tool that answers a flag it does not
+            // understand with a sentence (`Invalid general control name: rsion`) has that sentence
+            // reported as its version — worse than reporting no version, because it reads as real.
+            || !line.chars().any(|c| c.is_ascii_digit())
+        {
+            continue;
+        }
+        return line.chars().take(120).collect();
+    }
+    String::new()
 }
 
 fn installer_command(kind: &str, pkg: &str) -> Option<String> {
@@ -228,11 +271,8 @@ async fn run_shell(command: &str, timeout_secs: u64, sandbox: Option<&Sandbox>) 
         let out = sb.exec(command).await?;
         return Ok((out.code, out.stdout, out.stderr, out.timed_out));
     }
-    let fut = tokio::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .kill_on_drop(true)
-        .output();
+    let sh = crate::hostcmd::shell();
+    let fut = crate::hostcmd::tokio_shell_command(command).kill_on_drop(true).output();
     match tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await {
         Ok(Ok(out)) => Ok((
             out.status.code().unwrap_or(-1),
@@ -240,7 +280,9 @@ async fn run_shell(command: &str, timeout_secs: u64, sandbox: Option<&Sandbox>) 
             String::from_utf8_lossy(&out.stderr).to_string(),
             false,
         )),
-        Ok(Err(e)) => Err(format!("spawn failed: {e}")),
+        // A recipe written for sh cannot run under cmd. Say that, rather than handing back a spawn
+        // error that reads as though the tool itself were missing.
+        Ok(Err(e)) => Err(if sh.posix { format!("spawn failed: {e}") } else { format!("{e} — {}", sh.why_not_posix()) }),
         Err(_) => Ok((124, String::new(), format!("timed out after {timeout_secs}s"), true)),
     }
 }
@@ -512,11 +554,22 @@ pub async fn check(spec: &ToolSpec, cfg: &ToolRunConfig) -> Result<ToolCheck, St
     } else {
         host_has(&spec.binary).await
     };
+    // The version banner.
+    //
+    // Inside a sandbox the shell is certain, so the old pipeline is kept. On the host it is not: `head`
+    // is not a program on Windows and a pipe is not syntax in cmd, so the program is run directly and the
+    // first line is taken in Rust. Three spellings are tried because a Go tool answers `-version`, a
+    // Python one often answers only `-V`, and a banner on stderr is still a banner — a tool that is
+    // plainly installed must not be reported with no version because it dislikes a flag.
     let mut version = String::new();
     if installed {
-        let cmd = format!("{} --version 2>&1 | head -n 1", shell_quote(&spec.binary));
-        if let Ok((_, out, _, _)) = run_shell(&cmd, 8, sb.as_ref()).await {
-            version = out.trim().chars().take(160).collect();
+        if let Some(sandbox) = sb.as_ref() {
+            let cmd = format!("{} --version 2>&1 | head -n 1", shell_quote(&spec.binary));
+            if let Ok((_, out, _, _)) = run_shell(&cmd, 8, Some(sandbox)).await {
+                version = out.trim().chars().take(160).collect();
+            }
+        } else {
+            version = host_version(&spec.binary).await;
         }
     }
     Ok(ToolCheck {

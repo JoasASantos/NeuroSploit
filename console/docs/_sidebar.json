@@ -1,0 +1,159 @@
+[
+  {
+    "title": "Get started",
+    "pages": [
+      {
+        "file": "index.md",
+        "title": "Overview"
+      },
+      {
+        "file": "getting-started.md",
+        "title": "Getting started"
+      },
+      {
+        "file": "bedrock.md",
+        "title": "Amazon Bedrock"
+      },
+      {
+        "file": "keys-and-budgets.md",
+        "title": "API keys and budgets"
+      }
+    ]
+  },
+  {
+    "title": "Using NeuroSploit",
+    "pages": [
+      {
+        "file": "engagements.md",
+        "title": "Engagements and scope"
+      },
+      {
+        "file": "findings.md",
+        "title": "Findings and the attack path"
+      },
+      {
+        "file": "pivots.md",
+        "title": "Pivots"
+      },
+      {
+        "file": "memory.md",
+        "title": "Memory"
+      },
+      {
+        "file": "chat.md",
+        "title": "The chat"
+      },
+      {
+        "file": "pull-requests.md",
+        "title": "Pull requests"
+      },
+      {
+        "file": "commands.md",
+        "title": "Chat commands"
+      },
+      {
+        "file": "workflows.md",
+        "title": "Workflows"
+      },
+      {
+        "file": "workflow-format.md",
+        "title": "Workflow files"
+      },
+      {
+        "file": "runs.md",
+        "title": "Runs and results"
+      },
+      {
+        "file": "quality.md",
+        "title": "Reliable results"
+      },
+      {
+        "file": "requirements.md",
+        "title": "Requirements in a file"
+      },
+      {
+        "file": "context.md",
+        "title": "Context and tokens"
+      },
+      {
+        "file": "schedules.md",
+        "title": "Schedules and webhooks"
+      }
+    ]
+  },
+  {
+    "title": "Tools & integrations",
+    "pages": [
+      {
+        "file": "arsenal.md",
+        "title": "Arsenal and vault"
+      },
+      {
+        "file": "toolbox.md",
+        "title": "The toolbox"
+      },
+      {
+        "file": "tools.md",
+        "title": "Agent tools"
+      },
+      {
+        "file": "skills.md",
+        "title": "Skills"
+      },
+      {
+        "file": "mcp.md",
+        "title": "MCP servers"
+      },
+      {
+        "file": "browser.md",
+        "title": "The browser"
+      },
+      {
+        "file": "remote-and-notifications.md",
+        "title": "Remote access and notifications"
+      }
+    ]
+  },
+  {
+    "title": "Administration",
+    "pages": [
+      {
+        "file": "organizations.md",
+        "title": "Organizations and roles"
+      },
+      {
+        "file": "permissions-and-security.md",
+        "title": "Permissions and security"
+      },
+      {
+        "file": "backups.md",
+        "title": "Backups"
+      },
+      {
+        "file": "updates.md",
+        "title": "Updates"
+      }
+    ]
+  },
+  {
+    "title": "Reference",
+    "pages": [
+      {
+        "file": "api.md",
+        "title": "API"
+      },
+      {
+        "file": "sdk-cli.md",
+        "title": "Command line and TypeScript"
+      },
+      {
+        "file": "mcp-server.md",
+        "title": "Claude Code and Codex"
+      },
+      {
+        "file": "troubleshooting.md",
+        "title": "Troubleshooting"
+      }
+    ]
+  }
+]

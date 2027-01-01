@@ -1460,14 +1460,14 @@ async fn main() -> anyhow::Result<()> {
             }
 
             for (cmd, name) in [("claude", "Claude CLI"), ("codex", "Codex CLI"), ("gemini", "Gemini CLI")] {
-                if std::process::Command::new("which").arg(cmd).output().map(|o| o.status.success()).unwrap_or(false) {
+                if harness::hostcmd::has(cmd) {
                     println!("  \x1b[32m✓\x1b[0m {name} installed");
                     ok += 1;
                 }
             }
 
             for tool in ["nmap", "curl", "git", "python3", "pip3", "docker"] {
-                if std::process::Command::new("which").arg(tool).output().map(|o| o.status.success()).unwrap_or(false) {
+                if harness::hostcmd::has(tool) {
                     println!("  \x1b[32m✓\x1b[0m {tool}");
                     ok += 1;
                 } else {

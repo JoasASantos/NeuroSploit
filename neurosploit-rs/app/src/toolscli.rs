@@ -32,8 +32,12 @@ pub enum ToolsCmd {
     },
     /// Check whether tool(s) are installed and report versions.
     Check {
-        id: Option<String>,
-        /// Check every catalog entry (slow: one `which` per tool).
+        /// Tool ids. Several are fine, space- or comma-separated: `tools check nmap ffuf jq`.
+        /// One process answers for all of them, which is what the web console needs — it used to
+        /// spawn one per tool (issue #167).
+        #[arg(value_delimiter = ',', num_args = 0..)]
+        id: Vec<String>,
+        /// Check every catalog entry. About ten seconds for the whole catalog: PATH is read directly, and only an installed tool costs a process (its version banner).
         #[arg(long)]
         all: bool,
         /// Check inside the Kali sandbox.
@@ -161,10 +165,16 @@ pub async fn handle(cmd: ToolsCmd) -> anyhow::Result<()> {
         } => {
             let specs: Vec<&ToolSpec> = if all {
                 toolbox::all().iter().collect()
-            } else if let Some(id) = id {
-                vec![toolbox::find(&id).ok_or_else(|| anyhow::anyhow!("unknown tool '{id}'"))?]
+            } else if !id.is_empty() {
+                // Every name is resolved before anything is checked, so a typo is one error naming the
+                // typo rather than a half-finished answer that silently left one tool out.
+                let mut found = Vec::new();
+                for one in &id {
+                    found.push(toolbox::find(one).ok_or_else(|| anyhow::anyhow!("unknown tool '{one}'"))?);
+                }
+                found
             } else {
-                return Err(anyhow::anyhow!("give a tool id or --all"));
+                return Err(anyhow::anyhow!("give one or more tool ids, or --all"));
             };
             let cfg = ToolRunConfig {
                 sandbox: sandbox.clone(),
@@ -404,6 +414,7 @@ fn profile_from_key(key: &str) -> Option<harness::mcp_profiles::Profile> {
         "adaptix" | "adaptixc2" => Profile::AdaptixC2,
         "havoc" | "havocc2" => Profile::HavocC2,
         "mythic" | "mythicc2" => Profile::MythicC2,
+        "nukerat" | "nukeratc2" => Profile::NukeratC2,
         "infra" => Profile::Infra,
         "ad" => Profile::Ad,
         "cloud" => Profile::Cloud,
@@ -428,6 +439,7 @@ fn profile_key(p: &harness::mcp_profiles::Profile) -> String {
         Profile::AdaptixC2 => "adaptix".into(),
         Profile::HavocC2 => "havoc".into(),
         Profile::MythicC2 => "mythic".into(),
+        Profile::NukeratC2 => "nukerat".into(),
         Profile::Infra => "infra".into(),
         Profile::Ad => "ad".into(),
         Profile::Cloud => "cloud".into(),
@@ -451,12 +463,9 @@ async fn test_mcp(spec: &mcp_catalog::McpServerSpec) -> (bool, String) {
     if spec.command.trim().is_empty() {
         return (false, "no command configured (edit mcp.servers.json)".into());
     }
-    let found = tokio::process::Command::new("which")
-        .arg(&spec.command)
-        .output()
-        .await
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    // PATH is read directly: `which` is not a program on Windows, and a failed spawn there used to
+    // read as "the server's command is missing" for every server configured.
+    let found = harness::hostcmd::has(&spec.command);
     if found {
         (true, format!("{} found on PATH", spec.command))
     } else {

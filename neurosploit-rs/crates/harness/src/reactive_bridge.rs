@@ -723,12 +723,7 @@ pub async fn run_reactive(
         // Shell runner for deterministic probes (no LLM, just command execution)
         let run_cmd = |cmd: String| {
             async move {
-                let output = tokio::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(&cmd)
-                    .output()
-                    .await
-                    .ok()?;
+                let output = crate::hostcmd::tokio_shell_command(&cmd).output().await.ok()?;
                 if output.status.success() || !output.stdout.is_empty() {
                     Some(String::from_utf8_lossy(&output.stdout).to_string())
                 } else {
