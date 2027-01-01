@@ -54,6 +54,7 @@ const PREFIXES: &[(&str, &str)] = &[
     ("sk-orca-", "orcarouter"),
     ("sk-or-", "openrouter"),
     ("sk-nc-", "nodecode"),
+    ("sk_sr_", "scrokroad"),
     ("sk-proj-", "openai"),
     ("sk-svcacct-", "openai"),
     ("AIza", "gemini"),
@@ -291,6 +292,7 @@ mod tests {
         assert_eq!(provider_by_prefix("sk-bf16-v1-abc"), Some("bf16"));
         assert_eq!(provider_by_prefix("sk-orca-abc"), Some("orcarouter"));
         assert_eq!(provider_by_prefix("sk-nc-abc"), Some("nodecode"));
+        assert_eq!(provider_by_prefix("sk_sr_live_abc"), Some("scrokroad"));
         assert_eq!(provider_by_prefix("sk-proj-abc"), Some("openai"));
     }
 
