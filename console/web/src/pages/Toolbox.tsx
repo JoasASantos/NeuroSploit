@@ -186,7 +186,7 @@ export function ToolboxPage() {
                 </Button>
               ) : (
                 <Button icon={<Check className="size-4" />} onClick={() => run(shownIds)}>
-                  Check these {shownIds.length > 0 && `(${shownIds.length})`}
+                  {shownIds.length > 0 ? tr('Check these ({n})', { n: shownIds.length }) : tr('Check these')}
                 </Button>
               )}
               <Button
@@ -216,10 +216,10 @@ export function ToolboxPage() {
               <div className="flex items-center gap-1 rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-0.5">
                 {(
                   [
-                    ['all', `All ${tools.length}`],
-                    ['installed', `Here ${counts.installed}`],
-                    ['missing', `Missing ${counts.missing}`],
-                    ['unchecked', `Unchecked ${tools.length - counts.checked}`],
+                    ['all', tr('All {n}', { n: tools.length })],
+                    ['installed', tr('Here {n}', { n: counts.installed })],
+                    ['missing', tr('Missing {n}', { n: counts.missing })],
+                    ['unchecked', tr('Unchecked {n}', { n: tools.length - counts.checked })],
                   ] as const
                 ).map(([k, label]) => (
                   <button
@@ -258,7 +258,9 @@ export function ToolboxPage() {
               <div className="mb-4 flex gap-2.5 rounded-lg border border-warn/20 bg-warn/[0.06] px-3 py-2.5 text-[12.5px] leading-relaxed text-ink-200">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" />
                 <span>
-                  {counts.failed} {counts.failed === 1 ? 'check' : 'checks'} could not be made. That is not the same as the tool being missing — the reason is on the card.
+                  {counts.failed === 1
+                    ? tr('One check could not be made. That is not the same as the tool being missing — the reason is on the card.')
+                    : tr('{n} checks could not be made. That is not the same as the tool being missing — the reason is on the card.', { n: counts.failed })}
                 </span>
               </div>
             )}
@@ -302,7 +304,7 @@ export function ToolboxPage() {
               })}
               {!shown.length && (
                 <div className="col-span-full py-10 text-center text-[13px] text-ink-400">
-                  {filter === 'installed' && !counts.checked ? 'Nothing has been checked yet — press “Check these”.' : tr('No tool matches.')}
+                  {filter === 'installed' && !counts.checked ? tr('Nothing has been checked yet — press “Check these”.') : tr('No tool matches.')}
                 </div>
               )}
             </div>

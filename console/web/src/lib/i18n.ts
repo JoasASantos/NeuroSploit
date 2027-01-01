@@ -28,8 +28,8 @@ export interface Language {
 
 export const LANGUAGES: Language[] = [
   { code: 'en', name: 'English', english: 'English' },
-  { code: 'pt-BR', name: 'Português (Brasil)', english: 'Portuguese (Brazil)', note: 'Navigation and the toolbox. The rest is English, and says so rather than going blank.' },
-  { code: 'ru', name: 'Русский', english: 'Russian', note: 'Navigation and the toolbox. Machine-assisted: wants a native review before you rely on it.' },
+  { code: 'pt-BR', name: 'Português (Brasil)', english: 'Portuguese (Brazil)', note: 'Navigation, the settings list and the toolbox. The rest is English, and says so rather than going blank.' },
+  { code: 'ru', name: 'Русский', english: 'Russian', note: 'Navigation, the settings list and the toolbox. Machine-assisted: wants a native review before you rely on it.' },
 ];
 
 /** A catalogue maps an English string to its translation. A missing entry is not an error. */

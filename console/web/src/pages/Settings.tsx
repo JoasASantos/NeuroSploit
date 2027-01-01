@@ -14,6 +14,7 @@ import { UpdateCheckButton } from '@/components/UpdateChecker';
 import { alertsOn, chime, setAlerts } from '@/lib/alerts';
 import { OffensiveRules } from '@/components/OffensiveRules';
 import { Appearance } from '@/components/Appearance';
+import { useT } from '@/lib/i18n';
 
 function Section({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   return (
@@ -48,6 +49,8 @@ const TABS: { id: SettingsTab; label: string; icon: typeof UserIcon }[] = [
 ];
 
 export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) {
+  // The tab list maps over `t`, so the translator is `tr` here.
+  const tr = useT();
   const { user, setUser } = useApp();
   const admin = useCan('admin');
   // In an organization: its settings are for admins, and what belongs to this machine or to one person's browser is not there.
@@ -85,7 +88,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
             )}
           >
             <t.icon className="size-4 shrink-0" />
-            {t.label}
+            {tr(t.label)}
           </button>
         ))}
       </div>

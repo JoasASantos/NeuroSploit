@@ -63,7 +63,7 @@ register('ru', {
   'The request, the response, the marker that was placed. A claim without one is reported as not demonstrated rather than as a finding.':
     'Запрос, ответ, оставленный маркер. Утверждение без этого сообщается как недоказанное, а не как находка.',
   'Re-prove independently': 'Доказать повторно и независимо',
-  'A candidate is proved a second time, by different means, without reusing the first attempt's state.':
+  "A candidate is proved a second time, by different means, without reusing the first attempt's state.":
     'Кандидат доказывается второй раз, другим способом, без повторного использования состояния первой попытки.',
   'Run the skeptic': 'Запускать скептика',
   'An adversarial pass drops whatever it cannot see demonstrated. It errs towards dropping: a missed finding costs less than one that is not real.':
@@ -72,7 +72,7 @@ register('ru', {
   'A finding stays a candidate until this many agents have each run the step and obtained it themselves. This is reproduction, not opinion: an agent that cannot reproduce it says so rather than voting against it. One means the first agent to prove it is enough.':
     'Находка остаётся кандидатом, пока столько агентов не выполнят шаг и не получат тот же результат сами. Это воспроизведение, а не мнение: агент, который не смог воспроизвести, говорит об этом, а не голосует против. Единица означает, что достаточно первого, кто доказал.',
   'Most requests one run may send': 'Предел запросов на один запуск',
-  'A ceiling on traffic to the targets, counted across the whole run. It is a courtesy to the target's operations team as much as a safeguard.':
+  "A ceiling on traffic to the targets, counted across the whole run. It is a courtesy to the target's operations team as much as a safeguard.":
     'Потолок трафика к целям, считается за весь запуск. Это и предохранитель, и вежливость по отношению к эксплуатационной команде цели.',
 
   // ---- settings sections
@@ -105,8 +105,27 @@ register('ru', {
   'checking…': 'проверяем…',
   'No tool matches.': 'Ничего не найдено.',
 
+  'Check these':
+    'Проверить',
+  'Check these ({n})':
+    'Проверить ({n})',
+  'All {n}':
+    'Все {n}',
+  'Here {n}':
+    'Есть {n}',
+  'Missing {n}':
+    'Нет {n}',
+  'Unchecked {n}':
+    'Не проверено {n}',
+  "One check could not be made. That is not the same as the tool being missing — the reason is on the card.":
+    'Одну проверку выполнить не удалось. Это не то же самое, что отсутствие инструмента — причина указана на карточке.',
+  '{n} checks could not be made. That is not the same as the tool being missing — the reason is on the card.':
+    'Проверок выполнить не удалось: {n}. Это не то же самое, что отсутствие инструментов — причина указана на каждой карточке.',
+  'Nothing has been checked yet — press “Check these”.':
+    'Пока ничего не проверено — нажмите «Проверить».',
+
   // ---- arsenal and vault
-  'Your own files and credentials, reachable from a chat. A file by @name, a secret by $name — and the secret's value never reaches the agent that uses it.':
+  "Your own files and credentials, reachable from a chat. A file by @name, a secret by $name — and the secret's value never reaches the agent that uses it.":
     'Ваши файлы и учётные данные, доступные из чата. Файл по @имя, секрет по $имя — и значение секрета никогда не попадает к агенту, который им пользуется.',
   Artefacts: 'Артефакты',
   Vault: 'Хранилище',

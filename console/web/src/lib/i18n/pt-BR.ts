@@ -65,7 +65,7 @@ register('pt-BR', {
   'The request, the response, the marker that was placed. A claim without one is reported as not demonstrated rather than as a finding.':
     'A requisição, a resposta, o marcador deixado. Uma alegação sem isso é reportada como não demonstrada, não como achado.',
   'Re-prove independently': 'Re-provar de forma independente',
-  'A candidate is proved a second time, by different means, without reusing the first attempt's state.':
+  "A candidate is proved a second time, by different means, without reusing the first attempt's state.":
     'Um candidato é provado uma segunda vez, por outro caminho, sem reaproveitar o estado da primeira tentativa.',
   'Run the skeptic': 'Rodar o cético',
   'An adversarial pass drops whatever it cannot see demonstrated. It errs towards dropping: a missed finding costs less than one that is not real.':
@@ -74,7 +74,7 @@ register('pt-BR', {
   'A finding stays a candidate until this many agents have each run the step and obtained it themselves. This is reproduction, not opinion: an agent that cannot reproduce it says so rather than voting against it. One means the first agent to prove it is enough.':
     'Um achado continua candidato até que esta quantidade de agentes tenha rodado o passo e obtido o mesmo resultado. Isto é reprodução, não opinião: um agente que não consegue reproduzir diz isso, em vez de votar contra. Um significa que o primeiro agente que provar basta.',
   'Most requests one run may send': 'Máximo de requisições por execução',
-  'A ceiling on traffic to the targets, counted across the whole run. It is a courtesy to the target's operations team as much as a safeguard.':
+  "A ceiling on traffic to the targets, counted across the whole run. It is a courtesy to the target's operations team as much as a safeguard.":
     'Um teto de tráfego aos alvos, contado na execução inteira. É tanto cortesia com a equipe de operações do alvo quanto salvaguarda.',
 
   // ---- the engagement requirement, which is the one switch that changes what may be touched
@@ -107,8 +107,27 @@ register('pt-BR', {
   'checking…': 'verificando…',
   'No tool matches.': 'Nenhuma ferramenta corresponde.',
 
+  'Check these':
+    'Verificar estas',
+  'Check these ({n})':
+    'Verificar estas ({n})',
+  'All {n}':
+    'Todas {n}',
+  'Here {n}':
+    'Aqui {n}',
+  'Missing {n}':
+    'Faltando {n}',
+  'Unchecked {n}':
+    'Sem verificar {n}',
+  "One check could not be made. That is not the same as the tool being missing — the reason is on the card.":
+    'Uma verificação não pôde ser feita. Isso não é o mesmo que a ferramenta não existir — o motivo está no card.',
+  '{n} checks could not be made. That is not the same as the tool being missing — the reason is on the card.':
+    '{n} verificações não puderam ser feitas. Isso não é o mesmo que as ferramentas não existirem — o motivo está em cada card.',
+  'Nothing has been checked yet — press “Check these”.':
+    'Nada foi verificado ainda — aperte “Verificar estas”.',
+
   // ---- arsenal and vault
-  'Your own files and credentials, reachable from a chat. A file by @name, a secret by $name — and the secret's value never reaches the agent that uses it.':
+  "Your own files and credentials, reachable from a chat. A file by @name, a secret by $name — and the secret's value never reaches the agent that uses it.":
     'Seus próprios arquivos e credenciais, alcançáveis de um chat. Um arquivo por @nome, um segredo por $nome — e o valor do segredo nunca chega ao agente que o usa.',
   Artefacts: 'Artefatos',
   Vault: 'Cofre',

@@ -19,9 +19,21 @@ const store = new Map<string, string>();
 Object.defineProperty(globalThis, 'navigator', { value: { languages: [] }, configurable: true });
 
 const i18n = await import('../src/lib/i18n.ts');
+await import('../src/lib/i18n/pt-BR.ts');
+await import('../src/lib/i18n/ru.ts');
 
 beforeEach(() => {
   store.clear();
+  i18n.setLanguage('en');
+});
+
+test('every shipped catalogue parses and registers something', () => {
+  // Importing them above is most of this test: a catalogue that does not parse takes the whole app
+  // down at start-up, and a catalogue that parses but registers nothing is a silent no-op.
+  for (const code of ['pt-BR', 'ru']) {
+    i18n.setLanguage(code);
+    assert.notEqual(i18n.t('Engagements'), 'Engagements', `${code} did not register`);
+  }
   i18n.setLanguage('en');
 });
 
