@@ -19,6 +19,15 @@ import type { Decision } from './scope.ts';
 
 /** Tools whose whole purpose is to reach a target. Anything the offensive layer registers belongs here. */
 export const INTRUSIVE_TOOLS = new Set([
+  /*
+   * Raising a VPN tunnel.
+   *
+   * It is the odd one in this list: it reaches no target. It is here because the gate is what makes
+   * a person look before something happens, and a tunnel is the single thing an agent can do that
+   * changes the machine rather than a target — what every run and every person on this host can
+   * reach, for as long as it is up. If anything is worth stopping to ask about, it is that.
+   */
+  'vpn_connect',
   // A command line on this machine, aimed at a target. It checks the boundary itself before running,
   // and it is named here too so that the gate asks, and the ledger records, like any other reach.
   'run_tool',
@@ -86,6 +95,20 @@ export type Guarded =
 export function guard(engagementId: string | undefined, call: Call, opts: { requireEngagement?: boolean } = {}): Guarded {
   if (!isIntrusive(call)) return { intrusive: false };
   const target = targetOf(call.name, call.args);
+
+  /*
+   * Joining a network is not touching a host.
+   *
+   * vpn_connect is intrusive — it is asked about and it is recorded — but scope cannot decide it:
+   * scope lists the hosts that may be reached, and a tunnel reaches none of them. Put through the
+   * check below it would be refused for "not saying what it would touch", which is true and is not
+   * a reason: the whole point is that it touches nothing and makes other things reachable.
+   *
+   * What stops it going wrong is elsewhere and is stronger: the setting is off by default, the
+   * person is asked every time and sees the gateway and the routes, and every call made *through*
+   * the tunnel afterwards is scope-checked exactly as it was before.
+   */
+  if (call.name === 'vpn_connect') return { intrusive: true, target: '', decision: { allowed: true } };
 
   if (!engagementId) {
     // With the requirement turned off (Settings → Engagements) a run may reach a target without one. The

@@ -2,6 +2,8 @@ import { author } from '../actor.ts';
 import { applyChecks, CHECK_SYSTEM, closeRound, deepLog, deepDepth, HARVEST_SYSTEM, harvest, DEEP_TOOL_DEF, deepSetting, DEEP_TOOL, newDeep, reportBrief, roundBrief, type DeepDepth, type DeepFinding, type DeepState } from './deep.ts';
 import { actionPolicy, actionQuestion, browserQuestion, classifyBrowser, type ActionRecord, type BrowserTarget, allowAlways, allowedActions, ALWAYS, classifyAction, closeInterruptedActions, finishAction, recordAction, type ActionKind } from './actions.ts';
 import { agentsByName } from '../offensive/agent-pack.ts';
+import { kindOfProfile as kindOfVpnProfile, lowerForRun as lowerTunnelForRun, summarise as summariseVpn } from '../offensive/tunnel.ts';
+import { artefactByName as artefactForVpn, cleanName as cleanArtefact } from '../offensive/arsenal.ts';
 import { engagementQuestion, graphProblem, resolveNode } from '../offensive/nodes.ts';
 import { closeBrowserFor } from '../browser/native.ts';
 import { evidenceRules, offensiveSettings } from '../offensive/settings.ts';
@@ -118,6 +120,51 @@ export function subscribe(runId: string, fn: (e: RunEvent) => void): () => void 
 }
 
 setApprovalDecider(decideApproval);
+/**
+ * What a person is actually being asked when an agent wants a tunnel.
+ *
+ * "vpn_connect — profile: client" is not a question anybody can answer. The profile is read and the
+ * gateway and the routes are put in the question, because the decision is entirely about those: a
+ * tunnel to the client's 10.0.0.0/8 is the work, and one that takes the default route sends
+ * everything this machine does — banking, other clients, personal mail — through somebody else's
+ * network, and that is a different decision wearing the same words.
+ *
+ * It reads the file rather than trusting what the agent said it is asking for.
+ */
+function vpnQuestion(userId: string, step: string, args: Record<string, unknown>): string {
+  const name = cleanArtefact(String(args.profile ?? ''));
+  const art = artefactForVpn(userId, name);
+  const why = typeof args.why === 'string' && args.why.trim() ? args.why.trim() : '';
+  const lines = [`"${step}" wants to bring a VPN tunnel up on this machine`, `profile: @${name}`];
+  if (why) lines.push(`why: ${why}`);
+
+  if (!art) {
+    lines.push('', 'That profile is not in the arsenal — the call will fail. Say no.');
+    return lines.join('\n');
+  }
+  try {
+    const text = fs.readFileSync(art.path, 'utf8');
+    const kind = kindOfVpnProfile(text, art.path);
+    if (!kind) {
+      lines.push('', 'This file does not read as an OpenVPN or WireGuard profile.');
+      return lines.join('\n');
+    }
+    const { gateway, routes, everything } = summariseVpn(text, kind);
+    lines.push(`gateway: ${gateway || 'not named in the profile'}`);
+    if (everything)
+      lines.push(
+        '',
+        'THIS TAKES THE DEFAULT ROUTE. Everything this machine sends goes through that gateway while the tunnel is up — not only the engagement: other clients, your own browsing, everything.',
+      );
+    else if (routes.length) lines.push(`routes: ${routes.join(', ')}`);
+    else lines.push('routes: none in the profile; the server decides what it pushes');
+    lines.push('', 'It affects every program on this host, not just this run, and comes down when the run ends.');
+  } catch {
+    lines.push('', 'The profile could not be read here, so what it would route is unknown.');
+  }
+  return lines.join('\n').slice(0, 3500);
+}
+
 /** Decide an approval step; `reply` is the person's answer (typed, or one of the step's choices). */
 export function decideApproval(runId: string, nodeId: string, approved: boolean, reply?: string): boolean {
   const r = live.get(runId);
@@ -814,6 +861,17 @@ async function execute(runId: string, lr: LiveRun, o: StartRunOptions, resumed =
         appUrl: (userSettings(o.userId) as any).appUrl || process.env.NEUROSPLOIT_PUBLIC_URL,
       }).catch((e) => console.error('[notify]', e));
     }
+    /*
+     * A tunnel this run raised comes down with it.
+     *
+     * However the run ended — finished, failed, cancelled — because the failure case is the one
+     * that matters: a run that died halfway is exactly when nobody goes back to tidy up, and a
+     * tunnel left up keeps this machine inside somebody else's network until the next reboot.
+     * Before anything else in the teardown, so a later step throwing cannot skip it.
+     */
+    lowerTunnelForRun(runId)
+      .then((down) => down && console.log(`[tunnel] taken down with run ${runId}`))
+      .catch((e) => console.error('[tunnel]', runId, e?.message || e));
     try {
       recordRun(runId, o.userId, o.workflowId, lr.state, graph);
     } catch (e) {
@@ -2880,10 +2938,20 @@ async function gateAction(ctx: ExecCtx, n: GraphNode, call: { name: string; args
   // Ask one thing at a time, even when several calls arrive together.
   const turn = (ctx.lr.asking || Promise.resolve()).catch(() => {}).then(async () => {
     signal.throwIfAborted();
-    if (allowedActions(ctx.graph).includes(key)) return { approved: true, reply: undefined as string | undefined };
-    const question = seen ? browserQuestion(label(n), kind as Exclude<ActionKind, 'read'>, call.args, seen) : actionQuestion(label(n), kind as Exclude<ActionKind, 'read'>, call.name, call.args, impl);
+    /*
+     * "Always allow" covers a tool. It must not cover this one.
+     *
+     * Every other action it covers is repeated work on the same target — the person said yes once
+     * because the tenth time is the same as the first. A tunnel is not: the profile can be a
+     * different network each time, and a standing yes would hand an agent the routing table of
+     * whatever profile happens to be in the arsenal.
+     */
+    if (call.name !== 'vpn_connect' && allowedActions(ctx.graph).includes(key)) return { approved: true, reply: undefined as string | undefined };
+    const question = call.name === 'vpn_connect'
+      ? vpnQuestion(ctx.userId, label(n), call.args)
+      : seen ? browserQuestion(label(n), kind as Exclude<ActionKind, 'read'>, call.args, seen) : actionQuestion(label(n), kind as Exclude<ActionKind, 'read'>, call.name, call.args, impl);
     const wf = get('SELECT workflow_name FROM runs WHERE id=?', ctx.runId)?.workflow_name || 'Workflow';
-    ctx.emit({ type: 'node:approval', nodeId: n.id, question, choices: [ALWAYS] });
+    ctx.emit({ type: 'node:approval', nodeId: n.id, question, choices: call.name === 'vpn_connect' ? [] : [ALWAYS] });
     ctx.log(`${label(n)}: waiting for your yes — ${base.tool} (${kind})${auto ? '. Auto mode does not answer this: it cannot be taken back' : ''}`, 'warn', n.id);
     if (kind !== 'change') (ctx.lr.personOnly ||= new Set()).add(n.id);
     let stop = () => {};
@@ -2892,7 +2960,7 @@ async function gateAction(ctx: ExecCtx, n: GraphNode, call: { name: string; args
       stop = () => resolve({ approved: false });
       signal.addEventListener('abort', stop, { once: true });
     });
-    requestRemoteApproval({ userId: ctx.userId, runId: ctx.runId, nodeId: n.id, question, choices: [ALWAYS], workflowName: wf }).catch((e) => ctx.log(`Could not send the approval request: ${e.message}`, 'warn', n.id));
+    requestRemoteApproval({ userId: ctx.userId, runId: ctx.runId, nodeId: n.id, question, choices: call.name === 'vpn_connect' ? [] : [ALWAYS], workflowName: wf }).catch((e) => ctx.log(`Could not send the approval request: ${e.message}`, 'warn', n.id));
     const d = await decided;
     signal.removeEventListener('abort', stop);
     ctx.lr.approvals.delete(n.id);

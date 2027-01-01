@@ -16,6 +16,7 @@ import { Toggle, Select, toast } from '@/components/ui';
 interface Rules {
   requireEngagement: boolean;
   proof: boolean;
+  allowVpn: boolean;
   votingQuorum: number;
   requireValidation: boolean;
   falsePositiveFilter: boolean;
@@ -109,6 +110,22 @@ export function OffensiveRules({ only }: { only: 'engagement' | 'proof' | 'toolb
           hint="On by default — a scanner that cannot run is not a scanner. Off, steps keep only the tools that reach out over the network."
         >
           <Toggle checked={r.localTools} onChange={(v) => save({ localTools: v }, v ? 'The toolbox runs here' : 'Local tools are off for this space')} />
+        </Row>
+        {/*
+          * Its own switch, and off by default.
+          *
+          * Running nmap affects a target; raising a tunnel affects this machine — every other run on
+          * it, every other person signed in, for as long as it is up. Somebody who said yes to the
+          * first has not said yes to the second, so it is not folded into the toggle above.
+          */}
+        <Row
+          title="Agents may bring a VPN tunnel up"
+          hint="Off by default. On, an agent can raise a tunnel from a vpn-profile in the arsenal when the engagement is inside a network this machine cannot reach — and is asked every time, with the gateway and the routes shown before you answer. It comes down when the run ends. Raising one needs root: the server must be root, or passwordless sudo configured for openvpn or wg-quick. NeuroSploit never asks you for a password and never answers a prompt for you."
+        >
+          <Toggle
+            checked={r.allowVpn}
+            onChange={(v) => save({ allowVpn: v }, v ? 'Agents may raise a tunnel, and are asked each time' : 'Agents may not raise a tunnel')}
+          />
         </Row>
         {!hostExec && (
           <div className="flex gap-2.5 rounded-md border border-edge/[0.08] bg-ink-800/60 px-3 py-2.5">

@@ -56,6 +56,18 @@ export interface OffensiveSettings {
    * run commands, this setting changes nothing.
    */
   localTools: boolean;
+  /**
+   * Agents may bring a VPN tunnel up from a profile in the arsenal.
+   *
+   * Separate from Local Toolbox, and off by default, because they are different decisions. Running
+   * nmap affects a target; raising a tunnel affects this machine — every other run on it, every
+   * other person signed in, and whatever else is running, for as long as it is up. An operator who
+   * said yes to the first has not said yes to the second.
+   *
+   * On, it still asks every time: the gate cannot auto-approve it, and the request shows the
+   * gateway and the routes the profile carries before anybody answers.
+   */
+  allowVpn: boolean;
 }
 
 /** Named once, because it is both the default and the fallback for a value out of range. */
@@ -70,6 +82,7 @@ export const OFFENSIVE_DEFAULTS: OffensiveSettings = {
   requireEvidence: true,
   maxRequestsPerRun: REQUESTS_DEFAULT,
   localTools: true,
+  allowVpn: false,
 };
 
 const int = (v: unknown, lo: number, hi: number, fallback: number) =>
@@ -89,6 +102,8 @@ export function offensiveSettings(userId: string): OffensiveSettings {
     falsePositiveFilter: proof && s.falsePositiveFilter !== false,
     requireEvidence: proof && s.requireEvidence !== false,
     localTools: s.localTools !== false,
+    // The only one here that defaults to off: see the note on the field.
+    allowVpn: s.allowVpn === true,
     maxRequestsPerRun: s.maxRequestsPerRun === null ? null : int(s.maxRequestsPerRun, 1, 10_000_000, REQUESTS_DEFAULT),
   };
 }
@@ -97,7 +112,7 @@ export function offensiveSettings(userId: string): OffensiveSettings {
 export function cleanOffensiveSettings(body: unknown): Partial<OffensiveSettings> {
   const b = (body ?? {}) as Record<string, unknown>;
   const out: Partial<OffensiveSettings> = {};
-  for (const k of ['requireEngagement', 'proof', 'requireValidation', 'falsePositiveFilter', 'requireEvidence', 'localTools'] as const)
+  for (const k of ['requireEngagement', 'proof', 'requireValidation', 'falsePositiveFilter', 'requireEvidence', 'localTools', 'allowVpn'] as const)
     if (typeof b[k] === 'boolean') out[k] = b[k] as boolean;
   if (b.votingQuorum !== undefined) out.votingQuorum = int(b.votingQuorum, 1, 5, OFFENSIVE_DEFAULTS.votingQuorum);
   if (b.maxRequestsPerRun !== undefined) out.maxRequestsPerRun = b.maxRequestsPerRun === null ? null : int(b.maxRequestsPerRun, 1, 10_000_000, REQUESTS_DEFAULT);

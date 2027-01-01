@@ -16,6 +16,8 @@
  */
 import type { ToolImpl } from './index.ts';
 import { confirm as confirmFinding, drop as dropFinding, findingsOfEngagement, report as reportFinding } from '../offensive/findings.ts';
+import { artefactByName, cleanName } from '../offensive/arsenal.ts';
+import { lower as lowerTunnel, raise as raiseTunnel, tunnel as currentTunnel } from '../offensive/tunnel.ts';
 import { paths as attackPaths, record as recordStep, SEVERITIES, stepsOf, type Severity } from '../offensive/attack-path.ts';
 import { NODE_KINDS, recall, relate, remember, type EdgeKind, type NodeKind, remember as rememberThing, guessKind } from '../offensive/memory.ts';
 import { offensiveSettings } from '../offensive/settings.ts';
@@ -516,6 +518,93 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
             : 'Some of these contain links that were not proved. Label those as hypotheses.'
           : 'No route recorded. Record one with record_attack_step as you prove each hop.',
       };
+    },
+  },
+
+  /*
+   * The tunnel.
+   *
+   * Unlike everything else here, this changes the machine rather than a target: it alters what
+   * every process on this host can reach, for as long as it is up. Three things guard it, and the
+   * tool itself enforces only the first — the gate asks every time (vpn_connect is classified
+   * intrusive and cannot be auto-approved), and the ledger keeps what was raised.
+   */
+  {
+    label: 'Bring a VPN tunnel up',
+    category: 'host',
+    def: {
+      name: 'vpn_connect',
+      description:
+        'Raise a VPN tunnel from a profile in the arsenal, so the internal scope becomes reachable. Use it when the engagement is inside a network this machine cannot reach yet and the operator has given you a profile. ' +
+        'It changes what this whole machine reaches, so a person is asked every time and sees the gateway and the routes before answering. It comes down when this run ends. ' +
+        'Name the artefact without the @, exactly as it appears in the arsenal.',
+      parameters: {
+        type: 'object',
+        properties: {
+          profile: { type: 'string', description: 'The arsenal artefact holding the profile: an OpenVPN .ovpn or a WireGuard config.' },
+          why: { type: 'string', description: 'What you need to reach that this machine cannot reach now. The person reads this before deciding.' },
+        },
+        required: ['profile', 'why'],
+      },
+    },
+    run: async (a, _signal, opts) => {
+      const userId = opts?.userId;
+      if (!userId) throw new Error('This tool can only be used inside a run.');
+      if (!offensiveSettings(userId).allowVpn)
+        throw new Error(
+          'This instance does not let agents raise a tunnel. A VPN changes what the whole machine reaches, so it is its own switch: Settings → Network Access. Until it is on, ask the person to bring the tunnel up and tell you when it is up.',
+        );
+      if (!hostExecAllowed(userId))
+        throw new Error('Raising a tunnel runs a program on this machine, and this account may not. Turn on Local Toolbox, or set NEUROSPLOIT_HOST_EXEC on the server.');
+
+      const art = artefactByName(userId, cleanName(String(a.profile)));
+      if (!art) throw new Error(`No artefact called ${a.profile} is in the arsenal. list the arsenal first, or ask the person to upload the profile.`);
+      if (art.kind !== 'vpn-profile') throw new Error(`@${art.name} is filed as ${art.kind}, not a vpn-profile. Raising it would be guessing at what the file is.`);
+
+      const up = await raiseTunnel({
+        userId,
+        runId: opts?.runId || 'adhoc',
+        profile: { name: art.name, path: art.path, sha256: art.sha256 },
+      });
+      return {
+        up: true,
+        profile: `@${up.profile}`,
+        kind: up.kind,
+        interface: up.iface || '(not named yet)',
+        note: 'The tunnel is up and comes down when this run ends. Everything on this machine now routes through it where the profile says so — including anything outside the engagement, so keep to the scope as before.',
+      };
+    },
+  },
+
+  {
+    label: 'Take the VPN tunnel down',
+    category: 'host',
+    def: {
+      name: 'vpn_disconnect',
+      description: 'Take down the tunnel this run raised. Do it as soon as you no longer need the network: a tunnel left up keeps this machine inside somebody else\'s network.',
+      parameters: { type: 'object', properties: {} },
+    },
+    run: async (_a, _signal, opts) => {
+      const was = currentTunnel();
+      if (!was) return { up: false, note: 'No tunnel is up.' };
+      await lowerTunnel();
+      return { up: false, wasProfile: `@${was.profile}`, note: 'Down. This machine reaches what it reached before.' };
+    },
+  },
+
+  {
+    label: 'Is a tunnel up',
+    category: 'host',
+    def: {
+      name: 'vpn_status',
+      description: 'Whether a tunnel is up, raised from what, by which run. Read it before concluding that a host is unreachable — the answer is often that the network was never joined.',
+      parameters: { type: 'object', properties: {} },
+    },
+    run: async () => {
+      const t = currentTunnel();
+      return t
+        ? { up: true, profile: `@${t.profile}`, kind: t.kind, interface: t.iface || '(not named)', raisedByRun: t.runId, since: new Date(t.at).toISOString() }
+        : { up: false, note: 'No tunnel. If the engagement is on an internal network, you are not on it.' };
     },
   },
 
