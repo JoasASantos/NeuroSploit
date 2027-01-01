@@ -15,6 +15,7 @@ import { ArrowRight, GitBranch, Lightbulb, Network } from 'lucide-react';
 import { api } from '@/lib/api';
 import { AttackGraph } from './AttackGraph';
 import { SeverityChip } from './FindingsTab';
+import { Modal } from './ui';
 
 type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
@@ -76,19 +77,32 @@ function Route({ p, names, kinds }: { p: Path; names: (id: string) => string; ki
         <SeverityChip severity={p.severity} />
         {!p.proven && <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-warn">hypothesis</span>}
       </div>
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5">
-        {ids.map((id, i) => (
-          <span key={id + i} className="inline-flex items-center gap-1">
-            <span className={clsx('rounded-sm border px-1.5 py-0.5 font-mono text-[11px] bg-edge/[0.03]', KIND_TONE[kinds(id)] ?? 'text-ink-200 border-edge/10')}>
-              {names(id)}
-            </span>
-            {i < p.steps.length && (
-              <span className="inline-flex items-center gap-1 px-0.5 text-ink-400" title={p.steps[i].technique}>
-                <ArrowRight className={clsx('size-3', p.steps[i].proven ? 'text-ink-300' : 'text-warn/70')} />
-                <span className="text-[10.5px] font-mono max-w-[190px] truncate">{p.steps[i].technique}</span>
-              </span>
-            )}
+      {/*
+        * A hop per line, rather than a single wrapping run of chips.
+        *
+        * Laid out inline, every part competed for the same row: the technique was clipped mid-word
+        * and the endpoint it led to was cut to "GET /rest/" — which is not a route anybody can read,
+        * and "GET /rest/" is three different endpoints in this engagement alone. A line per hop
+        * costs vertical space and gives back the words.
+        */}
+      <div className="space-y-1">
+        <div dir="ltr">
+          <span className={clsx('inline-block rounded-sm border px-1.5 py-0.5 font-mono text-[11px] bg-edge/[0.03]', KIND_TONE[kinds(ids[0])] ?? 'text-ink-200 border-edge/10')}>
+            {names(ids[0])}
           </span>
+        </div>
+        {p.steps.map((st, i) => (
+          <div key={st.id} className="flex items-start gap-1.5 ps-2">
+            <ArrowRight className={clsx('size-3 shrink-0 translate-y-1', st.proven ? 'text-ink-300' : 'text-warn/70')} />
+            <div className="min-w-0 flex-1">
+              <div className="font-mono text-[10.5px] leading-snug text-ink-400 break-words">{st.technique}</div>
+              <div dir="ltr" className="mt-0.5">
+                <span className={clsx('inline-block rounded-sm border px-1.5 py-0.5 font-mono text-[11px] bg-edge/[0.03] break-all', KIND_TONE[kinds(ids[i + 1])] ?? 'text-ink-200 border-edge/10')}>
+                  {names(ids[i + 1])}
+                </span>
+              </div>
+            </div>
+          </div>
         ))}
       </div>
     </div>
@@ -204,6 +218,7 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
   const [d, setD] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const [view, setView] = useState<'whole' | 'finding'>('whole');
+  const [openFinding, setOpenFinding] = useState<string | null>(null);
 
   useEffect(() => {
     let stop = false;
@@ -307,48 +322,91 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
       {view === 'whole' && (
         <section className="space-y-2">
           <h3 className="text-[13px] font-semibold text-ink-50">Everything, together</h3>
+          {/* What the lines mean is in the legend under the canvas; saying it twice crowded the graph. */}
           <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">
-            Every thing a step reached, and every step between them. A solid edge was proved and is coloured by how bad it
-            is; a dashed grey one was never demonstrated, whatever severity was claimed for it. Drag a node, scroll to zoom.
+            Every thing a step reached, and every step between them. Drag a node, scroll to zoom.
           </p>
-          <AttackGraph things={onPath} steps={d.steps} findings={d.findings} height={460} />
+          <AttackGraph things={onPath} steps={d.steps} findings={d.findings} height={Math.max(420, Math.min(620, 180 + onPath.length * 80))} />
         </section>
       )}
 
       {view === 'finding' && (
         <>
-          {byFinding.map(({ finding, steps }) => (
-            <section key={finding.id} className="space-y-2">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <SeverityChip severity={finding.severity} />
-                <h3 className="text-[13px] font-semibold text-ink-50">{finding.title}</h3>
-                <span
-                  className={clsx(
-                    'rounded px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em]',
-                    finding.status === 'confirmed' ? 'bg-ok/10 text-ok' : finding.status === 'dropped' ? 'bg-edge/[0.06] text-ink-500' : 'bg-warn/10 text-warn',
-                  )}
-                >
-                  {finding.status}
-                </span>
-                <span className="truncate font-mono text-[11px] text-ink-400">{finding.target}</span>
-              </div>
-              {/*
-                * The piece of the path this one bug bought — small enough to read at a glance, and
-                * the only part a client's engineer has to care about when they pick up this ticket.
-                */}
-              <AttackGraph
-                things={d.nodes.filter((n) => new Set(steps.flatMap((x) => [x.src, x.dst])).has(n.id))}
-                steps={steps}
-                findings={[finding]}
-                height={Math.min(320, 150 + steps.length * 40)}
-              />
-              <div className="space-y-1.5">
-                {steps.map((x) => (
-                  <StepRow key={x.id} s={x} names={names} />
-                ))}
-              </div>
-            </section>
-          ))}
+          {/*
+            * A list, and one graph at a time.
+            *
+            * The first version drew a canvas per finding. Twelve cramped ones down a page, each with
+            * its own zoom buttons, is not twelve pictures — it is none: every single one is too small
+            * to read and together they bury the list you came for. A row you can scan, and a full
+            * picture when you ask for it, is the same information at a size where it means something.
+            */}
+          <section className="space-y-2">
+            <h3 className="text-[13px] font-semibold text-ink-50">One bug at a time</h3>
+            <p className="max-w-2xl text-[11.5px] leading-snug text-ink-400">
+              What each finding bought, and the hops it took. Click one to see its path.
+            </p>
+            <div className="space-y-1.5">
+              {byFinding.map(({ finding, steps }) => {
+                const proved = steps.filter((x) => x.proven).length;
+                return (
+                  <button
+                    key={finding.id}
+                    onClick={() => setOpenFinding(finding.id)}
+                    className="w-full rounded-lg border border-edge/[0.07] bg-ink-850/60 px-3 py-2.5 text-start transition hover:bg-edge/[0.03]"
+                  >
+                    {/*
+                      * Title on its own line, chips under it.
+                      *
+                      * Beside the title they won the width fight in this panel and left the title
+                      * wrapping one word per line. The title is what the row is for.
+                      */}
+                    <div className="text-[13px] leading-snug text-ink-50">{finding.title}</div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] uppercase tracking-[0.08em]">
+                      <SeverityChip severity={finding.severity} />
+                      <span className={clsx(
+                        'rounded px-1.5 py-0.5',
+                        finding.status === 'confirmed' ? 'bg-ok/10 text-ok' : finding.status === 'dropped' ? 'bg-edge/[0.06] text-ink-500' : 'bg-warn/10 text-warn',
+                      )}>
+                        {finding.status}
+                      </span>
+                      <span className={clsx('tabular-nums', proved === steps.length ? 'text-ink-400' : 'text-warn')}>
+                        {proved}/{steps.length} hops
+                      </span>
+                      <span dir="ltr" className="min-w-0 flex-1 truncate normal-case tracking-normal text-[10.5px] text-ink-500">{finding.target}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+          {openFinding && (() => {
+            const g = byFinding.find((x) => x.finding.id === openFinding);
+            if (!g) return null;
+            const ids = new Set(g.steps.flatMap((x) => [x.src, x.dst]));
+            return (
+              <Modal open onClose={() => setOpenFinding(null)} title={g.finding.title} width={860}>
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SeverityChip severity={g.finding.severity} />
+                    <span className={clsx(
+                      'rounded px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em]',
+                      g.finding.status === 'confirmed' ? 'bg-ok/10 text-ok' : g.finding.status === 'dropped' ? 'bg-edge/[0.06] text-ink-500' : 'bg-warn/10 text-warn',
+                    )}>
+                      {g.finding.status}
+                    </span>
+                    <span dir="ltr" className="truncate font-mono text-[11px] text-ink-400">{g.finding.target}</span>
+                  </div>
+                  <AttackGraph things={d.nodes.filter((n) => ids.has(n.id))} steps={g.steps} findings={[g.finding]} height={360} />
+                  <div className="space-y-1.5">
+                    {g.steps.map((x) => (
+                      <StepRow key={x.id} s={x} names={names} />
+                    ))}
+                  </div>
+                </div>
+              </Modal>
+            );
+          })()}
+
           {!!orphans.length && (
             <section className="space-y-2">
               <h3 className="text-[13px] font-semibold text-ink-50">Not tied to a finding</h3>

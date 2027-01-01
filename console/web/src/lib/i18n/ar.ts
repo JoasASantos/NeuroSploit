@@ -19,6 +19,7 @@ register('ar', {
   'Chat': 'المحادثة',
   'Workflows': 'سير العمل',
   'Engagements': 'التفويضات',
+  Findings: 'النتائج',
   'Runs': 'عمليات التشغيل',
   'Schedules': 'الجدولة',
   'Skills': 'المهارات',

@@ -12,6 +12,7 @@ import { WorkflowsPage } from './pages/Workflows';
 import { EditorPage } from './pages/Editor';
 import { EngagementsPage } from '@/pages/Engagements';
 import { ArsenalPage } from '@/pages/Arsenal';
+import { FindingsPage } from '@/pages/Findings';
 import { ToolboxPage } from '@/pages/Toolbox';
 import { RunsPage, RunDetailPage } from './pages/Runs';
 import { ProvidersPage } from './pages/Providers';
@@ -67,6 +68,7 @@ export function App() {
           <Route path="/workflows" element={<WorkflowsPage />} />
           <Route path="/workflows/:id" element={<EditorPage />} />
           <Route path="/engagements" element={<EngagementsPage />} />
+          <Route path="/findings" element={<FindingsPage />} />
           <Route path="/arsenal" element={<ArsenalPage />} />
           <Route path="/toolbox" element={<ToolboxPage />} />
           <Route path="/runs" element={<RunsPage />} />

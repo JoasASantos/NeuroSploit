@@ -17,6 +17,7 @@ register('ru', {
   'Chat': 'Чат',
   'Workflows': 'Сценарии',
   'Engagements': 'Разрешения',
+  Findings: 'Находки',
   'Runs': 'Запуски',
   'Schedules': 'Расписания',
   'Skills': 'Навыки',

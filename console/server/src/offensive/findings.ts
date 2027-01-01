@@ -236,6 +236,18 @@ export async function findingsOfEngagement(userId: string, engagementId: string)
   return (await all(`SELECT * FROM findings WHERE user_id=$1 AND engagement_id=$2 ${ORDER}`, userId, engagementId)).map(toFinding);
 }
 
+/**
+ * Everything this account has found, across every engagement and every run.
+ *
+ * The page that groups findings needs them all at once: you cannot group by technique, by target or
+ * by when they turned up while looking at one run at a time, and that cross-cutting view is most of
+ * why somebody opens it. A cap, because a long-running instance accumulates these forever and a page
+ * that takes a second to arrive gets opened less than one that is slightly incomplete.
+ */
+export async function allFindings(userId: string, limit = 2000): Promise<Finding[]> {
+  return (await all(`SELECT * FROM findings WHERE user_id=$1 ${ORDER} LIMIT $2`, userId, limit)).map(toFinding);
+}
+
 export interface Tally {
   total: number;
   confirmed: number;

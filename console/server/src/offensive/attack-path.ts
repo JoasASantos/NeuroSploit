@@ -168,7 +168,25 @@ const summarize = (steps: AttackStep[]): Path => ({
 export async function graph(userId: string, engagementId: string): Promise<{ nodes: MemoryNode[]; steps: AttackStep[] }> {
   const steps = await stepsOf(engagementId);
   const ids = [...new Set(steps.flatMap((s) => [s.src, s.dst]))];
-  const nodes = (await Promise.all(ids.map((id) => nodeById(userId, id)))).filter((n): n is MemoryNode => !!n);
+  const found = await Promise.all(ids.map((id) => nodeById(userId, id)));
+  /*
+   * An end that is not a thing in memory still gets drawn.
+   *
+   * New steps put both ends in the graph, so this is for what was recorded before that — and for the
+   * day something writes an id that no longer resolves. Dropping it silently is the one thing not to
+   * do: a step whose ends are missing takes the whole picture with it, and the canvas goes blank
+   * while the list underneath shows five proven steps. A node labelled with the raw text is a worse
+   * node than a real one and a far better answer than none.
+   */
+  const nodes: MemoryNode[] = ids.map((id, i) => found[i] ?? {
+    id,
+    kind: 'note' as const,
+    key: id,
+    label: id,
+    props: { unresolved: true },
+    firstSeen: 0,
+    lastSeen: 0,
+  });
   return { nodes, steps };
 }
 

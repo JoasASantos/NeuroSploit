@@ -11,11 +11,11 @@ import { Router } from 'express';
 import { get, parse, run as sqlRun } from '../db.ts';
 import { hostExecAllowed, userIdOf } from '../security.ts';
 import { cleanOffensiveSettings, offensiveSettings } from '../offensive/settings.ts';
-import { confirm, drop, findingsOfEngagement, findingsOfRun, ProofError, report, tally } from '../offensive/findings.ts';
+import { allFindings, confirm, drop, findingsOfEngagement, findingsOfRun, ProofError, report, tally } from '../offensive/findings.ts';
 import { graph as attackGraph, paths, summary } from '../offensive/attack-path.ts';
 import { agentByName, agents, categories } from '../offensive/agent-pack.ts';
 import { closePivot, openPivot, pivotFailed, pivotUp, pivotsOf, PivotError, route } from '../offensive/pivot.ts';
-import { getEngagement } from '../offensive/engagement.ts';
+import { getEngagement, listEngagements } from '../offensive/engagement.ts';
 import { catalogue, check as checkTools, enginePath, forgetCatalogue, ToolboxError } from '../offensive/toolbox.ts';
 
 export const offensive = Router();
@@ -57,6 +57,28 @@ offensive.patch('/offensive/settings', (req, res) => {
  * confirming and dropping go through the store's own rules, which is where the operator's proof settings
  * actually bite: a confirmation with no evidence is refused there, not here.
  */
+
+/**
+ * Every finding this account has, with enough around it to group them.
+ *
+ * The run and engagement tabs answer "what did this piece of work turn up". This answers the other
+ * question — "what do we know about this target" — which cuts across runs and is most of why somebody
+ * opens a findings page at all. Names are sent alongside rather than joined in, because a finding
+ * whose run was deleted is still a finding and must not vanish from the list.
+ */
+offensive.get('/offensive/findings', async (req, res) => {
+  const uid = spaceOf(req);
+  const list = await allFindings(uid);
+  const runIds = [...new Set(list.map((f) => f.runId).filter(Boolean))];
+  const runs: Record<string, string> = {};
+  for (const id of runIds) {
+    const r = get('SELECT workflow_name, started_at FROM runs WHERE id=? AND user_id=?', id, uid);
+    if (r) runs[id] = String(r.workflow_name || 'Run');
+  }
+  const engagements: Record<string, string> = {};
+  for (const e of listEngagements(uid)) engagements[e.id] = e.name;
+  res.json({ findings: list, tally: tally(list), runs, engagements });
+});
 
 offensive.get('/offensive/runs/:runId/findings', async (req, res) => {
   const list = await findingsOfRun(spaceOf(req), req.params.runId);

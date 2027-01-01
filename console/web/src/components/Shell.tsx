@@ -1,6 +1,6 @@
 import { BudgetNotice } from '@/components/Budgets';
 import clsx from 'clsx';
-import { BarChart3, Blocks, Boxes, History, ScrollText, LogOut, MessageSquarePlus, Plug, Settings, Workflow, Sparkles, CalendarClock, BookOpen, ListChecks, Package, Wrench, X } from 'lucide-react';
+import { BarChart3, Blocks, Boxes, History, ScrollText, LogOut, MessageSquarePlus, Plug, Settings, Workflow, Sparkles, CalendarClock, BookOpen, ListChecks, Package, Wrench, X, ShieldAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useApp, useCan } from '@/lib/store';
@@ -16,6 +16,7 @@ const NAV = [
   { to: '/chat', label: 'Chat', icon: MessageSquarePlus },
   { to: '/workflows', label: 'Workflows', icon: Workflow },
   { to: '/engagements', label: 'Engagements', icon: ScrollText },
+  { to: '/findings', label: 'Findings', icon: ShieldAlert },
   { to: '/runs', label: 'Runs', icon: History },
   { to: '/schedules', label: 'Schedules', icon: CalendarClock },
   { to: '/skills', label: 'Skills', icon: Sparkles },

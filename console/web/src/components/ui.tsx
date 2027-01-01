@@ -464,11 +464,34 @@ function frontMatterAsCode(md: string): string {
   return m ? '```yaml\n' + m[1] + '\n```\n\n' + md.slice(m[0].length) : md;
 }
 
+/**
+ * A step that answered with JSON and nothing else.
+ *
+ * Markdown renders `{"escopo":{"alvo":"..."}}` as one long paragraph with the braces and quotes
+ * inline and the URLs auto-linked — a wall of text that is harder to read than the raw JSON was. It
+ * happens whenever a step's contract asks for structured output, which is often.
+ *
+ * So JSON is detected and fenced. Only when the whole answer is one JSON value: a reply that merely
+ * *contains* a brace is prose, and wrapping prose in a code block would be the same mistake the
+ * other way round.
+ */
+function jsonAsCode(md: string): string {
+  const t = typeof md === 'string' ? md.trim() : '';
+  if (!(t.startsWith('{') && t.endsWith('}')) && !(t.startsWith('[') && t.endsWith(']'))) return md;
+  if (t.length < 2) return md;
+  try {
+    return '```json\n' + JSON.stringify(JSON.parse(t), null, 2) + '\n```';
+  } catch {
+    // Not JSON after all — a Markdown table row, a code sample. Leave it alone.
+    return md;
+  }
+}
+
 export function Markdown({ children, className }: { children: string; className?: string }) {
   return (
     <div className={clsx('md', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: (p) => <a {...p} target="_blank" rel="noreferrer" /> }}>
-        {frontMatterAsCode(children)}
+        {jsonAsCode(frontMatterAsCode(children))}
       </ReactMarkdown>
     </div>
   );

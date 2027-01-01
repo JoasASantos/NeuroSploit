@@ -17,6 +17,7 @@ register('es', {
   'Chat': 'Chat',
   'Workflows': 'Flujos',
   'Engagements': 'Autorizaciones',
+  Findings: 'Hallazgos',
   'Runs': 'Ejecuciones',
   'Schedules': 'Programaciones',
   'Skills': 'Habilidades',

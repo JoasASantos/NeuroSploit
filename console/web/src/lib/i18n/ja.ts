@@ -17,6 +17,7 @@ register('ja', {
   'Chat': 'チャット',
   'Workflows': 'ワークフロー',
   'Engagements': '実施許可',
+  Findings: '指摘',
   'Runs': '実行',
   'Schedules': 'スケジュール',
   'Skills': 'スキル',

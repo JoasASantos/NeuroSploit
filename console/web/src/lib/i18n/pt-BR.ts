@@ -19,6 +19,7 @@ register('pt-BR', {
   Chat: 'Chat',
   Workflows: 'Fluxos',
   Engagements: 'Engajamentos',
+  Findings: 'Achados',
   Runs: 'Execuções',
   Schedules: 'Agendamentos',
   Skills: 'Skills',

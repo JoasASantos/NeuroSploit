@@ -17,6 +17,7 @@ register('zh', {
   'Chat': '对话',
   'Workflows': '工作流',
   'Engagements': '授权',
+  Findings: '发现',
   'Runs': '运行',
   'Schedules': '计划任务',
   'Skills': '技能',

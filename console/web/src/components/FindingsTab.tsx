@@ -8,7 +8,8 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { AlertTriangle, Check, ChevronRight, ShieldQuestion, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, ArrowRight, Check, ChevronRight, ShieldQuestion, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Button, toast } from '@/components/ui';
 
@@ -36,7 +37,7 @@ export interface Finding {
   createdAt: number;
 }
 
-interface Tally {
+export interface Tally {
   total: number;
   confirmed: number;
   candidates: number;
@@ -91,7 +92,7 @@ function Part({ label, hint, copy, children }: { label: string; hint?: string; c
   );
 }
 
-function Row({ f, onChange }: { f: Finding; onChange: () => void }) {
+export function FindingCard({ f, onChange }: { f: Finding; onChange: () => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState('');
 
@@ -211,7 +212,7 @@ function Group({ title, hint, icon: Icon, tone, list, onChange }: { title: strin
       </div>
       <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">{hint}</p>
       <div className="space-y-1.5 pt-0.5">
-        {[...list].sort((a, b) => order(a) - order(b)).map((f) => <Row key={f.id} f={f} onChange={onChange} />)}
+        {[...list].sort((a, b) => order(a) - order(b)).map((f) => <FindingCard key={f.id} f={f} onChange={onChange} />)}
       </div>
     </section>
   );
@@ -313,6 +314,16 @@ export function FindingsTab({ runId, live }: { runId: string | null; live: boole
         ))}
         {!tally.confirmed && <span className="text-[11.5px] text-ink-400">Nothing confirmed yet.</span>}
         {tally.candidates > 0 && <span className="text-[11px] text-ink-400 font-mono">· {tally.candidates} waiting on you</span>}
+        {/*
+          * This tab is one run. The page is the target: the same missing header found three times in
+          * three weeks is one fact, and you only see that across runs.
+          */}
+        <Link
+          to="/findings"
+          className="ms-auto flex items-center gap-1 text-[11.5px] text-ink-400 hover:text-ink-100 transition"
+        >
+          All findings <ArrowRight className="size-3" />
+        </Link>
       </div>
 
       <Group
