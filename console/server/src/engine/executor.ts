@@ -1,6 +1,8 @@
 import { author } from '../actor.ts';
 import { applyChecks, CHECK_SYSTEM, closeRound, deepLog, HARVEST_SYSTEM, harvest, DEEP_TOOL_DEF, deepSetting, DEEP_TOOL, newDeep, reportBrief, roundBrief, type DeepFinding, type DeepState } from './deep.ts';
-import { actionPolicy, actionQuestion, browserQuestion, classifyBrowser, type BrowserTarget, allowAlways, allowedActions, ALWAYS, classifyAction, closeInterruptedActions, finishAction, recordAction, type ActionKind } from './actions.ts';
+import { actionPolicy, actionQuestion, browserQuestion, classifyBrowser, type ActionRecord, type BrowserTarget, allowAlways, allowedActions, ALWAYS, classifyAction, closeInterruptedActions, finishAction, recordAction, type ActionKind } from './actions.ts';
+import { append as auditAppend } from '../offensive/audit.ts';
+import { engagementOf, guard, refusal } from '../offensive/gate.ts';
 import { activeLessons, lessonBlock, suggestLessons } from './learning.ts';
 import { chooseModel, recordRun } from './track-record.ts';
 import { contractOf, contractSummary, parseVerdicts, stepContract, withProof, type ContractItem, type Verdict } from './contract.ts';
@@ -659,6 +661,8 @@ async function execute(runId: string, lr: LiveRun, o: StartRunOptions, resumed =
     fullAccess: runAccess(o.userId, o.sessionId, o.workflowId) === 'full',
     sessionId: o.sessionId,
     workflowId: o.workflowId,
+    // From the graph, so a resume, a retry and a scheduled start all carry the boundary that was authorized.
+    engagementId: engagementOf(graph),
   };
   if (project) log(`Patching an existing project of ${project.size} files`);
   if (ctx.fullAccess) log('Full machine access is on: agents can run commands and change files anywhere on this machine', 'warn');
@@ -856,6 +860,8 @@ interface ExecCtx {
   fullAccess?: boolean;
   sessionId?: string | null;
   workflowId?: string | null;
+  /** The authorized engagement this run belongs to. Without one, nothing in it may reach a target. */
+  engagementId?: string;
 }
 
 /** Web pages and third-party (MCP) servers can carry instructions aimed at the agent; label their output as data. */
@@ -2631,6 +2637,28 @@ export function finishDeep(runId: string, userId: string, nodeId: string) {
  */
 async function gateAction(ctx: ExecCtx, n: GraphNode, call: { name: string; args: Record<string, any> }, impl: ToolImpl | undefined, signal: AbortSignal): Promise<string | null> {
   let kind = classifyAction(call.name, call.args, impl, !!ctx.fullAccess);
+
+  // A call that reaches a target is judged here, before the person's rules and before they are asked at all.
+  // Out of scope ends the call: the boundary was settled when the engagement was authorized, and no answer
+  // inside a run can move it. This is the only check in the executor that nothing downstream can override.
+  const reach = guard(ctx.engagementId, { name: call.name, args: call.args, server: impl?.server });
+  if (reach.intrusive) {
+    kind = 'intrusive';
+    if (!reach.decision.allowed) {
+      const rec = recordAction({
+        userId: ctx.userId, runId: ctx.runId, step: label(n), tool: impl?.server?.tool || call.name,
+        server: impl?.server?.name, kind, args: call.args, decision: 'blocked', outcome: 'not_run', detail: reach.decision.why,
+      });
+      auditAppend({
+        actionId: rec ?? `${ctx.runId}:${n.id}`, userId: ctx.userId, runId: ctx.runId, engagementId: ctx.engagementId ?? '',
+        step: label(n), kind, tool: impl?.server?.tool || call.name, target: reach.target, decision: 'blocked',
+        outcome: 'not_run', detail: reach.decision.why, full: { name: call.name, args: call.args },
+      });
+      ctx.log(`${label(n)}: ${call.name} → ${reach.target || 'an unnamed target'} is out of scope. ${reach.decision.why}`, 'error', n.id);
+      throw new RefusedError(refusal(reach.decision.why));
+    }
+  }
+
   let seen: BrowserTarget | null = null;
   if (call.name === 'browser_control' && impl && ['click', 'drag', 'press', 'type', 'form_input', 'fill_form', 'attach_file', 'execute_js'].includes(String(call.args.command))) {
     // Ask the page what this button or field is before touching it.
@@ -2643,7 +2671,8 @@ async function gateAction(ctx: ExecCtx, n: GraphNode, call: { name: string; args
     if (call.args.command === 'fill_form') {
       // The field with the strictest rule decides for the whole form.
       seen = {};
-      const strict = ['read', 'change', 'send', 'pay', 'delete'];
+      // 'intrusive' is last: a click on a target of an engagement is never downgraded to a plain change.
+      const strict = ['read', 'change', 'send', 'pay', 'delete', 'intrusive'];
       for (const f of (Array.isArray(call.args.fields) ? call.args.fields : []).slice(0, 60)) {
         const t = await describe(f || {});
         const k = classifyBrowser({ command: 'form_input' }, t);
@@ -2659,22 +2688,40 @@ async function gateAction(ctx: ExecCtx, n: GraphNode, call: { name: string; args
   const site = seen?.url ? new URL(seen.url).hostname : '';
   const key = impl?.server ? call.name : seen ? `browser:${site}:${call.args.command === 'execute_js' ? 'code' : call.args.command === 'attach_file' ? 'attach' : call.args.accept_dialog ? `yes:${String(call.args.accept_dialog).slice(0, 80)}` : (seen.name || seen.formButton || '').slice(0, 60)}` : `${call.name}:${kind}`;
   const base = { userId: ctx.userId, runId: ctx.runId, step: label(n), tool: seen ? `${call.args.command} ${seen.name ? `"${seen.name.slice(0, 80)}"` : ''}`.trim() : impl?.server?.tool || call.name, server: seen ? `Browser${site ? ` (${site})` : ''}` : impl?.server?.name, kind, args: seen?.secret ? { ...call.args, text: '(hidden)', value: undefined, ...(call.args.fields ? { fields: '(hidden)' } : {}) } : call.args };
+  /**
+   * Record one decision in both places: the ledger the person reads, and the chain that proves it.
+   *
+   * Every exit below goes through here, so there is no path that decides something about a target without
+   * leaving a link behind — not an approval, not a refusal, not a rule that answered on the person's behalf.
+   */
+  const settle = (decision: ActionRecord['decision'], outcome: ActionRecord['outcome'], detail?: string) => {
+    const rec = recordAction({ ...base, decision, outcome, ...(detail === undefined ? {} : { detail }) });
+    if (reach.intrusive)
+      auditAppend({
+        actionId: rec ?? `${ctx.runId}:${n.id}`, userId: ctx.userId, runId: ctx.runId, engagementId: ctx.engagementId ?? '',
+        step: label(n), kind, tool: base.tool, target: reach.target, decision, outcome, detail: detail ?? '',
+        full: { name: call.name, args: call.args },
+      });
+    return rec;
+  };
   const rule = actionPolicy(ctx.userId)[kind as Exclude<ActionKind, 'read'>];
   if (rule === 'block') {
-    recordAction({ ...base, decision: 'blocked', outcome: 'not_run' });
+    settle('blocked', 'not_run');
     ctx.log(`${label(n)}: ${base.tool} was blocked by your rules (Settings → Actions)`, 'warn', n.id);
     throw new RefusedError(`Not allowed: the person's rules block actions of this kind (${kind}). Do not look for a way around it. Continue without it, or answer BLOCKED: and say what the person must do.`);
   }
   // Full access is its own explicit permission: commands there ask only when they look destructive.
-  if (rule === 'allow' || allowedActions(ctx.graph).includes(key)) return recordAction({ ...base, decision: 'allowed', outcome: 'running' });
+  // "Always allow" and an allow rule cover the person's own things. Reaching a target is asked every time:
+  // one yes on one host must never become a standing yes for an engagement.
+  if (kind !== 'intrusive' && (rule === 'allow' || allowedActions(ctx.graph).includes(key))) return settle('allowed', 'running');
   // Auto mode answers only for what can be changed back. Sending, paying and deleting need the person, or a rule of theirs (above).
   const auto = autoApprove(ctx.userId, ctx.sessionId, ctx.workflowId);
-  if (auto && kind === 'change') return recordAction({ ...base, decision: 'auto', outcome: 'running' });
+  if (auto && kind === 'change') return settle('auto', 'running');
 
   const DECLINED = 'The person declined this action. Do not try it again or another way. Continue without it, or answer BLOCKED: and say what is left undone.';
   const same = JSON.stringify([call.name, call.args]);
   if (ctx.lr.refused?.has(same)) {
-    recordAction({ ...base, decision: 'declined', outcome: 'not_run', detail: 'Already declined in this run' });
+    settle('declined', 'not_run', 'Already declined in this run');
     throw new RefusedError(DECLINED);
   }
 
@@ -2709,9 +2756,9 @@ async function gateAction(ctx: ExecCtx, n: GraphNode, call: { name: string; args
   if (approved && reply === ALWAYS) allowAlways(ctx.graph, ctx.runId, ctx.workflowId, ctx.userId, key);
   if (approved && (!reply || reply === ALWAYS)) {
     ctx.log(`${label(n)}: ${base.tool} approved`, 'info', n.id);
-    return recordAction({ ...base, decision: 'approved', outcome: 'running' });
+    return settle('approved', 'running');
   }
-  recordAction({ ...base, decision: 'declined', outcome: 'not_run', detail: reply });
+  settle('declined', 'not_run', reply);
   ctx.log(`${label(n)}: ${base.tool} was not run${reply ? ` — you said: ${reply.slice(0, 200)}` : ''}`, 'warn', n.id);
   if (reply) throw new Error(`The person did not let this run as it is. They said: "${reply}". Follow that, and call the tool again only if it matches what they want.`);
   (ctx.lr.refused ||= new Set()).add(same);

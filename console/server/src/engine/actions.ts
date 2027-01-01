@@ -7,12 +7,19 @@ import { looksDestructive } from '../chat-command.ts';
 import { userSettings } from '../providers/registry.ts';
 import type { Graph } from '../types.ts';
 
-/** read = no effect; change = creates or updates something; the others are harder or impossible to take back. */
-export type ActionKind = 'read' | 'change' | 'send' | 'pay' | 'delete';
+/**
+ * read = no effect; change = creates or updates something; the others are harder or impossible to take back.
+ *
+ * `intrusive` is the one that reaches a target of an engagement. It is last because it is unlike the others:
+ * the rest are about what a call does to something the person owns, and this one is about touching something
+ * they were authorized to touch. Its rule can be tightened to `block` but never usefully loosened to `allow`
+ * — see offensive/gate.ts, which refuses an out-of-scope target before any rule here is consulted.
+ */
+export type ActionKind = 'read' | 'change' | 'send' | 'pay' | 'delete' | 'intrusive';
 export type ActionRule = 'allow' | 'ask' | 'block';
 export type ActionPolicy = Record<Exclude<ActionKind, 'read'>, ActionRule>;
 
-export const DEFAULT_POLICY: ActionPolicy = { change: 'allow', send: 'ask', pay: 'ask', delete: 'ask' };
+export const DEFAULT_POLICY: ActionPolicy = { change: 'allow', send: 'ask', pay: 'ask', delete: 'ask', intrusive: 'ask' };
 
 export function actionPolicy(userId: string): ActionPolicy {
   const p = (userSettings(userId) as any).actionPolicy || {};
@@ -123,7 +130,11 @@ export function redact(v: unknown, max = 600, depth = 0): unknown {
   return v;
 }
 
-const VERB: Record<Exclude<ActionKind, 'read'>, string> = { change: 'change something', send: 'send or publish something', pay: 'spend or move money', delete: 'delete something' };
+const VERB: Record<Exclude<ActionKind, 'read'>, string> = {
+  change: 'change something', send: 'send or publish something', pay: 'spend or move money', delete: 'delete something',
+  // The question names the target, because that is the only thing the person is really being asked about.
+  intrusive: 'reach a target of this engagement',
+};
 
 /** The question the person answers before the action runs: exactly what will be done. */
 export function actionQuestion(step: string, kind: Exclude<ActionKind, 'read'>, name: string, args: Record<string, unknown>, impl?: ActionTool): string {
