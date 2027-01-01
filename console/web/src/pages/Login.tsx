@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { ArrowRight, Bot, Check, Hand, Send, Zap } from 'lucide-react';
+import { ArrowRight, Check, FileText, Radar, RotateCcw, ScrollText, Swords } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { api } from '@/lib/api';
@@ -52,7 +52,7 @@ export function LoginPage() {
         <motion.form onSubmit={submit} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-[360px]">
           <Logo className="mb-10" />
           <h1 className="text-[26px] font-semibold tracking-tight text-ink-50">{mode === 'login' ? 'Welcome back' : 'Create your workspace'}</h1>
-          <p className="text-[13.5px] text-ink-300 mt-1.5 mb-8">{mode === 'login' ? 'Sign in to orchestrate your agents.' : 'Build workflows of agents that research, code and secure — together.'}</p>
+          <p className="text-[13.5px] text-ink-300 mt-1.5 mb-8">{mode === 'login' ? 'Sign in to run an engagement.' : 'Agents that map a target, prove what they find, and report only what they can show.'}</p>
           <div className="space-y-3">
             {mode === 'register' && (
               <div>
@@ -131,12 +131,16 @@ function HeroCanvas() {
     <div className="relative hidden lg:block overflow-hidden bg-ink-900 dots-bg border-r border-white/[0.05]">
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_20%,rgba(183,156,255,.12),transparent_55%)]" />
       <div className="absolute left-12 top-12 max-w-md z-10">
-        <div className="text-[12px] uppercase tracking-[0.18em] text-lav-300/80 mb-3">Multi-agent orchestration</div>
+        <div className="text-[12px] uppercase tracking-[0.18em] text-lav-300/80 mb-3">Agentic offensive framework</div>
         <div className="text-[34px] leading-[1.1] font-semibold tracking-tight text-ink-50">
           Many agents.
           <br />
-          <span className="text-ink-300">One calm canvas.</span>
+          <span className="text-ink-300">One authorized boundary.</span>
         </div>
+        <p className="text-[13px] leading-relaxed text-ink-400 mt-4 max-w-sm">
+          Every run belongs to an engagement somebody authorized. Anything outside its scope is refused by the
+          server — not asked about.
+        </p>
       </div>
       <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-[38%] w-[760px] h-[460px] scale-[.92] origin-center">
         <svg className="absolute inset-0 w-full h-full overflow-visible">
@@ -145,11 +149,11 @@ function HeroCanvas() {
           {edge('M 290 300 C 220 300, 200 380, 240 400', 2)}
           {edge('M 470 400 C 520 400, 500 330, 540 320', 3)}
         </svg>
-        <Card i={0} x={0} y={30} icon={Zap} label="Trigger" text="Every Monday at 09:00" w={230} />
-        <Card i={1} x={330} y={0} icon={Bot} label="Agent" text="Check competitor changelogs. Find launches and pricing changes from the last 7 days." />
-        <Card i={2} x={290} y={210} icon={Bot} label="Agent" text="Turn the research into a 5-point team brief with suggested actions." />
-        <Card i={3} x={240} y={350} icon={Hand} label="Approval" text="Is this brief ready to share?" />
-        <Card i={4} x={540} y={270} icon={Send} label="Output" text="Notify #product on Slack" w={210} />
+        <Card i={0} x={0} y={30} icon={ScrollText} label="Engagement" text="app.example.com · authorized under SOW-2026-114 until 14 Feb" w={230} />
+        <Card i={1} x={330} y={0} icon={Radar} label="Recon" text="Map the surface inside the scope: hosts, endpoints, APIs, auth." />
+        <Card i={2} x={290} y={210} icon={Swords} label="Exploit chain" text="Work the candidates in order. Prove each one twice before it counts." />
+        <Card i={3} x={240} y={350} icon={RotateCcw} label="Retest" text="Re-run the recorded steps. Fixed, still open, or could not tell." />
+        <Card i={4} x={540} y={270} icon={FileText} label="Report" text="The write-up, from the evidence only" w={210} />
       </div>
     </div>
   );

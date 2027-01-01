@@ -1,6 +1,9 @@
 import { author } from '../actor.ts';
 import { applyChecks, CHECK_SYSTEM, closeRound, deepLog, HARVEST_SYSTEM, harvest, DEEP_TOOL_DEF, deepSetting, DEEP_TOOL, newDeep, reportBrief, roundBrief, type DeepFinding, type DeepState } from './deep.ts';
 import { actionPolicy, actionQuestion, browserQuestion, classifyBrowser, type ActionRecord, type BrowserTarget, allowAlways, allowedActions, ALWAYS, classifyAction, closeInterruptedActions, finishAction, recordAction, type ActionKind } from './actions.ts';
+import { agentsByName } from '../offensive/agent-pack.ts';
+import { engagementQuestion, graphProblem, resolveNode } from '../offensive/nodes.ts';
+import { authorizationInForce, engagementBlocked, getEngagement, ScopeError } from '../offensive/engagement.ts';
 import { append as auditAppend } from '../offensive/audit.ts';
 import { engagementOf, guard, refusal } from '../offensive/gate.ts';
 import { activeLessons, lessonBlock, suggestLessons } from './learning.ts';
@@ -180,6 +183,11 @@ function withChecks(g: Graph, repair?: boolean): { graph: Graph; checkId: string
 }
 
 export function startRun(o: StartRunOptions): string {
+  // Before anything else: a workflow that reaches a target and never authorizes the engagement does not
+  // start. The planner is told this rule, but being told is not the same as being unable to, and a graph can
+  // also be edited by hand or imported from a file.
+  const unsafe = graphProblem(o.graph);
+  if (unsafe) throw new ScopeError(unsafe);
   const runId = newId('run_');
   if (o.verify && o.graph.nodes.length) o = { ...o, ...withChecks(o.graph, o.manualCheck?.repair) };
   const controller = new AbortController();
@@ -1578,10 +1586,73 @@ async function runWithRetry(ctx: ExecCtx, n: GraphNode) {
   }
 }
 
-async function runNode(ctx: ExecCtx, n: GraphNode) {
+/**
+ * Stop and ask the person, then branch on their answer.
+ *
+ * Both the approval step and the engagement step go through here, so there is one place that knows how an
+ * answer is waited for, how it reaches the next steps, and what auto mode may and may not answer for.
+ * `autoOk: false` is the engagement step: auto mode never authorizes reaching a target.
+ */
+async function askPerson(ctx: ExecCtx, n: GraphNode, question: string, choices: string[], autoOk = true) {
   const { emit } = ctx;
-  emit({ type: 'node:status', nodeId: n.id, status: 'running', ts: now() });
+  // The answer reaches the next steps first, above the context they would get anyway.
+  const finish = (approved: boolean, reply?: string) => {
+    const upstream = upstreamContext(ctx, n);
+    const answer = reply ? `# The person's answer to "${question}"\n${reply}` : '';
+    emit({ type: 'node:done', nodeId: n.id, output: [answer, upstream].filter(Boolean).join('\n\n'), branch: approved ? 'approved' : 'rejected', reply, ts: now() });
+  };
+  // /mode auto: nobody needs to be at the screen. The answer is, in order: what the person said to this
+  // same question in an earlier run of the chat (links, files…), the first choice, or a note telling the
+  // next steps to decide on their own instead of stopping for an answer that will not come.
+  if (autoOk && autoApprove(ctx.userId, ctx.sessionId, ctx.workflowId)) {
+    const earlier = earlierAnswer(ctx, n, question);
+    const reply = earlier || choices[0] || AUTO_NO_ANSWER;
+    ctx.log(`Auto-approved (/mode auto): ${question} → ${earlier ? `your earlier answer: ${earlier.slice(0, 160)}` : choices[0] || 'no answer given, the next steps decide'}`, 'info', n.id);
+    finish(true, reply);
+    return;
+  }
+  emit({ type: 'node:approval', nodeId: n.id, question, choices: choices.length ? choices : undefined });
+  ctx.log(`Waiting for approval: ${question}`, 'info', n.id);
+  const decided = new Promise<{ approved: boolean; reply?: string }>((resolve) => ctx.lr.approvals.set(n.id, (approved, reply) => resolve({ approved, reply })));
+  // Settings → Notifications → remote approvals: ask on Telegram (buttons) and the other channels (links).
+  requestRemoteApproval({ userId: ctx.userId, runId: ctx.runId, nodeId: n.id, question, choices, workflowName: get('SELECT workflow_name FROM runs WHERE id=?', ctx.runId)?.workflow_name || 'Workflow' })
+    .catch((e) => ctx.log(`Could not send the approval request: ${e.message}`, 'warn', n.id));
+  const { approved, reply } = await decided;
+  closeRemoteApproval(ctx.runId, n.id, ctx.signal.aborted ? null : approved);
+  if (ctx.signal.aborted) throw new Error('Cancelled');
+  emit({ type: 'run:status', status: ctx.lr.approvals.size ? 'waiting' : 'running' });
+  finish(approved, reply);
+  ctx.log(`${approved ? 'Approved' : 'Rejected'}${reply ? ` — answer: ${reply.slice(0, 200)}` : ''}`, approved ? 'info' : 'warn', n.id);
+}
+
+/**
+ * The engagement step: bind the run to an authorization, show the boundary, and wait for a yes.
+ *
+ * It refuses before it asks. An engagement that is closed, never authorized or out of its window does not
+ * become a question — there is nothing for a person to decide, and asking would suggest there is. Auto mode
+ * does not answer this one at all: reaching a target is not something that can be taken back.
+ */
+async function runEngagementNode(ctx: ExecCtx, n: GraphNode) {
+  const id = String(n.data?.engagementId || ctx.engagementId || '');
+  const why = engagementBlocked(id);
+  if (why) {
+    ctx.log(`${label(n)}: ${why}`, 'error', n.id);
+    throw new BlockedError(why);
+  }
+  const e = getEngagement(id)!;
+  const question = [engagementQuestion(e, authorizationInForce(id)), template(String(n.data?.question || ''), ctx)].filter(Boolean).join('\n\n');
+  await askPerson(ctx, n, question, [], false);
+}
+
+async function runNode(ctx: ExecCtx, node: GraphNode) {
+  const { emit } = ctx;
+  emit({ type: 'node:status', nodeId: node.id, status: 'running', ts: now() });
+  // An offensive step other than `engagement` runs as the agent or output step it is made of, with its
+  // playbooks and tools already on it. Its own data wins, so an operator's edit is never overwritten.
+  const n = resolveNode(node);
   switch (n.type) {
+    case 'engagement':
+      return runEngagementNode(ctx, n);
     case 'trigger': {
       const mode = n.data?.mode || 'manual';
       await sleep(300);
@@ -1595,39 +1666,8 @@ async function runNode(ctx: ExecCtx, n: GraphNode) {
       return runToolNode(ctx, n);
     case 'condition':
       return runConditionNode(ctx, n);
-    case 'approval': {
-      const question = template(n.data?.question || 'Approve to continue?', ctx);
-      const choices: string[] = Array.isArray(n.data?.choices) ? n.data.choices.map((c: unknown) => String(c).trim()).filter(Boolean).slice(0, 6) : [];
-      // The answer reaches the next steps first, above the context they would get anyway.
-      const finish = (approved: boolean, reply?: string) => {
-        const upstream = upstreamContext(ctx, n);
-        const answer = reply ? `# The person's answer to "${question}"\n${reply}` : '';
-        emit({ type: 'node:done', nodeId: n.id, output: [answer, upstream].filter(Boolean).join('\n\n'), branch: approved ? 'approved' : 'rejected', reply, ts: now() });
-      };
-      // /mode auto: nobody needs to be at the screen. The answer is, in order: what the person said to this
-      // same question in an earlier run of the chat (links, files…), the first choice, or a note telling the
-      // next steps to decide on their own instead of stopping for an answer that will not come.
-      if (autoApprove(ctx.userId, ctx.sessionId, ctx.workflowId)) {
-        const earlier = earlierAnswer(ctx, n, question);
-        const reply = earlier || choices[0] || AUTO_NO_ANSWER;
-        ctx.log(`Auto-approved (/mode auto): ${question} → ${earlier ? `your earlier answer: ${earlier.slice(0, 160)}` : choices[0] || 'no answer given, the next steps decide'}`, 'info', n.id);
-        finish(true, reply);
-        return;
-      }
-      emit({ type: 'node:approval', nodeId: n.id, question, choices: choices.length ? choices : undefined });
-      ctx.log(`Waiting for approval: ${question}`, 'info', n.id);
-      const decided = new Promise<{ approved: boolean; reply?: string }>((resolve) => ctx.lr.approvals.set(n.id, (approved, reply) => resolve({ approved, reply })));
-      // Settings → Notifications → remote approvals: ask on Telegram (buttons) and the other channels (links).
-      requestRemoteApproval({ userId: ctx.userId, runId: ctx.runId, nodeId: n.id, question, choices, workflowName: get('SELECT workflow_name FROM runs WHERE id=?', ctx.runId)?.workflow_name || 'Workflow' })
-        .catch((e) => ctx.log(`Could not send the approval request: ${e.message}`, 'warn', n.id));
-      const { approved, reply } = await decided;
-      closeRemoteApproval(ctx.runId, n.id, ctx.signal.aborted ? null : approved);
-      if (ctx.signal.aborted) throw new Error('Cancelled');
-      emit({ type: 'run:status', status: ctx.lr.approvals.size ? 'waiting' : 'running' });
-      finish(approved, reply);
-      ctx.log(`${approved ? 'Approved' : 'Rejected'}${reply ? ` — answer: ${reply.slice(0, 200)}` : ''}`, approved ? 'info' : 'warn', n.id);
-      return;
-    }
+    case 'approval':
+      return askPerson(ctx, n, template(n.data?.question || 'Approve to continue?', ctx), Array.isArray(n.data?.choices) ? n.data.choices.map((c: unknown) => String(c).trim()).filter(Boolean).slice(0, 6) : []);
     case 'output':
       return runOutputNode(ctx, n);
     default:
@@ -1667,6 +1707,32 @@ function skillSection(ctx: ExecCtx, names: unknown): string {
   ].join('\n\n');
 }
 const skillTools = (ctx: Pick<ExecCtx, 'userId'>, names: unknown) => skillsByName(ctx.userId, Array.isArray(names) ? names : []).flatMap((k) => k.tools);
+
+/** How much of the agent library one step may carry. Several playbooks share it rather than each taking it. */
+const PLAYBOOK_CHARS = 60_000;
+
+/**
+ * The playbooks a step named, as a system-prompt section.
+ *
+ * Each one is a reviewed methodology with its own rules about what may be reported, and those rules are the
+ * reason the library exists — so when a playbook has to be shortened it is cut from the end of the
+ * methodology, and the step is told it was cut, rather than being handed a silently truncated rule.
+ */
+function agentSection(names: unknown): string {
+  const picked = agentsByName(Array.isArray(names) ? names.map(String) : []);
+  if (!picked.length) return '';
+  const each = Math.floor(PLAYBOOK_CHARS / picked.length);
+  const body = (a: (typeof picked)[number]) =>
+    a.instructions.length <= each
+      ? a.instructions
+      : `${a.instructions.slice(0, each)}\n\n> (This playbook is longer than this step can carry. What is above is the start of it; ask for the rest before you rely on a part you have not read.)`;
+  return [
+    '# Playbooks to follow',
+    'Each playbook below is a reviewed methodology for one class of finding, with its own rules about what counts as proof. Follow its method, and follow its rules about reporting without exception: a finding you cannot demonstrate is not a finding, whatever the method suggested.',
+    ...picked.map((a) => [`## ${a.name} — ${a.title}`, a.chains.length ? `> Hands off to: ${a.chains.join(', ')}` : '', body(a)].filter(Boolean).join('\n')),
+  ].join('\n\n');
+}
+
 
 const pickEffort = (...vals: unknown[]): Effort => (vals.find((v) => typeof v === 'string' && (EFFORTS as string[]).includes(v)) as Effort) || 'medium';
 
@@ -1718,6 +1784,7 @@ function agentSystem(n: GraphNode, ctx: ExecCtx, extra = ''): string {
     ctx.project ? stackSection(ctx.project) : '',
     ctx.lessons ? `RULES THE PERSON SET — corrections and preferences from earlier work. Follow the ones that apply to this step, unless its task says otherwise:\n${ctx.lessons}` : '',
     stepContract(ctx.graph, n.id),
+    agentSection(d.agents),
     skillSection(ctx, d.skills),
     toolSection(ctx, d),
     hasBrowser(stepTools(ctx, d))

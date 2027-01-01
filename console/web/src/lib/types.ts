@@ -1,6 +1,15 @@
 export type { RunState, RunEvent, NodeRunState, WorkerState, ToolTrace, NodeStatus, RunStatus, TokenUsage } from '@shared/reducer.ts';
 
-export type NodeType = 'trigger' | 'agent' | 'tool' | 'condition' | 'approval' | 'output';
+/**
+ * The steps a workflow is made of.
+ *
+ * The last five are the offensive ones. `engagement` is a step of its own kind: it binds the run to an
+ * authorization and shows the boundary before anything active happens. `recon`, `exploit-chain` and
+ * `retest` are agent steps that arrive with their playbooks and tools already on them, and `report` is an
+ * output — see offensive/nodes.ts for what each becomes.
+ */
+export type NodeType = 'trigger' | 'agent' | 'tool' | 'condition' | 'approval' | 'output'
+  | 'engagement' | 'recon' | 'exploit-chain' | 'retest' | 'report';
 
 export interface GraphNode {
   id: string;

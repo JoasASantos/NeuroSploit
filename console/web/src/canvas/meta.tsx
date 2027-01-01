@@ -1,4 +1,4 @@
-import { Bot, CalendarClock, Bell, FileText, GitBranch, Globe, Hand, Lock, Network, Radar, Send, Shield, ShieldCheck, Webhook, Wrench, Zap, MonitorPlay, Search, Clapperboard, Blocks, Braces } from 'lucide-react';
+import { Bot, CalendarClock, Bell, Crosshair, FileText, GitBranch, Globe, Hand, Lock, Network, Radar, RotateCcw, ScrollText, Send, Shield, ShieldCheck, Swords, Webhook, Wrench, Zap, MonitorPlay, Search, Clapperboard, Blocks, Braces } from 'lucide-react';
 import type { NodeType } from '@/lib/types';
 import { uid } from '@/lib/format';
 
@@ -9,7 +9,19 @@ export const NODE_META: Record<NodeType, { label: string; icon: any; color: stri
   condition: { label: 'Condition', icon: GitBranch, color: '#f472b6', hint: 'Branch on an LLM judgement, keyword or regex' },
   approval: { label: 'Approval', icon: Hand, color: '#f5a524', hint: 'Pause until a human approves' },
   output: { label: 'Output', icon: Send, color: '#5ee08f', hint: 'Deliver the result: preview, report, notification, webhook' },
+  // The offensive steps. One colour between them, because what they have in common — they belong to an
+  // authorized engagement — matters more on a canvas than what separates them.
+  engagement: { label: 'Engagement', icon: ScrollText, color: '#ff8f5e', hint: 'Show the scope and who authorized it, and wait for a yes. Nothing active runs before it' },
+  recon: { label: 'Recon', icon: Radar, color: '#ff8f5e', hint: 'Map the attack surface inside the engagement, and emit the recon JSON later steps read' },
+  'exploit-chain': { label: 'Exploit chain', icon: Swords, color: '#ff8f5e', hint: 'Work the candidates in order, proving each one independently before it counts as a finding' },
+  retest: { label: 'Retest', icon: RotateCcw, color: '#ff8f5e', hint: 'Re-run the recorded steps of each finding and say whether it still reproduces' },
+  report: { label: 'Report', icon: FileText, color: '#ff8f5e', hint: 'The write-up, from the evidence only' },
 };
+
+/** The steps that reach a target: the canvas marks them, and they may only follow an engagement. */
+export const ACTIVE_NODE_TYPES: NodeType[] = ['recon', 'exploit-chain', 'retest'];
+export const isActiveNode = (t: NodeType) => ACTIVE_NODE_TYPES.includes(t);
+export const isOffensiveNode = (t: NodeType) => t === 'engagement' || t === 'report' || isActiveNode(t);
 
 export const TOOL_ICONS: Record<string, any> = {
   web_fetch: Globe,
@@ -50,6 +62,18 @@ export function defaultData(type: NodeType, extra: Record<string, any> = {}): Re
       return { label: 'Approval', question: 'Is this ready to share?', ...extra };
     case 'output':
       return { label: 'Output', kind: 'notification', title: 'Result is ready', ...extra };
+    // The server puts the playbooks, tools and instruction on these when the step runs (offensive/nodes.ts);
+    // what a fresh node holds here is only what the operator edits.
+    case 'engagement':
+      return { label: 'Engagement', engagementId: '', question: '', ...extra };
+    case 'recon':
+      return { label: 'Recon', agentName: 'Recon', instruction: '', agents: ['recon'], tools: [], effort: 'medium', ...extra };
+    case 'exploit-chain':
+      return { label: 'Exploit chain', agentName: 'Exploit chain', instruction: '', agents: ['exploit-validator', 'false-positive-filter'], tools: [], effort: 'high', ...extra };
+    case 'retest':
+      return { label: 'Retest', agentName: 'Retest', instruction: '', agents: ['exploit-validator'], tools: [], effort: 'medium', ...extra };
+    case 'report':
+      return { label: 'Report', kind: 'report', title: 'Engagement report', ...extra };
   }
 }
 

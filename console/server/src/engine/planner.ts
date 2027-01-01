@@ -9,6 +9,7 @@ import { id as newId } from '../db.ts';
 import { streamChat } from '../providers/llm.ts';
 import { listProviders, resolveModel, userSettings } from '../providers/registry.ts';
 import { isToolName, userToolset } from '../tools/registry.ts';
+import { packForPlanner } from '../offensive/agent-pack.ts';
 import { applyReplacements, listSkills } from '../routes/library.ts';
 import type { Graph, GraphEdge, GraphNode, ModelRef, Usage } from '../types.ts';
 import type { WorkflowEdit } from './workflow-edit.ts';
@@ -82,7 +83,7 @@ DELIVERABLES — the contract: what the person will have in hand when this is do
 STEP types (every step has "id" (short slug), "type", "label", and "after": [ids it depends on]):
 - {"type":"trigger","mode":"manual"|"schedule"|"webhook"|"event","schedule":SCHEDULE,"event":EVENT,"limits":{"maxMinutes":180,"maxTokens":10000000} (optional: only for long productions such as video pipelines; defaults are 45 min / 2M tokens)}  — exactly one, first, after: []
   SCHEDULE is one of: {"every":"once","at":"YYYY-MM-DDTHH:MM"} · {"every":"interval","minutes":30} · {"every":"hourly","time":"00:15"} · {"every":"daily","time":"09:00"} · {"every":"weekdays","time":"08:00"} · {"every":"weekly","days":["Mon","Thu"],"time":"09:00"} · {"every":"monthly","dayOfMonth":1,"time":"09:00"} (local time)
-- {"type":"agent","agentName":"role name","instruction":"precise task for this agent","outputFormat":"markdown"|"html"|"json"|"code"|"text","tools":[tool names],"model":"providerId::modelId" (optional),"workers":[{"name":"...","instruction":"..."}] (optional parallel sub-agents whose reports the agent synthesizes),"skills":[skill names] (optional reusable instructions from the user's library),"effort":"low"|"medium"|"high" (how hard the model thinks — set it on every agent and worker),"continueOnError":true (optional: later steps still run if this one fails — use it for helpful-but-not-essential steps such as investigators and reviewers),"maxSteps":8 (optional: tool-call rounds; raise for long tool-driven work),"deep":{"rounds":10} (optional: deep work, see the rules)}
+- {"type":"agent","agentName":"role name","instruction":"precise task for this agent","outputFormat":"markdown"|"html"|"json"|"code"|"text","tools":[tool names],"model":"providerId::modelId" (optional),"workers":[{"name":"...","instruction":"..."}] (optional parallel sub-agents whose reports the agent synthesizes),"skills":[skill names] (optional reusable instructions from the user's library),"agents":[agent names from the NeuroSploit agent library] (optional reviewed playbooks for one class of finding),"effort":"low"|"medium"|"high" (how hard the model thinks — set it on every agent and worker),"continueOnError":true (optional: later steps still run if this one fails — use it for helpful-but-not-essential steps such as investigators and reviewers),"maxSteps":8 (optional: tool-call rounds; raise for long tool-driven work),"deep":{"rounds":10} (optional: deep work, see the rules)}
 - {"type":"tool","tool":"tool name","params":{...}}  — deterministic tool call; params may use {{input}}
 - {"type":"condition","mode":"llm","value":"yes/no question about upstream output"}  — downstream steps use "after":["<id>:true"] or ["<id>:false"]
 - {"type":"approval","question":"...","choices":["short answer A","short answer B"] (optional)}  — human-in-the-loop gate. The person approves, rejects, picks a choice or types an answer; their answer reaches the next steps.
@@ -116,6 +117,7 @@ ${record}
 ` : ''}
 Skills in the user's library (attach to agents via "skills" when the user invokes one with /name, or when clearly relevant):
 ${skills || '(none)'}
+${((p) => (p ? `\n${p}\n- Name agents on the step that does that kind of testing, two to six of them, chosen for what recon actually found rather than for coverage. A step with a playbook follows its rules about proof, so prefer a few relevant playbooks over many.\n- The meta agents are for the shape of the work, not a finding class: recon maps the surface, exploit_validator re-proves a candidate independently, false_positive_filter drops what is unproven, severity_assessor grades it, reporter writes it up. Give those to the steps that do those jobs.\n` : ''))(packForPlanner())}
 ${current ? `\nThe user's CURRENT workflow (each step with its id):\n${JSON.stringify(compactGraph(current))}
 
 FOLLOW-UPS: when the user asks to change, extend, fix or tune THIS workflow — even one worker, one instruction or one tool — do NOT return "workflow". Return an edit that touches only what the request concerns:
