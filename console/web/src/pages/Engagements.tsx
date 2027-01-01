@@ -74,7 +74,7 @@ const RuleList = ({ title, rules, tone }: { title: string; rules: string[]; tone
     {rules.length ? (
       <div className="flex flex-wrap gap-1.5">
         {rules.map((r) => (
-          <span key={r} className={clsx('rounded-lg px-2 py-1 text-[12px] font-mono', tone === 'in' ? 'bg-lav-400/10 text-lav-200' : 'bg-bad/10 text-bad')}>
+          <span key={r} className={clsx('rounded-lg px-2 py-1 text-[12px] font-mono break-all max-w-full', tone === 'in' ? 'bg-lav-400/10 text-lav-200' : 'bg-bad/10 text-bad')}>
             {r}
           </span>
         ))}
@@ -94,7 +94,8 @@ export function EngagementsPage() {
   useEffect(() => void load(), []);
 
   return (
-    <>
+    <div className="h-full overflow-auto">
+      <div className="max-w-[1040px] mx-auto px-8 py-9">
       <PageHeader
         title="Engagements"
         sub="What each piece of work may touch, and who said so. A run outside one of these reaches nothing."
@@ -132,9 +133,9 @@ export function EngagementsPage() {
                 </div>
                 <StateChip e={e} />
               </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-[12px] text-ink-400">
-                <span className="font-mono text-lav-200">{e.scope.inScope.join(', ')}</span>
-                {e.scope.outOfScope.length > 0 && <span className="font-mono text-bad/80">except {e.scope.outOfScope.join(', ')}</span>}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-[12px] text-ink-400 min-w-0">
+                <span className="font-mono text-lav-200 break-all">{e.scope.inScope.join(', ')}</span>
+                {e.scope.outOfScope.length > 0 && <span className="font-mono text-bad/80 break-all">except {e.scope.outOfScope.join(', ')}</span>}
                 {e.authorization && <span>{e.authorization.ref} · until {day(e.authorization.untilAt)}</span>}
                 <span>opened {timeAgo(e.createdAt)}</span>
               </div>
@@ -146,7 +147,8 @@ export function EngagementsPage() {
 
       <NewEngagementModal open={creating} onClose={() => setCreating(false)} onDone={() => (setCreating(false), load())} />
       {open && <EngagementModal e={open} onClose={() => setOpen(null)} onChange={(x) => (setOpen(x), load())} />}
-    </>
+      </div>
+    </div>
   );
 }
 

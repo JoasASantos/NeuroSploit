@@ -80,16 +80,21 @@ export type Guarded =
  * With no engagement, an intrusive call is refused outright. That is the default this product needs: a run
  * that nobody authorized touches nothing, and the message says what is missing rather than what failed.
  */
-export function guard(engagementId: string | undefined, call: Call): Guarded {
+export function guard(engagementId: string | undefined, call: Call, opts: { requireEngagement?: boolean } = {}): Guarded {
   if (!isIntrusive(call)) return { intrusive: false };
   const target = targetOf(call.name, call.args);
 
-  if (!engagementId)
+  if (!engagementId) {
+    // With the requirement turned off (Settings → Engagements) a run may reach a target without one. The
+    // call stays intrusive, so it is still asked about and still recorded; what is gone is the proof that
+    // somebody authorized it. That is the operator's decision to make, and it is theirs alone.
+    if (opts.requireEngagement === false) return { intrusive: true, target, decision: { allowed: true } };
     return {
       intrusive: true,
       target,
-      decision: { allowed: false, why: `${call.name} reaches ${target || 'a target'}, and this run belongs to no engagement. Open one, record who authorized the work, and run it from there.` },
+      decision: { allowed: false, why: `${call.name} reaches ${target || 'a target'}, and this run belongs to no engagement. Open one, record who authorized the work, and run it from there — or turn the requirement off in Settings → Engagements.` },
     };
+  }
   if (!target)
     return {
       intrusive: true,

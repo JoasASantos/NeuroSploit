@@ -3,6 +3,7 @@ import { applyChecks, CHECK_SYSTEM, closeRound, deepLog, HARVEST_SYSTEM, harvest
 import { actionPolicy, actionQuestion, browserQuestion, classifyBrowser, type ActionRecord, type BrowserTarget, allowAlways, allowedActions, ALWAYS, classifyAction, closeInterruptedActions, finishAction, recordAction, type ActionKind } from './actions.ts';
 import { agentsByName } from '../offensive/agent-pack.ts';
 import { engagementQuestion, graphProblem, resolveNode } from '../offensive/nodes.ts';
+import { offensiveSettings } from '../offensive/settings.ts';
 import { authorizationInForce, engagementBlocked, getEngagement, ScopeError } from '../offensive/engagement.ts';
 import { append as auditAppend } from '../offensive/audit.ts';
 import { engagementOf, guard, refusal } from '../offensive/gate.ts';
@@ -186,7 +187,7 @@ export function startRun(o: StartRunOptions): string {
   // Before anything else: a workflow that reaches a target and never authorizes the engagement does not
   // start. The planner is told this rule, but being told is not the same as being unable to, and a graph can
   // also be edited by hand or imported from a file.
-  const unsafe = graphProblem(o.graph);
+  const unsafe = graphProblem(o.graph, offensiveSettings(o.userId).requireEngagement);
   if (unsafe) throw new ScopeError(unsafe);
   const runId = newId('run_');
   if (o.verify && o.graph.nodes.length) o = { ...o, ...withChecks(o.graph, o.manualCheck?.repair) };
@@ -2708,7 +2709,7 @@ async function gateAction(ctx: ExecCtx, n: GraphNode, call: { name: string; args
   // A call that reaches a target is judged here, before the person's rules and before they are asked at all.
   // Out of scope ends the call: the boundary was settled when the engagement was authorized, and no answer
   // inside a run can move it. This is the only check in the executor that nothing downstream can override.
-  const reach = guard(ctx.engagementId, { name: call.name, args: call.args, server: impl?.server });
+  const reach = guard(ctx.engagementId, { name: call.name, args: call.args, server: impl?.server }, { requireEngagement: offensiveSettings(ctx.userId).requireEngagement });
   if (reach.intrusive) {
     kind = 'intrusive';
     if (!reach.decision.allowed) {

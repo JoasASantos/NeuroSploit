@@ -93,7 +93,8 @@ export const defaultDataFor = (t: OffensiveType): Record<string, unknown> =>
  * before a person has seen the boundary and said yes. The planner is told this, but being told is not the
  * same as being unable to, so it is checked here too — on the graph, before the first step.
  */
-export function graphProblem(graph: { nodes: GraphNode[]; edges: { source: string; target: string }[] }): string | null {
+export function graphProblem(graph: { nodes: GraphNode[]; edges: { source: string; target: string }[] }, requireEngagement = true): string | null {
+  if (!requireEngagement) return null;
   const active = graph.nodes.filter((n) => isActiveType(n.type));
   if (!active.length) return null;
 
