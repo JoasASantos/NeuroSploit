@@ -44,17 +44,31 @@ recon ─▶ select agents ─▶ exploit in parallel ─▶ wire-check ─▶ c
 The installers work on a machine with nothing set up: they ask whether you want the **CLI**, the **web console + CLI**, or **everything** (CLI, web console, recon tools), then install what is missing (git, build tools, Node.js ≥ 18, nmap, typst…), put `neurosploit` and `neurosploit-web` on your PATH and set `NEUROSPLOIT_BASE`. Re-run them to update; config and runs are kept.
 
 ```bash
-# Linux / macOS / WSL (x64 & arm64)
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/main/setup.sh | bash
+# Linux / macOS / WSL (x64 & arm64) — the CLI, verified against the release checksum
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.0/install-cli.sh | sh
+
+# Linux / macOS / WSL — CLI, web console and tools
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.0/setup.sh | bash
 ./setup.sh --web --yes            # unattended; also --cli / --all, --build, --service, --help
 
 # Windows: double-click setup.bat, or
 setup.bat web /y
-irm https://raw.githubusercontent.com/JoasASantos/NeuroSploit/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.0/install.ps1 | iex
 
 # From source
 git clone https://github.com/JoasASantos/NeuroSploit && cd NeuroSploit/neurosploit-rs
 cargo build --release      # → target/release/neurosploit
+```
+
+**Pin the tag in those URLs.** Every one of them pipes a script straight into a shell, and `main` is
+whatever was pushed a minute ago. A tag is a fixed thing you can read before you run it.
+
+The installers verify what they download: each release publishes `SHA256SUMS` and a `.sha256` per asset,
+and a binary whose hash does not match is deleted rather than installed. Release assets also carry build
+provenance, so you can check where one came from without trusting the download at all:
+
+```bash
+gh attestation verify neurosploit-v5.0.0-linux-x64.tar.gz --repo JoasASantos/NeuroSploit
 ```
 
 ## Quick Start

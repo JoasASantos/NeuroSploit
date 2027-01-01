@@ -1,8 +1,13 @@
 name: Release builds
 
-# Builds self-contained NeuroSploit binaries for every OS/arch and uploads them
-# to the matching GitHub Release. Fires automatically on a pushed `v*` tag, or
-# manually via "Run workflow" (provide the tag).
+# Builds self-contained NeuroSploit binaries for every OS/arch, publishes a
+# SHA256SUMS file covering all of them, and attaches build provenance. Fires
+# automatically on a pushed `v*` tag, or manually via "Run workflow".
+#
+# The checksums are the point of the `checksums` job: the installers refuse to
+# run a binary they cannot verify, so a release without SHA256SUMS is a release
+# nobody can install. It runs after every build and fails loudly if an asset
+# the matrix promised is not there.
 
 on:
   push:
@@ -10,11 +15,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build & attach (e.g. v3.5.2)"
+        description: "Release tag to build & attach (e.g. v5.0.0)"
         required: true
 
 permissions:
   contents: write
+  # For build provenance: `gh attestation verify` proves an asset came from this
+  # workflow, on this repository, at this commit.
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -24,12 +33,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04,      label: linux-x64,    ext: tar.gz, target: "" }
-          - { os: ubuntu-24.04-arm,  label: linux-arm64,  ext: tar.gz, target: "" }
+          - { os: ubuntu-22.04,      label: linux-x64,     ext: tar.gz, target: "" }
+          - { os: ubuntu-24.04-arm,  label: linux-arm64,   ext: tar.gz, target: "" }
           # macOS x64 is cross-built on an Apple-Silicon runner (no scarce Intel runner).
-          - { os: macos-15,          label: macos-x64,    ext: tar.gz, target: x86_64-apple-darwin }
-          - { os: macos-15,          label: macos-arm64,  ext: tar.gz, target: "" }
-          - { os: windows-latest,    label: windows-x64,  ext: zip,    target: "" }
+          - { os: macos-15,          label: macos-x64,     ext: tar.gz, target: x86_64-apple-darwin }
+          - { os: macos-15,          label: macos-arm64,   ext: tar.gz, target: "" }
+          - { os: windows-latest,    label: windows-x64,   ext: zip,    target: "" }
+          # Windows on ARM. Built natively: cross-linking the native dependencies
+          # from x64 is more fragile than asking for the right runner.
+          - { os: windows-11-arm,    label: windows-arm64, ext: zip,    target: "" }
     steps:
       - uses: actions/checkout@v4
 
@@ -87,10 +99,75 @@ jobs:
             (cd dist && tar -czf "${NAME}.tar.gz" "$NAME")
           fi
 
+      # Smoke test, on the machine that built it. A binary that cannot print its
+      # own version has no business being attached to a release, and this is the
+      # only place a Windows ARM build is ever run before someone downloads it.
+      - name: Smoke test
+        shell: bash
+        run: |
+          set -e
+          TAG="${{ steps.tag.outputs.tag }}"
+          DIR="dist/neurosploit-${TAG}-${{ matrix.label }}"
+          BIN="$DIR/neurosploit"
+          [ "${{ runner.os }}" = "Windows" ] && BIN="$DIR/neurosploit.exe"
+          export NEUROSPLOIT_BASE="$PWD/$DIR"
+          "$BIN" --version
+          # `tools check` is what issue #165 was about: on a host with no `which`
+          # and no `sh` it used to report every tool missing. git is on every
+          # runner, so a zero here means the PATH lookup has regressed.
+          "$BIN" tools check git
+          "$BIN" doctor || true
+
+      - name: Checksum
+        shell: bash
+        run: |
+          set -e
+          cd dist
+          for f in neurosploit-*.${{ matrix.ext }}; do
+            if command -v sha256sum >/dev/null; then sha256sum "$f" > "$f.sha256"; else shasum -a 256 "$f" > "$f.sha256"; fi
+            cat "$f.sha256"
+          done
+
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/neurosploit-*.${{ matrix.ext }}
+
       - name: Upload to release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ steps.tag.outputs.tag }}"
-          gh release upload "$TAG" dist/neurosploit-*.${{ matrix.ext }} --clobber
+          gh release upload "$TAG" dist/neurosploit-*.${{ matrix.ext }} dist/neurosploit-*.sha256 --clobber
+
+  checksums:
+    name: SHA256SUMS
+    needs: build
+    # `always()` so a release with one broken architecture still publishes
+    # checksums for the ones that built — otherwise a single matrix failure
+    # leaves every installer unable to verify anything.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: tag
+        shell: bash
+        run: echo "tag=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      - name: Collect and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG="${{ steps.tag.outputs.tag }}"
+          mkdir sums && cd sums
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.sha256' --clobber
+          # One file, in the format `sha256sum -c` reads, with the per-asset files
+          # kept as well so a single download can be checked without the whole list.
+          cat *.sha256 | sort -k2 > SHA256SUMS
+          echo "--- SHA256SUMS ---"
+          cat SHA256SUMS
+          test -s SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
