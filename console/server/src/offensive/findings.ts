@@ -13,7 +13,7 @@
  * order" and "from anonymous we reached the admin".
  */
 import { id as newId, now } from '../db.ts';
-import { all, bool, json, one, props as readProps, run as sqlRun, schema } from './store.ts';
+import { all, bool, column, json, one, props as readProps, run as sqlRun, schema } from './store.ts';
 import type { Severity } from './attack-path.ts';
 
 schema(`
@@ -31,6 +31,12 @@ CREATE TABLE IF NOT EXISTS findings (
   summary TEXT NOT NULL DEFAULT '',
   -- The exchange that proves it: the request, the response, the marker that was placed.
   evidence TEXT NOT NULL DEFAULT '',
+  -- One command somebody can paste to see it for themselves. A report whose reader cannot reproduce
+  -- the finding is asking to be believed, and a client's engineer is right not to.
+  reproduction TEXT NOT NULL DEFAULT '',
+  -- What was actually done with it: the payload, the request that exploited it, what came back.
+  -- Distinct from evidence, which shows the flaw exists; this shows what it is worth.
+  poc TEXT NOT NULL DEFAULT '',
   impact TEXT NOT NULL DEFAULT '',
   remediation TEXT NOT NULL DEFAULT '',
   cwe TEXT NOT NULL DEFAULT '',
@@ -65,6 +71,10 @@ export interface Finding {
   technique: string;
   summary: string;
   evidence: string;
+  /** A command that reproduces it, ready to paste. */
+  reproduction: string;
+  /** The exploitation itself: payload, request, result. */
+  poc: string;
   impact: string;
   remediation: string;
   cwe: string;
@@ -80,11 +90,16 @@ export interface Finding {
 const toFinding = (r: Record<string, any>): Finding => ({
   id: r.id, engagementId: r.engagement_id, runId: r.run_id, title: r.title,
   severity: r.severity, status: r.status, target: r.target, technique: r.technique,
-  summary: r.summary, evidence: r.evidence, impact: r.impact, remediation: r.remediation,
+  summary: r.summary, evidence: r.evidence, reproduction: r.reproduction ?? '', poc: r.poc ?? '',
+  impact: r.impact, remediation: r.remediation,
   cwe: r.cwe, votes: Number(r.votes), validated: bool(r.validated), droppedWhy: r.dropped_why,
   stepId: r.step_id ?? null, props: readProps(r.props_json, {}),
   createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
 });
+
+// Added after the first release: a store that already exists gets them as columns.
+column('findings', "reproduction TEXT NOT NULL DEFAULT ''");
+column('findings', "poc TEXT NOT NULL DEFAULT ''");
 
 /** An error the routes turn into a 400: the caller asked for something the record will not hold. */
 export class ProofError extends Error {
@@ -101,7 +116,7 @@ export class ProofError extends Error {
 export async function report(o: {
   userId: string; title: string; engagementId?: string; runId?: string;
   severity?: Severity; target?: string; technique?: string; summary?: string;
-  evidence?: string; impact?: string; remediation?: string; cwe?: string;
+  evidence?: string; reproduction?: string; poc?: string; impact?: string; remediation?: string; cwe?: string;
   stepId?: string; props?: Record<string, unknown>;
 }): Promise<Finding> {
   const title = o.title.trim();
@@ -120,11 +135,12 @@ export async function report(o: {
     const SEV: Severity[] = ['info', 'low', 'medium', 'high', 'critical'];
     const severity = o.severity && SEV.indexOf(o.severity) > SEV.indexOf(was.severity) ? o.severity : was.severity;
     const row = await one(
-      `UPDATE findings SET votes=$1, severity=$2, summary=$3, evidence=$4, impact=$5, remediation=$6,
-         cwe=$7, step_id=$8, props_json=$9, updated_at=$10 WHERE id=$11 RETURNING *`,
+      `UPDATE findings SET votes=$1, severity=$2, summary=$3, evidence=$4, reproduction=$5, poc=$6,
+         impact=$7, remediation=$8, cwe=$9, step_id=$10, props_json=$11, updated_at=$12 WHERE id=$13 RETURNING *`,
       // A dropped finding that is reported again is a disagreement, not a vote: it keeps its count.
       was.status === 'dropped' ? was.votes : was.votes + 1,
       severity, o.summary || was.summary, o.evidence || was.evidence,
+      o.reproduction || was.reproduction, o.poc || was.poc,
       o.impact || was.impact, o.remediation || was.remediation, o.cwe || was.cwe,
       o.stepId ?? was.stepId, json({ ...was.props, ...(o.props ?? {}) }), at, was.id,
     );
@@ -134,10 +150,10 @@ export async function report(o: {
   const id = newId('fnd_');
   const row = await one(
     `INSERT INTO findings (id, user_id, engagement_id, run_id, title, severity, status, target, technique,
-       summary, evidence, impact, remediation, cwe, votes, validated, dropped_why, step_id, props_json, created_at, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,'candidate',$7,$8,$9,$10,$11,$12,$13,1,FALSE,'',$14,$15,$16,$16) RETURNING *`,
+       summary, evidence, reproduction, poc, impact, remediation, cwe, votes, validated, dropped_why, step_id, props_json, created_at, updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,'candidate',$7,$8,$9,$10,$11,$12,$13,$14,$15,1,FALSE,'',$16,$17,$18,$18) RETURNING *`,
     id, o.userId, eng, o.runId ?? '', title, o.severity ?? 'info', target, technique,
-    o.summary ?? '', o.evidence ?? '', o.impact ?? '', o.remediation ?? '', o.cwe ?? '',
+    o.summary ?? '', o.evidence ?? '', o.reproduction ?? '', o.poc ?? '', o.impact ?? '', o.remediation ?? '', o.cwe ?? '',
     o.stepId ?? null, json(o.props ?? {}), at,
   );
   return toFinding(row!);

@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { ArrowRight, GitBranch, Lightbulb, Network } from 'lucide-react';
 import { api } from '@/lib/api';
+import { AttackGraph } from './AttackGraph';
 import { SeverityChip } from './FindingsTab';
 
 type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
@@ -271,8 +272,17 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
     .sort((a, b) => SEV.indexOf(b.finding.severity) - SEV.indexOf(a.finding.severity));
   const orphans = d.steps.filter((x) => !x.findingId || !d.findings.some((f) => f.id === x.findingId));
 
+  /*
+   * Only the things a step actually touched.
+   *
+   * attack-graph returns everything the engagement ever noted, and most of it is recon: drawing
+   * forty unconnected boxes around the six that form the path is how a picture stops being read.
+   */
+  const reached = new Set(d.steps.flatMap((x) => [x.src, x.dst]));
+  const onPath = d.nodes.filter((n) => reached.has(n.id));
+
   return (
-    <div className="p-4 space-y-6 max-w-3xl">
+    <div className="p-4 space-y-6">
       <Pivots engagementId={engagementId} live={live} />
       <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-ink-400 font-mono tabular-nums">
         <span>{d.steps.length} steps</span>
@@ -294,6 +304,17 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
         </div>
       </div>
 
+      {view === 'whole' && (
+        <section className="space-y-2">
+          <h3 className="text-[13px] font-semibold text-ink-50">Everything, together</h3>
+          <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">
+            Every thing a step reached, and every step between them. A solid edge was proved and is coloured by how bad it
+            is; a dashed grey one was never demonstrated, whatever severity was claimed for it. Drag a node, scroll to zoom.
+          </p>
+          <AttackGraph things={onPath} steps={d.steps} findings={d.findings} height={460} />
+        </section>
+      )}
+
       {view === 'finding' && (
         <>
           {byFinding.map(({ finding, steps }) => (
@@ -311,6 +332,16 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
                 </span>
                 <span className="truncate font-mono text-[11px] text-ink-400">{finding.target}</span>
               </div>
+              {/*
+                * The piece of the path this one bug bought — small enough to read at a glance, and
+                * the only part a client's engineer has to care about when they pick up this ticket.
+                */}
+              <AttackGraph
+                things={d.nodes.filter((n) => new Set(steps.flatMap((x) => [x.src, x.dst])).has(n.id))}
+                steps={steps}
+                findings={[finding]}
+                height={Math.min(320, 150 + steps.length * 40)}
+              />
               <div className="space-y-1.5">
                 {steps.map((x) => (
                   <StepRow key={x.id} s={x} names={names} />

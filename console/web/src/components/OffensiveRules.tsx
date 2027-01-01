@@ -15,6 +15,7 @@ import { Toggle, Select, toast } from '@/components/ui';
 
 interface Rules {
   requireEngagement: boolean;
+  proof: boolean;
   votingQuorum: number;
   requireValidation: boolean;
   falsePositiveFilter: boolean;
@@ -127,6 +128,25 @@ export function OffensiveRules({ only }: { only: 'engagement' | 'proof' | 'toolb
       title="Proof"
       sub="What this instance is willing to call a finding. Every rule here costs time and tokens and buys a report that holds up — none of them makes the work safer or less safe. They apply to findings, not to chat or to the shape of a workflow: an agent still answers you the same way, and the planner still designs what you ask for."
     >
+      {/*
+        * One switch for the lot.
+        *
+        * The four rules below are a single position on what "a finding" means. It is the right
+        * position for client work and the wrong one for a triage pass where you want everything in
+        * front of you, false positives included. Making somebody switch off four things one at a
+        * time to get there teaches them nothing.
+        */}
+      <Row
+        title="Hold findings to the rules below"
+        hint="Off, none of them apply: an agent reports what it found and it lands, and you decide what is real — by hand here, or by feeding the lot into a workflow of your own. The scope check, the gate and the ledger are untouched either way: those are about what this instance may reach, not about what it will call a finding."
+      >
+        <Toggle
+          checked={r.proof}
+          onChange={(v) => save({ proof: v }, v ? 'Findings are held to the proof rules' : 'Proof is off — everything an agent reports lands, and you decide')}
+        />
+      </Row>
+
+      <div className={clsx('space-y-4 transition', !r.proof && 'opacity-40 pointer-events-none select-none')} aria-hidden={!r.proof}>
       <Row title="A finding carries the exchange that proves it" hint="The request, the response, the marker that was placed. A claim without one is reported as not demonstrated rather than as a finding.">
         <Toggle checked={r.requireEvidence} onChange={(v) => save({ requireEvidence: v }, v ? 'Findings must carry evidence' : 'Findings may be reported without evidence')} />
       </Row>
@@ -144,6 +164,7 @@ export function OffensiveRules({ only }: { only: 'engagement' | 'proof' | 'toolb
           options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: n === 1 ? 'No voting' : `${n} agents` }))}
         />
       </Row>
+      </div>
       <Row title="Most requests one run may send" hint="A ceiling on traffic to the targets, counted across the whole run. It is a courtesy to the target's operations team as much as a safeguard.">
         <input
           type="number"

@@ -135,6 +135,22 @@ export function schema(ddl: string) {
   migrations.push(ddl);
 }
 
+/**
+ * A column added to a table that already exists.
+ *
+ * CREATE TABLE IF NOT EXISTS does nothing for a store that is already there, so a field added after
+ * the first release arrives this way. It is tried and the failure ignored: SQLite has no ADD COLUMN
+ * IF NOT EXISTS, and reading the schema back to find out costs more than letting the attempt say so.
+ *
+ * Give the definition as SQL — `reproduction TEXT NOT NULL DEFAULT ''` — the same text the CREATE
+ * carries, so the two cannot describe different things.
+ */
+export function column(table: string, definition: string) {
+  added.push([table, definition]);
+}
+
+const added: [string, string][] = [];
+
 let applied: Promise<void> | null = null;
 
 /**
@@ -149,8 +165,16 @@ export function ready(): Promise<void> {
       opening ??= openPostgres();
       await opening;
       for (const ddl of migrations) await pool.query(dialect(ddl));
+      for (const [t, def] of added) await pool.query(`ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS ${dialect(def)}`);
     } else {
       for (const ddl of migrations) db.exec(dialect(ddl));
+      for (const [t, def] of added) {
+        try {
+          db.exec(`ALTER TABLE ${t} ADD COLUMN ${dialect(def)}`);
+        } catch {
+          // Already there.
+        }
+      }
     }
   })();
   return applied;

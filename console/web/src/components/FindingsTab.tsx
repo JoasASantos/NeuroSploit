@@ -6,10 +6,11 @@
  * report that survives a client's review and one that does not. Dropped findings stay visible for the same
  * reason — "we looked at this and it was not real" is part of the work.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { AlertTriangle, Check, ChevronRight, ShieldQuestion, X } from 'lucide-react';
 import { api } from '@/lib/api';
+import { Button, toast } from '@/components/ui';
 
 type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
@@ -24,6 +25,8 @@ export interface Finding {
   technique: string;
   summary: string;
   evidence: string;
+  reproduction: string;
+  poc: string;
   impact: string;
   remediation: string;
   cwe: string;
@@ -55,8 +58,54 @@ export function SeverityChip({ severity }: { severity: Severity }) {
   return <span className={clsx('rounded-sm border px-1.5 py-px font-mono text-[10px] uppercase tracking-[0.08em]', sevClass[severity])}>{severity}</span>;
 }
 
-function Row({ f }: { f: Finding }) {
+function Pre({ children }: { children: string }) {
+  return (
+    <pre dir="ltr" className="bg-ink-900 border border-edge/[0.07] rounded-md p-2.5 overflow-auto max-h-[280px] text-[11px] leading-relaxed font-mono whitespace-pre-wrap">{children}</pre>
+  );
+}
+
+/** One labelled section of a finding. `copy` adds a button, for the parts meant to be pasted. */
+function Part({ label, hint, copy, children }: { label: string; hint?: string; copy?: string; children: ReactNode }) {
+  const [done, setDone] = useState(false);
+  return (
+    <div>
+      <div className="flex items-baseline gap-2 mb-1">
+        <span className="label">{label}</span>
+        {hint && <span className="text-[10.5px] text-ink-500">{hint}</span>}
+        {copy && (
+          <button
+            className="ms-auto text-[10.5px] text-ink-400 hover:text-ink-100 transition"
+            onClick={() => {
+              navigator.clipboard.writeText(copy).then(() => {
+                setDone(true);
+                setTimeout(() => setDone(false), 1500);
+              }).catch(() => toast('Could not reach the clipboard', 'error'));
+            }}
+          >
+            {done ? 'copied' : 'copy'}
+          </button>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Row({ f, onChange }: { f: Finding; onChange: () => void }) {
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState('');
+
+  const act = (what: 'confirm' | 'drop') => {
+    // Dropping keeps the row and the reason: "we looked at this and it was not real" is part of the
+    // work, and the next run should not spend its budget finding it again.
+    const why = what === 'drop' ? window.prompt('Why is this not a finding? It stays on the record with the reason.') : null;
+    if (what === 'drop' && !why?.trim()) return;
+    setBusy(what);
+    api.post(`/offensive/findings/${f.id}/${what}`, what === 'drop' ? { why } : {})
+      .then(() => onChange())
+      .catch((e) => toast(String(e.message || e), 'error'))
+      .finally(() => setBusy(''));
+  };
   return (
     <div className="border border-edge/[0.07] rounded-lg bg-ink-850/60 overflow-hidden">
       <button onClick={() => setOpen(!open)} className="w-full flex items-start gap-2.5 px-3 py-2.5 text-start hover:bg-edge/[0.02] transition">
@@ -74,28 +123,83 @@ function Row({ f }: { f: Finding }) {
         </span>
       </button>
       {open && (
-        <div className="px-3 pb-3 pt-0 ps-[34px] space-y-2.5 text-[12px] text-ink-200">
-          {f.summary && <p className="leading-relaxed">{f.summary}</p>}
+        <div className="px-3 pb-3 pt-0 ps-[34px] space-y-3 text-[12px] text-ink-200">
+          {/*
+            * Always this order: what it is, that it is real, how you see it yourself, what it is
+            * worth, what to change. Somebody who knows where each part lives can skim twenty
+            * findings; somebody who has to hunt reads three and gives up.
+            *
+            * A section that is empty is left out rather than drawn blank — except evidence, where
+            * absent is the thing worth saying.
+            */}
+          {f.summary && <Part label="Description"><p className="leading-relaxed">{f.summary}</p></Part>}
+
           {f.evidence ? (
-            <div>
-              <div className="label mb-1">Evidence</div>
-              <pre className="bg-ink-900 border border-edge/[0.07] rounded-md p-2.5 overflow-auto max-h-[280px] text-[11px] leading-relaxed font-mono whitespace-pre-wrap">{f.evidence}</pre>
-            </div>
+            <Part label="Evidence" hint="The exchange, as it happened.">
+              <Pre>{f.evidence}</Pre>
+            </Part>
           ) : (
             <div className="flex items-center gap-1.5 text-[11.5px] text-warn">
-              <AlertTriangle className="size-3.5" /> Nothing was kept that demonstrates this.
+              <AlertTriangle className="size-3.5 shrink-0" /> Nothing was kept that demonstrates this.
             </div>
           )}
-          {f.impact && (<div><div className="label mb-1">Impact</div><p className="leading-relaxed">{f.impact}</p></div>)}
-          {f.remediation && (<div><div className="label mb-1">Remediation</div><p className="leading-relaxed">{f.remediation}</p></div>)}
-          {f.droppedWhy && (<div><div className="label mb-1">Why it was dropped</div><p className="leading-relaxed text-ink-300">{f.droppedWhy}</p></div>)}
+
+          {f.reproduction && (
+            <Part label="Reproduction" hint="Paste this and see it yourself." copy={f.reproduction}>
+              <Pre>{f.reproduction}</Pre>
+            </Part>
+          )}
+
+          {f.poc && (
+            <Part label="Proof of concept" hint="What was done with it." copy={f.poc}>
+              <Pre>{f.poc}</Pre>
+            </Part>
+          )}
+
+          {f.impact && <Part label="Impact"><p className="leading-relaxed">{f.impact}</p></Part>}
+          {f.remediation && <Part label="Remediation"><p className="leading-relaxed">{f.remediation}</p></Part>}
+          {f.droppedWhy && <Part label="Why it was dropped"><p className="leading-relaxed text-ink-300">{f.droppedWhy}</p></Part>}
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[10.5px] text-ink-500 font-mono">
+            <span title={new Date(f.createdAt).toString()}>found {new Date(f.createdAt).toLocaleString()}</span>
+            {f.cwe && <span>{f.cwe}</span>}
+            {f.votes > 1 && <span>{f.votes} agents reported it</span>}
+          </div>
+
+          {/*
+            * Yours to decide.
+            *
+            * An agent reports; you are the one who says it is real. Validate is disabled with no
+            * evidence rather than refused on the click, because a button that only fails when pressed
+            * is a worse way to learn the rule than one that says so up front.
+            *
+            * A confirmed finding has no Discard: losing access later is a retest, not a retraction.
+            */}
+          {f.status !== 'confirmed' && (
+            <div className="flex items-center gap-2 pt-1">
+              <Button
+                size="sm"
+                icon={<Check className="size-3" />}
+                disabled={!!busy || !f.evidence.trim()}
+                title={f.evidence.trim() ? 'Mark it proved' : 'Nothing was kept that demonstrates this, so there is nothing to sign off'}
+                onClick={() => act('confirm')}
+              >
+                {busy === 'confirm' ? 'Validating…' : 'Validate'}
+              </Button>
+              {f.status === 'candidate' && (
+                <Button size="sm" variant="ghost" icon={<X className="size-3" />} disabled={!!busy} onClick={() => act('drop')}>
+                  {busy === 'drop' ? 'Discarding…' : 'Discard'}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-function Group({ title, hint, icon: Icon, tone, list }: { title: string; hint: string; icon: any; tone: string; list: Finding[] }) {
+function Group({ title, hint, icon: Icon, tone, list, onChange }: { title: string; hint: string; icon: any; tone: string; list: Finding[]; onChange: () => void }) {
   if (!list.length) return null;
   const order = (f: Finding) => SEV.indexOf(f.severity);
   return (
@@ -107,9 +211,58 @@ function Group({ title, hint, icon: Icon, tone, list }: { title: string; hint: s
       </div>
       <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">{hint}</p>
       <div className="space-y-1.5 pt-0.5">
-        {[...list].sort((a, b) => order(a) - order(b)).map((f) => <Row key={f.id} f={f} />)}
+        {[...list].sort((a, b) => order(a) - order(b)).map((f) => <Row key={f.id} f={f} onChange={onChange} />)}
       </div>
     </section>
+  );
+}
+
+/**
+ * The tally, polled while the run is going, for the badge on the tab.
+ *
+ * The tab itself only exists while you are looking at it, so the count has to be fetched by whoever
+ * draws the tab strip. Without this you had to keep opening Findings to see whether anything had
+ * turned up — on a run that takes an hour, that is the difference between watching the work and
+ * waiting for it.
+ */
+export function useFindingCount(runId: string | null, live: boolean): Tally | null {
+  const [tally, setTally] = useState<Tally | null>(null);
+  useEffect(() => {
+    if (!runId) return;
+    let stop = false;
+    const load = () =>
+      api.get<{ tally: Tally }>(`/offensive/runs/${runId}/findings`)
+        .then((d) => !stop && setTally(d.tally))
+        .catch(() => {/* a run with nothing yet 404s; the badge simply stays away */});
+    load();
+    if (!live) return () => { stop = true; };
+    const t = setInterval(load, 4000);
+    return () => { stop = true; clearInterval(t); };
+  }, [runId, live]);
+  return tally;
+}
+
+/**
+ * How many, and how bad, in the space of a badge.
+ *
+ * Coloured by the worst one present: a run that turned up a critical should not read the same as one
+ * that turned up three informationals. Confirmed and waiting are shown apart, because they are not
+ * the same claim.
+ */
+export function FindingsBadge({ tally }: { tally: Tally }) {
+  if (!tally.total) return null;
+  const worst = SEV.find((s) => tally.bySeverity[s]);
+  return (
+    <span className="flex items-center gap-1">
+      <span className={clsx('rounded-sm border px-1 font-mono text-[10px] tabular-nums', worst ? sevClass[worst] : 'text-ink-400 border-edge/10')}>
+        {tally.total}
+      </span>
+      {tally.candidates > 0 && (
+        <span className="text-[10px] text-warn tabular-nums" title={`${tally.candidates} waiting on you`}>
+          {tally.candidates}?
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -117,18 +270,21 @@ export function FindingsTab({ runId, live }: { runId: string | null; live: boole
   const [data, setData] = useState<{ findings: Finding[]; tally: Tally } | null>(null);
   const [error, setError] = useState('');
 
+  /** Read the list again. Used by the poll, and after you validate or discard something. */
+  const reload = useCallback(() => {
+    if (!runId) return;
+    api.get<{ findings: Finding[]; tally: Tally }>(`/offensive/runs/${runId}/findings`)
+      .then(setData)
+      .catch((e) => setError(String(e.message || e)));
+  }, [runId]);
+
   useEffect(() => {
     if (!runId) return;
-    let stop = false;
-    const load = () =>
-      api.get<{ findings: Finding[]; tally: Tally }>(`/offensive/runs/${runId}/findings`)
-        .then((d) => !stop && setData(d))
-        .catch((e) => !stop && setError(String(e.message || e)));
-    load();
-    if (!live) return () => { stop = true; };
-    const t = setInterval(load, 4000);
-    return () => { stop = true; clearInterval(t); };
-  }, [runId, live]);
+    reload();
+    if (!live) return;
+    const t = setInterval(reload, 4000);
+    return () => clearInterval(t);
+  }, [runId, live, reload]);
 
   if (!runId) return <div className="h-full grid place-items-center text-[13px] text-ink-400">No run selected</div>;
   if (error) return <div className="p-4 text-[13px] text-bad">{error}</div>;
@@ -141,7 +297,7 @@ export function FindingsTab({ runId, live }: { runId: string | null; live: boole
         <div className="text-center max-w-sm">
           <div className="text-[13px] text-ink-300">Nothing has been reported yet.</div>
           <div className="text-[11.5px] text-ink-500 mt-1.5 leading-snug">
-            A finding appears here when a step reports one. Until something is demonstrated it stays a candidate.
+            A finding appears here as soon as a step reports one. You decide which are real: each carries a Validate and a Discard.
           </div>
         </div>
       </div>
@@ -156,7 +312,7 @@ export function FindingsTab({ runId, live }: { runId: string | null; live: boole
           </span>
         ))}
         {!tally.confirmed && <span className="text-[11.5px] text-ink-400">Nothing confirmed yet.</span>}
-        {tally.candidates > 0 && <span className="text-[11px] text-ink-400 font-mono">· {tally.candidates} awaiting proof</span>}
+        {tally.candidates > 0 && <span className="text-[11px] text-ink-400 font-mono">· {tally.candidates} waiting on you</span>}
       </div>
 
       <Group
@@ -165,13 +321,15 @@ export function FindingsTab({ runId, live }: { runId: string | null; live: boole
         icon={Check}
         tone="text-ok"
         list={findings.filter((f) => f.status === 'confirmed')}
+        onChange={reload}
       />
       <Group
         title="Candidates"
-        hint="Found, not yet proved. A candidate is not a finding and does not belong in a client's report as one."
+        hint="Reported, waiting on you. Open one, read the exchange, and validate it or discard it with the reason. Until you do it is not a finding and does not belong in a client's report as one."
         icon={ShieldQuestion}
         tone="text-warn"
         list={findings.filter((f) => f.status === 'candidate')}
+        onChange={reload}
       />
       <Group
         title="Dropped"
@@ -179,6 +337,7 @@ export function FindingsTab({ runId, live }: { runId: string | null; live: boole
         icon={X}
         tone="text-ink-400"
         list={findings.filter((f) => f.status === 'dropped')}
+        onChange={reload}
       />
     </div>
   );

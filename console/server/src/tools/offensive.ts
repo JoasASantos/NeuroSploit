@@ -228,9 +228,11 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
     def: {
       name: 'report_finding',
       description:
-        'File a finding for this engagement. It is stored as a CANDIDATE: reporting is not confirming, and this call cannot mark anything confirmed. ' +
-        'Reporting the same target, technique and title again counts as another agent having reproduced it, which is how a finding reaches the quorum to be confirmed. ' +
-        'Evidence is the exchange that demonstrates it — the request you sent and the response you got — not a description of one.',
+        'File a finding for this engagement. It is stored as a CANDIDATE: reporting is not confirming, and this call cannot mark anything confirmed. A person validates it afterwards. ' +
+        'Reporting the same target, technique and title again counts as another agent having reproduced it. ' +
+        'Fill every field you can. The reader is an engineer on the client\'s side who was not here, has no reason to trust you, and has to fix this today: ' +
+        'they need to know what is wrong (summary), see that it is real (evidence), reproduce it themselves (reproduction), understand what it is worth (poc, impact), and know what to change (remediation). ' +
+        'A finding with a title and nothing else costs them more time than it saves.',
       parameters: {
         type: 'object',
         properties: {
@@ -238,11 +240,31 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
           technique: { type: 'string', description: 'What class it is, in a word or two: bola, sqli, ssrf, open-redirect.' },
           title: { type: 'string', description: 'What an attacker can do, not which function is wrong. "Any user can read another tenant\'s orders".' },
           severity: { type: 'string', enum: SEVERITIES as unknown as string[], description: 'Argued from exposure and privilege, not asserted.' },
-          evidence: { type: 'string', description: 'The request and the response, trimmed but not edited.' },
-          impact: { type: 'string', description: 'What it costs the client, in their terms.' },
-          remediation: { type: 'string', description: 'A change someone can make this sprint.' },
+          summary: {
+            type: 'string',
+            description:
+              'Two or three sentences: what is wrong, where, and why it is wrong. Written for somebody who has not read the rest — the precondition for reaching it, and what the application does instead of what it should.',
+          },
+          evidence: {
+            type: 'string',
+            description:
+              'The exchange that proves it: the request you sent and the response you got, trimmed but not edited. Keep the status line and the headers or body fields that matter. Never a description of a request — the request.',
+          },
+          reproduction: {
+            type: 'string',
+            description:
+              'One command the reader can paste to see it themselves, usually a curl. Include the method, the full URL, the headers that matter, and the body. Say what a clean system returns instead, so they know what they are looking at.',
+          },
+          poc: {
+            type: 'string',
+            description:
+              'What you actually did with it: the payload, the request that exploited it, and what came back. Evidence shows the flaw exists; this shows what it is worth. Leave it out rather than invent one — a PoC you did not run is the fastest way to lose a client\'s trust.',
+          },
+          cwe: { type: 'string', description: 'The CWE id, e.g. CWE-639. Leave it out if you are unsure rather than guessing.' },
+          impact: { type: 'string', description: 'What it costs the client, in their terms: whose data, how much, what an attacker ends up holding. Not "could lead to compromise".' },
+          remediation: { type: 'string', description: 'A change someone can make this sprint: the specific control, at the specific place. Name the header, the check, the parameter.' },
         },
-        required: ['target', 'technique', 'title', 'severity'],
+        required: ['target', 'technique', 'title', 'severity', 'summary', 'evidence', 'impact', 'remediation'],
       },
     },
     run: async (a, _signal, opts) => {
@@ -255,16 +277,26 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
         technique: String(a.technique),
         title: String(a.title),
         severity: (SEVERITIES as string[]).includes(String(a.severity)) ? (a.severity as Severity) : 'info',
+        summary: a.summary ? String(a.summary) : '',
         evidence: a.evidence ? String(a.evidence) : '',
+        reproduction: a.reproduction ? String(a.reproduction) : '',
+        poc: a.poc ? String(a.poc) : '',
+        cwe: a.cwe ? String(a.cwe) : '',
         impact: a.impact ? String(a.impact) : '',
         remediation: a.remediation ? String(a.remediation) : '',
       });
+      // What is still blank, said while the agent still has the context to fill it. Coming back for
+      // a reproduction command an hour later means re-deriving it, or inventing one.
+      const blank = (['summary', 'evidence', 'reproduction', 'poc', 'impact', 'remediation', 'cwe'] as const).filter((k) => !String(f[k] ?? '').trim());
       const need = offensiveSettings(userId).votingQuorum;
       return {
         id: f.id,
         status: f.status,
         reproductions: f.votes,
         needed: need,
+        ...(blank.length
+          ? { missing: blank, fix: `Report it again with the same target, technique and title to fill in: ${blank.join(', ')}. That is an update, not a duplicate.` }
+          : {}),
         note:
           f.votes >= need
             ? 'Enough agents have reproduced this. It can be confirmed with confirm_finding, if you have the evidence.'
@@ -415,7 +447,10 @@ export const OFFENSIVE_TOOLS: ToolImpl[] = [
           title: f.title,
           summary: f.summary,
           severity: f.severity,
+          cwe: f.cwe,
           evidence: f.evidence,
+          reproduction: f.reproduction,
+          poc: f.poc,
           impact: f.impact,
           remediation: f.remediation,
           ...(f.status === 'dropped' ? { droppedBecause: f.droppedWhy } : {}),

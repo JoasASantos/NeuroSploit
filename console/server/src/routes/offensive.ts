@@ -100,6 +100,18 @@ offensive.post('/offensive/findings', async (req, res) => {
   res.json(await report({ ...b, userId: spaceOf(req) }));
 });
 
+/*
+ * A person validating a finding.
+ *
+ * The quorum is not applied here, and that is the point of it existing. It asks how many agents must
+ * each have reproduced something before an agent may call it proved — it is a guard against a model
+ * confirming its own work. A person clicking Validate is not a vote to be counted: they are the one
+ * the quorum was protecting, and making them wait for a second agent would be asking the guard for
+ * permission to be the guard.
+ *
+ * The evidence rule does still apply. It is not about who is confirming; it is about whether there is
+ * anything to show a client, and that is as true when a person signs it off as when an agent does.
+ */
 offensive.post('/offensive/findings/:id/confirm', async (req, res) => {
   const uid = spaceOf(req);
   res.json(await confirm({
@@ -107,9 +119,8 @@ offensive.post('/offensive/findings/:id/confirm', async (req, res) => {
     userId: uid,
     evidence: req.body?.evidence,
     validated: req.body?.validated,
-    // The operator's own rule decides whether a confirmation may arrive with nothing to show.
     needsEvidence: offensiveSettings(uid).requireEvidence,
-    quorum: offensiveSettings(uid).votingQuorum,
+    quorum: 1,
   }));
 });
 

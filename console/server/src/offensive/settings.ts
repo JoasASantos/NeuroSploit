@@ -22,6 +22,22 @@ export interface OffensiveSettings {
    * switch for a lab, a CTF or a machine of your own, and the wrong one for client work.
    */
   requireEngagement: boolean;
+  /**
+   * The proof model as a whole.
+   *
+   * Off, everything below it is ignored: no evidence requirement, no quorum, no independent re-prove,
+   * no skeptic. An agent reports what it found and it lands, and you are the one who decides what is
+   * real — by hand in the Findings tab, or by feeding the lot into a workflow of your own.
+   *
+   * It exists because the rules below are a single position on what "a finding" means, and that
+   * position is right for client work and wrong for a triage pass where you want everything in front
+   * of you, false positives included. Forcing somebody to switch off four things one at a time to get
+   * there teaches them nothing; one switch says plainly what it does.
+   *
+   * What it does NOT touch: the scope check, the gate, the ledger. Those are about what this instance
+   * may reach, not about what it is willing to call a finding, and nothing here loosens them.
+   */
+  proof: boolean;
   /** How many independent agents must agree before a finding is reported. 1 turns voting off. */
   votingQuorum: number;
   /** A candidate must be re-proved by a validator that did not find it. */
@@ -47,6 +63,7 @@ const REQUESTS_DEFAULT = 20_000;
 
 export const OFFENSIVE_DEFAULTS: OffensiveSettings = {
   requireEngagement: true,
+  proof: true,
   votingQuorum: 2,
   requireValidation: true,
   falsePositiveFilter: true,
@@ -61,12 +78,16 @@ const int = (v: unknown, lo: number, hi: number, fallback: number) =>
 /** The rules in force for this space, with anything unset or out of range falling back to the strict default. */
 export function offensiveSettings(userId: string): OffensiveSettings {
   const s = (userSettings(userId) as any).offensive || {};
+  // Off, the rules below are not read at all: a caller asking "must this carry evidence?" gets no,
+  // and never has to know the master switch exists. One place decides, so none of them can disagree.
+  const proof = s.proof !== false;
   return {
     requireEngagement: s.requireEngagement !== false,
-    votingQuorum: int(s.votingQuorum, 1, 5, OFFENSIVE_DEFAULTS.votingQuorum),
-    requireValidation: s.requireValidation !== false,
-    falsePositiveFilter: s.falsePositiveFilter !== false,
-    requireEvidence: s.requireEvidence !== false,
+    proof,
+    votingQuorum: proof ? int(s.votingQuorum, 1, 5, OFFENSIVE_DEFAULTS.votingQuorum) : 1,
+    requireValidation: proof && s.requireValidation !== false,
+    falsePositiveFilter: proof && s.falsePositiveFilter !== false,
+    requireEvidence: proof && s.requireEvidence !== false,
     localTools: s.localTools !== false,
     maxRequestsPerRun: s.maxRequestsPerRun === null ? null : int(s.maxRequestsPerRun, 1, 10_000_000, REQUESTS_DEFAULT),
   };
@@ -76,7 +97,7 @@ export function offensiveSettings(userId: string): OffensiveSettings {
 export function cleanOffensiveSettings(body: unknown): Partial<OffensiveSettings> {
   const b = (body ?? {}) as Record<string, unknown>;
   const out: Partial<OffensiveSettings> = {};
-  for (const k of ['requireEngagement', 'requireValidation', 'falsePositiveFilter', 'requireEvidence', 'localTools'] as const)
+  for (const k of ['requireEngagement', 'proof', 'requireValidation', 'falsePositiveFilter', 'requireEvidence', 'localTools'] as const)
     if (typeof b[k] === 'boolean') out[k] = b[k] as boolean;
   if (b.votingQuorum !== undefined) out.votingQuorum = int(b.votingQuorum, 1, 5, OFFENSIVE_DEFAULTS.votingQuorum);
   if (b.maxRequestsPerRun !== undefined) out.maxRequestsPerRun = b.maxRequestsPerRun === null ? null : int(b.maxRequestsPerRun, 1, 10_000_000, REQUESTS_DEFAULT);
@@ -97,5 +118,13 @@ export function evidenceRules(s: OffensiveSettings): string {
       `A finding is confirmed when ${s.votingQuorum} agents have each reproduced it — not when they agree about it. Run the step again, from a fresh state, and report the same finding again only if you obtained it yourself. An agent that cannot reproduce it says so; it does not vote against it.`,
     s.falsePositiveFilter && 'A skeptic reviews every candidate and drops whatever it cannot see demonstrated. Err towards dropping: a missed finding costs less than one that is not real.',
   ].filter(Boolean) as string[];
-  return rules.length ? `PROOF — the operator's rules for what counts as a finding:\n${rules.map((r) => `- ${r}`).join('\n')}` : '';
+  if (rules.length) return `PROOF — the operator's rules for what counts as a finding:\n${rules.map((r) => `- ${r}`).join('\n')}`;
+  /*
+   * Proof is off. Saying nothing would leave the agent to guess, and a model with no instruction about
+   * evidence tends to either withhold anything it is unsure of or assert things it did not see. Both
+   * are worse than the truth, which is: report it, mark how sure you are, a person decides.
+   */
+  return s.proof
+    ? ''
+    : 'PROOF — the operator has turned the proof rules off for this instance. Report what you find, including things you are not sure about: a person reviews every finding by hand and decides what is real. Still attach whatever you actually observed, and say plainly in the summary when something is a guess. Do not invent an exchange you did not make — an unsure finding is useful, a fabricated one is not.';
 }
