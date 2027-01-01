@@ -51,8 +51,8 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
 
   return (
     <div className="h-full flex min-h-0">
-      <div className="w-[300px] shrink-0 border-r border-white/[0.06] flex flex-col min-h-0">
-        <div className="p-2 border-b border-white/[0.05] space-y-1.5">
+      <div className="w-[300px] shrink-0 border-r border-edge/[0.06] flex flex-col min-h-0">
+        <div className="p-2 border-b border-edge/[0.05] space-y-1.5">
           {root && (
             <div className="flex items-center gap-1">
               <button
@@ -66,7 +66,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
               <button
                 title="Open folder"
                 onClick={() => revealArtifact(files.list[0], 'root')}
-                className="shrink-0 h-5 px-1.5 rounded text-[10.5px] text-ink-400 hover:text-ink-50 hover:bg-white/[0.06] inline-flex items-center gap-1"
+                className="shrink-0 h-5 px-1.5 rounded text-[10.5px] text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06] inline-flex items-center gap-1"
               >
                 <FolderOpen className="size-3" /> Open
               </button>
@@ -77,7 +77,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
           </div>
           <div className="relative">
             <Search className="size-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-ink-500" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="w-full h-7 pl-7 pr-2 rounded-md bg-white/[0.04] border border-white/[0.06] text-[12px] text-ink-100 outline-none focus:border-acc-400/40" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter" className="w-full h-7 pl-7 pr-2 rounded-md bg-edge/[0.04] border border-edge/[0.06] text-[12px] text-ink-100 outline-none focus:border-acc-400/40" />
           </div>
         </div>
         <div className="flex-1 overflow-auto py-1">
@@ -87,7 +87,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
               <div key={dir || '.'}>
                 <button
                   onClick={() => setClosed((s) => { const n = new Set(s); n.has(dir) ? n.delete(dir) : n.add(dir); return n; })}
-                  className="w-full flex items-center gap-1 h-[24px] px-1.5 text-[12px] text-ink-200 hover:bg-white/[0.04]"
+                  className="w-full flex items-center gap-1 h-[24px] px-1.5 text-[12px] text-ink-200 hover:bg-edge/[0.04]"
                   title={dir}
                 >
                   {isClosed ? <ChevronRight className="size-3 text-ink-400 shrink-0" /> : <ChevronDown className="size-3 text-ink-400 shrink-0" />}
@@ -103,7 +103,7 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
                         key={a.id}
                         onClick={() => setSel(a.id)}
                         title={a.location}
-                        className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 pl-[26px] text-[12px] text-left', sel === a.id ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]', !a.exists && 'opacity-50 line-through')}
+                        className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 pl-[26px] text-[12px] text-left', sel === a.id ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-edge/[0.04]', !a.exists && 'opacity-50 line-through')}
                       >
                         <k.icon className="size-3.5 shrink-0" style={{ color: k.color }} />
                         <span className="truncate">{a.name.slice(a.name.lastIndexOf('/') + 1)}</span>
@@ -156,24 +156,24 @@ export function DocViewer({ a }: { a: Artifact }) {
   }, [text, ext]);
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="h-8 flex items-center gap-2 px-3 border-b border-white/[0.05] text-[11.5px] text-ink-400 shrink-0">
+      <div className="h-8 flex items-center gap-2 px-3 border-b border-edge/[0.05] text-[11.5px] text-ink-400 shrink-0">
         <span className="font-mono truncate" title={a.location}>{a.location}</span>
         <span className="shrink-0">· {fmtSize(a.size)}</span>
         <div className="ml-auto flex items-center gap-0.5">
           {previewable && (
-            <div className="flex items-center rounded-md bg-white/[0.04] p-0.5 mr-1">
+            <div className="flex items-center rounded-md bg-edge/[0.04] p-0.5 mr-1">
               {(['preview', 'source'] as const).map((v) => (
-                <button key={v} onClick={() => setView(v)} className={`h-5 px-2 rounded text-[11px] capitalize ${view === v ? 'bg-white/[0.1] text-ink-50' : 'text-ink-400 hover:text-ink-100'}`}>
+                <button key={v} onClick={() => setView(v)} className={`h-5 px-2 rounded text-[11px] capitalize ${view === v ? 'bg-edge/[0.1] text-ink-50' : 'text-ink-400 hover:text-ink-100'}`}>
                   {v}
                 </button>
               ))}
             </div>
           )}
-          {editable && !editing && <button title="Edit" aria-label="Edit" onClick={() => setEditing(true)} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]"><Pencil className="size-3.5" /></button>}
-          <button title="Copy path" onClick={() => navigator.clipboard.writeText(a.location).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+          {editable && !editing && <button title="Edit" aria-label="Edit" onClick={() => setEditing(true)} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]"><Pencil className="size-3.5" /></button>}
+          <button title="Copy path" onClick={() => navigator.clipboard.writeText(a.location).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <Copy className="size-3.5" />
           </button>
-          <a title="Download" href={`${a.url}&download=1`} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+          <a title="Download" href={`${a.url}&download=1`} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <Download className="size-3.5" />
           </a>
         </div>

@@ -77,17 +77,17 @@ export function TraceTab({ runId, live }: { runId: string; live: boolean }) {
     <div className="p-4">
       <div className="flex items-center gap-1 mb-3">
         {FILTERS.map((f) => (
-          <button key={f.id} onClick={() => setFilter(f.id)} className={clsx('h-7 px-2.5 rounded-md text-[12px]', filter === f.id ? 'bg-white/[0.08] text-ink-50' : 'text-ink-300 hover:text-ink-50')}>{f.label}</button>
+          <button key={f.id} onClick={() => setFilter(f.id)} className={clsx('h-7 px-2.5 rounded-md text-[12px]', filter === f.id ? 'bg-edge/[0.08] text-ink-50' : 'text-ink-300 hover:text-ink-50')}>{f.label}</button>
         ))}
         <span className="ml-auto text-[11.5px] text-ink-400 tabular-nums">{fmtDuration(total)}</span>
       </div>
-      <div className="border-y border-white/[0.05] divide-y divide-white/[0.03]">
+      <div className="border-y border-edge/[0.05] divide-y divide-edge/[0.03]">
         {rows.map(({ s, depth, kids }) => {
           const width = ((s.ended ?? now) - s.started) / total;
           const open = picked === s.id;
           return (
             <div key={s.id}>
-              <div className={clsx('grid grid-cols-[minmax(0,1fr)_minmax(64px,22%)_56px] items-center gap-3 h-8 px-1 cursor-pointer hover:bg-white/[0.02]', open && 'bg-white/[0.03]')} onClick={() => setPicked(open ? '' : s.id)}>
+              <div className={clsx('grid grid-cols-[minmax(0,1fr)_minmax(64px,22%)_56px] items-center gap-3 h-8 px-1 cursor-pointer hover:bg-edge/[0.02]', open && 'bg-edge/[0.03]')} onClick={() => setPicked(open ? '' : s.id)}>
                 <div className="flex items-center gap-1.5 min-w-0" style={{ paddingLeft: Math.min(depth, 6) * 14 }}>
                   {kids > 0 ? (
                     <button aria-label={closed.has(s.id) ? 'Show what is inside' : 'Hide what is inside'} className="text-ink-400 hover:text-ink-50 shrink-0" onClick={(e) => { e.stopPropagation(); setClosed((c) => { const n = new Set(c); if (!n.delete(s.id)) n.add(s.id); return n; }); }}>
@@ -99,7 +99,7 @@ export function TraceTab({ runId, live }: { runId: string; live: boolean }) {
                   {s.kind === 'model' && <span className="text-[11px] text-ink-400 truncate shrink-[2]">{s.attrs.purpose || (s.attrs.input !== undefined && `${fmtTokens(Number(s.attrs.input) + Number(s.attrs.output))} tokens`)}</span>}
                   {filter !== 'all' && s.kind !== 'step' && s.kind !== 'run' && stepName(s) && <span className="text-[11px] text-ink-500 truncate shrink-[3]">{stepName(s)}</span>}
                 </div>
-                <div className="relative h-2 rounded-full bg-white/[0.03]">
+                <div className="relative h-2 rounded-full bg-edge/[0.03]">
                   <div className={clsx('absolute h-full rounded-full', s.status === 'error' ? 'bg-bad' : KIND[s.kind].bar, !s.ended && 'animate-pulse')} style={{ left: `${((s.started - from) / total) * 100}%`, width: `max(3px, ${width * 100}%)`, maxWidth: `${100 - ((s.started - from) / total) * 100}%` }} />
                 </div>
                 <span className="text-[11.5px] text-ink-400 text-right tabular-nums">{fmtDuration((s.ended ?? now) - s.started)}</span>

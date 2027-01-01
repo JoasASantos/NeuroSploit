@@ -148,14 +148,14 @@ export function RunPanel({
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="flex items-center gap-1 px-2 h-10 border-b border-white/[0.06] shrink-0 overflow-x-auto [scrollbar-width:none]">
+      <div className="flex items-center gap-1 px-2 h-10 border-b border-edge/[0.06] shrink-0 overflow-x-auto [scrollbar-width:none]">
         {tabs
           .filter((t) => !t.hidden)
           .map((t) => (
             <button
               key={t.key}
               onClick={() => onTab(t.key)}
-              className={clsx('h-7 px-2.5 shrink-0 rounded-md text-[12.5px] font-medium inline-flex items-center gap-1.5 transition', tab === t.key ? 'bg-white/[0.08] text-ink-50' : 'text-ink-300 hover:text-ink-100')}
+              className={clsx('h-7 px-2.5 shrink-0 rounded-md text-[12.5px] font-medium inline-flex items-center gap-1.5 transition', tab === t.key ? 'bg-edge/[0.08] text-ink-50' : 'text-ink-300 hover:text-ink-100')}
             >
               <t.icon className="size-3.5" />
               {t.label}
@@ -323,7 +323,7 @@ function StepRow({ node, st, open, onToggle }: { node: GraphNode; st?: NodeRunSt
   const Icon = meta.icon;
   const now = useNow(st?.status === 'running');
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-ink-800/60">
+    <div className="rounded-xl border border-edge/[0.06] bg-ink-800/60">
       <button onClick={onToggle} className="w-full flex items-center gap-3 px-3 py-2.5 text-left">
         <ChevronRight className={clsx('size-3.5 text-ink-400 transition', open && 'rotate-90')} />
         <Icon className="size-4 shrink-0" style={{ color: meta.color }} />
@@ -339,12 +339,12 @@ function StepRow({ node, st, open, onToggle }: { node: GraphNode; st?: NodeRunSt
         <StatusBadge status={st?.status || 'idle'} />
       </button>
       {open && st && (
-        <div className="px-4 pb-4 space-y-3 border-t border-white/[0.05] pt-3">
+        <div className="px-4 pb-4 space-y-3 border-t border-edge/[0.05] pt-3">
           {Object.entries(st.workers).length > 0 && (
             <div className="space-y-2">
               <div className="label">Workers</div>
               {Object.entries(st.workers).map(([wid, w]) => (
-                <details key={wid} className="rounded-lg bg-ink-750 border border-white/[0.05]">
+                <details key={wid} className="rounded-lg bg-ink-750 border border-edge/[0.05]">
                   <summary className="cursor-pointer px-3 py-2 text-[12.5px] flex items-center gap-2">
                     <Bot className="size-3.5 text-acc-300" />
                     {w.name}
@@ -383,7 +383,7 @@ function LogsTab({ run, graph }: { run: RunState; graph: Graph }) {
   return (
     <div className="p-3 font-mono text-[11.5px] space-y-0.5">
       {run.logs.map((l, i) => (
-        <div key={i} className="flex gap-3 px-2 py-1 rounded hover:bg-white/[0.03]">
+        <div key={i} className="flex gap-3 px-2 py-1 rounded hover:bg-edge/[0.03]">
           <span className="text-ink-500 shrink-0">{new Date(l.ts).toLocaleTimeString(undefined, { hour12: false })}</span>
           <span className={clsx('shrink-0 w-10', l.level === 'error' ? 'text-bad' : l.level === 'warn' ? 'text-warn' : 'text-ink-400')}>{l.level}</span>
           {l.nodeId && <span className="text-acc-300 shrink-0">[{label(l.nodeId)}]</span>}
@@ -430,7 +430,7 @@ function TokensTab({ run, graph }: { run: RunState; graph: Graph }) {
                 {st!.costUsd ? <span className="text-ink-100 ml-2">{fmtUsd(st!.costUsd)}</span> : null}
               </span>
             </div>
-            <div className="h-2 rounded-full bg-white/[0.04] overflow-hidden flex">
+            <div className="h-2 rounded-full bg-edge/[0.04] overflow-hidden flex">
               <div className="h-full bg-acc-500/70" style={{ width: `${(st!.usage.input / max) * 100}%` }} />
               <div className="h-full bg-acc-300" style={{ width: `${(st!.usage.output / max) * 100}%` }} />
             </div>
@@ -454,7 +454,7 @@ function TokensTab({ run, graph }: { run: RunState; graph: Graph }) {
 
 export function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
-    <div className="rounded-xl bg-ink-800 border border-white/[0.06] px-4 py-3">
+    <div className="rounded-xl bg-ink-800 border border-edge/[0.06] px-4 py-3">
       <div className="text-[11px] text-ink-400">{label}</div>
       <div className="text-[20px] font-semibold tracking-tight text-ink-50 mt-0.5 tabular-nums">{value}</div>
       {sub && <div className="text-[11px] text-ink-400 mt-0.5">{sub}</div>}
@@ -482,7 +482,7 @@ export function ApprovalPrompt({ question, choices, onDecide, compact }: { quest
       {!!choices?.length && (
         <div className={clsx('flex flex-wrap gap-1.5', !compact && 'pl-7')}>
           {choices.map((c) => (
-            <button key={c} disabled={sent} onClick={() => decide(true, c)} className="rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-[12.5px] text-ink-100 hover:bg-acc-400/15 hover:border-acc-400/40 disabled:opacity-50">
+            <button key={c} disabled={sent} onClick={() => decide(true, c)} className="rounded-full border border-edge/[0.1] bg-edge/[0.04] px-3 py-1.5 text-[12.5px] text-ink-100 hover:bg-acc-400/15 hover:border-acc-400/40 disabled:opacity-50">
               {c}
             </button>
           ))}

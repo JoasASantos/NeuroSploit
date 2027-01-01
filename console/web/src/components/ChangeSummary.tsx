@@ -29,7 +29,7 @@ export function ChangeSummary({ changes, followUp, versionId, undo, onUndo, onAp
         ? `${followUp.applied?.length ? `The run in progress picks up ${followUp.applied.join(', ')}; ` : ''}the rest runs again when the current run ends, reusing every step that did not change.`
         : '';
   return (
-    <div className="rounded-xl border border-white/[0.07] bg-ink-800/70 p-3 space-y-2">
+    <div className="rounded-xl border border-edge/[0.07] bg-ink-800/70 p-3 space-y-2">
       <div className="flex items-center gap-2">
         <span className="text-[11px] uppercase tracking-[0.1em] text-ink-400">{undo ? 'Undone' : 'Workflow changes'}</span>
         <span className="flex-1" />

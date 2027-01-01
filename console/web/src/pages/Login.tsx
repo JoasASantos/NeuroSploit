@@ -105,7 +105,7 @@ function HeroCard({ i, x, y, icon: I, label, text, w = 230, s }: { i: number; x:
         <div className="flex items-center gap-1.5 mb-1.5 text-[11.5px] text-ink-300">
           <I className="size-3.5 text-acc-300" /> {label}
         </div>
-        <div className={`rounded-xl bg-ink-800/90 border p-2 ${s === 'run' ? 'node-running border-transparent' : 'border-white/[0.07]'}`}>
+        <div className={`rounded-xl bg-ink-800/90 border p-2 ${s === 'run' ? 'node-running border-transparent' : 'border-edge/[0.07]'}`}>
           <div className="rounded-xl bg-ink-700/70 px-3 py-2.5 text-[12px] text-ink-100 leading-snug">{text}</div>
           <div className={`mt-2 h-7 rounded-xl text-[11.5px] font-medium flex items-center justify-center gap-1.5 ${s === 'done' ? 'bg-ok/10 text-ok' : s === 'run' ? 'bg-acc-400/10 text-acc-300' : 'bg-ink-600/50 text-ink-400'}`}>
             {s === 'done' ? (
@@ -135,7 +135,7 @@ function HeroCanvas() {
     <path d={d} fill="none" stroke={step > i ? '#45b4ff' : '#35414d'} strokeWidth={1.6} strokeDasharray={step > i ? undefined : '5 6'} style={{ transition: 'stroke .4s', filter: step === i + 1 ? 'drop-shadow(0 0 6px #45b4ff)' : undefined }} />
   );
   return (
-    <div className="relative hidden lg:block overflow-hidden bg-ink-900 dots-bg border-r border-white/[0.05]">
+    <div className="relative hidden lg:block overflow-hidden bg-ink-900 dots-bg border-r border-edge/[0.05]">
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_20%,rgba(69,180,255,.12),transparent_55%)]" />
       <div className="absolute left-12 top-12 max-w-md z-10">
         <div className="text-[12px] uppercase tracking-[0.18em] text-acc-300/80 mb-3">Agentic offensive framework</div>

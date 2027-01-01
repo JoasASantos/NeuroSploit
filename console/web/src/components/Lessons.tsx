@@ -45,7 +45,7 @@ export function LessonNotice({ ids, learned }: { ids: string[]; learned?: boolea
   return (
     <ul className="space-y-1.5">
       {mine.map((l) => (
-        <li key={l.id} className="flex items-start gap-2 rounded-xl border border-white/[0.07] bg-ink-800/60 px-3 py-2.5 text-[12.5px]">
+        <li key={l.id} className="flex items-start gap-2 rounded-xl border border-edge/[0.07] bg-ink-800/60 px-3 py-2.5 text-[12.5px]">
           <Lightbulb className="size-3.5 mt-0.5 shrink-0 text-warn" />
           <div className="min-w-0 flex-1">
             <div className="text-ink-50">{learned ? 'From now on: ' : ''}{l.text}</div>
@@ -151,12 +151,12 @@ export function LessonManager() {
       )}
 
       {!found.length ? (
-        <div className="rounded-xl border border-white/[0.06] px-4 py-8 text-center text-[12.5px] text-ink-400">
+        <div className="rounded-xl border border-edge/[0.06] px-4 py-8 text-center text-[12.5px] text-ink-400">
           {q || at ? 'No rule matches.' : view === 'proposed' ? 'No suggestions waiting.' : 'No rules yet. Correct an agent in the chat ("from now on…") and the rule appears here.'}
         </div>
       ) : (
-        <div className="rounded-xl border border-white/[0.07] overflow-hidden">
-          <div className="min-h-10 px-3 py-1.5 flex items-center gap-2 bg-white/[0.02] border-b border-white/[0.06] text-[12px] text-ink-400">
+        <div className="rounded-xl border border-edge/[0.07] overflow-hidden">
+          <div className="min-h-10 px-3 py-1.5 flex items-center gap-2 bg-edge/[0.02] border-b border-edge/[0.06] text-[12px] text-ink-400">
             <input type="checkbox" className="size-3.5 accent-acc-400 cursor-pointer" checked={allHere} aria-label="Select this page" onChange={() => setPicked((p) => { const n = new Set(p); rows.forEach((l) => (allHere ? n.delete(l.id) : n.add(l.id))); return n; })} />
             {chosen.length ? (
               <>
@@ -169,11 +169,11 @@ export function LessonManager() {
               </>
             ) : <span>{found.length} rule{found.length === 1 ? '' : 's'}</span>}
           </div>
-          <ul className="divide-y divide-white/[0.05]">
+          <ul className="divide-y divide-edge/[0.05]">
             {rows.map((l) => {
               const full = open === l.id;
               return (
-                <li key={l.id} className={clsx('group flex items-start gap-3 px-3 py-2.5', picked.has(l.id) ? 'bg-acc-400/[0.06]' : 'hover:bg-white/[0.02]')}>
+                <li key={l.id} className={clsx('group flex items-start gap-3 px-3 py-2.5', picked.has(l.id) ? 'bg-acc-400/[0.06]' : 'hover:bg-edge/[0.02]')}>
                   <input type="checkbox" className="size-3.5 mt-[3px] accent-acc-400 cursor-pointer shrink-0" checked={picked.has(l.id)} aria-label={`Select: ${l.text}`} onChange={() => toggle(l.id)} />
                   <button type="button" aria-expanded={full} onClick={() => setOpen(full ? null : l.id)} className="min-w-0 flex-1 text-left">
                     <div className={clsx('text-[13px] text-ink-50 leading-snug break-words', !full && 'line-clamp-2')}>{l.text}</div>
@@ -193,7 +193,7 @@ export function LessonManager() {
             })}
           </ul>
           {pages > 1 && (
-            <div className="h-10 px-3 flex items-center gap-1 border-t border-white/[0.06] bg-white/[0.02] text-[12px] text-ink-400">
+            <div className="h-10 px-3 flex items-center gap-1 border-t border-edge/[0.06] bg-edge/[0.02] text-[12px] text-ink-400">
               <span className="flex-1">{cur * PAGE + 1}–{cur * PAGE + rows.length} of {found.length}</span>
               <IconBtn title="Previous page" disabled={!cur} onClick={() => setPage(cur - 1)}><ChevronLeft className="size-3.5" /></IconBtn>
               <span className="px-1 tabular-nums">{cur + 1} / {pages}</span>
@@ -217,5 +217,5 @@ export function LessonManager() {
 const Count = ({ n, hot }: { n: number; hot?: boolean }) => <span className={clsx('tabular-nums text-[11px]', hot && n ? 'text-warn' : 'text-ink-400')}>{n.toLocaleString('en')}</span>;
 
 const IconBtn = ({ title, onClick, disabled, children }: { title: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) => (
-  <button type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick} className="size-7 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-white/[0.06] shrink-0 disabled:opacity-30 disabled:pointer-events-none">{children}</button>
+  <button type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick} className="size-7 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06] shrink-0 disabled:opacity-30 disabled:pointer-events-none">{children}</button>
 );

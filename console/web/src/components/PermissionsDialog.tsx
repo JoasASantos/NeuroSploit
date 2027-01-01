@@ -40,7 +40,7 @@ export function PermissionsDialog({ open, current, initial, canFull, onClose, on
       onClick={() => setPick(value)}
       className={clsx(
         'w-full text-left rounded-lg border px-3.5 py-3 flex gap-3 transition-colors',
-        pick === value ? (value === 'full' ? 'border-red-400/60 bg-red-500/[0.07]' : 'border-acc-400/60 bg-acc-400/[0.07]') : 'border-white/[0.07] hover:border-white/[0.14]',
+        pick === value ? (value === 'full' ? 'border-red-400/60 bg-red-500/[0.07]' : 'border-acc-400/60 bg-acc-400/[0.07]') : 'border-edge/[0.07] hover:border-edge/[0.14]',
         disabled && 'opacity-40 cursor-not-allowed',
       )}
     >

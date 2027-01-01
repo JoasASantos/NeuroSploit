@@ -48,7 +48,7 @@ const sevClass: Record<Severity, string> = {
   high: 'text-bad/90 border-bad/30 bg-bad/[0.07]',
   medium: 'text-warn border-warn/35 bg-warn/[0.08]',
   low: 'text-acc-300 border-acc-400/30 bg-acc-400/[0.07]',
-  info: 'text-ink-300 border-white/10 bg-white/[0.04]',
+  info: 'text-ink-300 border-edge/10 bg-edge/[0.04]',
 };
 
 export function SeverityChip({ severity }: { severity: Severity }) {
@@ -58,8 +58,8 @@ export function SeverityChip({ severity }: { severity: Severity }) {
 function Row({ f }: { f: Finding }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="border border-white/[0.07] rounded-lg bg-ink-850/60 overflow-hidden">
-      <button onClick={() => setOpen(!open)} className="w-full flex items-start gap-2.5 px-3 py-2.5 text-left hover:bg-white/[0.02] transition">
+    <div className="border border-edge/[0.07] rounded-lg bg-ink-850/60 overflow-hidden">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-start gap-2.5 px-3 py-2.5 text-left hover:bg-edge/[0.02] transition">
         <ChevronRight className={clsx('size-3.5 text-ink-400 mt-0.5 shrink-0 transition', open && 'rotate-90')} />
         <SeverityChip severity={f.severity} />
         <span className="min-w-0 flex-1">
@@ -79,7 +79,7 @@ function Row({ f }: { f: Finding }) {
           {f.evidence ? (
             <div>
               <div className="label mb-1">Evidence</div>
-              <pre className="bg-ink-900 border border-white/[0.07] rounded-md p-2.5 overflow-auto max-h-[280px] text-[11px] leading-relaxed font-mono whitespace-pre-wrap">{f.evidence}</pre>
+              <pre className="bg-ink-900 border border-edge/[0.07] rounded-md p-2.5 overflow-auto max-h-[280px] text-[11px] leading-relaxed font-mono whitespace-pre-wrap">{f.evidence}</pre>
             </div>
           ) : (
             <div className="flex items-center gap-1.5 text-[11.5px] text-warn">

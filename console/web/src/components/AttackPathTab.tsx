@@ -49,17 +49,17 @@ interface Data {
 const KIND_TONE: Record<string, string> = {
   host: 'text-acc-300 border-acc-400/30',
   service: 'text-acc-200 border-acc-400/25',
-  endpoint: 'text-ink-100 border-white/15',
+  endpoint: 'text-ink-100 border-edge/15',
   identity: 'text-warn border-warn/30',
   credential: 'text-bad border-bad/30',
-  technology: 'text-ink-300 border-white/10',
-  note: 'text-ink-400 border-white/10',
+  technology: 'text-ink-300 border-edge/10',
+  note: 'text-ink-400 border-edge/10',
 };
 
 function Route({ p, names, kinds }: { p: Path; names: (id: string) => string; kinds: (id: string) => string }) {
   const ids = [p.steps[0].src, ...p.steps.map((s) => s.dst)];
   return (
-    <div className={clsx('rounded-lg border px-3 py-2.5 space-y-2', p.proven ? 'border-white/[0.09] bg-ink-850/70' : 'border-dashed border-white/[0.09] bg-ink-850/30')}>
+    <div className={clsx('rounded-lg border px-3 py-2.5 space-y-2', p.proven ? 'border-edge/[0.09] bg-ink-850/70' : 'border-dashed border-edge/[0.09] bg-ink-850/30')}>
       <div className="flex items-center gap-2">
         <SeverityChip severity={p.severity} />
         {!p.proven && <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-warn">hypothesis</span>}
@@ -67,7 +67,7 @@ function Route({ p, names, kinds }: { p: Path; names: (id: string) => string; ki
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5">
         {ids.map((id, i) => (
           <span key={id + i} className="inline-flex items-center gap-1">
-            <span className={clsx('rounded-sm border px-1.5 py-0.5 font-mono text-[11px] bg-white/[0.03]', KIND_TONE[kinds(id)] ?? 'text-ink-200 border-white/10')}>
+            <span className={clsx('rounded-sm border px-1.5 py-0.5 font-mono text-[11px] bg-edge/[0.03]', KIND_TONE[kinds(id)] ?? 'text-ink-200 border-edge/10')}>
               {names(id)}
             </span>
             {i < p.steps.length && (
@@ -173,7 +173,7 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string | n
         <h3 className="text-[13px] font-semibold text-ink-50">Steps</h3>
         <div className="space-y-1.5">
           {d.steps.map((s) => (
-            <div key={s.id} className="flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-ink-850/60 px-3 py-2">
+            <div key={s.id} className="flex items-start gap-2.5 rounded-lg border border-edge/[0.07] bg-ink-850/60 px-3 py-2">
               <SeverityChip severity={s.severity} />
               <div className="min-w-0 flex-1">
                 <div className="text-[12.5px] text-ink-100 leading-snug">{s.title || s.technique}</div>

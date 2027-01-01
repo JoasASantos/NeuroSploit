@@ -80,7 +80,7 @@ function SectionTitle({ children, right }: { children: React.ReactNode; right?: 
   return (
     <div className="flex items-center gap-3 mt-9 mb-3">
       <h2 className="text-[11px] uppercase tracking-[0.14em] text-ink-400 font-medium">{children}</h2>
-      <div className="h-px flex-1 bg-white/[0.05]" />
+      <div className="h-px flex-1 bg-edge/[0.05]" />
       {right}
     </div>
   );
@@ -90,9 +90,9 @@ function PresetTile({ p, onClick, added }: { p: Preset; onClick: () => void; add
   return (
     <button
       onClick={onClick}
-      className="group relative flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-ink-800/60 hover:bg-ink-750 hover:border-white/[0.14] px-3 py-2.5 text-left transition"
+      className="group relative flex items-center gap-2.5 rounded-xl border border-edge/[0.06] bg-ink-800/60 hover:bg-ink-750 hover:border-edge/[0.14] px-3 py-2.5 text-left transition"
     >
-      <span className="size-8 rounded-lg grid place-items-center bg-white/[0.04] border border-white/[0.05] group-hover:scale-105 transition-transform">
+      <span className="size-8 rounded-lg grid place-items-center bg-edge/[0.04] border border-edge/[0.05] group-hover:scale-105 transition-transform">
         <ProviderGlyph color={p.color} logo={p.logo} className="!size-4.5" />
       </span>
       <span className="text-[12.5px] text-ink-100 leading-tight min-w-0 truncate">{p.label}</span>
@@ -205,8 +205,8 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
   };
 
   const chip = {
-    loading: { cls: 'text-ink-400 bg-white/[0.03]', icon: <Loader2 className="size-3 animate-spin" />, text: 'Checking…' },
-    missing: { cls: 'text-ink-400 bg-white/[0.03]', icon: <CircleDashed className="size-3" />, text: 'Not installed' },
+    loading: { cls: 'text-ink-400 bg-edge/[0.03]', icon: <Loader2 className="size-3 animate-spin" />, text: 'Checking…' },
+    missing: { cls: 'text-ink-400 bg-edge/[0.03]', icon: <CircleDashed className="size-3" />, text: 'Not installed' },
     signin: { cls: 'text-warn bg-warn/10', icon: <LogIn className="size-3" />, text: 'Sign-in needed' },
     ready: { cls: 'text-acc-300 bg-acc-400/10', icon: <Check className="size-3" />, text: 'Ready' },
     connected: { cls: 'text-ok bg-ok/10', icon: <Check className="size-3" />, text: 'Connected' },
@@ -216,11 +216,11 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
     <div
       className={clsx(
         'relative h-full rounded-xl border p-3.5 flex gap-3 transition overflow-hidden',
-        state === 'connected' ? 'border-ok/20 bg-ok/[0.025]' : state === 'missing' ? 'border-white/[0.05] bg-ink-850/40' : 'border-white/[0.07] bg-ink-800/60',
+        state === 'connected' ? 'border-ok/20 bg-ok/[0.025]' : state === 'missing' ? 'border-edge/[0.05] bg-ink-850/40' : 'border-edge/[0.07] bg-ink-800/60',
       )}
     >
       {state === 'connected' && <div className="pointer-events-none absolute -right-10 -top-10 size-32 rounded-full blur-3xl opacity-25" style={{ background: preset.color }} />}
-      <div className={clsx('size-11 shrink-0 rounded-xl grid place-items-center border border-white/[0.06] bg-white/[0.04]', state === 'missing' && 'grayscale opacity-60')}>
+      <div className={clsx('size-11 shrink-0 rounded-xl grid place-items-center border border-edge/[0.06] bg-edge/[0.04]', state === 'missing' && 'grayscale opacity-60')}>
         <ProviderGlyph color={preset.color} logo={preset.logo} className="!size-6" />
       </div>
       <div className="min-w-0 flex-1">
@@ -238,7 +238,7 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
         )}
         <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
           {state === 'missing' && st?.install && (
-            <button onClick={() => copy(st.install)} className="group inline-flex items-center gap-1.5 rounded-lg bg-ink-900/70 border border-white/[0.06] px-2 py-1 font-mono text-[11px] text-ink-200 hover:border-white/[0.14] max-w-full">
+            <button onClick={() => copy(st.install)} className="group inline-flex items-center gap-1.5 rounded-lg bg-ink-900/70 border border-edge/[0.06] px-2 py-1 font-mono text-[11px] text-ink-200 hover:border-edge/[0.14] max-w-full">
               <Terminal className="size-3 text-ink-400 shrink-0" />
               <span className="truncate">{st.install}</span>
               <Copy className="size-3 text-ink-400 group-hover:text-ink-100 shrink-0" />
@@ -250,7 +250,7 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
                 {busy === 'login' ? 'Waiting for sign-in…' : 'Sign in'}
               </Button>
             ) : (
-              <button onClick={() => copy(st!.loginHint.split('  ')[0])} className="inline-flex items-center gap-1.5 rounded-lg bg-ink-900/70 border border-white/[0.06] px-2 py-1 font-mono text-[11px] text-ink-200 hover:border-white/[0.14]">
+              <button onClick={() => copy(st!.loginHint.split('  ')[0])} className="inline-flex items-center gap-1.5 rounded-lg bg-ink-900/70 border border-edge/[0.06] px-2 py-1 font-mono text-[11px] text-ink-200 hover:border-edge/[0.14]">
                 <Terminal className="size-3 text-ink-400" /> {st?.loginHint} <Copy className="size-3 text-ink-400" />
               </button>
             ))}
@@ -317,8 +317,8 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
   };
   return (
     <div className="panel overflow-hidden">
-      <div className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-white/[0.015]" onClick={onToggle}>
-        <div className="size-9 rounded-xl grid place-items-center border border-white/[0.06] bg-white/[0.04]">
+      <div className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-edge/[0.015]" onClick={onToggle}>
+        <div className="size-9 rounded-xl grid place-items-center border border-edge/[0.06] bg-edge/[0.04]">
           <ProviderGlyph color={p.color} logo={p.logo} className="!size-5" />
         </div>
         <div className="min-w-0 flex-1">
@@ -359,9 +359,9 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
         )}
       </div>
       {open && (
-        <div className="border-t border-white/[0.05] p-4">
+        <div className="border-t border-edge/[0.05] p-4">
           {p.kind === 'cli-claude' && (
-            <label className="flex items-start justify-between gap-4 rounded-lg border border-white/[0.06] bg-ink-800/50 px-3 py-2.5 mb-3 cursor-pointer">
+            <label className="flex items-start justify-between gap-4 rounded-lg border border-edge/[0.06] bg-ink-800/50 px-3 py-2.5 mb-3 cursor-pointer">
               <span>
                 <span className="block text-[13px] text-ink-100">Load my Claude Code settings and skills</span>
                 <span className="block text-[11.5px] text-ink-400 mt-0.5">
@@ -410,7 +410,7 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
             )}
           </div>
           {testing && (
-            <div className="mb-3 rounded-lg border border-white/[0.06] bg-ink-800/60 px-3 py-2 text-[12px] text-ink-300 flex items-center gap-3">
+            <div className="mb-3 rounded-lg border border-edge/[0.06] bg-ink-800/60 px-3 py-2 text-[12px] text-ink-300 flex items-center gap-3">
               <span>{testing.done < testing.total ? `Sending a one-line prompt to each model… ${testing.done}/${testing.total}` : `Tested ${testing.total} models`}</span>
               <span className="text-ok">{testing.ok} work</span>
               <span className="text-ink-400">{testing.unavailable} not on this plan (hidden)</span>
@@ -423,7 +423,7 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
               const st = live[m.id]?.status || m.status;
               const note = live[m.id]?.note || m.note;
               return (
-                <div key={m.id} title={note || undefined} className={clsx('group flex items-center gap-2.5 rounded-lg border px-3 py-2', isDef ? 'border-acc-400/40 bg-acc-400/[0.06]' : 'border-white/[0.05] bg-ink-800/50', st === 'unavailable' && 'opacity-45')}>
+                <div key={m.id} title={note || undefined} className={clsx('group flex items-center gap-2.5 rounded-lg border px-3 py-2', isDef ? 'border-acc-400/40 bg-acc-400/[0.06]' : 'border-edge/[0.05] bg-ink-800/50', st === 'unavailable' && 'opacity-45')}>
                   <ProviderGlyph color={p.color} logo={modelLogo(m.id) || p.logo} className="!size-4" />
                   <div className="min-w-0 flex-1">
                     <div className="text-[12.5px] text-ink-50 truncate flex items-center gap-1.5">
@@ -603,8 +603,8 @@ function AddProvider({ open, initial, onClose, presets, onAdded, providers }: { 
         </div>
       ) : (
         <div className="space-y-3.5">
-          <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
-            <span className="size-9 rounded-lg grid place-items-center bg-white/[0.04] border border-white/[0.05]">
+          <div className="flex items-center gap-3 rounded-xl border border-edge/[0.06] bg-edge/[0.02] px-3 py-2.5">
+            <span className="size-9 rounded-lg grid place-items-center bg-edge/[0.04] border border-edge/[0.05]">
               <ProviderGlyph color={preset.color} logo={preset.logo} className="!size-5" />
             </span>
             <div className="text-[12px] text-ink-300 leading-snug">
@@ -694,7 +694,7 @@ function SubscriptionChecklist({ st, connected }: { st: CliStatus; connected: bo
     { ok: connected, label: 'Connected to NeuroSploit', detail: connected ? 'Its models appear in every model picker' : 'Press Connect above' },
   ];
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] divide-y divide-white/[0.05]">
+    <div className="rounded-xl border border-edge/[0.06] bg-edge/[0.02] divide-y divide-edge/[0.05]">
       {rows.map((r) => (
         <div key={r.label} className="flex items-start gap-2.5 px-3 py-2.5">
           {r.ok === true ? <CircleCheck className="size-4 text-ok shrink-0 mt-px" /> : r.ok === false ? <CircleX className="size-4 text-bad/80 shrink-0 mt-px" /> : <CircleHelp className="size-4 text-ink-400 shrink-0 mt-px" />}

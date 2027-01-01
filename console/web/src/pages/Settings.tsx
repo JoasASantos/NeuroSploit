@@ -2,7 +2,7 @@ import { LessonManager } from '@/components/Lessons';
 import { TrackRecord } from '@/components/TrackRecord';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { User as UserIcon, Cpu, Bell, Gauge, Shield, Bot, Download, Monitor, Plus, Radio, ListChecks, Hand, KeyRound, ScrollText, Microscope, TerminalSquare } from 'lucide-react';
+import { User as UserIcon, Cpu, Bell, Gauge, Shield, Bot, Download, Monitor, Plus, Radio, ListChecks, Hand, KeyRound, ScrollText, Microscope, TerminalSquare, Palette } from 'lucide-react';
 import { ChangePassword } from '@/components/ChangePassword';
 import { ApiKeys } from '@/components/ApiKeys';
 import { RemoteAccess } from '@/components/RemoteAccess';
@@ -13,6 +13,7 @@ import { Button, Modal, ModelPicker, Segmented, Select, TeamPicker, Toggle, toas
 import { UpdateCheckButton } from '@/components/UpdateChecker';
 import { alertsOn, chime, setAlerts } from '@/lib/alerts';
 import { OffensiveRules } from '@/components/OffensiveRules';
+import { Appearance } from '@/components/Appearance';
 
 function Section({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   return (
@@ -26,10 +27,11 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
   );
 }
 
-type SettingsTab = 'profile' | 'execution' | 'models' | 'notifications' | 'limits' | 'network' | 'remote' | 'updates' | 'actions' | 'quality' | 'keys' | 'engagement' | 'proof' | 'toolbox';
+type SettingsTab = 'profile' | 'execution' | 'models' | 'notifications' | 'limits' | 'network' | 'remote' | 'updates' | 'actions' | 'quality' | 'keys' | 'engagement' | 'proof' | 'toolbox' | 'appearance';
 
 const TABS: { id: SettingsTab; label: string; icon: typeof UserIcon }[] = [
   { id: 'profile', label: 'Profile & Password', icon: UserIcon },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'models', label: 'Models', icon: Bot },
   { id: 'execution', label: 'Code Execution', icon: Cpu },
   { id: 'engagement', label: 'Engagements', icon: ScrollText },
@@ -71,7 +73,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
   return (
     <div className="h-full flex">
       {/* tab sidebar */}
-      <div className="w-[220px] shrink-0 border-r border-white/[0.05] bg-ink-900/50 py-6 px-3 space-y-0.5 overflow-y-auto">
+      <div className="w-[220px] shrink-0 border-r border-edge/[0.05] bg-ink-900/50 py-6 px-3 space-y-0.5 overflow-y-auto">
         <div className="text-[11px] uppercase tracking-[0.12em] text-ink-500 px-2.5 mb-3 font-medium">Settings</div>
         {tabs.map((t) => (
           <button
@@ -79,7 +81,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
             onClick={() => setTab(t.id)}
             className={clsx(
               'w-full flex items-center gap-2.5 h-9 px-2.5 rounded-lg text-[13px] font-medium transition text-left',
-              tab === t.id ? 'bg-white/[0.07] text-ink-50' : 'text-ink-300 hover:text-ink-100 hover:bg-white/[0.03]',
+              tab === t.id ? 'bg-edge/[0.07] text-ink-50' : 'text-ink-300 hover:text-ink-100 hover:bg-edge/[0.03]',
             )}
           >
             <t.icon className="size-4 shrink-0" />
@@ -115,7 +117,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
                   Save
                 </Button>
               </Section>
-              <div className="border-t border-white/[0.06]" />
+              <div className="border-t border-edge/[0.06]" />
               <Section title="Change Password">
                 <ChangePassword />
               </Section>
@@ -172,7 +174,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
                   <div className="text-[11.5px] text-ink-500 mt-1.5">How hard models think. The planner sets an effort on each step (low for simple ones, high for the hard ones); steps without one use this. Sent to Claude Code (--effort), Codex (reasoning effort) and API models that support it; others ignore it.</div>
                 </div>
               </Section>
-              <div className="border-t border-white/[0.06]" />
+              <div className="border-t border-edge/[0.06]" />
               <Section title="Fallback Models" sub="When a model runs out — plan usage limit, quota, credits, rate limit — the step switches to the first model here on another provider and carries on from where it was. Your default model is the last resort.">
                 <TeamPicker value={((s as any).fallbackModels || []) as { providerId: string; model: string }[]} onChange={(v) => save({ settings: { fallbackModels: v } }, v.length ? `Fallback order: ${v.map((x) => x.model).join(' → ')}` : 'No fallback models')} />
                 <div className="text-[11.5px] text-ink-500">Order matters: the first one that isn't on the exhausted provider is used.</div>
@@ -180,6 +182,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
             </div>
           )}
 
+          {tab === 'appearance' && <Appearance />}
           {(tab === 'engagement' || tab === 'proof' || tab === 'toolbox') && <OffensiveRules only={tab} />}
 
           {tab === 'notifications' && (
@@ -246,7 +249,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
 
           {tab === 'actions' && (
             <Section title="Actions" sub="What agents may do outside NeuroSploit by themselves, through MCP servers, web requests and commands. Approval steps you put in a workflow are separate.">
-              <div className="divide-y divide-white/[0.06] border-y border-white/[0.06]">
+              <div className="divide-y divide-edge/[0.06] border-y border-edge/[0.06]">
                 {(
                   [
                     ['send', 'Send and publish', 'Messages, emails, comments, posts, merges, data sent to other sites'],
@@ -375,7 +378,7 @@ const KINDS = [
 function RemoteApprovals({ on, appUrl, onChange }: { on: boolean; appUrl?: string; onChange: (v: boolean) => void }) {
   return (
     <Section title="Remote approvals" sub="When a run stops at an approval step, ask on your notification channels so you can decide away from the screen.">
-      <label className="flex items-center gap-3 rounded-lg border border-white/[0.06] bg-ink-800/50 px-3 py-2.5 cursor-pointer">
+      <label className="flex items-center gap-3 rounded-lg border border-edge/[0.06] bg-ink-800/50 px-3 py-2.5 cursor-pointer">
         <div className="min-w-0 flex-1">
           <div className="text-[13px] text-ink-100">Send approval requests to my channels</div>
           <div className="text-[11px] text-ink-400">
@@ -393,7 +396,7 @@ function RemoteApprovals({ on, appUrl, onChange }: { on: boolean; appUrl?: strin
 function BrowserAlerts() {
   const [on, setOn] = useState(alertsOn());
   return (
-    <label className="flex items-center gap-3 rounded-lg border border-white/[0.06] bg-ink-800/50 px-3 py-2.5 cursor-pointer">
+    <label className="flex items-center gap-3 rounded-lg border border-edge/[0.06] bg-ink-800/50 px-3 py-2.5 cursor-pointer">
       <div className="min-w-0 flex-1">
         <div className="text-[13px] text-ink-100">Sound and desktop alerts in this browser</div>
         <div className="text-[11px] text-ink-400">A chime when the run you're viewing asks for approval or finishes; a desktop notification too when the tab is in the background.</div>
@@ -437,7 +440,7 @@ function Notifications({ appUrl, onAppUrl }: { appUrl?: string; onAppUrl: (v: st
     <Section title="Notifications" sub="Where scheduled runs report. Each schedule chooses when: always, failures only, or when the result changes (default). URLs and tokens are stored encrypted.">
       <BrowserAlerts />
       {list.map((c) => (
-        <div key={c.id} className="flex items-center gap-3 rounded-lg border border-white/[0.06] bg-ink-800/50 px-3 py-2">
+        <div key={c.id} className="flex items-center gap-3 rounded-lg border border-edge/[0.06] bg-ink-800/50 px-3 py-2">
           <div className="min-w-0 flex-1">
             <div className="text-[13px] text-ink-100">{c.label}</div>
             <div className="text-[11px] text-ink-400">{KINDS.find((k) => k.value === c.kind)?.label} · {c.hint}</div>
@@ -509,7 +512,7 @@ function SignIns() {
   }, []);
   return (
     <>
-      <div className="border-t border-white/[0.06]" />
+      <div className="border-t border-edge/[0.06]" />
       <Section title="Sign-ins" sub="Signs you out of every other browser and closes open terminals. Changing your password does the same. API keys keep working.">
         <Button
           onClick={async () => {
@@ -621,7 +624,7 @@ function PriceList({ value, onSave }: { value: PriceRow[]; onSave: (v: PriceRow[
                 setRows(next);
                 commit(next);
               }}
-              className="size-7 grid place-items-center rounded text-ink-400 hover:text-bad hover:bg-white/[0.06]"
+              className="size-7 grid place-items-center rounded text-ink-400 hover:text-bad hover:bg-edge/[0.06]"
             >
               ×
             </button>

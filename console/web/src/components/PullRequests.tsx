@@ -34,7 +34,7 @@ export function PullRequests({ projectId, remoteUrl, branch, hasToken }: { proje
         <GitPullRequest className="size-4 text-acc-300" />
         <h2 className="text-[14px] font-semibold text-ink-50">Pull requests</h2>
         <div className="flex-1" />
-        {isGithub && <button type="button" aria-label="Refresh pull requests" onClick={load} className="size-8 grid place-items-center rounded-lg text-ink-400 hover:bg-white/[0.05]"><RefreshCw className="size-3.5" /></button>}
+        {isGithub && <button type="button" aria-label="Refresh pull requests" onClick={load} className="size-8 grid place-items-center rounded-lg text-ink-400 hover:bg-edge/[0.05]"><RefreshCw className="size-3.5" /></button>}
         <Button variant="primary" disabled={!isGithub || !hasToken} onClick={() => setCreating(true)}>New pull request</Button>
       </div>
       {!isGithub ? <Note>Set this project's GitHub repository under <b>Push to a remote</b> to propose its changes as a pull request.</Note>
@@ -42,10 +42,10 @@ export function PullRequests({ projectId, remoteUrl, branch, hasToken }: { proje
         : !list ? <Note>Loading…</Note>
         : !list.length ? <Note>{hasToken ? 'No open pull requests.' : 'No open pull requests. To open one, save an access token under Push to a remote.'}</Note>
         : (
-          <ul className="rounded-xl border border-white/[0.06] divide-y divide-white/[0.05] bg-ink-850">
+          <ul className="rounded-xl border border-edge/[0.06] divide-y divide-edge/[0.05] bg-ink-850">
             {list.map((p) => (
               <li key={p.number}>
-                <button type="button" onClick={() => setOpen(p.number)} className="w-full text-left flex items-center gap-3 px-3.5 py-2.5 hover:bg-white/[0.03]">
+                <button type="button" onClick={() => setOpen(p.number)} className="w-full text-left flex items-center gap-3 px-3.5 py-2.5 hover:bg-edge/[0.03]">
                   <span className="font-mono text-[11px] text-acc-300 shrink-0">#{p.number}</span>
                   <span className="text-[12.5px] text-ink-100 truncate flex-1">{p.title}{p.draft && <span className="ml-2 text-ink-400">Draft</span>}</span>
                   <span className="text-[11px] text-ink-400 truncate max-w-[220px]">{p.head} → {p.base}</span>
@@ -62,7 +62,7 @@ export function PullRequests({ projectId, remoteUrl, branch, hasToken }: { proje
 }
 
 const Note = ({ children, bad }: { children: React.ReactNode; bad?: boolean }) => (
-  <div className={clsx('rounded-xl border px-4 py-3 text-[12.5px] break-words', bad ? 'border-bad/30 text-bad' : 'border-white/[0.06] text-ink-300')}>{children}</div>
+  <div className={clsx('rounded-xl border px-4 py-3 text-[12.5px] break-words', bad ? 'border-bad/30 text-bad' : 'border-edge/[0.06] text-ink-300')}>{children}</div>
 );
 const Counts = ({ add, del }: { add: number; del: number }) => <span className="font-mono text-[11px] shrink-0"><span className="text-ok">+{add}</span> <span className="text-bad">-{del}</span></span>;
 
@@ -127,7 +127,7 @@ function CreatePull({ projectId, branch, pulls, onClose, onDone }: { projectId: 
           {error ? <Note bad>{error}</Note> : !pv ? <Note>Comparing the project with the repository…</Note> : (
             <>
               {pv.files.length ? (
-                <ul className="max-h-52 overflow-auto rounded-lg border border-white/[0.07] divide-y divide-white/[0.05]">
+                <ul className="max-h-52 overflow-auto rounded-lg border border-edge/[0.07] divide-y divide-edge/[0.05]">
                   {pv.files.map((f) => <li key={f.path} className="flex items-center gap-3 px-3 py-1.5"><span className="font-mono text-[12px] text-ink-100 truncate flex-1">{f.path}</span><span className="text-[11px] text-ink-400">{f.status}</span><Counts add={f.add} del={f.del} /></li>)}
                 </ul>
               ) : !pv.conflicts.length && <Note>Nothing to propose: the repository already has these files.</Note>}
@@ -206,7 +206,7 @@ function PullDialog({ projectId, number, canWrite, onClose, onChanged }: { proje
                   {v.sha !== p.sha && <p className="flex items-center gap-1.5 text-warn"><AlertTriangle className="size-3.5" /> The pull request changed after this review.</p>}
                   <p className="text-ink-200">{v.summary}</p>
                   {!v.findings.length ? <p className="text-ink-300">No problems found. That does not prove there are none.</p> : (
-                    <ul className="rounded-lg border border-white/[0.07] divide-y divide-white/[0.05]">
+                    <ul className="rounded-lg border border-edge/[0.07] divide-y divide-edge/[0.05]">
                       {v.findings.map((f, i) => (
                         <li key={i} className="flex gap-3 px-3 py-2.5">
                           {!v.postedUrl && <input type="checkbox" className="mt-1 self-start" aria-label={`Post: ${f.problem.slice(0, 60)}`} checked={!skip.has(i)} onChange={() => setSkip((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n; })} />}
@@ -226,15 +226,15 @@ function PullDialog({ projectId, number, canWrite, onClose, onChanged }: { proje
           </section>
           <section>
             <h3 className="text-[13px] font-semibold text-ink-50 mb-1.5">Files changed ({p.files.length})</h3>
-            <div className="rounded-lg border border-white/[0.07] divide-y divide-white/[0.05]">{p.files.map((f) => (
+            <div className="rounded-lg border border-edge/[0.07] divide-y divide-edge/[0.05]">{p.files.map((f) => (
               <details key={f.path}>
-                <summary className="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-white/[0.03]"><span className="font-mono text-[12px] text-ink-100 truncate flex-1">{f.path}</span><span className="text-[11px] text-ink-400">{f.status}</span><Counts add={f.add} del={f.del} /></summary>
+                <summary className="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-edge/[0.03]"><span className="font-mono text-[12px] text-ink-100 truncate flex-1">{f.path}</span><span className="text-[11px] text-ink-400">{f.status}</span><Counts add={f.add} del={f.del} /></summary>
                 {f.patch ? <pre className="overflow-auto max-h-96 bg-ink-950/60 py-2 text-[11.5px] leading-[1.6] font-mono">{f.patch.split('\n').map((l, i) => <div key={i} className={clsx('px-3 whitespace-pre', l.startsWith('+') ? 'bg-ok/10 text-ok' : l.startsWith('-') ? 'bg-bad/10 text-bad' : l.startsWith('@@') ? 'text-acc-300' : 'text-ink-300')}>{l || ' '}</div>)}</pre> : <p className="px-3 pb-2 text-ink-400">Binary or too large to show here.</p>}
               </details>
             ))}</div>
           </section>
           {canWrite && p.state === 'open' && (
-            <section className="border-t border-white/[0.07] pt-4">
+            <section className="border-t border-edge/[0.07] pt-4">
               {ask === null ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <Button variant="ghost" onClick={() => setAsk('close')}>Close without merging</Button>

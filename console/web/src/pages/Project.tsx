@@ -84,7 +84,7 @@ export function ProjectPage() {
 
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="shrink-0 px-8 pt-7 pb-0 border-b border-white/[0.06]">
+      <div className="shrink-0 px-8 pt-7 pb-0 border-b border-edge/[0.06]">
         <div className="flex items-start gap-4">
           <span className="size-11 rounded-xl grid place-items-center shrink-0" style={{ background: p.color + '1f' }}>
             <Folder className="size-5" style={{ color: p.color }} />
@@ -117,7 +117,7 @@ export function ProjectPage() {
                   <span
                     key={s.dir + s.id}
                     title={[s.build && `build: ${s.build}`, s.test && `test: ${s.test}`, s.run && `run: ${s.run}`].filter(Boolean).join('\n')}
-                    className="h-6 px-2 rounded-md bg-white/[0.05] border border-white/[0.06] text-[11.5px] text-ink-200 inline-flex items-center gap-1"
+                    className="h-6 px-2 rounded-md bg-edge/[0.05] border border-edge/[0.06] text-[11.5px] text-ink-200 inline-flex items-center gap-1"
                   >
                     {s.label}
                     {s.dir && <span className="text-ink-500 font-mono">{s.dir}/</span>}
@@ -138,7 +138,7 @@ export function ProjectPage() {
                 {(close) => (
                   <div className="p-1">
                     {targets.map((s) => (
-                      <button key={s.id} className="w-full px-2.5 py-1.5 rounded-md text-left text-[12.5px] text-ink-100 hover:bg-white/5 truncate" onClick={() => { close(); copyToSpace('project', p.id, s); }}>
+                      <button key={s.id} className="w-full px-2.5 py-1.5 rounded-md text-left text-[12.5px] text-ink-100 hover:bg-edge/5 truncate" onClick={() => { close(); copyToSpace('project', p.id, s); }}>
                         {s.name}
                       </button>
                     ))}
@@ -196,7 +196,7 @@ function OverviewTab({ ov, onTab, onNewChat }: { ov: Overview; onTab: (t: Tab) =
           {ov.sessions.length ? (
             <div className="space-y-1.5">
               {ov.sessions.map((s) => (
-                <button key={s.id} onClick={() => nav(`/chat/${s.id}`)} className="w-full flex items-center gap-3 rounded-xl border border-white/[0.06] bg-ink-850 hover:bg-ink-800 px-3.5 py-2.5 text-left transition">
+                <button key={s.id} onClick={() => nav(`/chat/${s.id}`)} className="w-full flex items-center gap-3 rounded-xl border border-edge/[0.06] bg-ink-850 hover:bg-ink-800 px-3.5 py-2.5 text-left transition">
                   <MessageSquare className="size-4 text-ink-400 shrink-0" />
                   <span className="text-[13px] text-ink-50 truncate flex-1">{s.title}</span>
                   <span className="text-[11px] text-ink-400 shrink-0">{s.runs} run{s.runs === 1 ? '' : 's'} · {timeAgo(s.updatedAt)}</span>
@@ -217,7 +217,7 @@ function OverviewTab({ ov, onTab, onNewChat }: { ov: Overview; onTab: (t: Tab) =
             {ov.notes.length ? (
               <div className="space-y-1.5">
                 {ov.notes.filter((n) => !n.archived).slice(0, 4).map((n) => (
-                  <div key={n.id} className="rounded-xl border border-white/[0.06] bg-ink-850 px-3.5 py-2.5">
+                  <div key={n.id} className="rounded-xl border border-edge/[0.06] bg-ink-850 px-3.5 py-2.5">
                     <div className="flex items-center gap-2">
                       <span className="text-[12.5px] text-ink-50 font-medium truncate">{n.title}</span>
                       <span className="ml-auto text-[10.5px] text-ink-500 shrink-0">{timeAgo(n.createdAt)}</span>
@@ -267,7 +267,7 @@ const LinkBtn = ({ onClick, children }: { onClick: () => void; children: React.R
   </button>
 );
 const Empty = ({ text, action }: { text: string; action?: React.ReactNode }) => (
-  <div className="rounded-xl border border-dashed border-white/[0.08] px-4 py-6 text-center text-[12px] text-ink-400">
+  <div className="rounded-xl border border-dashed border-edge/[0.08] px-4 py-6 text-center text-[12px] text-ink-400">
     {text}
     {action && <div className="mt-3">{action}</div>}
   </div>
@@ -277,9 +277,9 @@ function ChangeRow({ c, open, onClick }: { c: Change; open?: boolean; onClick?: 
   const counts = { A: 0, C: 0, D: 0 };
   for (const f of c.files) counts[f.kind]++;
   return (
-    <div onClick={onClick} className={clsx('rounded-xl border px-3.5 py-2.5', open ? 'border-acc-400/30 bg-ink-800' : 'border-white/[0.06] bg-ink-850', onClick && 'cursor-pointer hover:bg-ink-800')}>
+    <div onClick={onClick} className={clsx('rounded-xl border px-3.5 py-2.5', open ? 'border-acc-400/30 bg-ink-800' : 'border-edge/[0.06] bg-ink-850', onClick && 'cursor-pointer hover:bg-ink-800')}>
       <div className="flex items-center gap-2">
-        <span className={clsx('text-[10px] font-medium rounded px-1.5 py-px shrink-0', c.source === 'run' ? 'bg-acc-400/15 text-acc-200' : c.source === 'edit' ? 'bg-warn/15 text-warn' : 'bg-white/[0.06] text-ink-300')}>{SOURCE[c.source]}</span>
+        <span className={clsx('text-[10px] font-medium rounded px-1.5 py-px shrink-0', c.source === 'run' ? 'bg-acc-400/15 text-acc-200' : c.source === 'edit' ? 'bg-warn/15 text-warn' : 'bg-edge/[0.06] text-ink-300')}>{SOURCE[c.source]}</span>
         <span className="text-[12.5px] text-ink-50 truncate">{c.summary}</span>
         <span className="ml-auto text-[10.5px] text-ink-500 shrink-0">{timeAgo(c.createdAt)}</span>
       </div>
@@ -351,7 +351,7 @@ function Timeline({ projectId, changes, onChanged }: { projectId: string; change
   if (!changes.length) return <div className="p-8"><Empty text="Nothing has changed the project's code yet." /></div>;
   return (
     <div className="h-full grid grid-cols-[380px_1fr] min-h-0">
-      <div className="overflow-auto border-r border-white/[0.06] p-3 space-y-1.5">
+      <div className="overflow-auto border-r border-edge/[0.06] p-3 space-y-1.5">
         {changes.map((c) => (
           <ChangeRow key={c.id} c={c} open={open === c.id} onClick={() => { setPreview(false); setOpen(c.id); }} />
         ))}
@@ -359,7 +359,7 @@ function Timeline({ projectId, changes, onChanged }: { projectId: string; change
       <div className="flex flex-col min-h-0">
         {detail ? (
           <>
-            <div className="shrink-0 flex flex-wrap items-center gap-1 p-2 border-b border-white/[0.06] bg-ink-900">
+            <div className="shrink-0 flex flex-wrap items-center gap-1 p-2 border-b border-edge/[0.06] bg-ink-900">
               <div className="w-full flex items-center gap-2 px-1 pb-1">
                 <span className="text-[12px] text-ink-300 truncate">{changes.find((c) => c.id === detail.id)?.summary}</span>
                 {detail.id !== changes[0]?.id && (
@@ -377,14 +377,14 @@ function Timeline({ projectId, changes, onChanged }: { projectId: string; change
                     {preview ? 'Restore this version?' : 'Revert this change?'} ({detail.files.length} files)
                   </button>
                 ) : (
-                  <button onClick={() => setConfirm(true)} className="ml-auto h-7 px-2.5 rounded-md text-[11.5px] text-ink-300 hover:text-ink-50 hover:bg-white/[0.06] inline-flex items-center gap-1.5 shrink-0">
+                  <button onClick={() => setConfirm(true)} className="ml-auto h-7 px-2.5 rounded-md text-[11.5px] text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06] inline-flex items-center gap-1.5 shrink-0">
                     <Undo2 className="size-3.5" /> {preview ? 'Restore version' : 'Revert this change'}
                   </button>
                 )}
               </div>
               {preview && <div className="w-full text-xs text-ink-300">Current → selected version. Restoring records a new change.</div>}
               {detail.files.map((f) => (
-                <button key={f.path} onClick={() => setFile(f.path)} className={clsx('inline-flex items-center gap-1.5 rounded-md px-2 h-7 text-[11.5px] font-mono', file === f.path ? 'bg-white/[0.08] text-ink-50' : 'text-ink-300 hover:bg-white/[0.04]')}>
+                <button key={f.path} onClick={() => setFile(f.path)} className={clsx('inline-flex items-center gap-1.5 rounded-md px-2 h-7 text-[11.5px] font-mono', file === f.path ? 'bg-edge/[0.08] text-ink-50' : 'text-ink-300 hover:bg-edge/[0.04]')}>
                   <span className={clsx('font-semibold', KIND[f.kind as 'A'])}>{f.kind}</span> {f.path}
                 </button>
               ))}
@@ -451,29 +451,29 @@ function MemoryTab({ projectId, notes, onChange }: { projectId: string; notes: N
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.02 }}
-                className={clsx('group rounded-xl border p-4', n.kind === 'brief' ? 'border-acc-400/30 bg-acc-400/[0.05]' : 'border-white/[0.06] bg-ink-850', n.archived && 'opacity-55')}
+                className={clsx('group rounded-xl border p-4', n.kind === 'brief' ? 'border-acc-400/30 bg-acc-400/[0.05]' : 'border-edge/[0.06] bg-ink-850', n.archived && 'opacity-55')}
               >
                 <div className="flex items-center gap-2">
                   <Brain className="size-3.5 text-acc-300" />
                   <span className="text-[13.5px] font-medium text-ink-50">{n.title}</span>
                   {n.kind === 'brief' && <span className="text-[10px] rounded bg-acc-400/15 text-acc-200 px-1.5 py-px">Brief</span>}
-                  {n.pinned && n.kind !== 'brief' && <span className="text-[10px] rounded bg-white/[0.07] text-ink-200 px-1.5 py-px">Pinned</span>}
-                  {n.archived && <span className="text-[10px] rounded bg-white/[0.05] text-ink-400 px-1.5 py-px">Archived</span>}
+                  {n.pinned && n.kind !== 'brief' && <span className="text-[10px] rounded bg-edge/[0.07] text-ink-200 px-1.5 py-px">Pinned</span>}
+                  {n.archived && <span className="text-[10px] rounded bg-edge/[0.05] text-ink-400 px-1.5 py-px">Archived</span>}
                   <span className="text-[10.5px] text-ink-500">
                     {n.kind === 'brief' ? 'consolidated' : n.runId ? 'from a run' : 'added by you'} · {timeAgo(n.updatedAt)}
                   </span>
                   <div className="ml-auto flex gap-0.5 opacity-0 group-hover:opacity-100 transition">
                     {n.kind !== 'brief' && (
-                      <button title={n.pinned ? 'Unpin' : 'Pin: always give this note to agents'} onClick={() => patch(n, { pinned: !n.pinned })} className="h-7 px-2 rounded-md text-[11px] text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+                      <button title={n.pinned ? 'Unpin' : 'Pin: always give this note to agents'} onClick={() => patch(n, { pinned: !n.pinned })} className="h-7 px-2 rounded-md text-[11px] text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
                         {n.pinned ? 'Unpin' : 'Pin'}
                       </button>
                     )}
                     {n.kind !== 'brief' && (
-                      <button title={n.archived ? 'Give it to agents again' : 'Stop giving it to agents'} onClick={() => patch(n, { archived: !n.archived })} className="h-7 px-2 rounded-md text-[11px] text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+                      <button title={n.archived ? 'Give it to agents again' : 'Stop giving it to agents'} onClick={() => patch(n, { archived: !n.archived })} className="h-7 px-2 rounded-md text-[11px] text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
                         {n.archived ? 'Restore' : 'Archive'}
                       </button>
                     )}
-                    <button onClick={() => setEditing(n)} className="size-7 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+                    <button onClick={() => setEditing(n)} className="size-7 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
                       <Pencil className="size-3.5" />
                     </button>
                     <button onClick={() => remove(n)} className="size-7 grid place-items-center rounded-md text-ink-400 hover:text-bad hover:bg-bad/10">
@@ -610,7 +610,7 @@ function GitTab({ projectId, onImported }: { projectId: string; onImported: () =
           <PullRequests key={g.remoteUrl} projectId={projectId} remoteUrl={g.remoteUrl} branch={g.branch} hasToken={g.hasToken} />
           <Heading icon={GitCommitHorizontal} title="History" sub="Every change to the project's code is a commit in its own git repository." />
           {g.commits.length ? (
-            <div className="rounded-xl border border-white/[0.06] divide-y divide-white/[0.05] bg-ink-850">
+            <div className="rounded-xl border border-edge/[0.06] divide-y divide-edge/[0.05] bg-ink-850">
               {g.commits.map((c) => (
                 <div key={c.sha} className="flex items-center gap-3 px-3.5 py-2.5">
                   <span className="font-mono text-[11px] text-acc-300 shrink-0">{c.sha}</span>
@@ -627,7 +627,7 @@ function GitTab({ projectId, onImported }: { projectId: string; onImported: () =
         <section className="space-y-6">
           <div>
             <Heading icon={UploadCloud} title="Push to a remote" sub="GitHub, GitLab or any Git server over HTTPS." />
-            <div className="space-y-2.5 rounded-xl border border-white/[0.06] bg-ink-850 p-3.5">
+            <div className="space-y-2.5 rounded-xl border border-edge/[0.06] bg-ink-850 p-3.5">
               <input className="field" placeholder="https://github.com/you/repo.git" value={url} onChange={(e) => setUrl(e.target.value)} />
               <div className="grid grid-cols-[110px_1fr] gap-2">
                 <input className="field font-mono !text-[12px]" placeholder="main" value={branch} onChange={(e) => setBranch(e.target.value)} />
@@ -658,7 +658,7 @@ function GitTab({ projectId, onImported }: { projectId: string; onImported: () =
           </div>
           <div>
             <Heading icon={GitBranch} title="Import a repository" sub="Bring an existing codebase in, then improve it from any chat in this project." />
-            <div className="space-y-2.5 rounded-xl border border-white/[0.06] bg-ink-850 p-3.5">
+            <div className="space-y-2.5 rounded-xl border border-edge/[0.06] bg-ink-850 p-3.5">
               <input className="field" placeholder="https://github.com/owner/repo.git" value={imp.url} onChange={(e) => setImp({ ...imp, url: e.target.value })} />
               <div className="grid grid-cols-[110px_1fr] gap-2">
                 <input className="field font-mono !text-[12px]" placeholder="branch" value={imp.branch} onChange={(e) => setImp({ ...imp, branch: e.target.value })} />

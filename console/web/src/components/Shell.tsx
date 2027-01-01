@@ -38,7 +38,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const connected = providers.filter((p) => !p.builtin).length;
   return (
     <div className="h-full flex">
-      <aside className="w-[220px] shrink-0 h-full flex flex-col border-r border-white/[0.05] bg-ink-900">
+      <aside className="w-[220px] shrink-0 h-full flex flex-col border-r border-edge/[0.05] bg-ink-900">
         <div className="h-14 flex items-center px-4">
           <Logo />
         </div>
@@ -51,7 +51,7 @@ export function Shell({ children }: { children: ReactNode }) {
               className={({ isActive }) =>
                 clsx(
                   'flex items-center gap-2.5 h-8.5 px-2.5 rounded-lg text-[13px] font-medium transition',
-                  isActive ? 'bg-white/[0.07] text-ink-50' : 'text-ink-300 hover:text-ink-100 hover:bg-white/[0.03]',
+                  isActive ? 'bg-edge/[0.07] text-ink-50' : 'text-ink-300 hover:text-ink-100 hover:bg-edge/[0.03]',
                 )
               }
             >
@@ -70,7 +70,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <div className="text-[11.5px] text-ink-300 mt-1 leading-snug">You're on the simulated Sandbox. {user?.org ? 'Add a provider with an API key' : 'Connect a subscription (Claude Code, Codex, Gemini…) or an API key'} to run real agents.</div>
             </button>
           )}
-          <div className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-white/[0.03] group">
+          <div className="flex items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-edge/[0.03] group">
             <button onClick={() => nav('/settings')} title="Profile & password" className="size-8 rounded-full bg-gradient-to-br from-acc-300 to-acc-600 grid place-items-center text-[12px] font-semibold text-ink-950 hover:ring-2 hover:ring-acc-300/40 transition">
               {user?.name?.[0]?.toUpperCase()}
             </button>
@@ -102,7 +102,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </button>
           </div>
         )}
-        {viewer && <div className="shrink-0 px-4 py-1.5 bg-white/[0.04] border-b border-white/[0.06] text-[12px] text-ink-300">You can view {user?.org?.name}, but not change it. An admin can give you the member role.</div>}
+        {viewer && <div className="shrink-0 px-4 py-1.5 bg-edge/[0.04] border-b border-edge/[0.06] text-[12px] text-ink-300">You can view {user?.org?.name}, but not change it. An admin can give you the member role.</div>}
         <BudgetNotice />
         <Modal open={changing} onClose={() => setChanging(false)} title="Change password">
           <ChangePassword onDone={() => setChanging(false)} />

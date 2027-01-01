@@ -45,7 +45,7 @@ function Player({ a }: { a: Artifact }) {
 function FileRow({ a, active, onClick }: { a: Artifact; active: boolean; onClick: () => void }) {
   const k = KIND_ICON[a.kind];
   return (
-    <button onClick={onClick} title={a.location} className={`w-full flex items-center gap-1.5 h-[26px] px-2 rounded-md text-[12px] text-left ${active ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]'}`}>
+    <button onClick={onClick} title={a.location} className={`w-full flex items-center gap-1.5 h-[26px] px-2 rounded-md text-[12px] text-left ${active ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-edge/[0.04]'}`}>
       <k.icon className="size-3.5 shrink-0" style={{ color: k.color }} />
       <span className="truncate">{a.name.split('/').at(-1)}</span>
       <span className="ml-auto text-[10px] text-ink-500 shrink-0">{fmtSize(a.size)}</span>
@@ -73,18 +73,18 @@ export function ResultFiles({ runId, text, live, fallbackToRun }: { runId: strin
       <div className="flex items-center gap-1.5 mb-1.5 text-[10.5px] uppercase tracking-[0.12em] text-ink-400">
         {current.id === final?.id ? 'Final file' : 'File'}
         <div className="ml-auto flex items-center gap-0.5 normal-case tracking-normal">
-          <button title="Copy path" onClick={() => navigator.clipboard.writeText(current.location).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+          <button title="Copy path" onClick={() => navigator.clipboard.writeText(current.location).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <Copy className="size-3.5" />
           </button>
-          <button title="Show in folder" onClick={() => revealArtifact(current)} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+          <button title="Show in folder" onClick={() => revealArtifact(current)} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <FolderOpen className="size-3.5" />
           </button>
-          <a title="Download" href={`${current.url}&download=1`} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+          <a title="Download" href={`${current.url}&download=1`} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <Download className="size-3.5" />
           </a>
         </div>
       </div>
-      <div className="rounded-xl bg-ink-900/70 border border-white/[0.05] p-2.5 space-y-2">
+      <div className="rounded-xl bg-ink-900/70 border border-edge/[0.05] p-2.5 space-y-2">
         <Player a={current} />
         <div className="text-[11px] text-ink-400 font-mono truncate" title={current.location}>
           {name} · {fmtSize(current.size)}

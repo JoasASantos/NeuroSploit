@@ -2,6 +2,11 @@
 @import '@xyflow/react/dist/style.css';
 @import '@fontsource-variable/inter';
 @import '@fontsource-variable/jetbrains-mono';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+@import '@fontsource-variable/ibm-plex-sans';
+@import '@fontsource-variable/fira-code';
+@import '@fontsource-variable/source-code-pro';
 
 @theme {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
@@ -32,12 +37,193 @@
   --color-warn: #f0a92e;
   --color-bad: #ff5d5d;
 
+  /* Every hairline and surface wash in the app is an opacity of this. On a
+     dark theme it is white, so a line is drawn in light; on a light theme it
+     is ink, so the same line is drawn in dark. One variable, 500 sites. */
+  --color-edge: #ffffff;
+
   --animate-spin-slow: spin 2.4s linear infinite;
 }
 
 :root {
   color-scheme: dark;
   --dots: rgba(255, 255, 255, 0.055);
+  --sel: #45b4ff44;
+  --scroll: #27303a;
+}
+
+/* ---------- themes ----------
+   A theme overrides tokens only. No component knows which one is on, and
+   switching is one attribute on <html>: no re-render, no second stylesheet.
+   The ink ramp always runs from the body background (950) to the strongest
+   text (50), which is why the light themes look inverted written down. */
+
+html[data-theme='blackout'] {
+  color-scheme: dark;
+  --color-ink-950: #000000;
+  --color-ink-900: #050506;
+  --color-ink-850: #0a0a0b;
+  --color-ink-800: #0e0e10;
+  --color-ink-750: #141416;
+  --color-ink-700: #1a1a1d;
+  --color-ink-650: #202024;
+  --color-ink-600: #28282c;
+  --color-ink-500: #3c3c42;
+  --color-ink-400: #6a6a72;
+  --color-ink-300: #91919a;
+  --color-ink-200: #b8b8c0;
+  --color-ink-100: #e0e0e4;
+  --color-ink-50: #f7f7f8;
+  --color-acc-200: #cfe9fb;
+  --color-acc-300: #9ad3f5;
+  --color-acc-400: #4ab0e8;
+  --color-acc-500: #2496d4;
+  --color-acc-600: #147aae;
+  --dots: rgba(255, 255, 255, 0.04);
+  --sel: #4ab0e844;
+  --scroll: #202024;
+}
+
+html[data-theme='redline'] {
+  color-scheme: dark;
+  --color-ink-950: #0a080c;
+  --color-ink-900: #0e0c11;
+  --color-ink-850: #131118;
+  --color-ink-800: #18161e;
+  --color-ink-750: #1e1b25;
+  --color-ink-700: #25222d;
+  --color-ink-650: #2d2936;
+  --color-ink-600: #373341;
+  --color-ink-500: #4f4a5b;
+  --color-ink-400: #787288;
+  --color-ink-300: #9c96ab;
+  --color-ink-200: #c1bccc;
+  --color-ink-100: #e2dfe8;
+  --color-ink-50: #f5f3f8;
+  --color-acc-200: #ffd6ee;
+  --color-acc-300: #ff9fd8;
+  --color-acc-400: #ff4fb4;
+  --color-acc-500: #e62b95;
+  --color-acc-600: #b51273;
+  --dots: rgba(255, 255, 255, 0.05);
+  --sel: #ff4fb444;
+  --scroll: #2d2936;
+}
+
+html[data-theme='amber'] {
+  color-scheme: dark;
+  --color-ink-950: #0a0805;
+  --color-ink-900: #0f0c08;
+  --color-ink-850: #14100a;
+  --color-ink-800: #19140c;
+  --color-ink-750: #1f1a0f;
+  --color-ink-700: #262015;
+  --color-ink-650: #2e271a;
+  --color-ink-600: #383021;
+  --color-ink-500: #534936;
+  --color-ink-400: #8a7c5e;
+  --color-ink-300: #a89a78;
+  --color-ink-200: #ccc0a0;
+  --color-ink-100: #e8e0c8;
+  --color-ink-50: #faf5e6;
+  --color-acc-200: #ffe9b8;
+  --color-acc-300: #ffd479;
+  --color-acc-400: #ffb52e;
+  --color-acc-500: #e89a0d;
+  --color-acc-600: #b87600;
+  /* The accent took amber, so the warning moves to a paler yellow and the
+     failure moves hotter — three states that still read apart at a glance. */
+  --color-ok: #5fc98e;
+  --color-warn: #ffe9a3;
+  --color-bad: #ff5f56;
+  --dots: rgba(255, 220, 150, 0.05);
+  --sel: #ffb52e3d;
+  --scroll: #2e271a;
+}
+
+html[data-theme='daylight'] {
+  color-scheme: light;
+  --color-ink-950: #f4f7fa;
+  --color-ink-900: #eef3f7;
+  --color-ink-850: #ffffff;
+  --color-ink-800: #f9fbfc;
+  --color-ink-750: #eef2f6;
+  --color-ink-700: #e2e8ee;
+  --color-ink-650: #d6dee6;
+  --color-ink-600: #c7d1db;
+  --color-ink-500: #9aa8b6;
+  --color-ink-400: #5f6d7c;
+  --color-ink-300: #4a5765;
+  --color-ink-200: #36414e;
+  --color-ink-100: #18212b;
+  --color-ink-50: #0a1118;
+  /* The accent ramp inverts too: 500 is the button, and hover (400) darkens
+     instead of lightening, because on white a lighter hover reads as disabled. */
+  --color-acc-200: #0b3863;
+  --color-acc-300: #0f4a82;
+  --color-acc-400: #155fa6;
+  --color-acc-500: #1b74c9;
+  --color-acc-600: #0d4e8c;
+  --color-ok: #0f8a5f;
+  --color-warn: #9a6508;
+  --color-bad: #c23b2e;
+  --color-edge: #0a1118;
+  --dots: rgba(10, 17, 24, 0.055);
+  --sel: #1b74c936;
+  --scroll: #c7d1db;
+}
+
+html[data-theme='paper'] {
+  color-scheme: light;
+  --color-ink-950: #f7f4ee;
+  --color-ink-900: #f2eee6;
+  --color-ink-850: #fffdf8;
+  --color-ink-800: #faf7f1;
+  --color-ink-750: #f1ece3;
+  --color-ink-700: #e6dfd3;
+  --color-ink-650: #dbd3c5;
+  --color-ink-600: #ccc2b2;
+  --color-ink-500: #a0947f;
+  --color-ink-400: #6b6253;
+  --color-ink-300: #554d41;
+  --color-ink-200: #3e382f;
+  --color-ink-100: #221e18;
+  --color-ink-50: #12100c;
+  --color-acc-200: #0c3733;
+  --color-acc-300: #114a45;
+  --color-acc-400: #176059;
+  --color-acc-500: #1d7a72;
+  --color-acc-600: #0f524c;
+  --color-ok: #1b7f4f;
+  --color-warn: #8a5d06;
+  --color-bad: #b53a2b;
+  --color-edge: #12100c;
+  --dots: rgba(18, 16, 12, 0.055);
+  --sel: #1d7a7233;
+  --scroll: #ccc2b2;
+}
+
+/* ---------- typefaces ---------- */
+html[data-sans='geist'] {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+}
+html[data-sans='plex'] {
+  --font-sans: 'IBM Plex Sans Variable', ui-sans-serif, system-ui, sans-serif;
+}
+html[data-sans='system'] {
+  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+html[data-mono='geist-mono'] {
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+}
+html[data-mono='fira'] {
+  --font-mono: 'Fira Code Variable', ui-monospace, monospace;
+}
+html[data-mono='source'] {
+  --font-mono: 'Source Code Pro Variable', ui-monospace, monospace;
+}
+html[data-mono='system'] {
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 html,
@@ -54,19 +240,19 @@ body {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #27303a transparent;
+  scrollbar-color: var(--scroll) transparent;
 }
 
 ::selection {
-  background: #45b4ff44;
+  background: var(--sel);
 }
 
 /* ---------- primitives ---------- */
 .panel {
-  @apply bg-ink-850 border border-white/[0.07] rounded-lg;
+  @apply bg-ink-850 border border-edge/[0.07] rounded-lg;
 }
 .field {
-  @apply w-full bg-ink-750 border border-white/[0.09] rounded-md px-3 py-2 text-[13px] text-ink-50 placeholder:text-ink-400 outline-none transition;
+  @apply w-full bg-ink-750 border border-edge/[0.09] rounded-md px-3 py-2 text-[13px] text-ink-50 placeholder:text-ink-400 outline-none transition;
 }
 .field:focus {
   @apply border-acc-400/50 ring-2 ring-acc-400/15;
@@ -78,7 +264,7 @@ textarea.field {
   @apply font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-ink-400;
 }
 .kbd {
-  @apply font-mono text-[10px] px-1.5 py-0.5 rounded-sm border border-white/10 bg-white/5 text-ink-300;
+  @apply font-mono text-[10px] px-1.5 py-0.5 rounded-sm border border-edge/10 bg-edge/5 text-ink-300;
 }
 
 /* ---------- React Flow skin ---------- */
@@ -104,10 +290,10 @@ textarea.field {
   color: #8d9cab !important;
 }
 .react-flow__controls {
-  @apply rounded-xl overflow-hidden border border-white/[0.06] shadow-2xl;
+  @apply rounded-xl overflow-hidden border border-edge/[0.06] shadow-2xl;
 }
 .react-flow__minimap {
-  @apply rounded-xl overflow-hidden border border-white/[0.06];
+  @apply rounded-xl overflow-hidden border border-edge/[0.06];
 }
 .react-flow .react-flow__node-input,
 .react-flow .react-flow__node-output,
@@ -287,10 +473,10 @@ textarea.field {
   @apply text-acc-300 underline decoration-acc-400/40 underline-offset-2;
 }
 .md code {
-  @apply font-mono text-[12px] bg-white/[0.06] border border-white/[0.06] rounded px-1 py-px text-acc-200;
+  @apply font-mono text-[12px] bg-edge/[0.06] border border-edge/[0.06] rounded px-1 py-px text-acc-200;
 }
 .md pre {
-  @apply bg-ink-900 border border-white/[0.06] rounded-xl p-3 my-3 overflow-auto max-h-[420px];
+  @apply bg-ink-900 border border-edge/[0.06] rounded-xl p-3 my-3 overflow-auto max-h-[420px];
 }
 .md pre code {
   @apply bg-transparent border-0 p-0 text-ink-200 text-[11.5px];
@@ -301,17 +487,17 @@ textarea.field {
 }
 .md th,
 .md td {
-  @apply border border-white/[0.07] px-2 py-1 text-left align-top min-w-16 max-w-[340px];
+  @apply border border-edge/[0.07] px-2 py-1 text-left align-top min-w-16 max-w-[340px];
   overflow-wrap: break-word;
 }
 .md th {
-  @apply bg-white/[0.03];
+  @apply bg-edge/[0.03];
 }
 .md blockquote {
   @apply border-l-2 border-acc-400/50 pl-3 text-ink-300 my-2;
 }
 .md hr {
-  @apply border-white/10 my-4;
+  @apply border-edge/10 my-4;
 }
 .md > :first-child {
   @apply mt-0;
@@ -328,7 +514,7 @@ textarea.field {
   @apply text-[16.5px] text-ink-300 mb-8;
 }
 .md.docs h2 {
-  @apply text-[21px] mt-12 mb-3 pb-2 border-b border-white/[0.06];
+  @apply text-[21px] mt-12 mb-3 pb-2 border-b border-edge/[0.06];
 }
 .md.docs h3 {
   @apply text-[16.5px] mt-8 mb-2;

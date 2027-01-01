@@ -71,7 +71,7 @@ export function Logo({ name, fallbackColor = '#8d9cab', className, title }: { na
  */
 export function McpLogo({ logo, icon, name, color = '#45b4ff', size = 28 }: { logo?: string | null; icon?: string; name: string; color?: string; size?: number }) {
   const box = { width: size, height: size, background: color + '1f' };
-  const cls = 'rounded-lg grid place-items-center border border-white/[0.06] shrink-0 overflow-hidden';
+  const cls = 'rounded-lg grid place-items-center border border-edge/[0.06] shrink-0 overflow-hidden';
   if (logo) return <span className={cls} style={{ width: size, height: size, background: '#ffffff0d' }}><img src={logo} alt="" className="size-full object-contain" /></span>;
   if (icon && LOGOS[icon]) return <span className={clsx(cls, 'text-ink-50')} style={box}><Logo name={icon} className="!size-[55%]" /></span>;
   return (

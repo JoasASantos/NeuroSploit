@@ -70,7 +70,7 @@ export function WorkflowsPage() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.04 }}
                 onClick={() => create(t)}
-                className="flex flex-col items-start justify-start text-left rounded-xl border border-white/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-acc-400/25 p-4 transition group"
+                className="flex flex-col items-start justify-start text-left rounded-xl border border-edge/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-acc-400/25 p-4 transition group"
               >
                 <div className="size-8 rounded-lg bg-acc-400/10 grid place-items-center mb-3 group-hover:bg-acc-400/20 transition">
                   <I className="size-4 text-acc-300" />
@@ -85,7 +85,7 @@ export function WorkflowsPage() {
         <div className="flex items-center mb-3">
           <div className="label">Your workflows</div>
           {patches > 0 && (
-            <button onClick={() => setShowPatches((v) => !v)} className={clsx('ml-auto h-7 px-2.5 rounded-md text-[11.5px] transition', showPatches ? 'bg-acc-400/15 text-acc-200' : 'text-ink-400 hover:text-ink-100 hover:bg-white/[0.05]')} title="One-off workflows that changed a project from a chat follow-up">
+            <button onClick={() => setShowPatches((v) => !v)} className={clsx('ml-auto h-7 px-2.5 rounded-md text-[11.5px] transition', showPatches ? 'bg-acc-400/15 text-acc-200' : 'text-ink-400 hover:text-ink-100 hover:bg-edge/[0.05]')} title="One-off workflows that changed a project from a chat follow-up">
               {showPatches ? 'Hide' : 'Show'} {patches} patch workflow{patches === 1 ? '' : 's'}
             </button>
           )}
@@ -139,9 +139,9 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
   const TI = w.trigger?.mode === 'schedule' ? CalendarClock : w.trigger?.mode === 'webhook' ? Webhook : Zap;
   const spaces = useCopyTargets();
   return (
-    <div onClick={onOpen} className="group rounded-xl border border-white/[0.06] bg-ink-850 hover:border-white/[0.12] transition cursor-pointer overflow-hidden">
+    <div onClick={onOpen} className="group rounded-xl border border-edge/[0.06] bg-ink-850 hover:border-edge/[0.12] transition cursor-pointer overflow-hidden">
       <MiniGraph preview={w.preview} />
-      <div className="p-4 border-t border-white/[0.05]">
+      <div className="p-4 border-t border-edge/[0.05]">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <div className="text-[14px] font-medium text-ink-50 truncate">{w.name}</div>
@@ -151,7 +151,7 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
             align="right"
             width={170}
             trigger={() => (
-              <button className="size-7 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-white/5">
+              <button className="size-7 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-edge/5">
                 <MoreHorizontal className="size-4" />
               </button>
             )}
@@ -159,7 +159,7 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
             {(close) => (
               <div className="p-1">
                 <button
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-white/5"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-edge/5"
                   onClick={async () => {
                     close();
                     await api.post(`/workflows/${w.id}/duplicate`);
@@ -169,7 +169,7 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
                   <Copy className="size-3.5" /> Duplicate
                 </button>
                 <button
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-white/5"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-edge/5"
                   onClick={() => {
                     close();
                     exportWorkflowFile(w.id);
@@ -178,7 +178,7 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
                   <Download className="size-3.5" /> Export file
                 </button>
                 <button
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-white/5"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-edge/5"
                   onClick={() => {
                     close();
                     copyWorkflowFile(w.id);
@@ -189,7 +189,7 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
                 {spaces.map((s) => (
                   <button
                     key={s.id}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-white/5 text-left"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-edge/5 text-left"
                     onClick={() => {
                       close();
                       copyToSpace('workflow', w.id, s);
@@ -213,7 +213,7 @@ function WorkflowCard({ w, onOpen, onChange }: { w: WorkflowSummary; onOpen: () 
           </Popover>
         </div>
         <div className="flex items-center gap-2 mt-3 text-[11px] text-ink-400">
-          <span className="inline-flex items-center gap-1 rounded-md bg-white/[0.04] px-1.5 py-0.5 capitalize">
+          <span className="inline-flex items-center gap-1 rounded-md bg-edge/[0.04] px-1.5 py-0.5 capitalize">
             <TI className="size-3" /> {w.trigger?.mode || 'manual'}
           </span>
           {w.lastRun && <StatusBadge status={w.lastRun.status} />}

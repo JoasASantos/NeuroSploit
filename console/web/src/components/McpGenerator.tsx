@@ -156,9 +156,9 @@ export function McpGenerator({ hostExec, onClose, onAdded }: { hostExec: boolean
             </div>
             <Button size="sm" variant="ghost" onClick={() => pick(shown.map((o) => o.name), !allShown)}>{allShown ? 'Clear' : 'Choose'} {filter.trim() ? 'these' : 'all'}</Button>
           </div>
-          <div className="max-h-[46vh] overflow-auto divide-y divide-white/[0.05]">
+          <div className="max-h-[46vh] overflow-auto divide-y divide-edge/[0.05]">
             {shown.slice(0, 300).map((o) => (
-              <label key={o.name} className="flex gap-3 py-2 px-1 cursor-pointer hover:bg-white/[0.02]" title={o.evidence ? `Based on: ${o.evidence}` : undefined}>
+              <label key={o.name} className="flex gap-3 py-2 px-1 cursor-pointer hover:bg-edge/[0.02]" title={o.evidence ? `Based on: ${o.evidence}` : undefined}>
                 <input type="checkbox" className="mt-1 accent-acc-400" checked={chosen.has(o.name)} onChange={(e) => pick([o.name], e.target.checked)} />
                 <span className="min-w-0 flex-1">
                   <span className="flex gap-2 items-baseline">

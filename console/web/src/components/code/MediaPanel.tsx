@@ -42,7 +42,7 @@ export function MediaList({ list, active, onOpen }: { list: Artifact[]; active?:
   if (!list.length) return null;
   return (
     <div className="pb-1">
-      <button onClick={() => setOpen((o) => !o)} className="w-full flex items-center gap-1 h-[24px] px-1.5 text-[12.5px] text-ink-200 hover:bg-white/[0.04]">
+      <button onClick={() => setOpen((o) => !o)} className="w-full flex items-center gap-1 h-[24px] px-1.5 text-[12.5px] text-ink-200 hover:bg-edge/[0.04]">
         {open ? <ChevronDown className="size-3 text-ink-400" /> : <ChevronRight className="size-3 text-ink-400" />}
         <FileVideo className="size-3.5 text-pink-300" />
         <span>Media</span>
@@ -56,7 +56,7 @@ export function MediaList({ list, active, onOpen }: { list: Artifact[]; active?:
               key={a.id}
               onClick={() => onOpen(a)}
               title={a.location}
-              className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 pl-[22px] text-[12.5px] text-left', active === a.id ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]', !a.exists && 'opacity-50 line-through')}
+              className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 pl-[22px] text-[12.5px] text-left', active === a.id ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-edge/[0.04]', !a.exists && 'opacity-50 line-through')}
             >
               <k.icon className="size-3.5 shrink-0" style={{ color: k.color }} />
               <span className="truncate">{a.name}</span>
@@ -72,17 +72,17 @@ export function MediaViewer({ a, onRemove }: { a: Artifact; onRemove: () => void
   const [confirm, setConfirm] = useState(false);
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="h-8 flex items-center gap-2 px-3 border-b border-white/[0.05] text-[11.5px] text-ink-400 shrink-0">
+      <div className="h-8 flex items-center gap-2 px-3 border-b border-edge/[0.05] text-[11.5px] text-ink-400 shrink-0">
         <span className="font-mono truncate" title={a.location}>{a.location}</span>
         <span className="shrink-0">· {fmtSize(a.size)} · {a.mime}</span>
         <div className="ml-auto flex items-center gap-0.5">
-          <button title="Copy path" onClick={() => navigator.clipboard.writeText(a.location).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+          <button title="Copy path" onClick={() => navigator.clipboard.writeText(a.location).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <Copy className="size-3.5" />
           </button>
-          <button title="Show in folder" onClick={() => revealArtifact(a)} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+          <button title="Show in folder" onClick={() => revealArtifact(a)} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <FolderOpen className="size-3.5" />
           </button>
-          <a title="Download" href={`${a.url}&download=1`} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+          <a title="Download" href={`${a.url}&download=1`} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <Download className="size-3.5" />
           </a>
           {confirm ? (
@@ -90,7 +90,7 @@ export function MediaViewer({ a, onRemove }: { a: Artifact; onRemove: () => void
               Remove from list?
             </button>
           ) : (
-            <button title="Remove from list" onClick={() => setConfirm(true)} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+            <button title="Remove from list" onClick={() => setConfirm(true)} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
               <Trash2 className="size-3.5" />
             </button>
           )}

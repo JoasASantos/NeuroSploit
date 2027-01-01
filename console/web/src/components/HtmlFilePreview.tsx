@@ -21,11 +21,11 @@ export function HtmlFilePreview({ src, className, toolbar = true }: { src: strin
   }, []);
   const W = 1920, H = 1080;
   const scale = size.w && size.h ? Math.min(size.w / W, size.h / H) : 0;
-  const btn = (on: boolean) => clsx('h-6 px-2 rounded inline-flex items-center gap-1 text-[11px]', on ? 'bg-acc-400/15 text-acc-200' : 'text-ink-300 hover:bg-white/[0.06]');
+  const btn = (on: boolean) => clsx('h-6 px-2 rounded inline-flex items-center gap-1 text-[11px]', on ? 'bg-acc-400/15 text-acc-200' : 'text-ink-300 hover:bg-edge/[0.06]');
   return (
     <div className={clsx('h-full flex flex-col min-h-0', className)}>
       {toolbar && (
-        <div className="h-8 flex items-center gap-1 px-2 border-b border-white/[0.05] shrink-0">
+        <div className="h-8 flex items-center gap-1 px-2 border-b border-edge/[0.05] shrink-0">
           <button className={btn(mode === 'fit')} onClick={() => setMode('fit')} title="Lay out at 1920×1080 and scale to fit (videos, slides, diagrams)">
             <Scan className="size-3.5" /> Fit 1920×1080
           </button>

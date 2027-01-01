@@ -23,7 +23,7 @@ export function NodeDetails({ node, run, runId, onClose, onPreview, focusWorkerI
           animate={{ x: 0, opacity: 1 }}
           exit={{ x: 24, opacity: 0 }}
           transition={{ type: 'spring', stiffness: 420, damping: 36 }}
-          className="absolute top-3 right-3 bottom-3 z-20 w-[min(460px,calc(100%-24px))] rounded-xl border border-white/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-[0_24px_80px_-20px_rgba(0,0,0,.9)] flex flex-col min-h-0"
+          className="absolute top-3 right-3 bottom-3 z-20 w-[min(460px,calc(100%-24px))] rounded-xl border border-edge/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-[0_24px_80px_-20px_rgba(0,0,0,.9)] flex flex-col min-h-0"
           onClick={(e) => e.stopPropagation()}
         >
           {node.type === 'agent' && runId && run && ['running', 'waiting', 'failed', 'cancelled'].includes(run.status) && !['running', 'done'].includes(run.nodes[node.id]?.status || '') && (
@@ -52,8 +52,8 @@ function Body({ node, st, run, runId, onClose, onPreview, focusWorkerId }: { nod
 
   return (
     <>
-      <div className="flex items-start gap-3 px-4 pt-4 pb-3 border-b border-white/[0.06] shrink-0">
-        <span className="size-9 rounded-xl grid place-items-center border border-white/[0.06]" style={{ background: meta.color + '18' }}>
+      <div className="flex items-start gap-3 px-4 pt-4 pb-3 border-b border-edge/[0.06] shrink-0">
+        <span className="size-9 rounded-xl grid place-items-center border border-edge/[0.06]" style={{ background: meta.color + '18' }}>
           <Icon className="size-4" style={{ color: meta.color }} />
         </span>
         <div className="min-w-0 flex-1">
@@ -70,7 +70,7 @@ function Body({ node, st, run, runId, onClose, onPreview, focusWorkerId }: { nod
             )}
           </div>
         </div>
-        <button onClick={onClose} className="size-7 grid place-items-center rounded-lg text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+        <button onClick={onClose} className="size-7 grid place-items-center rounded-lg text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
           <X className="size-4" />
         </button>
       </div>
@@ -121,7 +121,7 @@ function Body({ node, st, run, runId, onClose, onPreview, focusWorkerId }: { nod
                     <Globe className="size-3" /> Preview
                   </button>
                 )}
-                <button onClick={() => copy(text)} className="h-6 px-2 rounded-md text-[11px] text-ink-300 hover:text-ink-50 hover:bg-white/[0.06] inline-flex items-center gap-1">
+                <button onClick={() => copy(text)} className="h-6 px-2 rounded-md text-[11px] text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06] inline-flex items-center gap-1">
                   <Copy className="size-3" /> Copy
                 </button>
               </div>
@@ -129,7 +129,7 @@ function Body({ node, st, run, runId, onClose, onPreview, focusWorkerId }: { nod
           }
         >
           {text ? (
-            <div className="rounded-xl bg-ink-900/70 border border-white/[0.05] px-3.5 py-3 max-h-none">
+            <div className="rounded-xl bg-ink-900/70 border border-edge/[0.05] px-3.5 py-3 max-h-none">
               <Markdown className={clsx('!text-[12.5px]', st?.status === 'running' && 'caret')}>{text}</Markdown>
             </div>
           ) : (
@@ -185,14 +185,14 @@ function Section({ title, right, icon, children }: { title: string; right?: Reac
 }
 
 function Chip({ children }: { children: React.ReactNode }) {
-  return <span className="inline-flex items-center gap-1 rounded-md bg-white/[0.05] border border-white/[0.05] px-1.5 py-0.5 text-[10.5px] font-mono text-ink-300">{children}</span>;
+  return <span className="inline-flex items-center gap-1 rounded-md bg-edge/[0.05] border border-edge/[0.05] px-1.5 py-0.5 text-[10.5px] font-mono text-ink-300">{children}</span>;
 }
 
 function Collapsible({ title, icon, status, meta, defaultOpen, children }: { title: string; icon?: React.ReactNode; status?: string; meta?: string; defaultOpen?: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(defaultOpen ?? false);
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-ink-800/50 overflow-hidden">
-      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/[0.02]">
+    <div className="rounded-xl border border-edge/[0.06] bg-ink-800/50 overflow-hidden">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-edge/[0.02]">
         {open ? <ChevronDown className="size-3 text-ink-400" /> : <ChevronRight className="size-3 text-ink-400" />}
         {icon}
         <span className="text-[12.5px] text-ink-100 truncate">{title}</span>
@@ -200,7 +200,7 @@ function Collapsible({ title, icon, status, meta, defaultOpen, children }: { tit
         {status === 'error' && <X className="size-3 text-bad shrink-0" />}
         <span className="ml-auto font-mono text-[10.5px] text-ink-400 truncate max-w-[200px]">{meta}</span>
       </button>
-      {open && <div className="px-3 pb-3 pt-1 border-t border-white/[0.04]">{children}</div>}
+      {open && <div className="px-3 pb-3 pt-1 border-t border-edge/[0.04]">{children}</div>}
     </div>
   );
 }
@@ -264,10 +264,10 @@ function RedoStep({ node, runId }: { node: GraphNode; runId: string }) {
             {node.type === 'agent' && <input className="mt-1 w-full rounded bg-ink-800 px-2 py-1" maxLength={2000} value={guidance} onChange={e => setGuidance(e.target.value)} placeholder="Optional instructions" />}
           </div>
           <button disabled={busy} onClick={go} className="h-7 px-2.5 rounded-md text-[12px] bg-acc-400/20 text-acc-100 hover:bg-acc-400/30">Redo</button>
-          <button onClick={() => setConfirm(false)} className="h-7 px-2.5 rounded-md text-[12px] text-ink-300 hover:bg-white/[0.06]">Cancel</button>
+          <button onClick={() => setConfirm(false)} className="h-7 px-2.5 rounded-md text-[12px] text-ink-300 hover:bg-edge/[0.06]">Cancel</button>
         </>
       ) : (
-        <button onClick={() => setConfirm(true)} className="h-7 px-2.5 rounded-md text-[12px] border border-white/[0.08] text-ink-200 hover:bg-white/[0.06]">Redo from this step</button>
+        <button onClick={() => setConfirm(true)} className="h-7 px-2.5 rounded-md text-[12px] border border-edge/[0.08] text-ink-200 hover:bg-edge/[0.06]">Redo from this step</button>
       )}
     </div>
   );

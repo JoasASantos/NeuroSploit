@@ -49,7 +49,7 @@ export function Inspector({
 
   return (
     <div className="h-full flex flex-col">
-      <div className="h-12 shrink-0 flex items-center gap-2 px-4 border-b border-white/[0.06]">
+      <div className="h-12 shrink-0 flex items-center gap-2 px-4 border-b border-edge/[0.06]">
         <span className="size-6 rounded-md grid place-items-center" style={{ background: meta.color + '22' }}>
           <meta.icon className="size-3.5" style={{ color: meta.color }} />
         </span>
@@ -86,7 +86,7 @@ export function Inspector({
               />
             </Field>
             {d.mode === 'schedule' && (
-              <div className="space-y-3 rounded-xl border border-white/[0.06] p-3">
+              <div className="space-y-3 rounded-xl border border-edge/[0.06] p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[12.5px] text-ink-200">Enabled</span>
                   <Toggle checked={d.enabled !== false} onChange={(v) => onChange({ enabled: v })} />
@@ -96,7 +96,7 @@ export function Inspector({
               </div>
             )}
             {d.mode === 'event' && (
-              <div className="space-y-3 rounded-xl border border-white/[0.06] p-3">
+              <div className="space-y-3 rounded-xl border border-edge/[0.06] p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[12.5px] text-ink-200">Watching</span>
                   <Toggle checked={d.enabled !== false} onChange={(v) => onChange({ enabled: v })} />
@@ -132,7 +132,7 @@ export function Inspector({
               <Field label="Always allowed actions" hint="these run without asking">
                 <div className="flex flex-wrap gap-1.5">
                   {d.allowActions.map((a: string) => (
-                    <button key={a} title="Ask again for this action" onClick={() => onChange({ allowActions: d.allowActions.filter((x: string) => x !== a) })} className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] px-2 py-1 text-[11px] font-mono text-ink-200 hover:text-bad">
+                    <button key={a} title="Ask again for this action" onClick={() => onChange({ allowActions: d.allowActions.filter((x: string) => x !== a) })} className="inline-flex items-center gap-1 rounded-md border border-edge/[0.08] px-2 py-1 text-[11px] font-mono text-ink-200 hover:text-bad">
                       {a} <X className="size-3" />
                     </button>
                   ))}
@@ -186,7 +186,7 @@ export function Inspector({
                         key={k.id}
                         title={k.description}
                         onClick={() => onChange({ skills: on ? d.skills.filter((x: string) => x !== k.name) : [...(d.skills || []), k.name] })}
-                        className={clsx('inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] font-mono transition', on ? 'text-ink-50' : 'border-white/[0.06] text-ink-300 hover:text-ink-100')}
+                        className={clsx('inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] font-mono transition', on ? 'text-ink-50' : 'border-edge/[0.06] text-ink-300 hover:text-ink-100')}
                         style={on ? { borderColor: k.color + '66', background: k.color + '18' } : undefined}
                       >
                         <Sparkles className="size-3" style={{ color: k.color }} /> /{k.name}
@@ -224,7 +224,7 @@ export function Inspector({
               {(d.workers || []).map((w: any, i: number) => {
                 const upd = (p: any) => onChange({ workers: d.workers.map((x: any, j: number) => (j === i ? { ...x, ...p } : x)) });
                 return (
-                  <div key={w.id} className="rounded-xl border border-white/[0.06] bg-ink-800/60 p-2.5 space-y-2">
+                  <div key={w.id} className="rounded-xl border border-edge/[0.06] bg-ink-800/60 p-2.5 space-y-2">
                     <div className="flex gap-1.5">
                       <input className="field !py-1.5" value={w.name} onChange={(e) => upd({ name: e.target.value })} placeholder="Worker name" />
                       <IconButton onClick={() => onChange({ workers: d.workers.filter((_: any, j: number) => j !== i) })}>
@@ -249,7 +249,7 @@ export function Inspector({
                 <option value="high">High — hard reasoning, final results</option>
               </select>
             </Field>
-            <div className="rounded-xl border border-white/[0.06] p-3 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2.5">
+            <div className="rounded-xl border border-edge/[0.06] p-3 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2.5">
               <div>
                 <div className="text-[12px] text-ink-200">Deep work</div>
                 <div className="text-[11px] text-ink-400">Works in rounds until two bring nothing new. Every finding is checked independently. Uses much more time and tokens: set Run limits on the trigger.</div>
@@ -262,7 +262,7 @@ export function Inspector({
                 </>
               )}
             </div>
-            <details className="rounded-xl border border-white/[0.06] p-3">
+            <details className="rounded-xl border border-edge/[0.06] p-3">
               <summary className="text-[12px] text-ink-300 cursor-pointer">Advanced</summary>
               <div className="grid grid-cols-3 gap-2 mt-3">
                 <Field label="Temperature">
@@ -279,7 +279,7 @@ export function Inspector({
                 </Field>
               </div>
               <div className="text-[11px] text-ink-400 mt-2">Temperature is ignored by models that don't support it.</div>
-              <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2.5 mt-4 pt-3 border-t border-white/[0.05]">
+              <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2.5 mt-4 pt-3 border-t border-edge/[0.05]">
                 <div>
                   <div className="text-[12px] text-ink-200">Retries on failure</div>
                   <div className="text-[11px] text-ink-400">Another attempt after 5s, then 20s, for errors that may not repeat.</div>
@@ -418,7 +418,7 @@ function RunLimits({ value, onChange }: { value?: Limits; onChange: (v: Limits |
           { label: '3 h · 10M', m: 180, t: 10_000_000 },
           { label: '6 h · 25M', m: 360, t: 25_000_000 },
         ].map((p) => (
-          <button key={p.label} onClick={() => onChange({ ...v, maxMinutes: p.m, maxTokens: p.t })} className="h-6 px-2 rounded-md border border-white/[0.08] text-[11px] text-ink-300 hover:text-ink-100">
+          <button key={p.label} onClick={() => onChange({ ...v, maxMinutes: p.m, maxTokens: p.t })} className="h-6 px-2 rounded-md border border-edge/[0.08] text-[11px] text-ink-300 hover:text-ink-100">
             {p.label}
           </button>
         ))}

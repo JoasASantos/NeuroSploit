@@ -93,7 +93,7 @@ export function TerminalTab({ runId, visible }: { runId: string; visible: boolea
 
   return (
     <div className="h-full flex flex-col min-h-0 bg-[#0b0b0d]">
-      <div className="h-8 shrink-0 flex items-center gap-2 px-3 border-b border-white/[0.05] text-[11.5px] text-ink-400">
+      <div className="h-8 shrink-0 flex items-center gap-2 px-3 border-b border-edge/[0.05] text-[11.5px] text-ink-400">
         <span className={`size-1.5 rounded-full ${state === 'open' ? 'bg-ok' : state === 'connecting' ? 'bg-warn animate-pulse' : 'bg-ink-500'}`} />
         <span className="font-mono truncate text-ink-300" title={cwd ? `${cwd.dir} (${cwd.why})` : undefined}>
           {cwd ? cwd.dir : 'Connecting…'}
@@ -101,11 +101,11 @@ export function TerminalTab({ runId, visible }: { runId: string; visible: boolea
         {cwd && <span className="shrink-0 text-ink-500">· {cwd.why}</span>}
         <div className="ml-auto flex items-center gap-0.5">
           {cwd && (
-            <button title="Copy folder path" onClick={() => navigator.clipboard.writeText(cwd.dir).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded hover:text-ink-50 hover:bg-white/[0.06]">
+            <button title="Copy folder path" onClick={() => navigator.clipboard.writeText(cwd.dir).then(() => toast('Path copied', 'ok'))} className="size-6 grid place-items-center rounded hover:text-ink-50 hover:bg-edge/[0.06]">
               <Copy className="size-3.5" />
             </button>
           )}
-          <button title="New terminal" onClick={() => setSession((s) => s + 1)} className="size-6 grid place-items-center rounded hover:text-ink-50 hover:bg-white/[0.06]">
+          <button title="New terminal" onClick={() => setSession((s) => s + 1)} className="size-6 grid place-items-center rounded hover:text-ink-50 hover:bg-edge/[0.06]">
             <RotateCcw className="size-3.5" />
           </button>
         </div>

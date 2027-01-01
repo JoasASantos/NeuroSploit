@@ -110,7 +110,7 @@ export function OffensiveRules({ only }: { only: 'engagement' | 'proof' | 'toolb
           <Toggle checked={r.localTools} onChange={(v) => save({ localTools: v }, v ? 'The toolbox runs here' : 'Local tools are off for this space')} />
         </Row>
         {!hostExec && (
-          <div className="flex gap-2.5 rounded-md border border-white/[0.08] bg-ink-800/60 px-3 py-2.5">
+          <div className="flex gap-2.5 rounded-md border border-edge/[0.08] bg-ink-800/60 px-3 py-2.5">
             <AlertTriangle className="size-3.5 text-ink-300 shrink-0 mt-0.5" />
             <div className="text-[11.5px] text-ink-300 leading-snug">
               This instance does not let this account run programs on the host, so the setting above changes

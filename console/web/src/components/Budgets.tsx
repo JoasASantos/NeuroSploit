@@ -81,7 +81,7 @@ export function Budgets() {
                 <IconButton title="Remove" className="hover:!text-bad" onClick={() => api.del<Reply>(`/budgets/${b.id}`).then(done).catch((e) => toast(e.message, 'error'))}><Trash2 className="size-3.5" /></IconButton>
               </span>
             </div>
-            <div className="h-1.5 rounded-full bg-white/[0.05] overflow-hidden mt-1">
+            <div className="h-1.5 rounded-full bg-edge/[0.05] overflow-hidden mt-1">
               <div className={clsx('h-full rounded-full', b.used >= 1 ? 'bg-bad' : b.used >= 0.8 ? 'bg-warn' : 'bg-acc-400')} style={{ width: `${Math.min(100, b.used * 100)}%` }} />
             </div>
           </div>
@@ -90,7 +90,7 @@ export function Budgets() {
       {spenders.length > 0 && (
         <table className="w-full text-[12.5px] mt-5">
           <thead>
-            <tr className="text-left text-ink-400 border-b border-white/[0.05]">
+            <tr className="text-left text-ink-400 border-b border-edge/[0.05]">
               <th className="font-medium py-1.5">This month, by project</th>
               <th className="font-medium py-1.5 text-right">Tokens</th>
               <th className="font-medium py-1.5 text-right">Billed by API</th>
@@ -99,7 +99,7 @@ export function Budgets() {
           </thead>
           <tbody>
             {spenders.map((p) => (
-              <tr key={p.id || 'none'} className="border-b border-white/[0.03] last:border-0">
+              <tr key={p.id || 'none'} className="border-b border-edge/[0.03] last:border-0">
                 <td className="py-1.5 text-ink-100">{p.name || (p.id ? 'Deleted project' : 'No project')}</td>
                 <td className="text-right font-mono text-ink-300">{fmtTokens(p.tokens)}</td>
                 <td className="text-right font-mono text-ink-200">{money(p.billed || 0)}</td>

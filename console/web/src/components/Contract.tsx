@@ -65,7 +65,7 @@ function Shots({ ids, shots, onOpen }: { ids: string[]; shots: Map<string, Pictu
         const label = p.name.replace(/\.png$/, '').replace(/-/g, ' ');
         return (
           <button key={p.id} type="button" onClick={() => onOpen(p)} aria-label={`Open the screenshot: ${label}`} className="group w-28 text-left">
-            <img src={p.url} alt="" loading="lazy" className="h-[70px] w-28 rounded-md border border-white/[0.1] bg-white object-cover object-top group-hover:border-acc-300" />
+            <img src={p.url} alt="" loading="lazy" className="h-[70px] w-28 rounded-md border border-edge/[0.1] bg-white object-cover object-top group-hover:border-acc-300" />
             <span className="mt-1 block truncate text-[11px] text-ink-400">{label}</span>
           </button>
         );
@@ -84,7 +84,7 @@ const APP_LINE = {
 /** What happened when the app was opened. */
 function AppPanel({ app, shots, onOpen }: { app: NonNullable<RunState['app']>; shots: Map<string, Picture>; onOpen: (p: Picture) => void }) {
   return (
-    <div className="mt-3 rounded-lg border border-white/[0.07] px-3 py-2 text-[12.5px] text-ink-300">
+    <div className="mt-3 rounded-lg border border-edge/[0.07] px-3 py-2 text-[12.5px] text-ink-300">
       <span className={app.status === 'failed' ? 'text-bad' : 'text-ink-100'}>{APP_LINE[app.status]}</span>
       {app.status === 'opened' && !app.errors.length && ' No errors on the page.'}
       {app.why && <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] text-ink-300">{app.why}</pre>}
@@ -120,21 +120,21 @@ export function DeliveryTab({ run, graph, onOpenFiles }: { run: RunState; graph:
           {asked && <div className="mt-1.5 max-h-60 overflow-auto rounded-lg bg-ink-800/60 px-3 py-2 whitespace-pre-wrap break-words">{run.input}</div>}
         </div>
       )}
-      {run.tests && <div className="mt-3 rounded-lg border border-white/[0.07] px-3 py-2 text-[12.5px] text-ink-300"><span className="text-ink-100">Tests written before the code. </span>{testsLine(run.tests)}</div>}
+      {run.tests && <div className="mt-3 rounded-lg border border-edge/[0.07] px-3 py-2 text-[12.5px] text-ink-300"><span className="text-ink-100">Tests written before the code. </span>{testsLine(run.tests)}</div>}
       {run.app && <AppPanel app={run.app} shots={shots} onOpen={setOpen} />}
       <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="Filter by result">
         {GROUPS.filter((g) => count(g.key)).map((g) => (
-          <button key={g.key} type="button" aria-pressed={filter === g.key} onClick={() => setOnly(filter === g.key ? null : g.key)} className={clsx('h-8 px-3 rounded-lg border text-[12.5px]', filter === g.key ? 'border-white/20 bg-white/[0.08]' : 'border-white/[0.07] hover:bg-white/[0.04]')}>
+          <button key={g.key} type="button" aria-pressed={filter === g.key} onClick={() => setOnly(filter === g.key ? null : g.key)} className={clsx('h-8 px-3 rounded-lg border text-[12.5px]', filter === g.key ? 'border-edge/20 bg-edge/[0.08]' : 'border-edge/[0.07] hover:bg-edge/[0.04]')}>
             <span className={clsx('font-semibold tabular-nums mr-1.5', g.cls)}>{count(g.key)}</span><span className="text-ink-200">{g.label}</span>
           </button>
         ))}
       </div>
-      <div className="mt-3 rounded-xl border border-white/[0.07] overflow-hidden">
-        <div className="hidden md:grid grid-cols-2 bg-white/[0.02] border-b border-white/[0.06] text-[11.5px] text-ink-400">
+      <div className="mt-3 rounded-xl border border-edge/[0.07] overflow-hidden">
+        <div className="hidden md:grid grid-cols-2 bg-edge/[0.02] border-b border-edge/[0.06] text-[11.5px] text-ink-400">
           <div className="px-4 py-2">Asked</div>
-          <div className="px-4 py-2 border-l border-white/[0.06]">Delivered</div>
+          <div className="px-4 py-2 border-l border-edge/[0.06]">Delivered</div>
         </div>
-        <ul className="divide-y divide-white/[0.06]">
+        <ul className="divide-y divide-edge/[0.06]">
           {rows.map((i) => {
             const g = GROUPS.find((x) => x.key === groupOf(i))!;
             return (
@@ -144,7 +144,7 @@ export function DeliveryTab({ run, graph, onOpenFiles }: { run: RunState; graph:
                   <div className="text-[11.5px] text-ink-400 mt-0.5">{KIND_LABEL[i.kind]}{i.optional ? ' · optional' : ''}</div>
                   {i.criteria.length > 0 && <ul className="mt-1.5 list-disc pl-4 text-[12px] text-ink-300 space-y-0.5">{i.criteria.map((c, k) => <li key={k}>{c}</li>)}</ul>}
                 </div>
-                <div className="min-w-0 px-4 py-3 md:border-l border-white/[0.06]">
+                <div className="min-w-0 px-4 py-3 md:border-l border-edge/[0.06]">
                   <div className={clsx('flex items-center gap-1.5 text-[13px] font-medium', g.cls)}><StatusMark status={i.status} />{i.status === 'checking' ? 'Checking…' : i.status === 'pending' ? 'Checked at the end' : g.label}</div>
                   {i.status === 'met' && i.proof && <div className="mt-1 text-[12px] text-ink-300">{PROOF_TEXT[i.proof]}</div>}
                   {i.missing && <div className="mt-1 text-[12.5px] text-bad break-words">{i.missing}</div>}
@@ -164,7 +164,7 @@ export function DeliveryTab({ run, graph, onOpenFiles }: { run: RunState; graph:
       </div>
       {open && (
         <Modal open onClose={() => setOpen(null)} title={open.name.replace(/\.png$/, '').replace(/-/g, ' ')} width={960}>
-          <img src={open.url} alt={`Screenshot of the app: ${open.name}`} className="mx-auto max-w-full rounded-lg border border-white/[0.08]" />
+          <img src={open.url} alt={`Screenshot of the app: ${open.name}`} className="mx-auto max-w-full rounded-lg border border-edge/[0.08]" />
         </Modal>
       )}
     </div>
@@ -180,11 +180,11 @@ export function ContractPreview({ workflowId, initial, graph, items }: { workflo
   if (!list.length) return null;
   const status = new Map((items || []).map((i) => [i.id, i.status]));
   return (
-    <div className="mt-3 border-t border-white/[0.06] pt-2.5">
+    <div className="mt-3 border-t border-edge/[0.06] pt-2.5">
       <div className="flex items-center text-[11px] text-ink-400">
         You will get
         {workflowId && (
-          <button onClick={() => setEditing(true)} className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-ink-100 hover:bg-white/[0.05]">
+          <button onClick={() => setEditing(true)} className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:text-ink-100 hover:bg-edge/[0.05]">
             <Pencil className="size-3" /> Edit
           </button>
         )}
@@ -232,10 +232,10 @@ export function ContractEditor({ items, onChange, graph }: { items: Deliverable[
     <div className="space-y-3">
       <p className="text-[12px] text-ink-400">Each item is checked at the end of the run. If one is missing, its step gets another try; if it still is, the run is not marked as completed.</p>
       {items.map((d) => (
-        <div key={d.id} className="rounded-xl border border-white/[0.07] bg-ink-800/40 p-3 space-y-2">
+        <div key={d.id} className="rounded-xl border border-edge/[0.07] bg-ink-800/40 p-3 space-y-2">
           <div className="flex gap-2">
             <input className="field flex-1 min-w-0" value={d.title} placeholder="What you will receive" aria-label="Deliverable" onChange={(e) => set(d.id, { title: e.target.value })} />
-            <button title="Remove this item" onClick={() => onChange(items.filter((x) => x.id !== d.id))} className="size-9 grid place-items-center rounded-lg text-ink-400 hover:text-bad hover:bg-white/[0.05] shrink-0"><Trash2 className="size-3.5" /></button>
+            <button title="Remove this item" onClick={() => onChange(items.filter((x) => x.id !== d.id))} className="size-9 grid place-items-center rounded-lg text-ink-400 hover:text-bad hover:bg-edge/[0.05] shrink-0"><Trash2 className="size-3.5" /></button>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-[11px] text-ink-400">

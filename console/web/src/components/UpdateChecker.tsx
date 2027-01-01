@@ -189,7 +189,7 @@ export function UpdateChecker() {
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={handleSnooze} />
 
       {/* modal */}
-      <div className="relative w-[460px] rounded-xl border border-white/[0.08] bg-[#13131a] shadow-2xl shadow-black/50 overflow-hidden animate-in fade-in zoom-in-95 duration-300">
+      <div className="relative w-[460px] rounded-xl border border-edge/[0.08] bg-[#13131a] shadow-2xl shadow-black/50 overflow-hidden animate-in fade-in zoom-in-95 duration-300">
         {/* glow header */}
         <div className="relative overflow-hidden px-7 pt-7 pb-5">
           <div className="absolute -top-20 -right-20 size-40 rounded-full bg-acc-500/20 blur-3xl" />
@@ -197,7 +197,7 @@ export function UpdateChecker() {
 
           <button
             onClick={handleSnooze}
-            className="absolute top-4 right-4 size-8 grid place-items-center rounded-lg text-ink-400 hover:text-ink-100 hover:bg-white/[0.06] transition"
+            className="absolute top-4 right-4 size-8 grid place-items-center rounded-lg text-ink-400 hover:text-ink-100 hover:bg-edge/[0.06] transition"
           >
             <X className="size-4" />
           </button>
@@ -214,7 +214,7 @@ export function UpdateChecker() {
 
           {/* version badge */}
           <div className="relative flex items-center gap-3">
-            <div className="flex items-center gap-2 rounded-lg bg-white/[0.04] border border-white/[0.06] px-3 py-1.5">
+            <div className="flex items-center gap-2 rounded-lg bg-edge/[0.04] border border-edge/[0.06] px-3 py-1.5">
               <span className="text-[12px] text-ink-400">Current</span>
               <span className="text-[13px] font-mono font-medium text-ink-200">v{update.current}</span>
               {update.current === update.latest.version && !!update.behindBy && <span className="text-[11px] text-ink-500">{update.behindBy} commit{update.behindBy > 1 ? 's' : ''} behind</span>}
@@ -256,7 +256,7 @@ export function UpdateChecker() {
         )}
 
         {/* actions */}
-        <div className="border-t border-white/[0.06] px-7 py-4 flex items-center gap-3">
+        <div className="border-t border-edge/[0.06] px-7 py-4 flex items-center gap-3">
           <button
             onClick={handleUpdate}
             disabled={applying || (applyResult?.ok && applyResult.status === 'updated')}
@@ -274,7 +274,7 @@ export function UpdateChecker() {
             <>
               <button
                 onClick={handleSnooze}
-                className="flex items-center justify-center gap-2 h-10 px-5 rounded-xl bg-white/[0.05] hover:bg-white/[0.08] text-ink-200 text-[13px] font-medium transition"
+                className="flex items-center justify-center gap-2 h-10 px-5 rounded-xl bg-edge/[0.05] hover:bg-edge/[0.08] text-ink-200 text-[13px] font-medium transition"
               >
                 <Clock className="size-3.5" />
                 Later
@@ -333,7 +333,7 @@ export function UpdateCheckButton() {
         <button
           onClick={check}
           disabled={checking}
-          className="flex items-center gap-2 h-9 px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-ink-100 text-[13px] font-medium transition disabled:opacity-50"
+          className="flex items-center gap-2 h-9 px-4 rounded-lg bg-edge/[0.06] hover:bg-edge/[0.1] text-ink-100 text-[13px] font-medium transition disabled:opacity-50"
         >
           {checking ? (
             <span className="size-3.5 border-2 border-ink-400 border-t-transparent rounded-full animate-spin" />
@@ -388,7 +388,7 @@ export function UpdateCheckButton() {
                 href={result.latest.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-ink-200 text-[12.5px] font-medium transition"
+                className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-edge/[0.06] hover:bg-edge/[0.1] text-ink-200 text-[12.5px] font-medium transition"
               >
                 <ExternalLink className="size-3.5" />
                 Release Notes

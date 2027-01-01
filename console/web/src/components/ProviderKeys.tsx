@@ -41,7 +41,7 @@ export function ProviderKeys({ p, onChange }: { p: Provider; onChange: () => Pro
     }
   };
   return (
-    <div className="rounded-lg border border-white/[0.06] bg-ink-800/50 px-3 py-2.5 mb-3">
+    <div className="rounded-lg border border-edge/[0.06] bg-ink-800/50 px-3 py-2.5 mb-3">
       <div className="flex items-start gap-4">
         <div className="flex-1">
           <div className="text-[13px] text-ink-100">API keys</div>
@@ -49,7 +49,7 @@ export function ProviderKeys({ p, onChange }: { p: Provider; onChange: () => Pro
         </div>
         {!adding && <Button size="sm" onClick={() => setAdding(true)}>Add key</Button>}
       </div>
-      <div className="mt-2 divide-y divide-white/[0.04]">
+      <div className="mt-2 divide-y divide-edge/[0.04]">
         {keys.map((k) => (
           <div key={k.id} className="flex items-center gap-3 py-1.5 text-[12px]">
             <KeyRound className="size-3.5 text-ink-400 shrink-0" />

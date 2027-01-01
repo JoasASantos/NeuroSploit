@@ -48,7 +48,7 @@ export const FlowEdge = memo(function FlowEdge(p: EdgeProps) {
         <EdgeLabelRenderer>
           <div className="absolute nodrag nopan pointer-events-auto" style={{ transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)` }}>
             {editable && p.selected ? (
-              <button onClick={() => rf.deleteElements({ edges: [{ id: p.id }] })} className="size-6 rounded-full bg-ink-700 border border-white/15 grid place-items-center text-ink-200 hover:text-bad hover:border-bad/40">
+              <button onClick={() => rf.deleteElements({ edges: [{ id: p.id }] })} className="size-6 rounded-full bg-ink-700 border border-edge/15 grid place-items-center text-ink-200 hover:text-bad hover:border-bad/40">
                 <X className="size-3" />
               </button>
             ) : (

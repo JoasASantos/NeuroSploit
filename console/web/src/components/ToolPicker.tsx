@@ -30,7 +30,7 @@ export function ToolPicker({ value, onChange, accent = 'cyan' }: { value: string
         {builtin.map((t) => {
           const TI = toolIcon(t.name);
           return (
-            <button key={t.name} title={t.description} onClick={() => toggle(t.name)} className={clsx('flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px] text-left transition', on(t.name) ? onCls : 'border-white/[0.06] text-ink-300 hover:text-ink-100')}>
+            <button key={t.name} title={t.description} onClick={() => toggle(t.name)} className={clsx('flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px] text-left transition', on(t.name) ? onCls : 'border-edge/[0.06] text-ink-300 hover:text-ink-100')}>
               <TI className="size-3.5 shrink-0" />
               <span className="truncate">{t.label}</span>
               {t.category === 'security' && <span className="ml-auto text-[9px] uppercase text-ink-400">sec</span>}
@@ -44,7 +44,7 @@ export function ToolPicker({ value, onChange, accent = 'cyan' }: { value: string
         <ServerGroup key={s.slug} server={s} value={value} onChange={onChange} onCls={onCls} />
       ))}
       {!servers.length && (
-        <Link to="/mcp" className="flex items-center gap-2 rounded-lg border border-dashed border-white/[0.08] px-2.5 py-2 text-[11.5px] text-ink-400 hover:text-ink-100">
+        <Link to="/mcp" className="flex items-center gap-2 rounded-lg border border-dashed border-edge/[0.08] px-2.5 py-2 text-[11.5px] text-ink-400 hover:text-ink-100">
           <Blocks className="size-3.5" /> Connect MCP servers (HeyGen, GitHub, Notion, local tools…) to give agents more tools
         </Link>
       )}
@@ -74,7 +74,7 @@ function ServerGroup({ server, value, onChange, onCls }: { server: { slug: strin
   const setAll = (v: boolean) => onChange(v ? [...value.filter((x) => !x.startsWith(prefix)), wild] : value.filter((x) => x !== wild));
   const shown = server.tools.filter((t) => !q || `${t.label} ${t.description}`.toLowerCase().includes(q.toLowerCase())).slice(0, 200);
   return (
-    <div className={clsx('rounded-lg border', all || picked ? onCls.split(' ').filter((c) => c.startsWith('border')).join(' ') : 'border-white/[0.06]')}>
+    <div className={clsx('rounded-lg border', all || picked ? onCls.split(' ').filter((c) => c.startsWith('border')).join(' ') : 'border-edge/[0.06]')}>
       <div className="flex items-center gap-2 px-2.5 py-2">
         <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 min-w-0 flex-1 text-left">
           {open ? <ChevronDown className="size-3 text-ink-400" /> : <ChevronRight className="size-3 text-ink-400" />}
@@ -82,13 +82,13 @@ function ServerGroup({ server, value, onChange, onCls }: { server: { slug: strin
           <span className="text-[12px] text-ink-100 truncate">{server.name}</span>
           <span className="text-[10.5px] text-ink-400 shrink-0">{all ? `all ${server.tools.length}` : picked ? `${picked}/${server.tools.length}` : `${server.tools.length} tools`}</span>
         </button>
-        <button onClick={() => setAll(!all)} className={clsx('h-6 px-2 rounded-md text-[11px] border transition', all ? onCls : 'border-white/[0.08] text-ink-300 hover:text-ink-100')}>
+        <button onClick={() => setAll(!all)} className={clsx('h-6 px-2 rounded-md text-[11px] border transition', all ? onCls : 'border-edge/[0.08] text-ink-300 hover:text-ink-100')}>
           {all ? 'All tools on' : 'Use all'}
         </button>
       </div>
       {open && (
-        <div className="border-t border-white/[0.05] p-2 space-y-1.5">
-          <div className="flex items-center gap-1.5 rounded-md bg-white/[0.04] border border-white/[0.05] px-2 h-7">
+        <div className="border-t border-edge/[0.05] p-2 space-y-1.5">
+          <div className="flex items-center gap-1.5 rounded-md bg-edge/[0.04] border border-edge/[0.05] px-2 h-7">
             <Search className="size-3 text-ink-400" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Filter ${server.tools.length} tools`} className="bg-transparent outline-none text-[12px] flex-1 min-w-0" />
           </div>
@@ -96,7 +96,7 @@ function ServerGroup({ server, value, onChange, onCls }: { server: { slug: strin
             {shown.map((t) => {
               const checked = all || value.includes(t.name);
               return (
-                <label key={t.name} title={t.description} className={clsx('flex items-start gap-2 rounded px-1.5 py-1 text-[11.5px]', all ? 'opacity-60' : 'hover:bg-white/[0.03] cursor-pointer')}>
+                <label key={t.name} title={t.description} className={clsx('flex items-start gap-2 rounded px-1.5 py-1 text-[11.5px]', all ? 'opacity-60' : 'hover:bg-edge/[0.03] cursor-pointer')}>
                   <input type="checkbox" className="mt-0.5 accent-[#45b4ff]" disabled={all} checked={checked} onChange={() => onChange(value.includes(t.name) ? value.filter((x) => x !== t.name) : [...value, t.name])} />
                   <span className="min-w-0">
                     <span className="block font-mono text-ink-100 truncate">{t.label}</span>

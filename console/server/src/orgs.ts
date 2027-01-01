@@ -97,8 +97,16 @@ export function deleteOrg(uid: string, org: string, confirm: string) {
   sqlRun("DELETE FROM users WHERE id=? AND kind='org'", org); // the rest goes with it (ON DELETE CASCADE)
   for (const p of people) if (p !== uid) endAccess(p, org);
   // NeuroSploit's own copies. Folders on this machine that a project was linked to are not touched.
-  for (const f of [path.join(DATA_DIR, 'skills', org), ...uploads.map((u) => path.join(UPLOAD_DIR, u)), ...projects.map((p) => path.join(DATA_DIR, 'repos', p)), ...runs.map((r) => path.join(ARTIFACT_DIR, r))])
-    fs.rmSync(f, { recursive: true, force: true });
+  // The rows are already gone, so a directory that refuses to go is orphaned bytes, not data anyone
+  // can still reach: retry it (a checkout being flushed underneath raises ENOTEMPTY on macOS), and
+  // if it still refuses, say so in the log rather than failing a deletion that has already happened.
+  for (const f of [path.join(DATA_DIR, 'skills', org), ...uploads.map((u) => path.join(UPLOAD_DIR, u)), ...projects.map((p) => path.join(DATA_DIR, 'repos', p)), ...runs.map((r) => path.join(ARTIFACT_DIR, r))]) {
+    try {
+      fs.rmSync(f, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+    } catch (e: any) {
+      console.error(`[orgs] left behind ${f}:`, e.message);
+    }
+  }
 }
 
 // ---- members

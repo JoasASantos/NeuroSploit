@@ -41,9 +41,9 @@ export function ApiKeys() {
         <Button variant="primary" onClick={() => setMaking(true)}><Plus className="size-3.5" /> New key</Button>
       </div>
 
-      {keys && !keys.length && <div className="text-[12.5px] text-ink-500 border-y border-white/[0.06] py-6">No keys yet.</div>}
+      {keys && !keys.length && <div className="text-[12.5px] text-ink-500 border-y border-edge/[0.06] py-6">No keys yet.</div>}
       {!!keys?.length && (
-        <div className="divide-y divide-white/[0.06] border-y border-white/[0.06]">
+        <div className="divide-y divide-edge/[0.06] border-y border-edge/[0.06]">
           {keys.map((k) => (
             <div key={k.id} className="py-3 flex items-center gap-3">
               <KeyRound className="size-4 text-ink-400 shrink-0" />
@@ -117,7 +117,7 @@ function NewKey({ workflows, onClose, onMade }: { workflows: { id: string; name:
         <div className="space-y-1.5"><div className="text-[12px] text-ink-400">Permission</div><Segmented value={can} onChange={setCan} options={[{ value: 'read', label: 'Read only' }, { value: 'run', label: 'Read and run' }, { value: 'write', label: 'Create and run' }]} /></div>
         <div className="space-y-1.5"><div className="text-[12px] text-ink-400">Workflows</div><Segmented value={which} onChange={setWhich} options={[{ value: 'all', label: 'All' }, { value: 'some', label: 'Only some' }]} /></div>
         {which === 'some' && (
-          <div className="max-h-44 overflow-y-auto border border-white/[0.06] rounded-lg p-2 space-y-1">
+          <div className="max-h-44 overflow-y-auto border border-edge/[0.06] rounded-lg p-2 space-y-1">
             {workflows.map((w) => (
               <label key={w.id} className="flex items-center gap-2 text-[12.5px] text-ink-200 px-1 py-0.5 cursor-pointer">
                 <input type="checkbox" checked={picked.includes(w.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, w.id] : p.filter((x) => x !== w.id)))} /> <span className="truncate">{w.name}</span>

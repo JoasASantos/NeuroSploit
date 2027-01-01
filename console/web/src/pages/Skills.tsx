@@ -34,7 +34,7 @@ function SkillCard({ s, onClick, i }: { s: Skill; onClick: () => void; i: number
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: i * 0.03 }}
       onClick={onClick}
-      className="group relative text-left rounded-xl border border-white/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-white/[0.12] p-4 transition overflow-hidden flex flex-col"
+      className="group relative text-left rounded-xl border border-edge/[0.06] bg-ink-850 hover:bg-ink-800 hover:border-edge/[0.12] p-4 transition overflow-hidden flex flex-col"
     >
       <div className="pointer-events-none absolute -right-8 -top-8 size-24 rounded-full blur-2xl opacity-20 group-hover:opacity-35 transition" style={{ background: s.color }} />
       <div className="flex items-center gap-2.5">
@@ -53,7 +53,7 @@ function SkillCard({ s, onClick, i }: { s: Skill; onClick: () => void; i: number
         {s.tools.map((t) => {
           const TI = toolIcon(t);
           return (
-            <span key={t} className="inline-flex items-center gap-1 rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] font-mono text-ink-300">
+            <span key={t} className="inline-flex items-center gap-1 rounded-md bg-edge/[0.04] px-1.5 py-0.5 text-[10.5px] font-mono text-ink-300">
               <TI className="size-3" /> {toolChipLabel(t)}
             </span>
           );
@@ -196,7 +196,7 @@ export function SkillsPage() {
                   onClick={() => setActiveCategory(null)}
                   className={clsx(
                     'h-7 px-3 rounded-lg text-[12px] font-medium transition',
-                    activeCategory === null ? 'bg-acc-500 text-white' : 'bg-white/[0.04] text-ink-300 hover:text-ink-100 hover:bg-white/[0.08]'
+                    activeCategory === null ? 'bg-acc-500 text-white' : 'bg-edge/[0.04] text-ink-300 hover:text-ink-100 hover:bg-edge/[0.08]'
                   )}
                 >
                   All ({skills.length})
@@ -207,7 +207,7 @@ export function SkillsPage() {
                     onClick={() => setActiveCategory(cat)}
                     className={clsx(
                       'h-7 px-3 rounded-lg text-[12px] font-medium transition inline-flex items-center gap-1.5',
-                      activeCategory === cat ? 'bg-acc-500 text-white' : 'bg-white/[0.04] text-ink-300 hover:text-ink-100 hover:bg-white/[0.08]'
+                      activeCategory === cat ? 'bg-acc-500 text-white' : 'bg-edge/[0.04] text-ink-300 hover:text-ink-100 hover:bg-edge/[0.08]'
                     )}
                   >
                     {cat ? (
@@ -258,7 +258,7 @@ export function SkillsPage() {
                     onClick={() => toggleFold(cat)}
                     title={folded.has(cat) ? 'Show these skills' : 'Hide these skills'}
                     aria-expanded={!folded.has(cat)}
-                    className="size-6 -ml-1 grid place-items-center rounded-md text-ink-500 hover:text-ink-100 hover:bg-white/[0.05] transition"
+                    className="size-6 -ml-1 grid place-items-center rounded-md text-ink-500 hover:text-ink-100 hover:bg-edge/[0.05] transition"
                   >
                     <ChevronRight className={clsx('size-4 transition-transform', !folded.has(cat) && 'rotate-90')} />
                   </button>
@@ -267,7 +267,7 @@ export function SkillsPage() {
                     <span className="text-[14px] font-semibold text-ink-100 group-hover:text-ink-50 transition">
                       {cat || 'Uncategorized'}
                     </span>
-                    <span className="text-[11px] text-ink-400 bg-white/[0.04] px-1.5 py-0.5 rounded">{items.length}</span>
+                    <span className="text-[11px] text-ink-400 bg-edge/[0.04] px-1.5 py-0.5 rounded">{items.length}</span>
                   </button>
                 </div>
                 {!folded.has(cat) && (
@@ -278,7 +278,7 @@ export function SkillsPage() {
                   {items.length > 6 && (
                     <button
                       onClick={() => setActiveCategory(cat)}
-                      className="rounded-xl border border-dashed border-white/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition"
+                      className="rounded-xl border border-dashed border-edge/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition"
                     >
                       <span className="inline-flex items-center gap-2">
                         +{items.length - 6} more <ChevronRight className="size-4" />
@@ -289,7 +289,7 @@ export function SkillsPage() {
                 )}
               </div>
             ))}
-            <button onClick={() => setEditing('new')} className="rounded-xl border border-dashed border-white/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[80px] transition w-full">
+            <button onClick={() => setEditing('new')} className="rounded-xl border border-dashed border-edge/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[80px] transition w-full">
               <span className="inline-flex items-center gap-2">
                 <Plus className="size-4" /> New skill
               </span>
@@ -300,7 +300,7 @@ export function SkillsPage() {
             {shown.map((s, i) => (
               <SkillCard key={s.id} s={s} onClick={() => setEditing(s)} i={i} />
             ))}
-            <button onClick={() => setEditing('new')} className="rounded-xl border border-dashed border-white/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition">
+            <button onClick={() => setEditing('new')} className="rounded-xl border border-dashed border-edge/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition">
               <span className="inline-flex items-center gap-2">
                 <Plus className="size-4" /> New skill
               </span>
@@ -594,14 +594,14 @@ function CategoryPicker({ value, onChange, categories, placeholder }: { value: s
         placeholder={placeholder}
       />
       {open && (rows.length > 0 || !categories.length) && (
-        <div className="absolute z-30 left-0 right-0 mt-1 rounded-xl border border-white/[0.08] bg-ink-850 shadow-xl p-1 max-h-60 overflow-auto">
+        <div className="absolute z-30 left-0 right-0 mt-1 rounded-xl border border-edge/[0.08] bg-ink-850 shadow-xl p-1 max-h-60 overflow-auto">
           {rows.map((r, i) => (
             <button
               key={(r.create ? '+' : '') + r.value}
               type="button"
               onMouseEnter={() => setHi(i)}
               onClick={() => pick(r.value)}
-              className={clsx('w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px]', i === hi ? 'bg-white/[0.06] text-ink-50' : 'text-ink-200')}
+              className={clsx('w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px]', i === hi ? 'bg-edge/[0.06] text-ink-50' : 'text-ink-200')}
             >
               {r.create ? <Plus className="size-3.5 text-acc-300" /> : <Layers className="size-3.5 text-ink-400" />}
               <span className="truncate flex-1">{r.create ? <>Create category <b className="font-medium">“{r.label}”</b></> : r.label}</span>

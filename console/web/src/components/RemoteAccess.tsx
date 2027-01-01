@@ -88,7 +88,7 @@ export function RemoteAccess() {
 
       <div className="grid grid-cols-3 gap-3">
         {s.tools.map((t) => (
-          <div key={t.kind} className={clsx('rounded-xl border p-4 flex flex-col', s.kind === t.kind && on ? 'border-acc-400/40' : 'border-white/[0.07] bg-ink-800/50')}>
+          <div key={t.kind} className={clsx('rounded-xl border p-4 flex flex-col', s.kind === t.kind && on ? 'border-acc-400/40' : 'border-edge/[0.07] bg-ink-800/50')}>
             <div className="flex items-center gap-2">
               {t.kind === 'tailscale' ? <ShieldCheck className="size-4 text-ok" /> : <ExternalLink className="size-4 text-warn" />}
               <span className="text-[14px] font-medium text-ink-50">{INFO[t.kind].name}</span>

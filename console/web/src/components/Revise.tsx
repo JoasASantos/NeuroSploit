@@ -65,9 +65,9 @@ export function ReviseBar({ name, content, sel, onApply, workflowId }: { name: s
   const old = (held?.content ?? content).slice(target!.start, target!.end);
   const lines = old.split('\n').length;
   return (
-    <div className="border-t border-white/[0.08] bg-ink-850 shrink-0">
+    <div className="border-t border-edge/[0.08] bg-ink-850 shrink-0">
       {proposal !== null && held && (
-        <div className="grid grid-cols-2 gap-px bg-white/[0.06] max-h-[38vh] overflow-auto">
+        <div className="grid grid-cols-2 gap-px bg-edge/[0.06] max-h-[38vh] overflow-auto">
           {([['Now', old, 'text-ink-300'], ['Proposed', proposal, 'text-ink-50']] as const).map(([t, v, c]) => (
             <div key={t} className="bg-ink-900 p-3 min-w-0">
               <div className="text-[11px] text-ink-500 mb-1">{t}</div>
@@ -103,7 +103,7 @@ export function ReviseBar({ name, content, sel, onApply, workflowId }: { name: s
     </div>
   );
 }
-const Bar = ({ children }: { children: React.ReactNode }) => <div className="flex items-center gap-2 px-3 py-2 border-t border-white/[0.06] bg-ink-850">{children}</div>;
+const Bar = ({ children }: { children: React.ReactNode }) => <div className="flex items-center gap-2 px-3 py-2 border-t border-edge/[0.06] bg-ink-850">{children}</div>;
 
 /** A plain text editor with the bar: for documents and the final output. */
 export function TextReviser({ name, text, onSave, onClose, workflowId }: { name: string; text: string; onSave: (next: string, was: string) => Promise<void>; onClose: () => void; workflowId?: string | null }) {
@@ -119,7 +119,7 @@ export function TextReviser({ name, text, onSave, onClose, workflowId }: { name:
   };
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="h-9 flex items-center gap-2 px-3 border-b border-white/[0.06] shrink-0 text-[12px] text-ink-400">
+      <div className="h-9 flex items-center gap-2 px-3 border-b border-edge/[0.06] shrink-0 text-[12px] text-ink-400">
         <span className="truncate">Edit it here, or select a part and say what to change.</span>
         <div className="ml-auto flex gap-1.5">
           <Button size="sm" variant="ghost" onClick={onClose}>Done</Button>

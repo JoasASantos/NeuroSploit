@@ -73,7 +73,7 @@ export function SessionSidebar({
         e.dataTransfer.effectAllowed = 'move';
       }}
       onClick={() => onOpen(s.id)}
-      className={clsx('group rounded-lg px-2.5 py-2 cursor-pointer transition', nested && 'ml-3', s.id === activeId ? 'bg-white/[0.07]' : 'hover:bg-white/[0.03]')}
+      className={clsx('group rounded-lg px-2.5 py-2 cursor-pointer transition', nested && 'ml-3', s.id === activeId ? 'bg-edge/[0.07]' : 'hover:bg-edge/[0.03]')}
     >
       <div className="flex items-center gap-2">
         <StatusIcon status={s.status} />
@@ -98,7 +98,7 @@ export function SessionSidebar({
   );
 
   return (
-    <div className="w-[260px] shrink-0 border-r border-white/[0.05] flex flex-col bg-ink-900/50 min-h-0">
+    <div className="w-[260px] shrink-0 border-r border-edge/[0.05] flex flex-col bg-ink-900/50 min-h-0">
       <div className="p-3">
         <Button variant="secondary" className="w-full justify-start" icon={<Plus className="size-4" />} onClick={() => onNew(null)}>
           New session
@@ -108,12 +108,12 @@ export function SessionSidebar({
         {/* projects */}
         <div className="flex items-center px-1 pb-1 pt-1">
           <span className="label">Projects</span>
-          <button title="New project" onClick={() => setEditing('new')} className="ml-auto size-6 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+          <button title="New project" onClick={() => setEditing('new')} className="ml-auto size-6 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
             <FolderPlus className="size-3.5" />
           </button>
         </div>
         {!projects.length && (
-          <button onClick={() => setEditing('new')} className="w-full rounded-lg border border-dashed border-white/[0.08] px-3 py-2.5 mb-2 text-[11.5px] text-ink-400 hover:text-ink-200 hover:border-white/[0.16] text-left">
+          <button onClick={() => setEditing('new')} className="w-full rounded-lg border border-dashed border-edge/[0.08] px-3 py-2.5 mb-2 text-[11.5px] text-ink-400 hover:text-ink-200 hover:border-edge/[0.16] text-left">
             Group related sessions into a project folder — with shared guidelines for every workflow inside.
           </button>
         )}
@@ -124,7 +124,7 @@ export function SessionSidebar({
             const active = activeProjectId === p.id || items.some((s) => s.id === activeId);
             return (
               <div key={p.id} {...dropProps(p.id)} className={clsx('rounded-lg transition', dropTarget === p.id && 'bg-acc-400/10 ring-1 ring-acc-400/40')}>
-                <div onClick={() => toggle(p.id)} className={clsx('group flex items-center gap-1.5 rounded-lg px-2 h-8 cursor-pointer', active && !isOpen ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]')}>
+                <div onClick={() => toggle(p.id)} className={clsx('group flex items-center gap-1.5 rounded-lg px-2 h-8 cursor-pointer', active && !isOpen ? 'bg-edge/[0.05]' : 'hover:bg-edge/[0.03]')}>
                   <ChevronRight className={clsx('size-3 text-ink-400 transition-transform shrink-0', isOpen && 'rotate-90')} />
                   {isOpen ? <FolderOpen className="size-3.5 shrink-0" style={{ color: p.color }} /> : <Folder className="size-3.5 shrink-0" style={{ color: p.color }} />}
                   <span className="text-[12.5px] text-ink-100 truncate flex-1">{p.name}</span>
@@ -144,7 +144,7 @@ export function SessionSidebar({
                 <AnimatePresence initial={false}>
                   {isOpen && (
                     <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.16 }} className="overflow-hidden">
-                      <div className="relative space-y-0.5 pb-1 before:absolute before:left-[13px] before:top-0 before:bottom-1 before:w-px before:bg-white/[0.06]">
+                      <div className="relative space-y-0.5 pb-1 before:absolute before:left-[13px] before:top-0 before:bottom-1 before:w-px before:bg-edge/[0.06]">
                         {items.map((s) => row(s, true))}
                         {!items.length && (
                           <button onClick={() => onNew(p.id)} className="ml-6 my-1 text-[11.5px] text-ink-400 hover:text-acc-300 inline-flex items-center gap-1">
@@ -200,16 +200,16 @@ function SessionMenu({ s, projects, onMove, onDelete }: { s: SessionSummary; pro
             {projects
               .filter((p) => p.id !== s.projectId)
               .map((p) => (
-                <button key={p.id} onClick={() => (onMove(s.id, p.id), close())} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-white/[0.06] text-ink-100">
+                <button key={p.id} onClick={() => (onMove(s.id, p.id), close())} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-edge/[0.06] text-ink-100">
                   <FolderInput className="size-3.5" style={{ color: p.color }} /> <span className="truncate">{p.name}</span>
                 </button>
               ))}
             {s.projectId && (
-              <button onClick={() => (onMove(s.id, null), close())} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-white/[0.06] text-ink-100">
+              <button onClick={() => (onMove(s.id, null), close())} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-edge/[0.06] text-ink-100">
                 <FolderMinus className="size-3.5 text-ink-400" /> Remove from project
               </button>
             )}
-            <div className="h-px bg-white/[0.06] my-1" />
+            <div className="h-px bg-edge/[0.06] my-1" />
             <button onClick={() => (onDelete(s.id), close())} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-bad/10 text-bad">
               <Trash2 className="size-3.5" /> Delete session
             </button>

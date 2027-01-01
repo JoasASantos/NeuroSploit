@@ -120,7 +120,7 @@ export function OrganizationPage() {
 
         <section>
           <h2 className="text-[15px] font-semibold text-ink-50 mb-3">Members</h2>
-          <div className="rounded-xl border border-white/[0.06] divide-y divide-white/[0.05]">
+          <div className="rounded-xl border border-edge/[0.06] divide-y divide-edge/[0.05]">
             {org.members.map((m) => {
               const editable = admin && (owner || m.role !== 'owner') && !(m.you && lastOwner);
               return (
@@ -172,7 +172,7 @@ export function OrganizationPage() {
               </div>
               <Button size="sm" icon={<Download className="size-3.5" />} onClick={downloadCsv}>Export CSV</Button>
             </div>
-            <div className="rounded-xl border border-white/[0.06] divide-y divide-white/[0.05] text-[12.5px]">
+            <div className="rounded-xl border border-edge/[0.06] divide-y divide-edge/[0.05] text-[12.5px]">
               {log.map((a) => (
                 <div key={a.id} className="flex gap-3 px-4 py-2">
                   <span className="w-36 shrink-0 text-ink-400">{fmtDate(a.createdAt)}</span>

@@ -64,8 +64,8 @@ function RunEntry({ row, open, onToggle }: { row: RunRow; open: boolean; onToggl
   const text = useMemo(() => (full ? finalOutput(full.graph, full.state) : ''), [full]);
   const live = ['running', 'waiting'].includes(row.status);
   return (
-    <div className="border-b border-white/[0.05]">
-      <button onClick={onToggle} className="w-full flex items-center gap-3 py-3.5 text-left hover:bg-white/[0.015] px-1 -mx-1 rounded-lg">
+    <div className="border-b border-edge/[0.05]">
+      <button onClick={onToggle} className="w-full flex items-center gap-3 py-3.5 text-left hover:bg-edge/[0.015] px-1 -mx-1 rounded-lg">
         <ChevronRight className={clsx('size-3.5 text-ink-500 transition-transform', open && 'rotate-90')} />
         <span className="text-[13.5px] text-ink-100">{when(row.startedAt)}</span>
         {!['schedule', 'event'].includes(row.trigger) && <span className="text-[12px] text-ink-500">· {row.trigger === 'manual' ? 'Run now' : row.trigger}</span>}
@@ -83,7 +83,7 @@ function RunEntry({ row, open, onToggle }: { row: RunRow; open: boolean; onToggl
             <>
               <ResultFiles runId={row.id} text={text} live={live} fallbackToRun />
               {text ? (
-                <div className="max-h-[520px] overflow-auto rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
+                <div className="max-h-[520px] overflow-auto rounded-xl border border-edge/[0.06] bg-edge/[0.02] p-4">
                   <Markdown>{text}</Markdown>
                 </div>
               ) : (
@@ -153,8 +153,8 @@ export function ScheduleDetailPage() {
         <button onClick={() => nav('/schedules')} className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-400 hover:text-ink-100 mb-5">
           <ArrowLeft className="size-3.5" /> Schedules
         </button>
-        <div className="flex items-start gap-4 pb-6 border-b border-white/[0.06]">
-          <span className={clsx('size-12 rounded-xl grid place-items-center shrink-0', d.enabled && d.nextRun ? 'bg-acc-400/12 text-acc-300' : 'bg-white/[0.04] text-ink-400')}>
+        <div className="flex items-start gap-4 pb-6 border-b border-edge/[0.06]">
+          <span className={clsx('size-12 rounded-xl grid place-items-center shrink-0', d.enabled && d.nextRun ? 'bg-acc-400/12 text-acc-300' : 'bg-edge/[0.04] text-ink-400')}>
             <CalendarClock className="size-5" />
           </span>
           <div className="min-w-0 flex-1">
@@ -220,7 +220,7 @@ export function ScheduleDetailPage() {
               ]} />
               <div className="text-[11.5px] text-ink-500 mt-1.5">Sent to the channels in Settings → Notifications.</div>
             </Side>
-            <div className="flex flex-col gap-1.5 pt-2 border-t border-white/[0.06]">
+            <div className="flex flex-col gap-1.5 pt-2 border-t border-edge/[0.06]">
               {d.session && <IconLink onClick={() => nav(`/chat/${d.session!.id}`)} icon={<MessageSquare className="size-3.5" />}>Open the chat that made it</IconLink>}
               <IconLink onClick={() => nav(`/workflows/${d.workflowId}`)} icon={<ExternalLink className="size-3.5" />}>Open in editor ({d.agents} agent{d.agents === 1 ? '' : 's'})</IconLink>
             </div>

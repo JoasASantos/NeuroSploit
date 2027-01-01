@@ -24,13 +24,13 @@ export function SpaceSwitcher() {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   if (!user || !(spaces.orgs.length || spaces.canCreate)) return null;
-  const row = 'w-full flex items-center gap-2.5 px-2.5 h-9 rounded-md text-[12.5px] text-ink-100 hover:bg-white/5 text-left';
+  const row = 'w-full flex items-center gap-2.5 px-2.5 h-9 rounded-md text-[12.5px] text-ink-100 hover:bg-edge/5 text-left';
   return (
     <div className="px-2.5 pb-1">
       <Popover
         width={236}
         trigger={(open) => (
-          <button aria-label="Switch space" className={clsx('w-[199px] flex items-center gap-2.5 h-10 px-2.5 rounded-lg border border-white/[0.07] text-left transition hover:bg-white/[0.04]', open && 'bg-white/[0.05]')}>
+          <button aria-label="Switch space" className={clsx('w-[199px] flex items-center gap-2.5 h-10 px-2.5 rounded-lg border border-edge/[0.07] text-left transition hover:bg-edge/[0.04]', open && 'bg-edge/[0.05]')}>
             {user.org ? <Building2 className="size-4 text-acc-300 shrink-0" /> : <UserIcon className="size-4 text-ink-300 shrink-0" />}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[12.5px] font-medium text-ink-50">{user.org?.name || 'Personal'}</span>
@@ -50,7 +50,7 @@ export function SpaceSwitcher() {
                 <Building2 className="size-3.5 text-ink-400" /> <span className="flex-1 truncate">{o.name}</span> {o.id === user.org?.id && <Check className="size-3.5 text-acc-300" />}
               </button>
             ))}
-            {(user.org || spaces.canCreate) && <div className="my-1 border-t border-white/[0.06]" />}
+            {(user.org || spaces.canCreate) && <div className="my-1 border-t border-edge/[0.06]" />}
             {user.org && (
               <button className={row} onClick={() => { close(); nav('/organization'); }}>
                 <Settings2 className="size-3.5 text-ink-400" /> Members and roles

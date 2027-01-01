@@ -18,7 +18,7 @@ export function TrackRecord() {
     <div className="overflow-x-auto">
       <table className="w-full text-[12.5px]">
         <thead><tr className="text-left text-[11px] text-ink-400"><th className="font-normal py-1.5">Work</th><th className="font-normal">Model</th><th className="font-normal text-right">Right first time</th><th className="font-normal text-right">Typical cost</th><th className="font-normal text-right">Typical time</th></tr></thead>
-        <tbody className="divide-y divide-white/[0.05] border-y border-white/[0.06]">
+        <tbody className="divide-y divide-edge/[0.05] border-y border-edge/[0.06]">
           {list.map((r) => (
             <tr key={r.kind + r.providerId + r.model}>
               <td className="py-1.5 text-ink-200">{KIND[r.kind] || r.kind}</td>

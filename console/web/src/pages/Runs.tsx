@@ -51,7 +51,7 @@ export function RunsPage() {
           ) : (
             <table className="w-full text-[12.5px]">
               <thead>
-                <tr className="text-left text-ink-400 border-b border-white/[0.05]">
+                <tr className="text-left text-ink-400 border-b border-edge/[0.05]">
                   <th className="font-medium px-4 py-2.5">Status</th>
                   <th className="font-medium px-4 py-2.5">Workflow</th>
                   <th className="font-medium px-4 py-2.5">Trigger</th>
@@ -66,7 +66,7 @@ export function RunsPage() {
                 {shown.map((r) => {
                   const TI = TRIG[r.trigger] || Zap;
                   return (
-                    <tr key={r.id} onClick={() => nav(`/runs/${r.id}`)} className="group border-b border-white/[0.03] last:border-0 hover:bg-white/[0.02] cursor-pointer">
+                    <tr key={r.id} onClick={() => nav(`/runs/${r.id}`)} className="group border-b border-edge/[0.03] last:border-0 hover:bg-edge/[0.02] cursor-pointer">
                       <td className="px-4 py-3">
                         <StatusBadge status={runStatus(r.status, r.error)} />
                       </td>
@@ -122,7 +122,7 @@ export function RunDetailPage() {
   const approve = useCallback((nodeId: string, approved: boolean, reply?: string) => api.post(`/runs/${id}/approve`, { nodeId, approved, reply }).catch((e) => toast(e.message, 'error')), [id]);
   return (
     <div className="h-full flex flex-col">
-      <div className="h-12 shrink-0 flex items-center gap-3 px-3 border-b border-white/[0.05]">
+      <div className="h-12 shrink-0 flex items-center gap-3 px-3 border-b border-edge/[0.05]">
         <Button size="sm" variant="ghost" icon={<ArrowLeft className="size-3.5" />} onClick={() => nav('/runs')} />
         <div className="text-[14px] font-medium text-ink-50 truncate">{meta?.workflowName}</div>
         <div className="flex-1 min-w-0">{live.state && id && <RunHeader run={live.state} runId={id} />}</div>
@@ -136,7 +136,7 @@ export function RunDetailPage() {
         <div className="flex-1 min-w-0 relative dots-bg">
           <GraphView graph={live.graph} run={live.state} runId={id} onApprove={approve} onOpenNode={() => setTab('preview')} onPreview={() => setTab('preview')} focusRunning={!!live.live} />
         </div>
-        <div className={clsx('w-[46%] max-w-[760px] border-l border-white/[0.06] bg-ink-900')}>
+        <div className={clsx('w-[46%] max-w-[760px] border-l border-edge/[0.06] bg-ink-900')}>
           <RunPanel run={live.state} graph={live.graph} runId={id || null} tab={tab} onTab={setTab} onApprove={approve} />
         </div>
       </div>

@@ -106,7 +106,7 @@ export function EditorChat({ workflowId, blank, beforeSend, onBusy, onGraph }: {
         </button>
       )}
       {open && msgs.length > 0 && (
-        <div ref={list} className="max-h-[24vh] overflow-auto px-3 pb-2 space-y-3 border-b border-white/[0.06]">
+        <div ref={list} className="max-h-[24vh] overflow-auto px-3 pb-2 space-y-3 border-b border-edge/[0.06]">
           {msgs.map((m) => m.role === 'user' ? (
             <div key={m.id} className="ml-auto w-fit max-w-[85%] rounded-xl bg-ink-700 px-3 py-2 text-[12.5px] text-ink-50 whitespace-pre-wrap break-words">{m.content}</div>
           ) : (
@@ -121,7 +121,7 @@ export function EditorChat({ workflowId, blank, beforeSend, onBusy, onGraph }: {
       )}
       {!msgs.length && blank && !busy && (
         <div className="px-3 pt-3 flex flex-wrap gap-1.5">
-          {IDEAS.map((i) => <button key={i} type="button" onClick={() => { setText(i); ta.current?.focus(); }} className="rounded-lg border border-white/[0.07] px-2.5 py-1 text-[11.5px] text-ink-300 hover:text-ink-50 hover:bg-white/[0.04] text-left">{i}</button>)}
+          {IDEAS.map((i) => <button key={i} type="button" onClick={() => { setText(i); ta.current?.focus(); }} className="rounded-lg border border-edge/[0.07] px-2.5 py-1 text-[11.5px] text-ink-300 hover:text-ink-50 hover:bg-edge/[0.04] text-left">{i}</button>)}
         </div>
       )}
       <div className="p-2">
@@ -146,7 +146,7 @@ export function EditorChat({ workflowId, blank, beforeSend, onBusy, onGraph }: {
           <ModelPicker compact providerId={ref.providerId} model={ref.model} onChange={(providerId, model) => setRef({ providerId, model })} />
           <span className="flex-1" />
           {chat.busy ? (
-            <button type="button" title="Stop" aria-label="Stop" onClick={() => api.post(`/workflows/${workflowId}/chat/stop`).catch(() => {})} className="size-8 grid place-items-center rounded-lg bg-white/[0.08] text-ink-50 hover:bg-white/[0.14]"><Square className="size-3 fill-current" /></button>
+            <button type="button" title="Stop" aria-label="Stop" onClick={() => api.post(`/workflows/${workflowId}/chat/stop`).catch(() => {})} className="size-8 grid place-items-center rounded-lg bg-edge/[0.08] text-ink-50 hover:bg-edge/[0.14]"><Square className="size-3 fill-current" /></button>
           ) : (
             <button type="button" title="Send" aria-label="Send" disabled={!text.trim() || busy} onClick={send} className="size-8 grid place-items-center rounded-lg bg-acc-400 text-ink-950 hover:bg-acc-300 disabled:opacity-30">{sending ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-4" />}</button>
           )}

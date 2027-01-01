@@ -151,7 +151,7 @@ export function AppPreview({
               const s = sources.find((x) => x.key === e.target.value);
               if (s) setChosen(s.t);
             }}
-            className="h-7 max-w-[38%] rounded-md bg-ink-800 border border-white/[0.08] px-2 text-[12px] text-ink-100 outline-none"
+            className="h-7 max-w-[38%] rounded-md bg-ink-800 border border-edge/[0.08] px-2 text-[12px] text-ink-100 outline-none"
             title="What to show"
           >
             {!curKey && <option value="">{target.kind === 'servers' ? 'Servers' : 'URL'}</option>}
@@ -161,7 +161,7 @@ export function AppPreview({
           </select>
         )}
         <form
-          className="flex-1 min-w-0 flex items-center gap-1 h-7 rounded-md bg-ink-800 border border-white/[0.08] px-2"
+          className="flex-1 min-w-0 flex items-center gap-1 h-7 rounded-md bg-ink-800 border border-edge/[0.08] px-2"
           onSubmit={(e) => {
             e.preventDefault();
             go(address);
@@ -175,7 +175,7 @@ export function AppPreview({
         {target.kind === 'url' && (
           <>
             <IconBtn title="Reload" onClick={() => setNonce((n) => n + 1)}><RotateCw className="size-3.5" /></IconBtn>
-            <a href={target.url} target="_blank" rel="noreferrer" title="Open in a new tab" className="size-7 grid place-items-center rounded-md text-ink-300 hover:text-ink-50 hover:bg-white/[0.06]">
+            <a href={target.url} target="_blank" rel="noreferrer" title="Open in a new tab" className="size-7 grid place-items-center rounded-md text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06]">
               <ExternalLink className="size-3.5" />
             </a>
           </>
@@ -184,7 +184,7 @@ export function AppPreview({
           <button
             onClick={() => setChosen(target.kind === 'servers' ? null : { kind: 'servers' })}
             title="The project's servers"
-            className={clsx('h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-[12px]', target.kind === 'servers' ? 'bg-white/[0.08] text-ink-50' : 'text-ink-300 hover:bg-white/[0.06]')}
+            className={clsx('h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-[12px]', target.kind === 'servers' ? 'bg-edge/[0.08] text-ink-50' : 'text-ink-300 hover:bg-edge/[0.06]')}
           >
             <Server className="size-3.5" /> Servers
             {runningCount > 0 && <span className="size-1.5 rounded-full bg-ok" />}
@@ -196,7 +196,7 @@ export function AppPreview({
         {target.kind === 'servers' ? (
           <ServerList info={servers} onStart={start} onStop={stop} onOpen={(s) => s.url && setChosen({ kind: 'url', url: s.url })} logsOf={logsOf} setLogsOf={setLogsOf} runId={runId} onEdit={editList} />
         ) : target.kind === 'url' ? (
-          <div className="h-full rounded-lg border border-white/[0.06] overflow-hidden bg-white">
+          <div className="h-full rounded-lg border border-edge/[0.06] overflow-hidden bg-white">
             <iframe
               key={`${target.url}#${nonce}`}
               src={target.url}
@@ -206,7 +206,7 @@ export function AppPreview({
             />
           </div>
         ) : file?.siteUrl ? (
-          <div className="h-full rounded-lg border border-white/[0.06] overflow-hidden">
+          <div className="h-full rounded-lg border border-edge/[0.06] overflow-hidden">
             <HtmlFilePreview key={file.id} src={file.siteUrl} />
           </div>
         ) : (
@@ -255,11 +255,11 @@ function ServerList({
     return <div className="h-full grid place-items-center text-center text-[12.5px] text-ink-400 px-8">Starting servers runs programs on this machine: open NeuroSploit on this computer with Host access on (Settings → Code Execution).</div>;
 
   return (
-    <div className="h-full flex flex-col min-h-0 rounded-lg border border-white/[0.06] bg-ink-900">
+    <div className="h-full flex flex-col min-h-0 rounded-lg border border-edge/[0.06] bg-ink-900">
       <div className="flex-1 min-h-0 overflow-auto grid place-items-center p-6">
         <div className="w-full max-w-[460px]">
           {info.servers.length ? (
-            <div className="rounded-xl border border-white/[0.08] divide-y divide-white/[0.06] bg-white/[0.02]">
+            <div className="rounded-xl border border-edge/[0.08] divide-y divide-edge/[0.06] bg-edge/[0.02]">
               {info.servers.map((s) => {
                 const up = s.status === 'running';
                 const busy = s.status === 'starting';
@@ -274,11 +274,11 @@ function ServerList({
                     <IconBtn title="Log" onClick={() => setLogsOf(logsOf === s.name ? null : s.name)}><ScrollText className="size-3.5" /></IconBtn>
                     {up && <IconBtn title="Open in the preview" onClick={() => onOpen(s)}><ArrowRight className="size-3.5" /></IconBtn>}
                     {up || busy ? (
-                      <button title="Stop" onClick={() => onStop(s)} className="size-8 grid place-items-center rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-ink-100">
+                      <button title="Stop" onClick={() => onStop(s)} className="size-8 grid place-items-center rounded-lg bg-edge/[0.06] hover:bg-edge/[0.1] text-ink-100">
                         {busy ? <Loader2 className="size-4 animate-spin" /> : <Square className="size-3.5" />}
                       </button>
                     ) : (
-                      <button title="Start" onClick={() => onStart(s)} className="size-8 grid place-items-center rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-ink-50">
+                      <button title="Start" onClick={() => onStart(s)} className="size-8 grid place-items-center rounded-lg bg-edge/[0.08] hover:bg-edge/[0.14] text-ink-50">
                         <Play className="size-4" />
                       </button>
                     )}
@@ -301,7 +301,7 @@ function ServerList({
         </div>
       </div>
       {logsOf && (
-        <div className="h-44 shrink-0 border-t border-white/[0.06] flex flex-col min-h-0">
+        <div className="h-44 shrink-0 border-t border-edge/[0.06] flex flex-col min-h-0">
           <div className="h-7 flex items-center px-3 text-[11px] text-ink-400 shrink-0">
             {logsOf} · {watched?.status || 'stopped'}
             <button onClick={() => setLogsOf(null)} className="ml-auto hover:text-ink-100">Hide</button>
@@ -315,7 +315,7 @@ function ServerList({
 
 function IconBtn({ title, onClick, children }: { title: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button title={title} onClick={onClick} className="size-7 grid place-items-center rounded-md text-ink-300 hover:text-ink-50 hover:bg-white/[0.06]">
+    <button title={title} onClick={onClick} className="size-7 grid place-items-center rounded-md text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06]">
       {children}
     </button>
   );

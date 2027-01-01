@@ -24,7 +24,7 @@ export function BoardTab({ board, live }: { board: Board; live: boolean }) {
             return (
               <section key={c.state} className="min-w-0">
                 <h3 className="text-[12px] font-medium text-ink-300 mb-2">{c.label} <span className="text-ink-500 tabular-nums">{list.length}</span></h3>
-                <ul className="max-h-[420px] overflow-auto divide-y divide-white/[0.05] border-y border-white/[0.05]">
+                <ul className="max-h-[420px] overflow-auto divide-y divide-edge/[0.05] border-y border-edge/[0.05]">
                   {list.map((t) => (
                     <li key={t.id} className="flex gap-2 py-2">
                       <span className="mt-0.5 shrink-0">

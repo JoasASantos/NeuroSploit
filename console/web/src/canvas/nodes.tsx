@@ -47,7 +47,7 @@ function Shell({
       <div
         className={clsx(
           'relative rounded-xl bg-ink-800/95 backdrop-blur border p-2 shadow-[0_8px_30px_-12px_rgba(0,0,0,.8)] transition-colors',
-          selected ? 'border-acc-400/60' : 'border-white/[0.07] hover:border-white/[0.12]',
+          selected ? 'border-acc-400/60' : 'border-edge/[0.07] hover:border-edge/[0.12]',
           (status === 'running' || status === 'waiting') && 'node-running',
           status === 'error' && 'border-bad/40',
         )}
@@ -66,7 +66,7 @@ function Shell({
 }
 
 function Inner({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={clsx('rounded-xl bg-ink-700/70 border border-white/[0.04] px-3 py-2.5', className)}>{children}</div>;
+  return <div className={clsx('rounded-xl bg-ink-700/70 border border-edge/[0.04] px-3 py-2.5', className)}>{children}</div>;
 }
 
 function StatusBar({ st, idle, done = 'Done', onIdleClick }: { st?: NodeRunState; idle?: ReactNode; done?: string; onIdleClick?: () => void }) {
@@ -84,12 +84,12 @@ function StatusBar({ st, idle, done = 'Done', onIdleClick }: { st?: NodeRunState
     );
   }
   const map: Record<string, { cls: string; icon: ReactNode; text: string }> = {
-    queued: { cls: 'bg-white/[0.03] text-ink-400', icon: <Hourglass className="size-3.5" />, text: 'Queued' },
+    queued: { cls: 'bg-edge/[0.03] text-ink-400', icon: <Hourglass className="size-3.5" />, text: 'Queued' },
     running: { cls: 'bg-acc-400/10 text-acc-300', icon: <Loader2 className="size-3.5 animate-spin" />, text: 'Running…' },
     waiting: { cls: 'bg-warn/10 text-warn', icon: <Hourglass className="size-3.5" />, text: 'Waiting for approval' },
     done: { cls: 'bg-ok/10 text-ok', icon: <Check className="size-3.5" />, text: st?.kept ? 'Kept from previous run' : done },
     error: { cls: 'bg-bad/10 text-bad', icon: <AlertTriangle className="size-3.5" />, text: 'Failed' },
-    skipped: { cls: 'bg-white/[0.03] text-ink-400', icon: <CircleSlash className="size-3.5" />, text: 'Skipped' },
+    skipped: { cls: 'bg-edge/[0.03] text-ink-400', icon: <CircleSlash className="size-3.5" />, text: 'Skipped' },
   };
   const m = map[s] || map.queued;
   return <div className={clsx('mt-2 h-8 rounded-xl text-[12.5px] font-medium flex items-center justify-center gap-1.5', m.cls)}>{m.icon}{m.text}</div>;
@@ -145,7 +145,7 @@ export const TriggerNode = memo(function TriggerNode({ id, data, selected }: Nod
   const mode = d.mode || 'manual';
   const Icon = TRIGGER_ICONS[mode] || TRIGGER_ICONS.manual;
   const sch = d.schedule || {};
-  const chip = 'px-2 py-0.5 rounded-md bg-ink-600/70 border border-white/[0.05] text-ink-100';
+  const chip = 'px-2 py-0.5 rounded-md bg-ink-600/70 border border-edge/[0.05] text-ink-100';
   return (
     <Shell id={id} type="trigger" selected={selected} width={260} handles="source">
       <Inner>
@@ -167,7 +167,7 @@ export const TriggerNode = memo(function TriggerNode({ id, data, selected }: Nod
             <span className="capitalize">{mode}</span>
           )}
         </div>
-        <div className="h-px bg-white/[0.05] my-2.5" />
+        <div className="h-px bg-edge/[0.05] my-2.5" />
         {mode === 'schedule' ? (
           <div className="space-y-2 text-[12px]">
             <div className="flex items-center gap-1.5 flex-wrap text-ink-300">
@@ -242,7 +242,7 @@ export const AgentNode = memo(function AgentNode({ id, data, selected }: NodePro
             const ws = st?.workers[w.id] ?? (st?.workers ? Object.values(st.workers).find((x) => x.name === w.name) : undefined);
             const wml = modelLabel(providers, w.providerId || d.providerId, w.model || d.model);
             return (
-              <div key={w.id} data-worker-id={w.id} className={clsx('flex items-center gap-2 rounded-lg bg-ink-750 border px-2.5 py-1.5 text-[11.5px] cursor-pointer hover:bg-ink-700', ws?.status === 'error' ? 'border-bad/30' : 'border-white/[0.04]')}>
+              <div key={w.id} data-worker-id={w.id} className={clsx('flex items-center gap-2 rounded-lg bg-ink-750 border px-2.5 py-1.5 text-[11.5px] cursor-pointer hover:bg-ink-700', ws?.status === 'error' ? 'border-bad/30' : 'border-edge/[0.04]')}>
                 <WorkerDot status={ws?.status} />
                 <span className="text-ink-100 truncate">{w.name}</span>
                 {ws?.status === 'error' && ws.error && <span className="text-bad text-[10px] truncate max-w-[120px]">{ws.error.split(':')[0]}</span>}
@@ -257,7 +257,7 @@ export const AgentNode = memo(function AgentNode({ id, data, selected }: NodePro
                 const wild = t.endsWith('__*') ? t.slice(0, -1) : null;
                 const used = st?.tools.filter((x) => (wild ? x.name.startsWith(wild) : x.name === t));
                 return (
-                  <span key={t} className={clsx('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] border', used?.length ? 'border-cyan-400/30 text-cyan-200 bg-cyan-400/10' : 'border-white/[0.06] text-ink-300 bg-white/[0.02]')}>
+                  <span key={t} className={clsx('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] border', used?.length ? 'border-cyan-400/30 text-cyan-200 bg-cyan-400/10' : 'border-edge/[0.06] text-ink-300 bg-edge/[0.02]')}>
                     <TI className="size-3" />
                     {toolChipLabel(t)}
                     {used?.length ? <span className="text-ink-400">×{used.length}</span> : null}
@@ -405,7 +405,7 @@ export const ApprovalNode = memo(function ApprovalNode({ id, data, selected }: N
       {st?.status === 'waiting' && onApprove && !!st.choices?.length && (
         <div className="mt-2 flex flex-col gap-1 nodrag">
           {st.choices.map((c) => (
-            <button key={c} onClick={() => onApprove(id, true, c)} className="min-h-7 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-left text-[11.5px] text-ink-100 hover:bg-acc-400/15">
+            <button key={c} onClick={() => onApprove(id, true, c)} className="min-h-7 rounded-lg border border-edge/[0.08] bg-edge/[0.04] px-2 py-1 text-left text-[11.5px] text-ink-100 hover:bg-acc-400/15">
               {c}
             </button>
           ))}
@@ -444,7 +444,7 @@ export const OutputNode = memo(function OutputNode({ id, data, selected }: NodeP
           </span>
           <span className="capitalize">{d.kind || 'notification'}</span>
         </div>
-        <div className="h-px bg-white/[0.05] my-2.5" />
+        <div className="h-px bg-edge/[0.05] my-2.5" />
         <div className="flex justify-between gap-3 text-[12px]">
           <span className="text-ink-400">Title</span>
           <span className="text-ink-100 truncate">{d.title}</span>

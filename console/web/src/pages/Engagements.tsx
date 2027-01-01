@@ -124,7 +124,7 @@ export function EngagementsPage() {
             <button
               key={e.id}
               onClick={() => api.get<Engagement>(`/engagements/${e.id}`).then(setOpen).catch((x) => toast(x.message, 'error'))}
-              className="text-left rounded-xl border border-white/[0.07] bg-ink-800/60 hover:bg-ink-800 p-4 transition"
+              className="text-left rounded-xl border border-edge/[0.07] bg-ink-800/60 hover:bg-ink-800 p-4 transition"
             >
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
@@ -240,7 +240,7 @@ function EngagementModal({ e, onClose, onChange }: { e: Engagement; onClose: () 
           <div>
             <div className="text-[11px] uppercase tracking-[0.14em] text-ink-400 mb-1.5">Authorized by</div>
             {e.authorization ? (
-              <div className="rounded-xl border border-white/[0.07] bg-ink-800/60 p-3 text-[13px] text-ink-100">
+              <div className="rounded-xl border border-edge/[0.07] bg-ink-800/60 p-3 text-[13px] text-ink-100">
                 <div className="flex items-center gap-2">
                   <FileCheck2 className="size-4 text-ok" /> {e.authorization.authorizedBy}
                 </div>
@@ -301,7 +301,7 @@ function EngagementModal({ e, onClose, onChange }: { e: Engagement; onClose: () 
               ) : (
                 <div className="grid gap-1.5">
                   {audit.links.map((l) => (
-                    <div key={l.seq} className="rounded-xl border border-white/[0.06] bg-ink-800/50 px-3 py-2">
+                    <div key={l.seq} className="rounded-xl border border-edge/[0.06] bg-ink-800/50 px-3 py-2">
                       <div className="flex items-center justify-between gap-3 text-[12.5px]">
                         <span className="text-ink-100 truncate">
                           <span className="font-mono text-acc-200">{l.tool}</span>

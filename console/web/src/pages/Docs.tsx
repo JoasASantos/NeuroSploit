@@ -80,18 +80,18 @@ export function DocsPage() {
 
   return (
     <div className="h-full overflow-y-auto bg-ink-950" id="doc-scroll">
-      <header className="sticky top-0 z-10 h-14 border-b border-white/[0.06] bg-ink-950/90 backdrop-blur flex items-center gap-4 px-5">
+      <header className="sticky top-0 z-10 h-14 border-b border-edge/[0.06] bg-ink-950/90 backdrop-blur flex items-center gap-4 px-5">
         <Link to="/docs" className="flex items-center gap-2"><Logo /><span className="text-[13px] text-ink-400 font-medium">Docs</span></Link>
         <div className="relative ml-auto w-full max-w-sm">
           <Search className="size-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the docs" className="field !pl-8 !h-9 !text-[13px] w-full" />
           {results.length > 0 && (
-            <div className="absolute top-11 left-0 right-0 rounded-xl border border-white/[0.08] bg-ink-850 shadow-2xl p-1.5 max-h-[60vh] overflow-y-auto">
+            <div className="absolute top-11 left-0 right-0 rounded-xl border border-edge/[0.08] bg-ink-850 shadow-2xl p-1.5 max-h-[60vh] overflow-y-auto">
               {results.map((r) => (
                 <button
                   key={r.slug + r.snippet}
                   onClick={() => { setQ(''); nav(`/docs/${r.slug}${r.section ? `#${slugify(r.section)}` : ''}`); }}
-                  className="w-full text-left rounded-lg px-3 py-2 hover:bg-white/[0.05]"
+                  className="w-full text-left rounded-lg px-3 py-2 hover:bg-edge/[0.05]"
                 >
                   <div className="text-[12.5px] text-ink-100 font-medium">{titleOf(r.slug)}{r.section ? <span className="text-ink-400 font-normal"> · {r.section}</span> : null}</div>
                   <div className="text-[11.5px] text-ink-400 truncate">…{r.snippet}…</div>
@@ -111,7 +111,7 @@ export function DocsPage() {
               {g.pages.map((p) => {
                 const slug = p.file.replace(/\.md$/, '');
                 return (
-                  <Link key={slug} to={`/docs/${slug}`} className={clsx('block rounded-lg px-2 py-1.5 text-[13px] transition', slug === page ? 'bg-acc-500/10 text-acc-200 font-medium' : 'text-ink-300 hover:text-ink-50 hover:bg-white/[0.03]')}>
+                  <Link key={slug} to={`/docs/${slug}`} className={clsx('block rounded-lg px-2 py-1.5 text-[13px] transition', slug === page ? 'bg-acc-500/10 text-acc-200 font-medium' : 'text-ink-300 hover:text-ink-50 hover:bg-edge/[0.03]')}>
                     {p.title}
                   </Link>
                 );
@@ -131,9 +131,9 @@ export function DocsPage() {
             <div className="text-ink-300 text-[14px] flex items-center gap-2"><BookOpen className="size-4" /> This page does not exist. <Link to="/docs" className="text-acc-300 underline">Back to the overview</Link></div>
           )}
           {text && (prev || next) && (
-            <div className="max-w-[760px] mt-14 pt-6 border-t border-white/[0.06] flex justify-between gap-4">
-              {prev ? <Link to={`/docs/${prev}`} className="rounded-xl border border-white/[0.08] px-4 py-3 hover:border-acc-400/30 transition"><div className="text-[11px] text-ink-500">Previous</div><div className="text-[13.5px] text-ink-100">{titleOf(prev)}</div></Link> : <span />}
-              {next ? <Link to={`/docs/${next}`} className="rounded-xl border border-white/[0.08] px-4 py-3 text-right hover:border-acc-400/30 transition"><div className="text-[11px] text-ink-500">Next</div><div className="text-[13.5px] text-ink-100">{titleOf(next)}</div></Link> : <span />}
+            <div className="max-w-[760px] mt-14 pt-6 border-t border-edge/[0.06] flex justify-between gap-4">
+              {prev ? <Link to={`/docs/${prev}`} className="rounded-xl border border-edge/[0.08] px-4 py-3 hover:border-acc-400/30 transition"><div className="text-[11px] text-ink-500">Previous</div><div className="text-[13.5px] text-ink-100">{titleOf(prev)}</div></Link> : <span />}
+              {next ? <Link to={`/docs/${next}`} className="rounded-xl border border-edge/[0.08] px-4 py-3 text-right hover:border-acc-400/30 transition"><div className="text-[11px] text-ink-500">Next</div><div className="text-[13.5px] text-ink-100">{titleOf(next)}</div></Link> : <span />}
             </div>
           )}
         </main>

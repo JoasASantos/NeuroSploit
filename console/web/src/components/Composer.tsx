@@ -289,7 +289,7 @@ export function Composer({
     <div
       className={clsx(
         '@container relative rounded-xl border bg-ink-800 transition',
-        drag ? 'border-acc-400/60 ring-4 ring-acc-400/10' : 'border-white/[0.08] focus-within:border-acc-400/40 focus-within:ring-4 focus-within:ring-acc-400/[0.06]',
+        drag ? 'border-acc-400/60 ring-4 ring-acc-400/10' : 'border-edge/[0.08] focus-within:border-acc-400/40 focus-within:ring-4 focus-within:ring-acc-400/[0.06]',
       )}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -315,9 +315,9 @@ export function Composer({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
             transition={{ duration: 0.12 }}
-            className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-white/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
+            className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-edge/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
           >
-            <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-white/[0.05] flex items-center gap-1.5">
+            <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
               <span style={{ color: argMenu.cmd.color }} className="font-mono normal-case tracking-normal text-[11.5px]">/{argMenu.cmd.name}</span> {argMenu.cmd.title}
               <span className="ml-auto normal-case tracking-normal">↑↓ to choose · Enter to run</span>
             </div>
@@ -330,7 +330,7 @@ export function Composer({
                     pickArg(a);
                   }}
                   onMouseEnter={() => setHi(i)}
-                  className={clsx('w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-left', i === hi ? 'bg-white/[0.07]' : '')}
+                  className={clsx('w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-left', i === hi ? 'bg-edge/[0.07]' : '')}
                 >
                   <span className="font-mono text-[12.5px] whitespace-nowrap shrink-0 min-w-[90px]" style={{ color: argMenu.cmd.color }}>{a.label}</span>
                   <span className="text-[12px] text-ink-300 truncate">{a.description}</span>
@@ -349,9 +349,9 @@ export function Composer({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
             transition={{ duration: 0.12 }}
-            className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-white/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
+            className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-edge/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
           >
-            <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-white/[0.05] flex items-center gap-1.5">
+            <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
               <Sparkles className="size-3" /> Commands & skills
               <span className="ml-auto normal-case tracking-normal">↑↓ to choose · Enter to insert</span>
             </div>
@@ -364,7 +364,7 @@ export function Composer({
                     pick(s);
                   }}
                   onMouseEnter={() => setHi(i)}
-                  className={clsx('w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left', i === hi ? 'bg-white/[0.07]' : '')}
+                  className={clsx('w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left', i === hi ? 'bg-edge/[0.07]' : '')}
                 >
                   <span className="size-6 rounded-md grid place-items-center shrink-0" style={{ background: s.color + '22' }}>
                     {s.id.startsWith('__') ? <Radar className="size-3" style={{ color: s.color }} /> : <Sparkles className="size-3" style={{ color: s.color }} />}
@@ -395,9 +395,9 @@ export function Composer({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 6 }}
             transition={{ duration: 0.12 }}
-            className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-white/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
+            className="absolute left-2 right-2 bottom-full mb-2 z-30 rounded-xl border border-edge/[0.08] bg-ink-850/95 backdrop-blur-xl shadow-2xl overflow-hidden"
           >
-            <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-white/[0.05] flex items-center gap-1.5">
+            <div className="px-3 py-2 text-[10.5px] uppercase tracking-[0.12em] text-ink-400 border-b border-edge/[0.05] flex items-center gap-1.5">
               <AtSign className="size-3" /> Reference a file or chat
               <span className="ml-auto normal-case tracking-normal">Up to 4 files</span>
             </div>
@@ -410,7 +410,7 @@ export function Composer({
                     pickMention(m);
                   }}
                   onMouseEnter={() => setHi(i)}
-                  className={clsx('w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left', i === hi ? 'bg-white/[0.07]' : '')}
+                  className={clsx('w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left', i === hi ? 'bg-edge/[0.07]' : '')}
                 >
                   <span className="size-6 rounded-md grid place-items-center shrink-0 bg-acc-400/15">
                     {m.file ? <File className="size-3 text-acc-300" /> : <MessageSquare className="size-3 text-acc-300" />}
@@ -443,13 +443,13 @@ export function Composer({
                 title={f.error || f.upload?.note || ''}
                 className={clsx(
                   'group inline-flex items-center gap-2 rounded-lg border pl-2 pr-1 py-1 text-[11.5px] max-w-[220px]',
-                  f.status === 'error' ? 'border-bad/30 bg-bad/[0.06] text-bad' : 'border-white/[0.08] bg-ink-750 text-ink-100',
+                  f.status === 'error' ? 'border-bad/30 bg-bad/[0.06] text-bad' : 'border-edge/[0.08] bg-ink-750 text-ink-100',
                 )}
               >
                 {f.status === 'uploading' ? <Loader2 className="size-3.5 animate-spin text-acc-300 shrink-0" /> : <I className="size-3.5 shrink-0 text-ink-300" />}
                 <span className="truncate">{f.name}</span>
                 <span className="text-ink-400 shrink-0">{f.status === 'error' ? 'failed' : fmtSize(f.size)}</span>
-                <button onClick={() => setFiles((x) => x.filter((p) => p.key !== f.key))} className="size-5 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.08] shrink-0">
+                <button onClick={() => setFiles((x) => x.filter((p) => p.key !== f.key))} className="size-5 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.08] shrink-0">
                   <X className="size-3" />
                 </button>
               </div>
@@ -529,14 +529,14 @@ export function Composer({
         </div>
       )}
       <div className="flex items-center gap-1.5 px-3 pb-2.5 @max-[375px]:flex-wrap @max-[375px]:gap-y-2 @max-[300px]:gap-x-1 @max-[300px]:px-2">
-        <button title="Attach files (or drop / paste them)" onClick={() => fileInput.current?.click()} className="size-7 shrink-0 grid place-items-center rounded-lg text-ink-300 hover:text-ink-50 hover:bg-white/[0.06]">
+        <button title="Attach files (or drop / paste them)" onClick={() => fileInput.current?.click()} className="size-7 shrink-0 grid place-items-center rounded-lg text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06]">
           <Paperclip className="size-4" />
         </button>
         {speech.supported && (
           <button
             title={speech.listening ? 'Stop listening' : 'Voice input'}
             onClick={speech.toggle}
-            className={clsx('size-7 shrink-0 grid place-items-center rounded-lg transition', speech.listening ? 'bg-bad/20 text-bad animate-pulse' : 'text-ink-300 hover:text-ink-50 hover:bg-white/[0.06]')}
+            className={clsx('size-7 shrink-0 grid place-items-center rounded-lg transition', speech.listening ? 'bg-bad/20 text-bad animate-pulse' : 'text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06]')}
           >
             {speech.listening ? <MicOff className="size-4" /> : <Mic className="size-4" />}
           </button>

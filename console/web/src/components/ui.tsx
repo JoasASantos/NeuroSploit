@@ -34,8 +34,8 @@ export const Button = forwardRef<HTMLButtonElement, BtnProps>(function Button(
         size === 'lg' && 'h-10 px-5 text-[14px]',
         variant === 'primary' && 'bg-ink-50 text-ink-950 hover:bg-white shadow-[0_1px_0_0_rgba(255,255,255,.4)_inset]',
         variant === 'accent' && 'bg-acc-400 text-ink-950 hover:bg-acc-300 shadow-[0_0_24px_-6px_rgba(69,180,255,.7)]',
-        variant === 'secondary' && 'bg-ink-750 text-ink-100 border border-white/[0.08] hover:bg-ink-700 hover:border-white/[0.12]',
-        variant === 'ghost' && 'text-ink-200 hover:bg-white/[0.05] hover:text-ink-50',
+        variant === 'secondary' && 'bg-ink-750 text-ink-100 border border-edge/[0.08] hover:bg-ink-700 hover:border-edge/[0.12]',
+        variant === 'ghost' && 'text-ink-200 hover:bg-edge/[0.05] hover:text-ink-50',
         variant === 'danger' && 'bg-bad/10 text-bad border border-bad/20 hover:bg-bad/20',
         className,
       )}
@@ -51,8 +51,8 @@ export function IconButton({ className, active, ...rest }: ButtonHTMLAttributes<
   return (
     <button
       className={clsx(
-        'inline-grid place-items-center size-8 rounded-lg text-ink-300 hover:text-ink-50 hover:bg-white/[0.06] transition disabled:opacity-40',
-        active && 'bg-white/[0.08] text-ink-50',
+        'inline-grid place-items-center size-8 rounded-lg text-ink-300 hover:text-ink-50 hover:bg-edge/[0.06] transition disabled:opacity-40',
+        active && 'bg-edge/[0.08] text-ink-50',
         className,
       )}
       {...rest}
@@ -63,8 +63,8 @@ export function IconButton({ className, active, ...rest }: ButtonHTMLAttributes<
 // ---------------------------------------------------------------- status
 
 const STATUS: Record<string, { label: string; cls: string; dot: string }> = {
-  idle: { label: 'Idle', cls: 'text-ink-300 bg-white/[0.04] border-white/[0.06]', dot: 'bg-ink-400' },
-  queued: { label: 'Queued', cls: 'text-ink-300 bg-white/[0.04] border-white/[0.06]', dot: 'bg-ink-400' },
+  idle: { label: 'Idle', cls: 'text-ink-300 bg-edge/[0.04] border-edge/[0.06]', dot: 'bg-ink-400' },
+  queued: { label: 'Queued', cls: 'text-ink-300 bg-edge/[0.04] border-edge/[0.06]', dot: 'bg-ink-400' },
   running: { label: 'Running', cls: 'text-acc-300 bg-acc-400/10 border-acc-400/20', dot: 'bg-acc-400 animate-pulse' },
   waiting: { label: 'Waiting', cls: 'text-warn bg-warn/10 border-warn/20', dot: 'bg-warn animate-pulse' },
   done: { label: 'Done', cls: 'text-ok bg-ok/10 border-ok/20', dot: 'bg-ok' },
@@ -72,8 +72,8 @@ const STATUS: Record<string, { label: string; cls: string; dot: string }> = {
   error: { label: 'Error', cls: 'text-bad bg-bad/10 border-bad/20', dot: 'bg-bad' },
   failed: { label: 'Failed', cls: 'text-bad bg-bad/10 border-bad/20', dot: 'bg-bad' },
   paused: { label: 'Paused', cls: 'text-warn bg-warn/10 border-warn/20', dot: 'bg-warn' },
-  skipped: { label: 'Skipped', cls: 'text-ink-400 bg-white/[0.03] border-white/[0.05]', dot: 'bg-ink-500' },
-  cancelled: { label: 'Cancelled', cls: 'text-ink-300 bg-white/[0.04] border-white/[0.06]', dot: 'bg-ink-400' },
+  skipped: { label: 'Skipped', cls: 'text-ink-400 bg-edge/[0.03] border-edge/[0.05]', dot: 'bg-ink-500' },
+  cancelled: { label: 'Cancelled', cls: 'text-ink-300 bg-edge/[0.04] border-edge/[0.06]', dot: 'bg-ink-400' },
 };
 
 /** A run that ran out of usage is paused, not failed: it goes on by itself when the limit resets. */
@@ -130,7 +130,7 @@ export function Modal({ open, onClose, title, children, width = 520, footer }: {
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
           >
             {title && (
-              <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-white/[0.05]">
+              <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-edge/[0.05]">
                 <div className="text-[15px] font-semibold text-ink-50">{title}</div>
                 <IconButton onClick={onClose}>
                   <X className="size-4" />
@@ -138,7 +138,7 @@ export function Modal({ open, onClose, title, children, width = 520, footer }: {
               </div>
             )}
             <div className="p-5 overflow-auto">{children}</div>
-            {footer && <div className="px-5 py-3 border-t border-white/[0.05] flex justify-end gap-2">{footer}</div>}
+            {footer && <div className="px-5 py-3 border-t border-edge/[0.05] flex justify-end gap-2">{footer}</div>}
           </motion.div>
         </motion.div>
       )}
@@ -228,7 +228,7 @@ export function ModelPicker({
         <button
           className={clsx(
             'inline-flex items-center gap-1.5 min-w-0 transition',
-            compact ? 'text-[12px] text-ink-200 hover:text-ink-50' : 'field justify-between hover:border-white/15',
+            compact ? 'text-[12px] text-ink-200 hover:text-ink-50' : 'field justify-between hover:border-edge/15',
             className,
           )}
         >
@@ -240,7 +240,7 @@ export function ModelPicker({
     >
       {(close) => (
         <div>
-          <div className="flex items-center gap-2 px-3 py-2 border-b border-white/[0.06]">
+          <div className="flex items-center gap-2 px-3 py-2 border-b border-edge/[0.06]">
             <Search className="size-3.5 text-ink-400" />
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models…" className="bg-transparent outline-none text-[13px] flex-1 placeholder:text-ink-400" />
           </div>
@@ -282,7 +282,7 @@ export function ModelPicker({
             ))}
             {!groups.length && <div className="px-3 py-6 text-center text-[12px] text-ink-400">No models. Connect a provider first.</div>}
             {hiddenCount > 0 && (
-              <button onMouseDown={(e) => e.preventDefault()} onClick={() => setShowAll((v) => !v)} className="w-full mt-1 px-2.5 py-2 text-left text-[11.5px] text-ink-400 hover:text-ink-100 border-t border-white/[0.05]">
+              <button onMouseDown={(e) => e.preventDefault()} onClick={() => setShowAll((v) => !v)} className="w-full mt-1 px-2.5 py-2 text-left text-[11.5px] text-ink-400 hover:text-ink-100 border-t border-edge/[0.05]">
                 {showAll ? 'Hide' : 'Show'} {hiddenCount} model{hiddenCount === 1 ? '' : 's'} your plans can't use
               </button>
             )}
@@ -323,7 +323,7 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
           {labels.length > 1 ? (
             <span className="flex shrink-0 -space-x-1 @[375px]:@max-[455px]:[&>span:not(:first-child)]:hidden">
               {labels.slice(0, 4).map((l) => (
-                <span key={l.key} className="size-[18px] rounded-full bg-ink-900 ring-1 ring-white/10 grid place-items-center">
+                <span key={l.key} className="size-[18px] rounded-full bg-ink-900 ring-1 ring-edge/10 grid place-items-center">
                   <ProviderGlyph color={l.color} logo={l.logo} className="!size-3" />
                 </span>
               ))}
@@ -341,7 +341,7 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
     >
       {() => (
         <div>
-          <div className="px-3 pt-2.5 pb-2 border-b border-white/[0.06]">
+          <div className="px-3 pt-2.5 pb-2 border-b border-edge/[0.06]">
             <div className="flex items-center justify-between">
               <span className="text-[12.5px] font-medium text-ink-50">Models</span>
               {!!valid.length && (
@@ -354,7 +354,7 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
             {!!labels.length && (
               <div className="flex flex-wrap gap-1 mt-2">
                 {labels.map((l) => (
-                  <span key={l.key} className="inline-flex items-center gap-1 rounded-md bg-white/[0.05] border border-white/[0.07] pl-1.5 pr-1 py-0.5 text-[11px] text-ink-100">
+                  <span key={l.key} className="inline-flex items-center gap-1 rounded-md bg-edge/[0.05] border border-edge/[0.07] pl-1.5 pr-1 py-0.5 text-[11px] text-ink-100">
                     <ProviderGlyph color={l.color} logo={l.logo} className="!size-3" />
                     {l.name}
                     {l.key === labels[0].key && labels.length > 1 && <span className="text-[9.5px] uppercase tracking-wide text-acc-300">plans</span>}
@@ -366,7 +366,7 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
               </div>
             )}
           </div>
-          <div className="flex items-center gap-2 px-3 py-2 border-b border-white/[0.06]">
+          <div className="flex items-center gap-2 px-3 py-2 border-b border-edge/[0.06]">
             <Search className="size-3.5 text-ink-400" />
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search models…" className="bg-transparent outline-none text-[13px] flex-1 placeholder:text-ink-400" />
           </div>
@@ -390,7 +390,7 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
             ))}
             {!groups.length && <div className="px-3 py-6 text-center text-[12px] text-ink-400">No models. Connect a provider first.</div>}
             {hiddenCount > 0 && (
-              <button onMouseDown={(e) => e.preventDefault()} onClick={() => setShowAll((v) => !v)} className="w-full mt-1 px-2.5 py-2 text-left text-[11.5px] text-ink-400 hover:text-ink-100 border-t border-white/[0.05]">
+              <button onMouseDown={(e) => e.preventDefault()} onClick={() => setShowAll((v) => !v)} className="w-full mt-1 px-2.5 py-2 text-left text-[11.5px] text-ink-400 hover:text-ink-100 border-t border-edge/[0.05]">
                 {showAll ? 'Hide' : 'Show'} {hiddenCount} model{hiddenCount === 1 ? '' : 's'} your plans can't use
               </button>
             )}
@@ -403,7 +403,7 @@ export function TeamPicker({ value, onChange }: { value: { providerId: string; m
 
 function PickRow({ active, children, onClick }: { active?: boolean; children: ReactNode; onClick: () => void }) {
   return (
-    <button onClick={onClick} className={clsx('w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-left hover:bg-white/[0.06]', active ? 'text-ink-50' : 'text-ink-200')}>
+    <button onClick={onClick} className={clsx('w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-left hover:bg-edge/[0.06]', active ? 'text-ink-50' : 'text-ink-200')}>
       {children}
       {active && <Check className="size-3.5 text-acc-400 shrink-0 ml-1" />}
     </button>
@@ -433,7 +433,7 @@ export function Select({ value, onChange, options, className }: { value: string;
 
 export function Segmented<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; className?: string }) {
   return (
-    <div className={clsx('inline-flex p-0.5 rounded-lg bg-ink-750 border border-white/[0.06]', className)}>
+    <div className={clsx('inline-flex p-0.5 rounded-lg bg-ink-750 border border-edge/[0.06]', className)}>
       {options.map((o) => (
         <button
           type="button"
@@ -477,7 +477,7 @@ export function Markdown({ children, className }: { children: string; className?
 export function Empty({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center text-center py-16 px-6">
-      {icon && <div className="size-12 rounded-xl bg-ink-750 border border-white/[0.06] grid place-items-center text-ink-300 mb-4">{icon}</div>}
+      {icon && <div className="size-12 rounded-xl bg-ink-750 border border-edge/[0.06] grid place-items-center text-ink-300 mb-4">{icon}</div>}
       <div className="text-[15px] font-semibold text-ink-50">{title}</div>
       {children && <div className="text-[13px] text-ink-300 mt-1.5 max-w-sm">{children}</div>}
       {action && <div className="mt-5">{action}</div>}

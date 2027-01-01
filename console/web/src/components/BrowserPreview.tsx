@@ -69,9 +69,9 @@ export function BrowserPreview({ html, streaming, title = 'preview', className }
   const bytes = html ? new Blob([html]).size : 0;
 
   return (
-    <div className={clsx('flex flex-col h-full rounded-xl overflow-hidden border border-white/[0.07] bg-ink-850 shadow-2xl shadow-black/50', className)}>
+    <div className={clsx('flex flex-col h-full rounded-xl overflow-hidden border border-edge/[0.07] bg-ink-850 shadow-2xl shadow-black/50', className)}>
       {/* chrome */}
-      <div className="flex items-center gap-2 px-3 h-11 border-b border-white/[0.06] bg-ink-800">
+      <div className="flex items-center gap-2 px-3 h-11 border-b border-edge/[0.06] bg-ink-800">
         <div className="flex gap-1.5 mr-1">
           <span className="size-3 rounded-full bg-[#ff5f57]" />
           <span className="size-3 rounded-full bg-[#febc2e]" />
@@ -82,7 +82,7 @@ export function BrowserPreview({ html, streaming, title = 'preview', className }
         <button onClick={() => setNonce((n) => n + 1)} className="text-ink-300 hover:text-ink-50" title="Reload">
           <RotateCw className={clsx('size-3.5', streaming && 'animate-spin')} />
         </button>
-        <div className="flex-1 mx-2 h-7 rounded-lg bg-ink-900 border border-white/[0.05] flex items-center gap-2 px-3 text-[12px] text-ink-300 min-w-0 relative overflow-hidden">
+        <div className="flex-1 mx-2 h-7 rounded-lg bg-ink-900 border border-edge/[0.05] flex items-center gap-2 px-3 text-[12px] text-ink-300 min-w-0 relative overflow-hidden">
           <Lock className="size-3 text-ok shrink-0" />
           <span className="truncate">
             <span className="text-ink-500">https://</span>
@@ -98,11 +98,11 @@ export function BrowserPreview({ html, streaming, title = 'preview', className }
               ['mobile', Smartphone],
             ] as const
           ).map(([d, I]) => (
-            <button key={d} onClick={() => setDevice(d)} className={clsx('size-7 grid place-items-center rounded-md', device === d ? 'bg-white/10 text-ink-50' : 'text-ink-400 hover:text-ink-100')}>
+            <button key={d} onClick={() => setDevice(d)} className={clsx('size-7 grid place-items-center rounded-md', device === d ? 'bg-edge/10 text-ink-50' : 'text-ink-400 hover:text-ink-100')}>
               <I className="size-3.5" />
             </button>
           ))}
-          <button onClick={() => setView(view === 'page' ? 'code' : 'page')} className={clsx('size-7 grid place-items-center rounded-md ml-1', view === 'code' ? 'bg-white/10 text-ink-50' : 'text-ink-400 hover:text-ink-100')} title="View source">
+          <button onClick={() => setView(view === 'page' ? 'code' : 'page')} className={clsx('size-7 grid place-items-center rounded-md ml-1', view === 'code' ? 'bg-edge/10 text-ink-50' : 'text-ink-400 hover:text-ink-100')} title="View source">
             <Code2 className="size-3.5" />
           </button>
           <button onClick={openTab} disabled={!html} className="size-7 grid place-items-center rounded-md text-ink-400 hover:text-ink-100 disabled:opacity-30" title="Open in new tab">
@@ -118,7 +118,7 @@ export function BrowserPreview({ html, streaming, title = 'preview', className }
             <div className="text-center">
               <div className="mx-auto mb-4 w-56 space-y-2">
                 {[80, 100, 64, 90].map((w, i) => (
-                  <div key={i} className="h-2.5 rounded-full bg-white/[0.05] overflow-hidden" style={{ width: `${w}%` }}>
+                  <div key={i} className="h-2.5 rounded-full bg-edge/[0.05] overflow-hidden" style={{ width: `${w}%` }}>
                     <div className="h-full shimmer" />
                   </div>
                 ))}
@@ -140,7 +140,7 @@ export function BrowserPreview({ html, streaming, title = 'preview', className }
           </div>
         )}
       </div>
-      <div className="h-7 px-3 flex items-center justify-between text-[10.5px] font-mono text-ink-400 border-t border-white/[0.05] bg-ink-800">
+      <div className="h-7 px-3 flex items-center justify-between text-[10.5px] font-mono text-ink-400 border-t border-edge/[0.05] bg-ink-800">
         <span>{streaming ? '● live — rendering as the agent writes' : shown ? '● ready' : '○ idle'}</span>
         <span>{bytes ? `${(bytes / 1024).toFixed(1)} KB` : ''}</span>
       </div>

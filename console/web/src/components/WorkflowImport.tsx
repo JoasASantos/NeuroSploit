@@ -140,7 +140,7 @@ export function WorkflowImportModal({ open, onClose, onImported }: { open: boole
       }
     >
       <div className="space-y-4">
-        <div className="flex gap-1 rounded-lg bg-white/[0.03] p-1 w-fit">
+        <div className="flex gap-1 rounded-lg bg-edge/[0.03] p-1 w-fit">
           {(
             [
               ['file', 'File', Upload],
@@ -155,7 +155,7 @@ export function WorkflowImportModal({ open, onClose, onImported }: { open: boole
                 setReport(null);
                 setError('');
               }}
-              className={clsx('h-7 px-2.5 rounded-md text-[12px] inline-flex items-center gap-1.5', source === k ? 'bg-white/[0.08] text-ink-50' : 'text-ink-400 hover:text-ink-100')}
+              className={clsx('h-7 px-2.5 rounded-md text-[12px] inline-flex items-center gap-1.5', source === k ? 'bg-edge/[0.08] text-ink-50' : 'text-ink-400 hover:text-ink-100')}
             >
               <I className="size-3.5" /> {label}
             </button>
@@ -172,7 +172,7 @@ export function WorkflowImportModal({ open, onClose, onImported }: { open: boole
               readFile(e.dataTransfer.files[0]);
             }}
             onClick={() => input.current?.click()}
-            className={clsx('rounded-xl border border-dashed p-6 text-center cursor-pointer transition', drag ? 'border-acc-400/60 bg-acc-400/[0.05]' : 'border-white/[0.1] hover:border-white/[0.2]')}
+            className={clsx('rounded-xl border border-dashed p-6 text-center cursor-pointer transition', drag ? 'border-acc-400/60 bg-acc-400/[0.05]' : 'border-edge/[0.1] hover:border-edge/[0.2]')}
           >
             <Upload className="size-5 text-ink-400 mx-auto" />
             <div className="mt-2 text-[13px] text-ink-100">{fileName || 'Drop a .neurosploit.json file or click to choose'}</div>
@@ -214,7 +214,7 @@ export function WorkflowImportModal({ open, onClose, onImported }: { open: boole
         )}
 
         {report && (
-          <div className="rounded-xl border border-white/[0.07] bg-ink-800/60 p-3.5 space-y-3">
+          <div className="rounded-xl border border-edge/[0.07] bg-ink-800/60 p-3.5 space-y-3">
             <div className="flex items-center gap-2">
               <Sparkles className="size-4 text-acc-300" />
               <span className="text-[13.5px] font-medium text-ink-50 truncate flex-1">{report.name}</span>

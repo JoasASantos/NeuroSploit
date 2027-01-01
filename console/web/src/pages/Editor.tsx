@@ -236,9 +236,9 @@ function Editor() {
   return (
     <div className="h-full flex flex-col">
       {/* top bar */}
-      <div className="h-12 shrink-0 flex items-center gap-2 px-3 border-b border-white/[0.05] bg-ink-900/60">
+      <div className="h-12 shrink-0 flex items-center gap-2 px-3 border-b border-edge/[0.05] bg-ink-900/60">
         <Button size="sm" variant="ghost" icon={<ArrowLeft className="size-3.5" />} onClick={() => nav('/workflows')} />
-        <input value={name} onChange={(e) => setName(e.target.value)} className="bg-transparent outline-none text-[14px] font-medium text-ink-50 hover:bg-white/[0.04] focus:bg-white/[0.05] rounded-md px-2 py-1 w-[280px]" />
+        <input value={name} onChange={(e) => setName(e.target.value)} className="bg-transparent outline-none text-[14px] font-medium text-ink-50 hover:bg-edge/[0.04] focus:bg-edge/[0.05] rounded-md px-2 py-1 w-[280px]" />
         <span className="text-[11px] text-ink-400 inline-flex items-center gap-1">
           {saveState === 'saving' ? <Loader2 className="size-3 animate-spin" /> : saveState === 'saved' ? <Check className="size-3 text-ok" /> : <span className="size-1.5 rounded-full bg-warn" />}
           {saveState === 'saving' ? 'Saving' : saveState === 'saved' ? 'Saved' : 'Unsaved'}
@@ -256,10 +256,10 @@ function Editor() {
           >
             {(close) => (
               <div className="p-1">
-                <button className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-white/5" onClick={() => (close(), exportWorkflowFile(id))}>
+                <button className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-edge/5" onClick={() => (close(), exportWorkflowFile(id))}>
                   <Download className="size-3.5" /> Download file
                 </button>
-                <button className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-white/5" onClick={() => (close(), copyWorkflowFile(id))}>
+                <button className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[12.5px] text-ink-100 hover:bg-edge/5" onClick={() => (close(), copyWorkflowFile(id))}>
                   <FileJson className="size-3.5" /> Copy as JSON
                 </button>
               </div>
@@ -285,7 +285,7 @@ function Editor() {
                     setPanel((p) => (p === 'closed' ? 'open' : p));
                     close();
                   }}
-                  className={clsx('w-full flex items-center gap-2 px-2.5 py-2 rounded-md hover:bg-white/5 text-left', r.id === runId && 'bg-white/[0.06]')}
+                  className={clsx('w-full flex items-center gap-2 px-2.5 py-2 rounded-md hover:bg-edge/5 text-left', r.id === runId && 'bg-edge/[0.06]')}
                 >
                   <StatusBadge status={r.status} />
                   <span className="text-[11.5px] text-ink-300 truncate flex-1">{r.input || r.trigger}</span>
@@ -339,10 +339,10 @@ function Editor() {
 
           {/* run drawer */}
           {panel !== 'closed' && (
-            <div className={clsx('border-t border-white/[0.06] bg-ink-900 flex flex-col min-h-0', panel === 'max' ? 'flex-1' : 'h-[42%]')}>
+            <div className={clsx('border-t border-edge/[0.06] bg-ink-900 flex flex-col min-h-0', panel === 'max' ? 'flex-1' : 'h-[42%]')}>
               <div className="relative flex-1 min-h-0">
                 <RunPanel run={live.state} graph={runGraph} runId={runId} tab={tab} onTab={setTab} onApprove={approve} />
-                <button onClick={() => setPanel(panel === 'max' ? 'open' : 'max')} className="absolute right-3 top-2 size-7 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-white/5">
+                <button onClick={() => setPanel(panel === 'max' ? 'open' : 'max')} className="absolute right-3 top-2 size-7 grid place-items-center rounded-md text-ink-400 hover:text-ink-50 hover:bg-edge/5">
                   {panel === 'max' ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
                 </button>
               </div>
@@ -352,7 +352,7 @@ function Editor() {
 
         {/* inspector */}
         {selNode && !building && (
-          <div className="w-[370px] shrink-0 border-l border-white/[0.06] bg-ink-900">
+          <div className="w-[370px] shrink-0 border-l border-edge/[0.06] bg-ink-900">
             <Inspector
               key={selNode.id}
               node={selNode as unknown as GraphNode}
@@ -427,7 +427,7 @@ function Palette({ onAdd, onLayout }: { onAdd: (t: NodeType) => void; onLayout: 
             }}
             onClick={() => onAdd(t)}
             title={m.hint}
-            className="group flex items-center gap-2.5 h-9 pl-2 pr-3 rounded-lg hover:bg-white/[0.06] text-left cursor-grab active:cursor-grabbing"
+            className="group flex items-center gap-2.5 h-9 pl-2 pr-3 rounded-lg hover:bg-edge/[0.06] text-left cursor-grab active:cursor-grabbing"
           >
             <span className="size-6 rounded-md grid place-items-center" style={{ background: m.color + '1f' }}>
               <m.icon className="size-3.5" style={{ color: m.color }} />
@@ -436,8 +436,8 @@ function Palette({ onAdd, onLayout }: { onAdd: (t: NodeType) => void; onLayout: 
           </button>
         );
       })}
-      <div className="h-px bg-white/[0.06] my-1" />
-      <button onClick={onLayout} className="flex items-center gap-2.5 h-9 pl-2 pr-3 rounded-lg hover:bg-white/[0.06] text-[12.5px] text-ink-300 hover:text-ink-50">
+      <div className="h-px bg-edge/[0.06] my-1" />
+      <button onClick={onLayout} className="flex items-center gap-2.5 h-9 pl-2 pr-3 rounded-lg hover:bg-edge/[0.06] text-[12.5px] text-ink-300 hover:text-ink-50">
         <span className="size-6 grid place-items-center">
           <LayoutGrid className="size-3.5" />
         </span>

@@ -66,7 +66,7 @@ export function Telemetry() {
           <form className="flex gap-2 mt-1.5" onSubmit={(e) => { e.preventDefault(); if (header.trim() && value.trim()) save({ headers: { [header.trim()]: value.trim() } }, 'Header saved').then((ok) => ok && setValue('')); }}>
             <input aria-label="Header name" className="field !w-44 font-mono !text-[12px]" value={header} onChange={(e) => setHeader(e.target.value)} />
             <input aria-label="Header value" type="password" autoComplete="off" className="field flex-1 font-mono !text-[12px]" placeholder="ApiKey … or Bearer …" value={value} onChange={(e) => setValue(e.target.value)} />
-            <button className="h-9 px-3 rounded-lg border border-white/[0.08] bg-ink-750 text-[12.5px] text-ink-50 hover:border-white/[0.16]">Save</button>
+            <button className="h-9 px-3 rounded-lg border border-edge/[0.08] bg-ink-750 text-[12.5px] text-ink-50 hover:border-edge/[0.16]">Save</button>
           </form>
         )}
       </div>

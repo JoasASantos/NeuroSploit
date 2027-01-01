@@ -40,8 +40,8 @@ function Call({ t, calls, who, nested }: { t: ToolTrace; calls?: ToolTrace[]; wh
   const script = t.name === 'run_script';
   const failed = calls?.filter((c) => c.status === 'error').length || 0;
   return (
-    <div className={clsx('rounded-xl border border-white/[0.06] overflow-hidden', nested ? 'bg-ink-900/40' : 'bg-ink-800/50')}>
-      <button onClick={() => setOpen(!open)} aria-expanded={open} className={clsx('w-full flex items-center gap-2 px-3 text-left hover:bg-white/[0.02]', nested ? 'py-1.5' : 'py-2')}>
+    <div className={clsx('rounded-xl border border-edge/[0.06] overflow-hidden', nested ? 'bg-ink-900/40' : 'bg-ink-800/50')}>
+      <button onClick={() => setOpen(!open)} aria-expanded={open} className={clsx('w-full flex items-center gap-2 px-3 text-left hover:bg-edge/[0.02]', nested ? 'py-1.5' : 'py-2')}>
         {open ? <ChevronDown className="size-3 shrink-0 text-ink-400" /> : <ChevronRight className="size-3 shrink-0 text-ink-400" />}
         <Icon className="size-3.5 shrink-0 text-cyan-300" />
         <span className="text-[12.5px] text-ink-100 shrink-0 max-w-[45%] truncate">{script ? 'Script' : t.name}</span>
@@ -53,7 +53,7 @@ function Call({ t, calls, who, nested }: { t: ToolTrace; calls?: ToolTrace[]; wh
         </span>
       </button>
       {open && (
-        <div className="px-3 pb-3 pt-1 border-t border-white/[0.04]">
+        <div className="px-3 pb-3 pt-1 border-t border-edge/[0.04]">
           <Label>{script ? 'Program' : 'Arguments'}</Label>
           <Block max="max-h-64">{script ? String(t.args.code || '') : JSON.stringify(t.args, null, 2)}</Block>
           {!!calls?.length && (

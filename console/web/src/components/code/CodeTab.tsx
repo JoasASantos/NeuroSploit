@@ -170,7 +170,7 @@ function Tree({ nodes, depth, active, open, toggle, onOpen }: { nodes: TreeNode[
           const isOpen = open.has(n.path);
           return (
             <div key={n.path}>
-              <button onClick={() => toggle(n.path)} className="w-full flex items-center gap-1 h-[24px] pr-2 text-[12.5px] text-ink-200 hover:bg-white/[0.04]" style={{ paddingLeft: 6 + depth * 12 }}>
+              <button onClick={() => toggle(n.path)} className="w-full flex items-center gap-1 h-[24px] pr-2 text-[12.5px] text-ink-200 hover:bg-edge/[0.04]" style={{ paddingLeft: 6 + depth * 12 }}>
                 {isOpen ? <ChevronDown className="size-3 text-ink-400 shrink-0" /> : <ChevronRight className="size-3 text-ink-400 shrink-0" />}
                 {isOpen ? <FolderOpen className="size-3.5 text-acc-300 shrink-0" /> : <Folder className="size-3.5 text-acc-300 shrink-0" />}
                 <span className="truncate">{n.name}</span>
@@ -185,7 +185,7 @@ function Tree({ nodes, depth, active, open, toggle, onOpen }: { nodes: TreeNode[
           <button
             key={n.path}
             onClick={() => onOpen(n.path)}
-            className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 text-[12.5px] text-left', active === n.path ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]')}
+            className={clsx('w-full flex items-center gap-1.5 h-[24px] pr-2 text-[12.5px] text-left', active === n.path ? 'bg-acc-400/[0.12] text-ink-50' : 'text-ink-200 hover:bg-edge/[0.04]')}
             style={{ paddingLeft: 22 + depth * 12 }}
           >
             <ic.icon className="size-3.5 shrink-0" style={{ color: ic.color }} />
@@ -399,7 +399,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
   return (
     <div className="h-full flex min-h-0 bg-[#0b0e12]">
       {/* explorer */}
-      <div className="w-[230px] shrink-0 border-r border-white/[0.06] flex flex-col min-h-0 bg-ink-900">
+      <div className="w-[230px] shrink-0 border-r border-edge/[0.06] flex flex-col min-h-0 bg-ink-900">
         <div className="h-8 flex items-center px-3 text-[10.5px] uppercase tracking-[0.14em] text-ink-400 shrink-0">
           Explorer
           <span className="ml-auto" />
@@ -407,17 +407,17 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
             <button
               title={onlyChanged ? 'Show every file' : 'Show only the files this run changed'}
               onClick={() => setOnlyChanged((v) => !v)}
-              className={clsx('h-6 px-1.5 rounded inline-flex items-center gap-1 normal-case tracking-normal text-[11px]', onlyChanged ? 'bg-acc-400/15 text-acc-200' : 'text-ink-300 hover:bg-white/[0.06]')}
+              className={clsx('h-6 px-1.5 rounded inline-flex items-center gap-1 normal-case tracking-normal text-[11px]', onlyChanged ? 'bg-acc-400/15 text-acc-200' : 'text-ink-300 hover:bg-edge/[0.06]')}
             >
               <ListFilter className="size-3" /> {rf.changedCount} changed
             </button>
           )}
-          <button title="New file" onClick={() => setCreating('')} className="size-6 grid place-items-center rounded hover:bg-white/[0.06] text-ink-300 hover:text-ink-50">
+          <button title="New file" onClick={() => setCreating('')} className="size-6 grid place-items-center rounded hover:bg-edge/[0.06] text-ink-300 hover:text-ink-50">
             <Plus className="size-3.5" />
           </button>
         </div>
         <div className="px-2 pb-2 shrink-0">
-          <div className="flex items-center gap-1.5 rounded-md bg-white/[0.04] border border-white/[0.05] px-2 h-7">
+          <div className="flex items-center gap-1.5 rounded-md bg-edge/[0.04] border border-edge/[0.05] px-2 h-7">
             <Search className="size-3 text-ink-400" />
             <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter files" className="bg-transparent outline-none text-[12px] flex-1 min-w-0" />
           </div>
@@ -442,7 +442,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
           <MediaFiles list={textual} active={artCur?.id} onOpen={(a) => setArtSel(a.id)} />
           <Tree nodes={tree} depth={0} active={artCur ? undefined : active} open={filter ? new Set(shown.flatMap((f) => f.path.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/')))) : open} toggle={toggle} onOpen={openFile} />
         </div>
-        <div className="border-t border-white/[0.05] px-3 py-2 text-[11px] text-ink-400 shrink-0">
+        <div className="border-t border-edge/[0.05] px-3 py-2 text-[11px] text-ink-400 shrink-0">
           {run.nodes && <div className="mb-1">{added} added · {modified} modified · {removed.length} deleted</div>}
           {run.nodes && !!(removed.length || setup.packages.length || setup.variables.length) && (
             <details className="mb-1 max-h-32 overflow-auto break-words">
@@ -462,7 +462,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
         <div className="flex-1 min-w-0 min-h-0"><DocViewer key={artCur.id} a={artCur} /></div>
       ) : (
       <div className="flex-1 min-w-0 flex flex-col">
-        <div className="h-9 flex items-stretch border-b border-white/[0.06] bg-ink-900 shrink-0 overflow-x-auto">
+        <div className="h-9 flex items-stretch border-b border-edge/[0.06] bg-ink-900 shrink-0 overflow-x-auto">
           {tabs.filter((t) => byPath.has(t)).map((t) => {
             const f = byPath.get(t)!;
             const ic = fileIcon(f.language);
@@ -472,7 +472,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
                 key={t}
                 onClick={() => { setActive(t); setArtSel(null); }}
                 className={clsx(
-                  'group flex items-center gap-1.5 pl-3 pr-1.5 text-[12px] border-r border-white/[0.05] cursor-pointer shrink-0',
+                  'group flex items-center gap-1.5 pl-3 pr-1.5 text-[12px] border-r border-edge/[0.05] cursor-pointer shrink-0',
                   active === t ? 'bg-[#0b0e12] text-ink-50 shadow-[inset_0_1px_0_0_#45b4ff]' : 'text-ink-300 hover:text-ink-100',
                 )}
               >
@@ -483,7 +483,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
                     e.stopPropagation();
                     closeTab(t);
                   }}
-                  className="size-5 grid place-items-center rounded hover:bg-white/[0.08]"
+                  className="size-5 grid place-items-center rounded hover:bg-edge/[0.08]"
                 >
                   {isDirty ? <span className="size-2 rounded-full bg-ink-200 group-hover:hidden" /> : null}
                   <X className={clsx('size-3', isDirty && 'hidden group-hover:block')} />
@@ -494,14 +494,14 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
         </div>
 
         {cur && (
-          <div className="h-8 flex items-center gap-1 px-3 border-b border-white/[0.05] text-[11.5px] text-ink-400 shrink-0">
+          <div className="h-8 flex items-center gap-1 px-3 border-b border-edge/[0.05] text-[11.5px] text-ink-400 shrink-0">
             <span className="font-mono truncate">{cur.path.split('/').join(' › ')}</span>
             <div className="ml-auto flex items-center gap-0.5">
               {cur.base !== undefined && cur.base !== value && (
                 <button
                   title={diff ? 'Show the file' : 'Compare with the version before this run'}
                   onClick={() => setDiff((v) => !v)}
-                  className={clsx('h-6 px-2 rounded inline-flex items-center gap-1 text-[11px] mr-1', diff ? 'bg-acc-400/15 text-acc-200' : 'text-ink-300 hover:bg-white/[0.06]')}
+                  className={clsx('h-6 px-2 rounded inline-flex items-center gap-1 text-[11px] mr-1', diff ? 'bg-acc-400/15 text-acc-200' : 'text-ink-300 hover:bg-edge/[0.06]')}
                 >
                   <GitCompare className="size-3.5" /> Diff
                 </button>
@@ -567,7 +567,7 @@ export function CodeTab({ runId, run, graph, rf }: { runId: string | null; run: 
 
         {cur && !cur.partial && <ReviseBar key={cur.path} name={cur.path} content={value} sel={picked} onApply={async (next) => { await write(cur.path, next); setDrafts(({ [cur.path]: _, ...r }) => r); setPicked(null); }} />}
 
-        <div className="h-6 flex items-center gap-3 px-3 border-t border-white/[0.06] bg-ink-900 text-[11px] text-ink-400 font-mono shrink-0">
+        <div className="h-6 flex items-center gap-3 px-3 border-t border-edge/[0.06] bg-ink-900 text-[11px] text-ink-400 font-mono shrink-0">
           {cur?.partial ? (
             <span className="text-acc-300 inline-flex items-center gap-1.5">
               <Loader2 className="size-3 animate-spin" /> {nodeLabel(cur.nodeId) || 'Agent'} is writing…
@@ -610,7 +610,7 @@ function MediaFiles({ list, active, onOpen }: { list: Artifact[]; active?: strin
   }, [list]);
   if (!list.length) return null;
   return (
-    <div className="pb-1 mb-1 border-b border-white/[0.05]">
+    <div className="pb-1 mb-1 border-b border-edge/[0.05]">
       <button onClick={() => setOpen((o) => !o)} className="w-full flex items-center gap-1 h-[24px] px-2 text-[11px] uppercase tracking-[0.12em] text-ink-400 hover:text-ink-200">
         {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />} Run folder <span className="ml-auto normal-case tracking-normal tabular-nums">{list.length}</span>
       </button>
@@ -624,7 +624,7 @@ function MediaFiles({ list, active, onOpen }: { list: Artifact[]; active?: strin
                 key={a.id}
                 onClick={() => onOpen(a)}
                 title={a.location}
-                className={clsx('w-full flex items-center gap-1.5 h-[24px] pl-4 pr-2 text-[12.5px] text-left', active === a.id ? 'bg-acc-400/10 text-ink-50' : 'text-ink-200 hover:bg-white/[0.04]')}
+                className={clsx('w-full flex items-center gap-1.5 h-[24px] pl-4 pr-2 text-[12.5px] text-left', active === a.id ? 'bg-acc-400/10 text-ink-50' : 'text-ink-200 hover:bg-edge/[0.04]')}
               >
                 <ic.icon className="size-3.5 shrink-0" style={{ color: ic.color }} />
                 <span className="truncate">{a.name.split('/').pop()}</span>
@@ -644,7 +644,7 @@ function StackStrip({ files }: { files: SourceFile[] }) {
   return (
     <div className="mb-1.5 space-y-1">
       {stacks.map((s) => (
-        <div key={s.dir + s.id} title={s.guide} className="rounded-md bg-white/[0.03] border border-white/[0.05] px-2 py-1">
+        <div key={s.dir + s.id} title={s.guide} className="rounded-md bg-edge/[0.03] border border-edge/[0.05] px-2 py-1">
           <div className="text-[11.5px] text-ink-100 truncate">
             {s.label}
             {s.dir && <span className="text-ink-500 font-mono"> · {s.dir}/</span>}
@@ -662,7 +662,7 @@ function StackStrip({ files }: { files: SourceFile[] }) {
 
 function IconBtn({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button title={title} onClick={onClick} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-white/[0.06]">
+    <button title={title} onClick={onClick} className="size-6 grid place-items-center rounded text-ink-400 hover:text-ink-50 hover:bg-edge/[0.06]">
       {children}
     </button>
   );

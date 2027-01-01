@@ -27,8 +27,8 @@ export function ShellOutput({ command, cwd, output, code, ms, stopped, truncated
   }, [output, live]);
   const ok = !live && !stopped && code === 0;
   return (
-    <div className="rounded-xl border border-white/[0.07] bg-[#0b0b0f] overflow-hidden">
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-white/[0.05]">
+    <div className="rounded-xl border border-edge/[0.07] bg-[#0b0b0f] overflow-hidden">
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-edge/[0.05]">
         <TerminalSquare className="size-3.5 text-ink-400 shrink-0" />
         <code className="text-[12px] text-ink-50 truncate flex-1" title={command}>
           <span className="text-acc-300">$</span> {command}
@@ -37,7 +37,7 @@ export function ShellOutput({ command, cwd, output, code, ms, stopped, truncated
           <>
             <Loader2 className="size-3.5 animate-spin text-acc-300" />
             {onStop && (
-              <button onClick={onStop} title="Stop the command" className="h-6 px-2 rounded-md text-[11px] text-ink-300 hover:text-bad hover:bg-white/[0.05] inline-flex items-center gap-1">
+              <button onClick={onStop} title="Stop the command" className="h-6 px-2 rounded-md text-[11px] text-ink-300 hover:text-bad hover:bg-edge/[0.05] inline-flex items-center gap-1">
                 <Square className="size-3" /> Stop
               </button>
             )}
@@ -81,7 +81,7 @@ export function ShellOutput({ command, cwd, output, code, ms, stopped, truncated
         </>
       )}
       {(cwd || truncated) && (
-        <div className="px-3 py-1.5 border-t border-white/[0.04] text-[10.5px] text-ink-500 font-mono truncate" title={cwd}>
+        <div className="px-3 py-1.5 border-t border-edge/[0.04] text-[10.5px] text-ink-500 font-mono truncate" title={cwd}>
           {short(cwd)}
           {truncated && ' · output cut at 200 KB'}
         </div>
@@ -94,7 +94,7 @@ export function ShellOutput({ command, cwd, output, code, ms, stopped, truncated
 export function SuggestedCommand({ command, confirm, onRun }: { command: string; confirm?: boolean; onRun: () => void }) {
   const [ran, setRan] = useState(false);
   return (
-    <div className={clsx('rounded-xl border p-3 space-y-2', confirm ? 'border-warn/30 bg-warn/[0.05]' : 'border-white/[0.07] bg-ink-800/70')}>
+    <div className={clsx('rounded-xl border p-3 space-y-2', confirm ? 'border-warn/30 bg-warn/[0.05]' : 'border-edge/[0.07] bg-ink-800/70')}>
       <code className="block text-[12px] text-ink-50 whitespace-pre-wrap break-words">
         <span className="text-acc-300">$</span> {command}
       </code>

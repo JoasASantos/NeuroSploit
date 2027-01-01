@@ -41,7 +41,7 @@ export function ActivityPage() {
           {!list ? <div className="text-[13px] text-ink-400 py-10">Loading…</div> : !list.length ? (
             <div className="text-[13px] text-ink-400 py-10">Nothing here yet. Messages sent, records changed and requests made by agents will be listed as they happen.</div>
           ) : (
-            <ul className="divide-y divide-white/[0.06] border-y border-white/[0.06]">
+            <ul className="divide-y divide-edge/[0.06] border-y border-edge/[0.06]">
               {list.map((a) => (
                 <li key={a.id}>
                   <details className="group">
