@@ -121,7 +121,7 @@ export function RunPanel({
   const tabs: { key: RunTab; label: string; icon: any; hidden?: boolean; badge?: ReactNode }[] = [
     { key: 'output', label: 'Output', icon: FileText },
     { key: 'findings', label: 'Findings', icon: ShieldAlert },
-    { key: 'attack', label: 'Attack path', icon: Route, hidden: !engagementId },
+    { key: 'attack', label: 'Attack path', icon: Route },
     { key: 'delivery', label: 'Delivery', icon: ListChecks, hidden: !run?.contract?.length, badge: run?.contract?.length ? <DeliveryBadge items={run.contract} /> : null },
     { key: 'preview', label: 'Preview', icon: Globe, hidden: !hasPreview, badge: live.streaming ? <span className="size-1.5 rounded-full bg-acc-400 animate-pulse" /> : null },
     { key: 'files', label: 'Files', icon: FolderOpen },

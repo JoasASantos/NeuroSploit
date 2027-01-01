@@ -315,12 +315,76 @@ library.post('/skills/:id/reload', wrap((req, res) => {
   res.json(upsertSkill(uid, { ...p, name: cur.name, dir: cur.dir }).skill);
 }));
 
+/*
+ * The starters.
+ *
+ * These are house style, not method: the five hundred playbooks already hold the methodologies, and a
+ * starter that competed with them would be a worse copy of one. What an operator actually lacks on day
+ * one is the shape of their own paperwork — how a finding is written up, what a retest says, what the
+ * client is told before anything is touched.
+ */
 const STARTERS = [
-  { name: 'brand-voice', title: 'Brand voice', color: '#ffc66d', tools: [], category: 'Content', description: 'Write in a consistent, warm and confident brand voice.', instructions: 'Write like a confident, warm expert talking to a smart friend.\n- Short sentences, active voice, concrete nouns.\n- No buzzwords ("leverage", "seamless", "cutting-edge") and no exclamation marks.\n- Lead with the benefit, then the proof.\n- Headlines under 8 words.' },
-  { name: 'seo-audit', title: 'SEO audit', color: '#5fd4a0', tools: ['web_fetch'], category: 'SEO', description: 'Audit a page for on-page SEO and give prioritised fixes.', instructions: 'Fetch the page and audit on-page SEO:\n1. Title tag (length, keyword), meta description, canonical, robots.\n2. Heading structure (one H1, logical H2/H3).\n3. Content depth, internal links, image alt text.\n4. Open Graph / Twitter cards, structured data.\nOutput a table: Issue | Impact (High/Med/Low) | Fix. End with the 3 highest-impact fixes.' },
-  { name: 'pentest-report', title: 'Pentest report', color: '#ff8a7a', tools: ['dns_lookup', 'security_headers', 'tls_inspect'], category: 'Security', description: 'Turn security findings into a professional report with severities and remediation.', instructions: 'Structure findings as a professional penetration-test report:\n- Executive summary (non-technical, 3–5 sentences).\n- Scope and methodology.\n- Findings, each with: title, severity (Critical/High/Medium/Low/Info, CVSS-style reasoning), evidence (exact tool output), impact, remediation, references.\n- Order by severity. Never overstate: only report what the evidence shows. Only test the target the user named.' },
-  { name: 'code-review', title: 'Code review', color: '#7cc7ff', tools: [], category: 'Security', description: 'Review code for bugs, security issues and clarity.', instructions: 'Review the code like a senior engineer:\n- Correctness bugs first (with the exact line and a failing input).\n- Security issues (injection, auth, secrets, unsafe deserialisation).\n- Performance problems that matter at realistic scale.\n- Readability last, briefly.\nFor each finding give a concrete patch. Skip nitpicks.' },
-  { name: 'modern-ui', title: 'Modern UI', color: '#45b4ff', tools: [], category: 'Design', description: 'Design rules for polished, modern web interfaces.', instructions: 'When building UI:\n- One accent colour, neutral greys, generous whitespace, 8px spacing grid.\n- Type scale: 14/16 body, 20/24/32/48 headings; tight letter-spacing on large headings.\n- Subtle borders (rgba white/black 6–10%), radius 12–16px, soft layered shadows.\n- Real, specific copy — never lorem ipsum.\n- Responsive by default; test at 375px and 1440px.\n- Motion: 150–250ms ease-out, only on interaction.' },
+  {
+    name: 'report-style',
+    title: 'Report style',
+    color: '#45b4ff',
+    tools: [],
+    category: 'Reporting',
+    description: 'How a finding is written up: impact before mechanism, evidence that stands on its own.',
+    instructions:
+      'Write every finding so a reader who was not there can act on it.\n' +
+      '- Title: what an attacker can do, not which function is wrong. "Any user can read another tenant\'s orders", not "IDOR in /api/orders".\n' +
+      '- Impact first, in the client\'s terms (money, data, access, availability), then the mechanism.\n' +
+      '- Evidence stands alone: the exact request and the exact response, trimmed but never edited. A screenshot is not evidence of a request.\n' +
+      '- Remediation is a change someone can make this sprint, not "validate input".\n' +
+      '- Severity is argued, not asserted: say what it assumes about exposure and privilege.\n' +
+      '- Never write that something is exploitable without showing it. A suspicion is a candidate, and candidates go in their own section.',
+  },
+  {
+    name: 'retest-note',
+    title: 'Retest note',
+    color: '#35d39a',
+    tools: [],
+    category: 'Reporting',
+    description: 'What a retest says: fixed, not fixed, or changed in a way that needs a new finding.',
+    instructions:
+      'A retest answers one question per finding, and says which of three things happened.\n' +
+      '1. Fixed: the original proof no longer works, and you say what you sent and what came back.\n' +
+      '2. Not fixed: the original proof still works. Show it again with today\'s date.\n' +
+      '3. Changed: the original path is closed and another one reaches the same thing. That is a new finding, not a pass.\n' +
+      'Never mark a finding fixed because the endpoint 404s or the host is down — that is unreachable, which is not the same as fixed, and say so.',
+  },
+  {
+    name: 'rules-of-engagement',
+    title: 'Rules of engagement',
+    color: '#ffc66d',
+    tools: [],
+    category: 'Engagement',
+    description: 'The limits every step inherits: hours, rate, what is never touched without a person.',
+    instructions:
+      'Follow these unless the engagement says otherwise in writing.\n' +
+      '- Test only what the engagement names. Something interesting that is out of scope is a note to the client, not a target.\n' +
+      '- Never change or delete the client\'s data to prove a finding. Read proves read; write is proved with a record you created.\n' +
+      '- No denial of service, no password spraying past the lockout threshold, no exploitation that risks availability, without a person saying yes first.\n' +
+      '- Keep to the agreed rate. A finding is not worth an outage.\n' +
+      '- If you obtain credentials or personal data, record that you obtained them and where — never the values themselves.\n' +
+      '- Stop and report at once if you find evidence of someone else already inside.',
+  },
+  {
+    name: 'evidence-pack',
+    title: 'Evidence pack',
+    color: '#93d4ff',
+    tools: [],
+    category: 'Reporting',
+    description: 'What to keep for each finding so it can be re-proved months later.',
+    instructions:
+      'For every confirmed finding keep, as files:\n' +
+      '- The exact request (method, URL, headers, body) with secrets replaced by their vault names.\n' +
+      '- The exact response, trimmed to what proves the point, with the status line kept.\n' +
+      '- The time, to the second, and the identity used.\n' +
+      '- The smallest reproduction: one command or one request, runnable as written.\n' +
+      'Name files <finding>-<n>.<ext> and reference them in the finding by name. Evidence nobody can re-run is a story.',
+  },
 ];
 
 library.post('/skills/starters', wrap((req, res) => {

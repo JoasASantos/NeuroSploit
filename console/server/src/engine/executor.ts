@@ -8,6 +8,7 @@ import { offensiveSettings } from '../offensive/settings.ts';
 import { authorizationInForce, engagementBlocked, getEngagement, ScopeError } from '../offensive/engagement.ts';
 import { append as auditAppend } from '../offensive/audit.ts';
 import { engagementOf, guard, refusal } from '../offensive/gate.ts';
+import { pivotBlock } from '../offensive/pivot.ts';
 import { activeLessons, lessonBlock, suggestLessons } from './learning.ts';
 import { chooseModel, recordRun } from './track-record.ts';
 import { contractOf, contractSummary, parseVerdicts, stepContract, withProof, type ContractItem, type Verdict } from './contract.ts';
@@ -858,6 +859,14 @@ interface ExecCtx {
   /** Patch runs: the project's files as they were when the run started. */
   project?: Map<string, string>;
   memory?: string;
+  /**
+   * The tunnels open for this engagement, as the agent is told about them.
+   *
+   * Read again at the start of every step rather than once per run: a step that stands a tunnel up is
+   * normally the step before the one that needs it, and a prompt built from a stale list would have the
+   * next agent report a host as down when it was simply never addressed.
+   */
+  pivots?: string;
   /** The user let tools reach private networks (Settings). */
   allowPrivate?: boolean;
   /** Built-in, media and MCP tools available to this run. */
@@ -1655,6 +1664,8 @@ async function runEngagementNode(ctx: ExecCtx, n: GraphNode) {
 async function runNode(ctx: ExecCtx, node: GraphNode) {
   const { emit } = ctx;
   emit({ type: 'node:status', nodeId: node.id, status: 'running', ts: now() });
+  const engagement = engagementOf(ctx.graph);
+  ctx.pivots = engagement ? await pivotBlock(engagement) : '';
   // An offensive step other than `engagement` runs as the agent or output step it is made of, with its
   // playbooks and tools already on it. Its own data wins, so an operator's edit is never overwritten.
   const n = resolveNode(node);
@@ -1793,6 +1804,7 @@ function agentSystem(n: GraphNode, ctx: ExecCtx, extra = ''): string {
     ctx.lessons ? `RULES THE PERSON SET — corrections and preferences from earlier work. Follow the ones that apply to this step, unless its task says otherwise:\n${ctx.lessons}` : '',
     stepContract(ctx.graph, n.id),
     agentSection(d.agents),
+    ctx.pivots || '',
     skillSection(ctx, d.skills),
     toolSection(ctx, d),
     hasBrowser(stepTools(ctx, d))

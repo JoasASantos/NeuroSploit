@@ -85,3 +85,39 @@ test("one space's findings are not another's", async () => {
   assert.equal((await F.findingsOfEngagement('u_someone_else', ENG)).length, 0);
   assert.equal(await F.byId('u_someone_else', (await F.findingsOfRun(U, 'run_f3'))[0].id), null);
 });
+
+test('a quorum is reproduction, not opinion: it counts agents that each obtained it', async () => {
+  const e = 'eng_quorum';
+  const first = await F.report({
+    userId: U, engagementId: e, runId: 'run_q', target: 'api.example.com',
+    technique: 'bola', title: 'Any user reads another tenant’s order', severity: 'high',
+    evidence: 'GET /orders/8821 as tenant B → 200 with tenant A’s order',
+  });
+  assert.equal(first.votes, 1);
+
+  // One agent has proved it. With a quorum of two it is still a candidate, and the refusal says what is
+  // missing rather than pretending the finding is weak.
+  await assert.rejects(
+    () => F.confirm({ id: first.id, userId: U, quorum: 2, needsEvidence: true }),
+    /2 agents have each reproduced it; 1 has so far/,
+  );
+
+  // A second agent runs the same step and obtains the same thing. That is the vote.
+  const again = await F.report({
+    userId: U, engagementId: e, runId: 'run_q2', target: 'api.example.com',
+    technique: 'bola', title: 'Any user reads another tenant’s order', severity: 'high',
+    evidence: 'GET /orders/8821 from a fresh session → 200, same body',
+  });
+  assert.equal(again.votes, 2, 'reporting it again is a second agent having obtained it, not a duplicate');
+
+  const done = await F.confirm({ id: first.id, userId: U, quorum: 2, needsEvidence: true });
+  assert.equal(done.status, 'confirmed');
+});
+
+test('a quorum of one is the first agent to prove it, which is voting turned off', async () => {
+  const f = await F.report({
+    userId: U, engagementId: 'eng_quorum1', runId: 'run_q3', target: 'api.example.com',
+    technique: 'open-redirect', title: 'Open redirect on /go', severity: 'low', evidence: 'GET /go?to=//evil.test → 302',
+  });
+  assert.equal((await F.confirm({ id: f.id, userId: U, quorum: 1, needsEvidence: true })).status, 'confirmed');
+});

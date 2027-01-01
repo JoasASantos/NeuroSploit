@@ -9,7 +9,8 @@ import { PageHeader } from '@/components/Shell';
 import { Button, Modal, toast } from '@/components/ui';
 import { toolChipLabel, toolIcon } from '@/canvas/meta';
 import { ToolPicker } from '@/components/ToolPicker';
-import { PlaybookLibrary } from '@/components/PlaybookLibrary';
+import { NOTE, PlaybookCard, PlaybookModal, rank, type PlaybookRef } from '@/components/PlaybookLibrary';
+import { usePlaybooks } from '@/lib/playbooks';
 
 const COLORS = ['#45b4ff', '#7cc7ff', '#5fd4a0', '#ffc66d', '#ff8a7a', '#f472b6', '#a1a1aa'];
 const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
@@ -72,12 +73,15 @@ function SkillCard({ s, onClick, i }: { s: Skill; onClick: () => void; i: number
 
 export function SkillsPage() {
   const { skills, refreshSkills } = useApp();
+  const pack = usePlaybooks();
   const [editing, setEditing] = useState<Skill | 'new' | null>(null);
+  const [reading, setReading] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
-  // Two libraries, kept apart on purpose: the playbooks NeuroSploit ships (read-only, on disk) and the
-  // skills this operator wrote. Merging them would make it unclear which of the two a `/name` resolves to.
-  const [pane, setPane] = useState<'playbooks' | 'mine'>('playbooks');
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
   // Categories folded with their arrow (remembered on this browser).
   const [folded, setFolded] = useState<Set<string>>(() => {
     try {
@@ -94,41 +98,55 @@ export function SkillsPage() {
       localStorage.setItem('neurosploit.skills.folded', JSON.stringify([...n]));
       return n;
     });
-  useEffect(() => { refreshSkills(); }, []);
 
-  const categories = useMemo(() => {
-    const cats = new Map<string, Skill[]>();
-    for (const s of skills) {
-      const cat = s.category || '';
-      if (!cats.has(cat)) cats.set(cat, []);
-      cats.get(cat)!.push(s);
-    }
-    const sorted = [...cats.entries()].sort((a, b) => {
-      if (!a[0]) return 1;
-      if (!b[0]) return -1;
-      return a[0].localeCompare(b[0]);
+  useEffect(() => {
+    refreshSkills();
+  }, []);
+
+  /*
+   * One library, two origins.
+   *
+   * The shipped playbooks and the skills this operator wrote sit in the same list, because to the person
+   * picking one they are the same kind of thing. What stays visible on every card is the difference that
+   * matters when you go to use it: a playbook is written `/skill name`, a skill of your own is `/name`,
+   * and only yours can be edited. Yours come first — it is a shorter list and it is the one you changed.
+   */
+  const MINE = 'Your skills';
+  const groups = useMemo(() => {
+    const out = new Map<string, { mine: Skill[]; packed: PlaybookRef[] }>();
+    const slot = (k: string) => out.get(k) ?? out.set(k, { mine: [], packed: [] }).get(k)!;
+    for (const k of skills) slot(k.category?.trim() || MINE).mine.push(k);
+    for (const p of pack.playbooks) slot(p.category).packed.push(p);
+    return [...out].sort(([a], [b]) => {
+      // Yours first, then the classes in the order an engagement runs, then anything named by hand.
+      if (a === MINE) return -1;
+      if (b === MINE) return 1;
+      const ra = rank(a);
+      const rb = rank(b);
+      return ra - rb || a.localeCompare(b);
     });
-    return sorted;
-  }, [skills]);
+  }, [skills, pack]);
 
-  const shown = useMemo(() => {
-    let list = skills;
-    if (activeCategory !== null) {
-      list = list.filter((s) => (s.category || '') === activeCategory);
-    }
-    if (q) {
-      const lq = q.toLowerCase();
-      list = list.filter((s) => `${s.name} ${s.title} ${s.description} ${s.category || ''}`.toLowerCase().includes(lq));
-    }
-    return list;
-  }, [skills, q, activeCategory]);
+  const match = (text: string) => !q || text.toLowerCase().includes(q.toLowerCase());
+  const shownGroups = useMemo(
+    () =>
+      groups
+        .map(([name, g]) => {
+          if (activeCategory !== null && name !== activeCategory) return null;
+          const mine = g.mine.filter((k) => match(`${k.name} ${k.title} ${k.description} ${k.category ?? ''}`));
+          const packed = g.packed.filter((p) => match(`${p.name} ${p.title} ${p.triggers.join(' ')} ${p.category}`));
+          return mine.length || packed.length ? ([name, { mine, packed }] as const) : null;
+        })
+        .filter(Boolean) as (readonly [string, { mine: Skill[]; packed: PlaybookRef[] }])[],
+    [groups, q, activeCategory],
+  );
 
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [folderOpen, setFolderOpen] = useState(false);
-  const [dragging, setDragging] = useState(false);
+  const total = skills.length + pack.playbooks.length;
+  const flat = activeCategory !== null || !!q;
+  const nothing = !shownGroups.length;
 
   const upload = async (files: FileList | File[] | null) => {
-    let total = 0;
+    let added = 0;
     for (const f of Array.from(files || [])) {
       if (!/\.(md|markdown|txt|zip)$/i.test(f.name)) {
         toast(`${f.name}: use .md, .txt or .zip files`, 'error');
@@ -137,46 +155,46 @@ export function SkillsPage() {
       try {
         const r = await uploadSkill(f);
         if (r.imported && r.imported.length > 1) {
-          total += r.imported.length;
+          added += r.imported.length;
           toast(`Imported ${r.imported.length} skills from ${f.name}`, 'ok');
         } else if (r.skill) {
-          total++;
+          added++;
           toast(`${r.updated ? 'Updated' : 'Added'} /${r.skill.name}`, 'ok');
         }
       } catch (e: any) {
         toast(`${f.name}: ${e.message}`, 'error');
       }
     }
-    if (total) await refreshSkills();
+    if (added) await refreshSkills();
   };
 
   const starters = async () => {
     const r = await api.post<{ added: number }>('/skills/starters');
     await refreshSkills();
-    toast(r.added ? `Added ${r.added} starter skills` : 'Starter skills are already in your library', 'ok');
+    toast(r.added ? `Added ${r.added} starter skills` : 'The starters are already in your library', 'ok');
   };
-
-  const hasCategories = categories.some(([cat]) => cat);
 
   return (
     <div
       className={clsx('h-full overflow-auto', dragging && 'ring-2 ring-inset ring-acc-400/50 bg-acc-400/[0.03]')}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); }
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragging(true);
+        }
       }}
       onDragLeave={(e) => e.currentTarget === e.target && setDragging(false)}
-      onDrop={(e) => { e.preventDefault(); setDragging(false); upload(e.dataTransfer.files); }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        upload(e.dataTransfer.files);
+      }}
     >
-      <div className="max-w-[1080px] mx-auto px-8 py-9">
+      <div className="mx-auto max-w-[1080px] px-8 py-9">
         <PageHeader
           title="Skills"
-          sub={
-            pane === 'playbooks'
-              ? 'The reviewed playbooks NeuroSploit ships: one methodology per class of finding, each with its own rules about what counts as proof. Put one on the work with /skill <name>, or a whole class with /skill <group>.'
-              : 'Your own reusable instructions for any agent. Upload .md files, .zip archives (with multiple skills inside), or import a folder. Drag & drop to import.'
-          }
+          sub="The playbooks NeuroSploit ships and the ones you write, in one place. A playbook goes on the work with /skill <name>, or a whole class with /skill <group>; your own with /name. Drop .md or .zip files here to import."
           actions={
-            pane === 'mine' ? (
             <>
               <input ref={fileInput} type="file" accept=".md,.markdown,.txt,.zip" multiple hidden onChange={(e) => (upload(e.target.files), (e.target.value = ''))} />
               <Button icon={<FolderOpen className="size-4" />} onClick={() => setFolderOpen(true)}>
@@ -189,161 +207,139 @@ export function SkillsPage() {
                 New skill
               </Button>
             </>
-            ) : undefined
           }
         />
 
-        <div className="mb-6 flex items-center gap-1 rounded-lg border border-edge/[0.06] bg-edge/[0.02] p-1 w-fit">
-          {([
-            ['playbooks', 'Playbook library', BookOpen],
-            ['mine', `My skills${skills.length ? ` (${skills.length})` : ''}`, Sparkles],
-          ] as const).map(([id, label, Icon]) => (
+        <div className="mb-5 flex flex-wrap items-center gap-3">
+          <div className="field !py-0 flex max-w-[320px] flex-1 items-center gap-2">
+            <Search className="size-3.5 text-ink-400" />
+            <input className="flex-1 bg-transparent py-2 outline-none" placeholder="Search name, title or trigger" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
-              key={id}
-              onClick={() => setPane(id)}
+              onClick={() => setActiveCategory(null)}
               className={clsx(
-                'inline-flex h-8 items-center gap-2 rounded-md px-3 text-[12.5px] font-medium transition',
-                pane === id ? 'bg-edge/[0.08] text-ink-50' : 'text-ink-400 hover:text-ink-100',
+                'h-7 rounded-lg px-3 text-[12px] font-medium transition',
+                activeCategory === null ? 'bg-acc-500 text-white' : 'bg-edge/[0.04] text-ink-300 hover:bg-edge/[0.08] hover:text-ink-100',
               )}
             >
-              <Icon className="size-3.5" />
-              {label}
+              All ({total})
             </button>
-          ))}
+            {groups.map(([name, g]) => (
+              <button
+                key={name}
+                onClick={() => setActiveCategory(name === activeCategory ? null : name)}
+                className={clsx(
+                  'inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[12px] font-medium transition',
+                  activeCategory === name ? 'bg-acc-500 text-white' : 'bg-edge/[0.04] text-ink-300 hover:bg-edge/[0.08] hover:text-ink-100',
+                )}
+              >
+                {name === MINE ? <Sparkles className="size-3" /> : <Layers className="size-3" />} {name}
+                <span className="text-[10px] opacity-60">({g.mine.length + g.packed.length})</span>
+              </button>
+            ))}
+          </div>
         </div>
 
-        {pane === 'playbooks' && <PlaybookLibrary />}
-
-        {pane === 'mine' && (
-        <>
-        {skills.length > 0 && (
-          <div className="flex items-center gap-3 mb-5">
-            <div className="flex items-center gap-2 field !py-0 max-w-[320px] flex-1">
-              <Search className="size-3.5 text-ink-400" />
-              <input className="bg-transparent outline-none flex-1 py-2" placeholder="Search skills" value={q} onChange={(e) => setQ(e.target.value)} />
-            </div>
-
-            {hasCategories && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  onClick={() => setActiveCategory(null)}
-                  className={clsx(
-                    'h-7 px-3 rounded-lg text-[12px] font-medium transition',
-                    activeCategory === null ? 'bg-acc-500 text-white' : 'bg-edge/[0.04] text-ink-300 hover:text-ink-100 hover:bg-edge/[0.08]'
-                  )}
-                >
-                  All ({skills.length})
-                </button>
-                {categories.map(([cat, items]) => (
-                  <button
-                    key={cat}
-                    onClick={() => setActiveCategory(cat)}
-                    className={clsx(
-                      'h-7 px-3 rounded-lg text-[12px] font-medium transition inline-flex items-center gap-1.5',
-                      activeCategory === cat ? 'bg-acc-500 text-white' : 'bg-edge/[0.04] text-ink-300 hover:text-ink-100 hover:bg-edge/[0.08]'
-                    )}
-                  >
-                    {cat ? (
-                      <><Layers className="size-3" /> {cat}</>
-                    ) : (
-                      'Uncategorized'
-                    )}
-                    <span className="text-[10px] opacity-60">({items.length})</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {!skills.length ? (
+        {!total ? (
           <div className="panel p-10 text-center">
-            <div className="size-12 rounded-xl bg-acc-400/10 grid place-items-center mx-auto mb-4">
+            <div className="mx-auto mb-4 grid size-12 place-items-center rounded-xl bg-acc-400/10">
               <Sparkles className="size-5 text-acc-300" />
             </div>
-            <div className="text-[15px] text-ink-50 font-medium">Build your skill library</div>
-            <div className="text-[13px] text-ink-300 mt-1.5 max-w-[460px] mx-auto">
-              A skill is a named set of instructions — a brand voice, an audit checklist, a report format — that any agent can apply. Write it once, reuse it everywhere with <span className="font-mono text-acc-300">/name</span>.
+            <div className="text-[15px] font-medium text-ink-50">Nothing in the library</div>
+            <div className="mx-auto mt-1.5 max-w-[480px] text-[13px] text-ink-300">
+              The shipped playbooks are read from <span className="font-mono text-ink-200">agents_md/</span> beside the console, or from the folder{' '}
+              <span className="font-mono text-ink-200">NEUROSPLOIT_AGENTS_DIR</span> points at. You can also write your own: a named set of instructions any agent can
+              apply, used with <span className="font-mono text-acc-300">/name</span>.
             </div>
             <div className="mt-5 flex justify-center gap-3">
-              <Button onClick={starters} icon={<Wand2 className="size-3.5" />}>Add starter skills</Button>
-              <Button icon={<Archive className="size-3.5" />} onClick={() => fileInput.current?.click()}>Upload .zip / .md</Button>
-              <Button variant="primary" onClick={() => setEditing('new')} icon={<Plus className="size-3.5" />}>Create a skill</Button>
+              <Button onClick={starters} icon={<Wand2 className="size-3.5" />}>
+                Add starter skills
+              </Button>
+              <Button icon={<Archive className="size-3.5" />} onClick={() => fileInput.current?.click()}>
+                Upload .zip / .md
+              </Button>
+              <Button variant="primary" onClick={() => setEditing('new')} icon={<Plus className="size-3.5" />}>
+                Create a skill
+              </Button>
             </div>
           </div>
-        ) : activeCategory !== null || q ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {shown.map((s, i) => (
-              <SkillCard key={s.id} s={s} onClick={() => setEditing(s)} i={i} />
-            ))}
-            {!shown.length && (
-              <div className="col-span-full text-center py-10 text-ink-400 text-[13px]">
-                No skills match {q ? `"${q}"` : 'this category'}.
-              </div>
-            )}
-          </div>
-        ) : hasCategories ? (
-          <div className="space-y-6">
-            {categories.map(([cat, items]) => (
-              <div key={cat}>
-                <div className={clsx('flex items-center gap-2', !folded.has(cat) && 'mb-3')}>
-                  <button
-                    onClick={() => toggleFold(cat)}
-                    title={folded.has(cat) ? 'Show these skills' : 'Hide these skills'}
-                    aria-expanded={!folded.has(cat)}
-                    className="size-6 -ml-1 grid place-items-center rounded-md text-ink-500 hover:text-ink-100 hover:bg-edge/[0.05] transition"
-                  >
-                    <ChevronRight className={clsx('size-4 transition-transform', !folded.has(cat) && 'rotate-90')} />
-                  </button>
-                  <button onClick={() => setActiveCategory(cat)} title="Show only this category" className="flex items-center gap-2 group cursor-pointer">
-                    <Layers className="size-4 text-acc-400" />
-                    <span className="text-[14px] font-semibold text-ink-100 group-hover:text-ink-50 transition">
-                      {cat || 'Uncategorized'}
-                    </span>
-                    <span className="text-[11px] text-ink-400 bg-edge/[0.04] px-1.5 py-0.5 rounded">{items.length}</span>
-                  </button>
-                </div>
-                {!folded.has(cat) && (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {items.slice(0, 6).map((s, i) => (
-                    <SkillCard key={s.id} s={s} onClick={() => setEditing(s)} i={i} />
-                  ))}
-                  {items.length > 6 && (
-                    <button
-                      onClick={() => setActiveCategory(cat)}
-                      className="rounded-xl border border-dashed border-edge/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        +{items.length - 6} more <ChevronRight className="size-4" />
-                      </span>
-                    </button>
-                  )}
-                </div>
-                )}
-              </div>
-            ))}
-            <button onClick={() => setEditing('new')} className="rounded-xl border border-dashed border-edge/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[80px] transition w-full">
-              <span className="inline-flex items-center gap-2">
-                <Plus className="size-4" /> New skill
-              </span>
-            </button>
+        ) : nothing ? (
+          <div className="py-12 text-center text-[13px] text-ink-400">Nothing matches {q ? `“${q}”` : 'this class'}.</div>
+        ) : flat ? (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {shownGroups.flatMap(([, g]) => [
+              ...g.mine.map((k, i) => <SkillCard key={k.id} s={k} i={i} onClick={() => setEditing(k)} />),
+              ...g.packed.map((p, i) => <PlaybookCard key={p.name} p={p} i={i} onClick={() => setReading(p.name)} />),
+            ])}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {shown.map((s, i) => (
-              <SkillCard key={s.id} s={s} onClick={() => setEditing(s)} i={i} />
-            ))}
-            <button onClick={() => setEditing('new')} className="rounded-xl border border-dashed border-edge/[0.08] hover:border-acc-400/40 hover:bg-acc-400/[0.03] p-4 text-[13px] text-ink-300 hover:text-ink-50 grid place-items-center min-h-[150px] transition">
-              <span className="inline-flex items-center gap-2">
-                <Plus className="size-4" /> New skill
-              </span>
-            </button>
+          <div className="space-y-8">
+            {shownGroups.map(([name, g]) => {
+              const count = g.mine.length + g.packed.length;
+              const open = !folded.has(name);
+              return (
+                <div key={name}>
+                  <div className={clsx('flex items-center gap-2', open && 'mb-3')}>
+                    <button
+                      onClick={() => toggleFold(name)}
+                      title={open ? 'Hide these' : 'Show these'}
+                      aria-expanded={open}
+                      className="-ml-1 grid size-6 place-items-center rounded-md text-ink-500 transition hover:bg-edge/[0.05] hover:text-ink-100"
+                    >
+                      <ChevronRight className={clsx('size-4 transition-transform', open && 'rotate-90')} />
+                    </button>
+                    <button onClick={() => setActiveCategory(name)} title="Show only these" className="group flex cursor-pointer items-center gap-2">
+                      {name === MINE ? <Sparkles className="size-4 text-acc-400" /> : <Layers className="size-4 text-acc-400" />}
+                      <span className="text-[14px] font-semibold text-ink-100 transition group-hover:text-ink-50">{name}</span>
+                      <span className="rounded bg-edge/[0.04] px-1.5 py-0.5 text-[11px] text-ink-400">{count}</span>
+                    </button>
+                    {NOTE[name] && <span className="truncate text-[12px] text-ink-400">— {NOTE[name]}</span>}
+                    {name === MINE && <span className="truncate text-[12px] text-ink-400">— yours, and the only ones you can edit here.</span>}
+                  </div>
+                  {open && (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                      {g.mine.slice(0, 6).map((k, i) => (
+                        <SkillCard key={k.id} s={k} i={i} onClick={() => setEditing(k)} />
+                      ))}
+                      {g.packed.slice(0, Math.max(0, 6 - Math.min(g.mine.length, 6))).map((p, i) => (
+                        <PlaybookCard key={p.name} p={p} i={i} onClick={() => setReading(p.name)} />
+                      ))}
+                      {count > 6 && (
+                        <button
+                          onClick={() => setActiveCategory(name)}
+                          className="grid min-h-[150px] place-items-center rounded-xl border border-dashed border-edge/[0.08] p-4 text-[13px] text-ink-300 transition hover:border-acc-400/40 hover:bg-acc-400/[0.03] hover:text-ink-50"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            +{count - 6} more <ChevronRight className="size-4" />
+                          </span>
+                        </button>
+                      )}
+                      {name === MINE && (
+                        <button
+                          onClick={() => setEditing('new')}
+                          className="grid min-h-[150px] place-items-center rounded-xl border border-dashed border-edge/[0.08] p-4 text-[13px] text-ink-300 transition hover:border-acc-400/40 hover:bg-acc-400/[0.03] hover:text-ink-50"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Plus className="size-4" /> New skill
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
-        </>
-        )}
       </div>
-      <SkillEditor value={editing} onClose={() => setEditing(null)} onSaved={refreshSkills} categories={categories.map(([c]) => c).filter(Boolean)} />
+      {reading && <PlaybookModal name={reading} onClose={() => setReading(null)} />}
+      <SkillEditor
+        value={editing}
+        onClose={() => setEditing(null)}
+        onSaved={refreshSkills}
+        categories={[...new Set(skills.map((k) => k.category).filter(Boolean) as string[])]}
+      />
       <FolderImport open={folderOpen} onClose={() => setFolderOpen(false)} onDone={refreshSkills} />
     </div>
   );

@@ -79,6 +79,15 @@ async function openPostgres() {
    * silently compare it to "1767225600000" instead.
    */
   pg.types.setTypeParser(20, (v: string) => Number(v));
+  /*
+   * A schema to live in, when one is named. Postgres, unlike the SQLite file, survives between runs, so a
+   * test process that shared `public` with the last one would read rows nobody in this run wrote. Each
+   * process that sets NEUROSPLOIT_PG_SCHEMA gets its own namespace, created here and dropped by whoever
+   * set it; an ordinary install names none and uses `public`.
+   */
+  const schemaName = (process.env.NEUROSPLOIT_PG_SCHEMA || '').trim();
+  if (schemaName && !/^[a-z_][a-z0-9_]{0,62}$/i.test(schemaName)) throw new Error(`NEUROSPLOIT_PG_SCHEMA is not a schema name: ${schemaName}`);
+
   pool = new pg.Pool({
     connectionString: URL_ENV,
     max: Number(process.env.NEUROSPLOIT_PG_POOL || 10),
@@ -86,6 +95,32 @@ async function openPostgres() {
     statement_timeout: 30_000,
     idleTimeoutMillis: 30_000,
   });
+  if (schemaName) {
+    // Every connection in the pool, not only the first: a pooled connection starts with the server's own
+    // search_path, and one that missed this would quietly read and write `public`.
+    pool.on('connect', (c: any) => c.query(`SET search_path TO "${schemaName}"`));
+    const c = await pool.connect();
+    try {
+      await c.query(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`);
+      await c.query(`SET search_path TO "${schemaName}"`);
+      // Sweep what earlier runs left behind. A test process cannot drop its own schema on the way out —
+      // exit handlers cannot await — so the next one that starts does it, which also cleans up after a
+      // run that crashed. Only schemas of this shape, and only ones older than an hour, so a run that
+      // is happening right now beside this one is never pulled out from under it.
+      if (/^ns_test_/.test(schemaName)) {
+        const stale = await c.query(`SELECT nspname FROM pg_namespace WHERE nspname LIKE 'ns\\_test\\_%' AND nspname <> $1`, [schemaName]);
+        const hourAgo = Date.now() - 3_600_000;
+        for (const row of stale.rows as { nspname: string }[]) {
+          const at = Number.parseInt(row.nspname.split('_').pop() || '', 36);
+          if (Number.isFinite(at) && at > hourAgo) continue;
+          await c.query(`DROP SCHEMA IF EXISTS "${row.nspname}" CASCADE`).catch(() => {});
+        }
+      }
+    } finally {
+      c.release();
+    }
+    return;
+  }
   // Fail loudly here rather than on the first query inside a run.
   const c = await pool.connect();
   c.release();

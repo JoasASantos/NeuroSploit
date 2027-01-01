@@ -13,7 +13,9 @@ import { hostExecAllowed } from '../security.ts';
 import { cleanOffensiveSettings, offensiveSettings } from '../offensive/settings.ts';
 import { confirm, drop, findingsOfEngagement, findingsOfRun, ProofError, report, tally } from '../offensive/findings.ts';
 import { graph as attackGraph, paths, summary } from '../offensive/attack-path.ts';
-import { agentByName, agents, categories, suggest } from '../offensive/agent-pack.ts';
+import { agentByName, agents, categories } from '../offensive/agent-pack.ts';
+import { closePivot, openPivot, pivotFailed, pivotUp, pivotsOf, PivotError, route } from '../offensive/pivot.ts';
+import { getEngagement } from '../offensive/engagement.ts';
 
 export const offensive = Router();
 
@@ -74,13 +76,22 @@ offensive.get('/offensive/engagements/:id/findings', async (req, res) => {
 offensive.get('/offensive/engagements/:id/attack-graph', async (req, res) => {
   const uid = spaceOf(req);
   const id = req.params.id;
-  const [g, every, provenOnly, prose] = await Promise.all([
+  const [g, every, provenOnly, prose, found] = await Promise.all([
     attackGraph(uid, id),
     paths(id),
     paths(id, { provenOnly: true }),
     summary(uid, id),
+    findingsOfEngagement(uid, id),
   ]);
-  res.json({ ...g, paths: every, proven: provenOnly, summary: prose });
+  res.json({
+    ...g,
+    paths: every,
+    proven: provenOnly,
+    summary: prose,
+    // The findings the steps belong to, so a path can be shown under the finding it proved instead of
+    // making the reader match ids by eye. Only what a heading needs: no evidence, no remediation.
+    findings: found.map((f) => ({ id: f.id, title: f.title, severity: f.severity, status: f.status, target: f.target, technique: f.technique })),
+  });
 });
 
 offensive.post('/offensive/findings', async (req, res) => {
@@ -97,6 +108,7 @@ offensive.post('/offensive/findings/:id/confirm', async (req, res) => {
     validated: req.body?.validated,
     // The operator's own rule decides whether a confirmation may arrive with nothing to show.
     needsEvidence: offensiveSettings(uid).requireEvidence,
+    quorum: offensiveSettings(uid).votingQuorum,
   }));
 });
 
@@ -134,6 +146,67 @@ offensive.get('/offensive/playbooks/:name', (req, res) => {
 });
 
 /**
+ * Pivots.
+ *
+ * Every one of these needs the engagement, not because of where the tunnel is but because of what the
+ * tunnel reaches: the boundary is checked on the far end, and the engagement is where the boundary lives.
+ */
+const engagementFor = (req: any, id: string) => {
+  const e = getEngagement(id);
+  if (!e || e.userId !== spaceOf(req)) throw new PivotError('No such engagement.', 404);
+  return e;
+};
+
+offensive.get('/offensive/engagements/:id/pivots', async (req, res) => {
+  engagementFor(req, req.params.id);
+  res.json({ pivots: await pivotsOf(req.params.id) });
+});
+
+offensive.post('/offensive/engagements/:id/pivots', async (req, res) => {
+  const e = engagementFor(req, req.params.id);
+  const b = req.body ?? {};
+  res.json(
+    await openPivot({
+      userId: spaceOf(req),
+      engagementId: e.id,
+      runId: b.runId ? String(b.runId) : null,
+      host: String(b.host ?? ''),
+      scope: e.scope,
+      via: b.via ? String(b.via) : null,
+      kind: b.kind,
+      socksPort: b.socksPort == null ? null : Number(b.socksPort),
+      reaches: Array.isArray(b.reaches) ? b.reaches.map(String) : [],
+      note: b.note ? String(b.note) : '',
+    }),
+  );
+});
+
+offensive.post('/offensive/pivots/:id/up', async (req, res) => {
+  const b = req.body ?? {};
+  res.json(await pivotUp(req.params.id, { socksPort: b.socksPort == null ? null : Number(b.socksPort), reaches: Array.isArray(b.reaches) ? b.reaches.map(String) : undefined }));
+});
+
+offensive.post('/offensive/pivots/:id/failed', async (req, res) => {
+  res.json(await pivotFailed(req.params.id, String(req.body?.why ?? 'It did not come up.')));
+});
+
+/** Closing takes everything built on top of it: a tunnel whose carrier is gone is not a tunnel. */
+offensive.post('/offensive/pivots/:id/close', async (req, res) => {
+  res.json({ closed: await closePivot(req.params.id) });
+});
+
+/**
+ * How a target would be reached, and whether it may be.
+ *
+ * It answers with the boundary's own verdict, so the page shows the same refusal the gate would give
+ * rather than a guess about what the server would do.
+ */
+offensive.get('/offensive/engagements/:id/route', async (req, res) => {
+  const e = engagementFor(req, req.params.id);
+  res.json(await route({ engagementId: e.id, target: String((req.query as any).target ?? ''), scope: e.scope }));
+});
+
+/**
  * This router's own errors.
  *
  * Without it a refused proof rule would reach the person as a 500 with a stack, which reads as a bug in the
@@ -142,6 +215,7 @@ offensive.get('/offensive/playbooks/:name', (req, res) => {
 offensive.use((err: any, _req: any, res: any, next: any) => {
   if (res.headersSent) return next(err);
   if (err instanceof ProofError) return res.status(err.status).json({ error: err.message });
+  if (err instanceof PivotError) return res.status(err.status).json({ error: err.message });
   if (err?.name === 'ZodError') return res.status(400).json({ error: 'That is not a shape this route accepts.' });
   return next(err);
 });

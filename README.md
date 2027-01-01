@@ -13,7 +13,7 @@
 <br>
 
 [![Rust](https://img.shields.io/badge/Rust-tokio%20async-e6b673?style=flat-square&logo=rust)](https://www.rust-lang.org)
-[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-AGPL--3.0-green?style=flat-square)](LICENSE)
 [![Agents](https://img.shields.io/badge/MD%20Agents-486-red?style=flat-square)](agents_md/)
 [![Modes](https://img.shields.io/badge/Modes-8-9cf?style=flat-square)](#modes)
 [![MCP Profiles](https://img.shields.io/badge/MCP%20Profiles-12-f59e0b?style=flat-square)](#mcp-profiles)
@@ -311,6 +311,11 @@ For **authorized** testing only. High-impact modules (C2, phishing, exfiltration
 
 <div align="center">
 
-**Joas A Santos** & **Red Team Leaders** — MIT License
+**Joas A Santos** and contributors — AGPL-3.0-only. Releases up to v4.9.0 were
+MIT; that grant is not withdrawn (see [LICENSE](LICENSE)). Change NeuroSploit and
+offer it to others over a network, and they are entitled to your source. Run it
+yourself, for yourself or for a client you are testing, and it asks nothing of you.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 </div>

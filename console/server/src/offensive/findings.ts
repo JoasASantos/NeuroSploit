@@ -150,12 +150,31 @@ export async function report(o: {
  * refused. That refusal is the whole value of the setting: an instance configured to require proof must not
  * be able to produce a confirmed finding that has none, whatever an agent asserts.
  */
-export async function confirm(o: { id: string; userId: string; evidence?: string; validated?: boolean; needsEvidence?: boolean }): Promise<Finding> {
+export async function confirm(o: {
+  id: string;
+  userId: string;
+  evidence?: string;
+  validated?: boolean;
+  needsEvidence?: boolean;
+  /**
+   * How many agents must each have reproduced it before it is a finding.
+   *
+   * This is reproduction, not opinion. A vote is counted when an agent reports the same finding again,
+   * which it can only do by having run the thing itself — so a quorum of two means a second agent walked
+   * the same step and got the same result, and nobody is asked what they think.
+   */
+  quorum?: number;
+}): Promise<Finding> {
   const f = await byId(o.userId, o.id);
   if (!f) throw new ProofError('No such finding.');
   const evidence = o.evidence || f.evidence;
   if (o.needsEvidence !== false && !evidence.trim())
     throw new ProofError('This instance reports a finding only with the exchange that proves it. Add the request and response, or leave it a candidate.');
+  const quorum = Math.max(1, Math.floor(o.quorum ?? 1));
+  if (f.votes < quorum)
+    throw new ProofError(
+      `This instance confirms a finding when ${quorum} agents have each reproduced it; ${f.votes} ${f.votes === 1 ? 'has' : 'have'} so far. Have another agent run the same step, or lower the quorum in Settings.`,
+    );
   const row = await one(
     `UPDATE findings SET status='confirmed', evidence=$1, validated=$2, dropped_why='', updated_at=$3
      WHERE id=$4 AND user_id=$5 RETURNING *`,

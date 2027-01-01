@@ -125,7 +125,7 @@ export function OffensiveRules({ only }: { only: 'engagement' | 'proof' | 'toolb
   return (
     <Block
       title="Proof"
-      sub="What this instance is willing to call a finding. Every rule here costs time and tokens and buys a report that holds up — none of them makes the work safer or less safe."
+      sub="What this instance is willing to call a finding. Every rule here costs time and tokens and buys a report that holds up — none of them makes the work safer or less safe. They apply to findings, not to chat or to the shape of a workflow: an agent still answers you the same way, and the planner still designs what you ask for."
     >
       <Row title="A finding carries the exchange that proves it" hint="The request, the response, the marker that was placed. A claim without one is reported as not demonstrated rather than as a finding.">
         <Toggle checked={r.requireEvidence} onChange={(v) => save({ requireEvidence: v }, v ? 'Findings must carry evidence' : 'Findings may be reported without evidence')} />
@@ -136,7 +136,7 @@ export function OffensiveRules({ only }: { only: 'engagement' | 'proof' | 'toolb
       <Row title="Run the skeptic" hint="An adversarial pass drops whatever it cannot see demonstrated. It errs towards dropping: a missed finding costs less than one that is not real.">
         <Toggle checked={r.falsePositiveFilter} onChange={(v) => save({ falsePositiveFilter: v }, v ? 'The skeptic runs' : 'The skeptic is off')} />
       </Row>
-      <Row title="Agents that must agree" hint="Below the quorum the disagreement is reported, not the majority. One turns voting off.">
+      <Row title="Agents that must reproduce it" hint="A finding stays a candidate until this many agents have each run the step and obtained it themselves. This is reproduction, not opinion: an agent that cannot reproduce it says so rather than voting against it. One means the first agent to prove it is enough.">
         <Select
           className="w-28"
           value={String(r.votingQuorum)}

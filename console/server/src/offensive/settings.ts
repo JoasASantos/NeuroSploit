@@ -93,7 +93,8 @@ export function evidenceRules(s: OffensiveSettings): string {
   const rules = [
     s.requireEvidence && 'Every finding carries the exchange that proves it — the request, the response, the marker you placed. A claim without one is not a finding and is reported as not demonstrated.',
     s.requireValidation && 'A candidate is re-proved independently before it counts: a second attempt, by different means, that does not reuse the first one\'s state.',
-    s.votingQuorum > 1 && `At least ${s.votingQuorum} agents must agree on a finding before it is reported. Where they disagree, report the disagreement rather than the majority.`,
+    s.votingQuorum > 1 &&
+      `A finding is confirmed when ${s.votingQuorum} agents have each reproduced it — not when they agree about it. Run the step again, from a fresh state, and report the same finding again only if you obtained it yourself. An agent that cannot reproduce it says so; it does not vote against it.`,
     s.falsePositiveFilter && 'A skeptic reviews every candidate and drops whatever it cannot see demonstrated. Err towards dropping: a missed finding costs less than one that is not real.',
   ].filter(Boolean) as string[];
   return rules.length ? `PROOF — the operator's rules for what counts as a finding:\n${rules.map((r) => `- ${r}`).join('\n')}` : '';
