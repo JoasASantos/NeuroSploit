@@ -107,13 +107,23 @@ async fn host_version(binary: &str) -> String {
     for flag in ["--version", "-version", "-V"] {
         let fut = tokio::process::Command::new(&path).arg(flag).kill_on_drop(true).output();
         let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(8), fut).await else { continue };
-        let text = if out.stdout.is_empty() { String::from_utf8_lossy(&out.stderr).to_string() } else { String::from_utf8_lossy(&out.stdout).to_string() };
+        let raw = if out.stdout.is_empty() { String::from_utf8_lossy(&out.stderr).to_string() } else { String::from_utf8_lossy(&out.stdout).to_string() };
+        // Colour first: a tool that colours its output would otherwise have its escape codes compared
+        // against "usage:" and pass the check, then be drawn in the console as `[1;34musage:`.
+        let text = crate::hostcmd::strip_ansi(&raw);
         let line = crate::hostcmd::first_line(&text);
-        // A usage error is the tool telling us the flag is wrong, not telling us its version.
-        if line.is_empty() || line.starts_with("flag provided but not defined") || line.to_lowercase().starts_with("usage:") {
+        // A usage message is the tool telling us the flag is wrong, not telling us its version.
+        let lower = line.to_lowercase();
+        if line.is_empty()
+            || lower.starts_with("flag provided but not defined")
+            || lower.starts_with("usage")
+            || lower.starts_with("unknown option")
+            || lower.starts_with("error:")
+            || lower.contains("unrecognized option")
+        {
             continue;
         }
-        return line.chars().take(160).collect();
+        return line.chars().take(120).collect();
     }
     String::new()
 }

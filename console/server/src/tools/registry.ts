@@ -5,6 +5,7 @@ import { mediaToolImpl } from './media.ts';
 import { mcpToolImpls } from './mcp.ts';
 import { imageToolImpl } from './image.ts';
 import { downloadToolImpl } from './download.ts';
+import { OFFENSIVE_TOOLS } from './offensive.ts';
 
 export interface Toolset {
   list: ToolImpl[];
@@ -17,7 +18,7 @@ export function userToolset(userId: string): Toolset {
   const browser = browserToolImpl();
   const media = mediaToolImpl(userId);
   const image = imageToolImpl(userId);
-  const list = [...TOOLS, downloadToolImpl(userId), ...(browser ? [browser] : []), ...(image ? [image] : []), ...(media ? [media] : []), ...mcpToolImpls(userId)];
+  const list = [...TOOLS, ...OFFENSIVE_TOOLS, downloadToolImpl(userId), ...(browser ? [browser] : []), ...(image ? [image] : []), ...(media ? [media] : []), ...mcpToolImpls(userId)];
   const byName = new Map(list.map((t) => [t.def.name, t]));
   const expand = (names: unknown): ToolImpl[] => {
     const out = new Map<string, ToolImpl>();

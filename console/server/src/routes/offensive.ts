@@ -9,13 +9,14 @@
  */
 import { Router } from 'express';
 import { get, parse, run as sqlRun } from '../db.ts';
-import { hostExecAllowed } from '../security.ts';
+import { hostExecAllowed, userIdOf } from '../security.ts';
 import { cleanOffensiveSettings, offensiveSettings } from '../offensive/settings.ts';
 import { confirm, drop, findingsOfEngagement, findingsOfRun, ProofError, report, tally } from '../offensive/findings.ts';
 import { graph as attackGraph, paths, summary } from '../offensive/attack-path.ts';
 import { agentByName, agents, categories } from '../offensive/agent-pack.ts';
 import { closePivot, openPivot, pivotFailed, pivotUp, pivotsOf, PivotError, route } from '../offensive/pivot.ts';
 import { getEngagement } from '../offensive/engagement.ts';
+import { catalogue, check as checkTools, enginePath, forgetCatalogue, ToolboxError } from '../offensive/toolbox.ts';
 
 export const offensive = Router();
 
@@ -207,6 +208,42 @@ offensive.get('/offensive/engagements/:id/route', async (req, res) => {
 });
 
 /**
+ * The engine's tool catalogue.
+ *
+ * Running the engine is host execution, so this is the instance owner's to see. A member of an
+ * organization is not entitled to learn what the owner has installed, and the answer says so rather
+ * than returning an empty list that reads like "no tools here".
+ */
+const ownerOnly = (req: any) => {
+  // The person, not the space: host access belongs to an account, and an organization cannot hold it.
+  if (!hostExecAllowed(userIdOf(req))) throw new ToolboxError('Only the instance owner can ask the engine what this machine has.', 403);
+};
+
+offensive.get('/offensive/toolbox', async (req, res) => {
+  ownerOnly(req);
+  res.json({ engine: enginePath(), tools: await catalogue() });
+});
+
+/**
+ * Whether these tools are here.
+ *
+ * A POST because the list of ids belongs in a body — three hundred of them do not go in a query string,
+ * and a tool id in a URL ends up in every access log between here and the browser.
+ */
+offensive.post('/offensive/toolbox/check', async (req, res) => {
+  ownerOnly(req);
+  const ids = Array.isArray(req.body?.tools) ? req.body.tools.map(String) : [];
+  res.json({ checks: await checkTools(ids, { sandbox: req.body?.sandbox === true }) });
+});
+
+/** Forget the cached catalogue: for when the engine has just been installed or rebuilt elsewhere. */
+offensive.post('/offensive/toolbox/refresh', async (req, res) => {
+  ownerOnly(req);
+  forgetCatalogue();
+  res.json({ engine: enginePath(), tools: await catalogue() });
+});
+
+/**
  * This router's own errors.
  *
  * Without it a refused proof rule would reach the person as a 500 with a stack, which reads as a bug in the
@@ -216,6 +253,7 @@ offensive.use((err: any, _req: any, res: any, next: any) => {
   if (res.headersSent) return next(err);
   if (err instanceof ProofError) return res.status(err.status).json({ error: err.message });
   if (err instanceof PivotError) return res.status(err.status).json({ error: err.message });
+  if (err instanceof ToolboxError) return res.status(err.status).json({ error: err.message });
   if (err?.name === 'ZodError') return res.status(400).json({ error: 'That is not a shape this route accepts.' });
   return next(err);
 });

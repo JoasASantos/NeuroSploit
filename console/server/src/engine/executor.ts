@@ -912,6 +912,8 @@ const toolOpts = (ctx: ExecCtx, n: GraphNode) => {
     allowPrivate: ctx.allowPrivate,
     userId: ctx.userId,
     runId: ctx.runId,
+    // Offensive tools file against an engagement, so they need to know which one this run is under.
+    engagementId: engagementOf(ctx.graph) ?? undefined,
     onLog: (line: string) => {
       if (line && line !== last) ctx.log(`${label(n)} · ${line}`, 'info', n.id);
       last = line;

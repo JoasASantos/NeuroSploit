@@ -36,7 +36,7 @@ const PRESETS: Record<Exclude<OffensiveType, 'engagement'>, { as: 'agent' | 'out
       instruction:
         'Map the attack surface of the targets this engagement covers, and nothing outside it. Report hosts, open services and versions, endpoints and APIs, authentication surfaces, technologies and anything that tells a later step where to look. Output the recon JSON the later steps read: hosts, ports, endpoints, apis, technologies, notes. Record what you could not reach and why, rather than leaving a gap that reads as nothing being there.',
       agents: ['recon'],
-      tools: ['neurosploit_recon', 'http_request', 'web_fetch'],
+      tools: ['run_tool', 'neurosploit_recon', 'http_request', 'web_fetch', 'dns_lookup', 'tls_inspect', 'security_headers', 'record_attack_step'],
       effort: 'medium',
       maxSteps: 20,
     },
@@ -49,7 +49,7 @@ const PRESETS: Record<Exclude<OffensiveType, 'engagement'>, { as: 'agent' | 'out
       instruction:
         'Work the candidates from recon in order of what the evidence supports, not in order of severity. For each one: attempt it, then prove it independently before calling it a finding — a second request, a second identity, a marker you placed yourself. Stop on the first thing you can prove and report it with the exchange that proves it. A candidate you cannot demonstrate is reported as not demonstrated, never as probable.',
       agents: ['exploit-validator', 'false-positive-filter'],
-      tools: ['neurosploit_run', 'neurosploit_validate', 'http_request'],
+      tools: ['run_tool', 'neurosploit_run', 'neurosploit_validate', 'http_request', 'browser_control', 'report_finding', 'record_attack_step'],
       effort: 'high',
       maxSteps: 30,
     },
@@ -62,7 +62,7 @@ const PRESETS: Record<Exclude<OffensiveType, 'engagement'>, { as: 'agent' | 'out
       instruction:
         'Re-run the exact steps recorded for each finding given to you and say, per finding, whether it still reproduces. Use the original evidence as the script: same request, same identity, same marker. Report fixed, still open, or could not tell — and for "could not tell" say what stopped you. Never infer that something was fixed because it now behaves differently; show the exchange.',
       agents: ['exploit-validator'],
-      tools: ['neurosploit_retest', 'http_request'],
+      tools: ['run_tool', 'neurosploit_retest', 'http_request', 'report_finding', 'confirm_finding', 'drop_finding', 'record_attack_step'],
       effort: 'medium',
       maxSteps: 20,
     },

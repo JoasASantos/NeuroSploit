@@ -148,6 +148,50 @@ pub fn tokio_shell_command(line: &str) -> tokio::process::Command {
     c
 }
 
+/// Output with its terminal escape sequences removed.
+///
+/// A tool that thinks it is talking to a terminal colours its output, and several in the catalog do it
+/// even when stdout is a pipe. Those bytes are not part of the version: left in, they reach the console
+/// and are drawn as `[1;34musage: [0m`, which is how this was found.
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        // CSI (`ESC [ … final`) and OSC (`ESC ] … BEL or ST`) are the two that appear in practice;
+        // anything else escape-introduced is dropped with its next character.
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                for c in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    if c == '\u{7}' {
+                        break;
+                    }
+                    if c == '\u{1b}' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            _ => {
+                chars.next();
+            }
+        }
+    }
+    out
+}
+
 /// The first line of some output, which is what a `--version` probe wants.
 ///
 /// Doing it here rather than piping through `head -n 1` is one fewer POSIX assumption, and it does not
@@ -192,6 +236,14 @@ mod tests {
         let b = shell();
         assert_eq!(a, b);
         assert!(!a.flag.is_empty());
+    }
+
+    #[test]
+    fn colour_codes_are_not_part_of_a_version() {
+        assert_eq!(strip_ansi("\u{1b}[1;34musage: \u{1b}[0mbloodhound-python"), "usage: bloodhound-python");
+        assert_eq!(strip_ansi("Nmap version 7.92"), "Nmap version 7.92");
+        assert_eq!(strip_ansi("\u{1b}]0;title\u{7}plain"), "plain");
+        assert_eq!(strip_ansi(""), "");
     }
 
     #[test]

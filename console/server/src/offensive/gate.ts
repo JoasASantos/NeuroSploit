@@ -19,6 +19,9 @@ import type { Decision } from './scope.ts';
 
 /** Tools whose whole purpose is to reach a target. Anything the offensive layer registers belongs here. */
 export const INTRUSIVE_TOOLS = new Set([
+  // A command line on this machine, aimed at a target. It checks the boundary itself before running,
+  // and it is named here too so that the gate asks, and the ledger records, like any other reach.
+  'run_tool',
   'neurosploit_run',
   'neurosploit_tool',
   'neurosploit_recon',

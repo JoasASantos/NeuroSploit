@@ -59,7 +59,13 @@ interface Driver {
   models: ModelInfo[];
   listModels?: (bin: string) => Promise<ModelInfo[]>;
   /** Extra environment for headless runs (e.g. to lock down the CLI's own tools). */
-  env?: Record<string, string> | ((native: boolean, full: boolean) => Record<string, string>);
+  /**
+   * Environment for this CLI. Given the MCP servers too, for a CLI like opencode that is configured
+   * through one config blob rather than through arguments.
+   */
+  env?:
+    | Record<string, string>
+    | ((native: boolean, full: boolean, mcpServers?: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>) => Record<string, string>);
   /** At most this many headless processes at once (OpenCode's local database can't take parallel writers). */
   maxParallel?: number;
   /** Added to the system prompt: what the CLI's own tools may and may not do here. */
@@ -237,13 +243,35 @@ const DRIVERS: Record<string, Driver> = {
     build: (model, prompt) => ({ args: ['run', '--format', 'json', '--pure', ...(model ? ['-m', model] : []), prompt] }),
     // Read-only: no shell, no edits, nothing outside its folder. NeuroSploit's own tools are bridged in instead.
     nativeFiles: true,
+    /*
+     * opencode runs MCP servers, so NeuroSploit's tools go to it as real tools.
+     *
+     * Without this it fell back to the text protocol, and a model that already has native tools of its
+     * own does not reach for a protocol described in its prompt: it called `dns_lookup` the native way,
+     * opencode answered "unavailable tool", and the agent reported — correctly, from where it sat — that
+     * the environment had no network tools. A whole engagement stopped on that.
+     */
+    nativeMcp: true,
     note: (native, full) =>
       full ? '' : native
         ? 'Your shell and web tools are switched off here: do not try them. Read, search and edit files in the current folder only, using relative paths.'
         : 'Your own shell, file-editing and web tools are switched off here: do not try them. You may read and search files in the current folder only, using relative paths.',
-    env: (native, full) => ({ OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: full
-      ? { bash: 'allow', edit: 'allow', webfetch: 'allow', external_directory: 'allow' }
-      : { bash: 'deny', edit: native ? 'allow' : 'deny', webfetch: 'deny', external_directory: 'deny' } }) }),
+    env: (native, full, mcpServers) => ({ OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      permission: full
+        ? { bash: 'allow', edit: 'allow', webfetch: 'allow', external_directory: 'allow' }
+        : { bash: 'deny', edit: native ? 'allow' : 'deny', webfetch: 'deny', external_directory: 'deny' },
+      // opencode's own shape: a command as one array, and `environment` rather than `env`.
+      ...(mcpServers
+        ? {
+            mcp: Object.fromEntries(
+              Object.entries(mcpServers).map(([name, srv]: [string, any]) => [
+                name,
+                { type: 'local', command: [srv.command, ...(srv.args ?? [])], environment: srv.env ?? {}, enabled: true },
+              ]),
+            ),
+          }
+        : {}),
+    }) }),
     models: [DEFAULT],
     listModels: async (bin) => {
       const out = await run(bin, ['models'], 30_000);
@@ -433,6 +461,10 @@ function toolProtocol(tools: ToolDef[]): string {
     '<tool_call>{"name": "tool_name", "arguments": {"arg": "value"}}</tool_call>',
     'You will get the results in the next message. When you have what you need, reply with the final answer and no <tool_call> blocks.',
     'Never invent tool results, and do not use any other built-in tools you may have.',
+    // The failure this names really happened: a model with native tools of its own called one of these
+    // the native way, its CLI answered "unavailable tool", and the agent reported the environment as
+    // having no network tools at all. Saying what that error means costs one line.
+    'These tools are NOT built-in tools of your CLI. If you try to call one the way you call your own tools, you will be told it is unavailable — that means you used the wrong form, not that the tool is missing. Use a <tool_call> block and it will run. Never report a tool above as unavailable without having tried it in a <tool_call> block first.',
   ].join('\n');
 }
 
@@ -589,7 +621,7 @@ async function spawnAndParse(p: ProviderRecord, o: StreamOptions, d: Driver, arg
   const unlocked = !!o.fullAccess && FULL_ACCESS_KINDS.has(p.kind);
 
   const cwd = o.cwd && fs.existsSync(o.cwd) ? o.cwd : WORKDIR;
-  const child = spawn(argv0, [...extra, ...built.args], { cwd, env: { ...childEnv(cwd), ...(typeof d.env === 'function' ? d.env(native, unlocked) : d.env), ...(built.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(argv0, [...extra, ...built.args], { cwd, env: { ...childEnv(cwd), ...(typeof d.env === 'function' ? d.env(native, unlocked, o.mcp?.config?.mcpServers) : d.env), ...(built.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'] });
   let full = '';
   let shown = 0;
   let usage: Usage | null = null;

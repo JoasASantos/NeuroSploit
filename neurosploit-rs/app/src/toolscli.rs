@@ -33,7 +33,7 @@ pub enum ToolsCmd {
     /// Check whether tool(s) are installed and report versions.
     Check {
         id: Option<String>,
-        /// Check every catalog entry (slow: one `which` per tool).
+        /// Check every catalog entry. About ten seconds for the whole catalog: PATH is read directly, and only an installed tool costs a process (its version banner).
         #[arg(long)]
         all: bool,
         /// Check inside the Kali sandbox.

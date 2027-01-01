@@ -9,6 +9,8 @@ export interface ToolRunOpts {
   allowPrivate?: boolean;
   userId?: string;
   runId?: string;
+  /** The engagement this run belongs to. Offensive tools refuse to file anything without one. */
+  engagementId?: string;
   /** Long-running tools stream progress lines here (shown in the run log). */
   onLog?: (line: string) => void;
 }
