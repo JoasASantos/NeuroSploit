@@ -61,6 +61,7 @@ Agents can act on other systems: send a message, create a record, make a payment
 
 | Kind | Examples | Default |
 |---|---|---|
+| **Reach a target** | Requests, scans and exploit attempts against a target of an [engagement](engagements.md) | Ask first |
 | **Send and publish** | Messages, emails, comments, posts, merges, data sent to other sites, submitting an application | Ask first |
 | **Spend and move money** | Payments, purchases, refunds, transfers | Ask first |
 | **Delete** | Removing records, files or access in other systems; destructive commands with [full machine access](#project-access-and-full-machine-access) | Ask first |
@@ -75,7 +76,9 @@ Agents can act on other systems: send a message, create a record, make a payment
 
 The question also reaches your phone with [remote approvals](remote-and-notifications.md). While it waits, the run's time does not count.
 
-**In [auto mode](workflows.md#approvals-in-auto-mode)**, only **Create and update** questions approve themselves. Sending, spending and deleting cannot be taken back, so the run waits for you even in auto mode, and turning auto mode on does not approve one that is already waiting. To let one through without asking, make it your rule: choose **Always allow this action in this workflow**, or set its kind to **Allow** in **Settings → Actions**. **Block** always holds.
+**In [auto mode](workflows.md#approvals-in-auto-mode)**, only **Create and update** questions approve themselves. Reaching a target, sending, spending and deleting cannot be taken back, so the run waits for you even in auto mode, and turning auto mode on does not approve one that is already waiting. To let one through without asking, make it your rule: choose **Always allow this action in this workflow**, or set its kind to **Allow** in **Settings → Actions**. **Block** always holds.
+
+**Reach a target** is the one to set when a whole engagement is authorized and every request of a scan would otherwise ask the same question. Set to **Allow**, the testing runs unattended. It does not widen anything: a call to a host the grant does not cover is refused before any rule is read, and every reach is still written to the engagement's ledger and its audit chain, whoever answered for it. Raising a VPN tunnel is the single action no rule and no **Always allow** covers — it changes what this machine reaches rather than what is done to a target, so it asks every time.
 
 **What is not covered.** With [full machine access](#project-access-and-full-machine-access), Claude Code, Codex, Gemini CLI and OpenCode run commands in their own shell. NeuroSploit does not see those commands one by one, so it cannot ask about them. Scripts run by the media pipeline are not asked about either, including ones that use paid services. An approval step before that work is answered automatically in auto mode; use `/mode manual` when you want to decide.
 

@@ -98,3 +98,40 @@ test('a step that reaches an out-of-scope host is refused by the server, never a
   assert.equal(links.at(-1)!.target, 'payments.example.com');
   assert.equal(verify().ok, true);
 });
+
+test('"Reach a target" set to allow lets the testing run, and is still no way past the scope', async () => {
+  // The operator's complaint: auto mode is on, the engagement is authorized, and every request of a
+  // scan stops to ask the same question. Auto mode deliberately does not answer for reaching a
+  // target, so the answer is a rule they set knowingly, on a page that says what it covers.
+  mock.set({ actionPolicy: { intrusive: 'allow' } });
+  try {
+    const open = eng(['*.example.com']);
+    const runId = startRun({
+      userId: 'u_gate',
+      graph: lineGraph(mock.providerId, [{ tools: ['http_request'] }], { engagementId: open }),
+      workflowName: 'w', input: '', trigger: 'manual',
+    });
+    await finished(runId);
+    const acted = listActions('u_gate', { runId });
+    const allowed = acted.find((a: any) => a.kind === 'intrusive' && a.decision === 'allowed');
+    assert.ok(allowed, 'it went through on the rule');
+    assert.ok(!acted.some((a: any) => a.decision === 'approved'), 'and nobody was asked');
+    // The reach is still in the chain: a rule changes who answers, never whether it is recorded.
+    assert.equal(chainOf(open).at(-1)!.decision, 'allowed');
+    assert.equal(verify().ok, true);
+
+    // Same rule, same tool, a host the grant excludes: refused before the rule is ever read.
+    const shut = eng(['*.example.com'], ['payments.example.com']);
+    const second = startRun({
+      userId: 'u_gate',
+      graph: lineGraph(mock.providerId, [{ tools: ['http_request'] }], { engagementId: shut }),
+      workflowName: 'w', input: '', trigger: 'manual',
+    });
+    await finished(second);
+    const after = listActions('u_gate', { runId: second });
+    assert.ok(after.some((a: any) => a.decision === 'blocked'), 'allow is not a way round the scope');
+    assert.ok(!after.some((a: any) => a.decision === 'allowed'), 'and it never reached the host');
+  } finally {
+    mock.set();
+  }
+});

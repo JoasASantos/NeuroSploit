@@ -150,6 +150,21 @@ export const allowedActions = (g?: Graph | null): string[] => {
   return Array.isArray(t?.data?.allowActions) ? t!.data.allowActions.map(String) : [];
 };
 
+/**
+ * Whether a standing yes may cover this call at all — an "allow" rule in Settings → Actions, or
+ * "always allow" given once in this workflow.
+ *
+ * Every action a standing yes covers is repeated work of the same shape: the person said yes once
+ * because the tenth time asks the same question as the first. Raising a tunnel is the one thing
+ * that is not. The profile can be a different network each time, and it changes what this whole
+ * machine reaches rather than what is done to a target, so there is no question to answer in
+ * advance. It asks every time, whatever the rules say.
+ *
+ * This lives here, as something that can be called and tested, because the rule used to be written
+ * in a comment in the gate and quietly contradicted twenty lines below it.
+ */
+export const mayStand = (toolName: string) => toolName !== 'vpn_connect';
+
 export function allowAlways(graph: Graph, runId: string, workflowId: string | null | undefined, userId: string, key: string) {
   const add = (g: Graph) => {
     const t = g.nodes.find((n) => n.type === 'trigger');

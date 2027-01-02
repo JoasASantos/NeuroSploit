@@ -299,6 +299,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
               <div className="divide-y divide-edge/[0.06] border-y border-edge/[0.06]">
                 {(
                   [
+                    ['intrusive', 'Reach a target', 'Requests, scans and exploit attempts against a target of an engagement. Never a way past the scope: what is out of scope is refused before this rule is read'],
                     ['send', 'Send and publish', 'Messages, emails, comments, posts, merges, data sent to other sites'],
                     ['pay', 'Spend and move money', 'Payments, purchases, refunds, transfers'],
                     ['delete', 'Delete', 'Removing records, files or access in other systems; destructive commands with full machine access'],
@@ -318,7 +319,7 @@ export function SettingsPage({ initialTab }: { initialTab?: SettingsTab } = {}) 
                   </div>
                 ))}
               </div>
-              <div className="text-[11.5px] text-ink-500">"Ask first" pauses the step and shows exactly what will be done. Auto mode (<span className="font-mono">/mode auto</span>) answers only for "Create and update"; the others always wait for you unless set to "Allow" here or always allowed in the workflow. "Block" always holds. Everything is listed in <a href="/activity" className="text-acc-300 hover:underline">Activity</a>.</div>
+              <div className="text-[11.5px] text-ink-500">"Ask first" pauses the step and shows exactly what will be done. Auto mode (<span className="font-mono">/mode auto</span>) answers only for "Create and update"; the others always wait for you unless set to "Allow" here or always allowed in the workflow. "Block" always holds. Raising a VPN tunnel asks every time whatever is set here. Everything is listed in <a href="/activity" className="text-acc-300 hover:underline">Activity</a>.</div>
             </Section>
           )}
 

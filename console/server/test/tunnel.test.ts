@@ -12,6 +12,7 @@ import { test } from 'node:test';
 const { kindOfProfile, summarise, tunnel, lowerForRun } = await import('../src/offensive/tunnel.ts');
 const { INTRUSIVE_TOOLS, guard } = await import('../src/offensive/gate.ts');
 const { offensiveSettings, OFFENSIVE_DEFAULTS } = await import('../src/offensive/settings.ts');
+const { mayStand } = await import('../src/engine/actions.ts');
 
 const OVPN = `client
 dev tun
@@ -68,9 +69,12 @@ test('it is off until somebody turns it on', () => {
 
 test('raising a tunnel always reaches the person', () => {
   assert.ok(INTRUSIVE_TOOLS.has('vpn_connect'), 'it must go through the gate');
-  // Intrusive is the class that cannot be auto-approved, which is the point of putting it there.
   const g = guard('eng_x', { name: 'vpn_connect', args: { profile: 'client' } } as any, { requireEngagement: false });
   assert.equal(g.intrusive, true);
+  // Being intrusive is no longer enough on its own: "Reach a target" can be set to Allow, and then
+  // the class goes through without asking. What keeps the tunnel asking is its own exception.
+  assert.equal(mayStand('vpn_connect'), false, 'no rule and no "always allow" may cover it');
+  assert.equal(mayStand('http_request'), true);
 });
 
 test('scope does not decide it, because it touches no host', () => {
