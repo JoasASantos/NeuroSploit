@@ -186,20 +186,30 @@ In **Settings → Models**:
 - **Default effort**: Low, Medium or High, for steps that do not set their own.
 - **Fallback Models**: the order of models to switch to when a model runs out of usage. See [Usage limits](workflows.md#fallback-models-and-usage-limits).
 
-## Tutorial: your first workflow
+## Your first run
 
 1. Open **Chat** and start a new chat.
 2. In the model menu under the message box, pick one or more models. The first one plans; the planner gives each agent the best fit from the models you picked.
-3. Leave the mode selector on **Build**.
-4. Type a request, for example:
+3. Leave the mode selector on **Plan** for the first one, so the workflow waits for you before it runs.
+4. Type the test, naming the target and the authorization:
 
    ```text
-   Build a landing page for a small coffee shop called Grão, with a menu section and opening hours.
+   Test http://127.0.0.1:3000 — my own Juice Shop instance. Map the surface,
+   then go after broken access control and injection. Prove each finding
+   independently before reporting it.
    ```
 
-5. Press Enter. The planner streams its reasoning, and the workflow appears on the canvas.
-6. The run starts automatically. Watch each agent's tokens and tool calls on the canvas. Because the result is HTML, it renders live in the **Preview** tab.
-7. When the output step shows **View result** (or **Open preview**), click it.
-8. Ask for a change in the same chat, for example `Make the header dark and add a reservation form`. NeuroSploit edits only the steps concerned and reruns only what changed. See [Follow-ups](chat.md#follow-ups-change-the-workflow-instead-of-rebuilding-it).
+5. Press Enter. The planner streams its reasoning and the workflow appears on the canvas: scope, an approval, recon, testing agents in parallel, validation, the attack chain, the report.
+6. Open a step to see what it carries — the [playbooks](arsenal.md) it follows, your own [skills](skills.md), its tools — and change what the target does not justify. Then press **Run**.
+7. Watch the **Findings** and **Attack path** tabs fill while it works. Every finding arrives as a candidate; you decide what is proved.
+8. Ask for more in the same chat (`Also test the API under /rest`). NeuroSploit edits only the steps concerned and reruns only what changed. See [Follow-ups](chat.md#follow-ups-change-the-workflow-instead-of-rebuilding-it).
 
-Next: read [The chat](chat.md) and [Workflows](workflows.md).
+Nothing reaches a target outside an authorized [engagement](engagements.md), and that is checked in the server rather than asked of a model.
+
+**[Your first engagement](first-engagement.md)** walks the same path in full: the authorization, the plan, the run, deciding what is true, and the report.
+
+### Not only targets
+
+The same chat builds anything the planner can plan — a script, a document, a page, a scheduled report. A request with no target in it simply produces a workflow with no engagement on it.
+
+Next: [Your first engagement](first-engagement.md), then [The chat](chat.md) and [Workflows](workflows.md). For the terminal, CI and MCP clients, [The CLI](cli.md).

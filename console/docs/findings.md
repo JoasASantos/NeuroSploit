@@ -46,6 +46,25 @@ Three rules shape it:
 
 **Results → Attack path** shows proven routes and hypotheses in separate lists, then every step. **Results → Findings** shows the findings of that run, grouped by state, with the evidence under each one.
 
+## The Findings page
+
+A run's **Findings** tab answers "what did this piece of work turn up". **Findings** in the sidebar answers the other question — "what do we know about this target" — and that one cuts across runs: the same missing header found three times in three weeks is one fact, not three, and you only see it here.
+
+Grouping is the feature, so it is a choice and it is remembered:
+
+| Grouped | Reads as |
+|---|---|
+| **By site** (default) | One row per host. Open it and the endpoints are underneath, worst first, each with its findings. This is how you hand work to whoever owns that host. |
+| **By test** | The class of problem — `bola`, `jwt-none`, `secret-exposure`. This is how a report is written. |
+| **By day** | What changed since Tuesday. |
+| **By run** | The piece of work that turned it up. |
+
+The filter next to it shows everything, or only what is **validated**, **waiting on you** or **discarded**, and the counts at the right of the bar keep the three apart at all times. Search matches the title, the URL and the class.
+
+Opening a site shows how bad it is before you read a word: the endpoint count, how many are validated, how many wait on you, and a badge per severity. Inside, endpoints are ordered worst-first — somebody opening a host wants the answer at the top, not whatever was reported last.
+
+Every finding opens to the same card as in a run, with the evidence and the **Validate** and **Discard** buttons, so the page is somewhere you work rather than only read.
+
 ## The memory graph
 
 Separate from all of the above, and deliberately so.

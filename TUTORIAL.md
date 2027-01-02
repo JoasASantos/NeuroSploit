@@ -1,4 +1,4 @@
-# NeuroSploit — Tutorial & User Guide (v4.4.0)
+# NeuroSploit — Tutorial & User Guide
 
 A complete, hands-on guide to installing, configuring and running NeuroSploit —
 the autonomous, multi-model penetration-testing harness.
@@ -6,6 +6,18 @@ the autonomous, multi-model penetration-testing harness.
 > ⚠️ **Authorized testing only.** Every agent is instructed to stay in scope and
 > never run destructive/DoS actions. You are responsible for having written
 > permission for any target you point it at.
+
+> **Where to look first.** This guide was written for the v4.4.0 engine and is kept
+> for the depth it has on the CLI's engagement modes. The pages that track the
+> current release are the console's own documentation, at **Docs** in the console
+> or in [`console/docs`](console/docs/index.md):
+>
+> | For | Read |
+> |---|---|
+> | Every CLI command, with its flags and examples | [The CLI](console/docs/cli.md) |
+> | A test end to end in the console | [Your first engagement](console/docs/first-engagement.md) |
+> | The authorization and how the boundary is enforced | [Engagements and scope](console/docs/engagements.md) |
+> | What counts as proof | [Findings and the attack path](console/docs/findings.md) |
 
 ---
 

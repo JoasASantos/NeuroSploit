@@ -11,6 +11,10 @@
         "title": "Getting started"
       },
       {
+        "file": "first-engagement.md",
+        "title": "Your first engagement"
+      },
+      {
         "file": "bedrock.md",
         "title": "Amazon Bedrock"
       },
@@ -143,12 +147,16 @@
     "title": "Reference",
     "pages": [
       {
+        "file": "cli.md",
+        "title": "The CLI"
+      },
+      {
         "file": "api.md",
         "title": "API"
       },
       {
         "file": "sdk-cli.md",
-        "title": "Command line and TypeScript"
+        "title": "Workflow CLI and TypeScript client"
       },
       {
         "file": "mcp-server.md",

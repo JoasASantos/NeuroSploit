@@ -27,7 +27,7 @@ A scanner tells you what it saw. This tells you what it could do, and shows you.
 |---|---|
 | **Candidates, not claims** | Everything an agent reports arrives as a candidate. Confirming is a separate act, subject to rules you set: evidence that proves it, and however many agents must each reproduce it. See [Findings and the attack path](findings.md). |
 | **Chains, not lists** | One finding is a paragraph; the chain through it — from anonymous to the database — is what a client acts on. The attack path separates what was proved from what is still a hypothesis, and never merges the two. |
-| **Playbooks, not prompts** | 529 reviewed methodologies, one per class of finding, each with its own rules about what counts as proof. The planner picks from them; you can aim it with `/skill`. See [Skills and playbooks](skills.md). |
+| **Playbooks, not prompts** | 532 reviewed methodologies, one per class of finding, each with its own rules about what counts as proof. The planner picks from them; you can aim it with `/skill`. See [Skills and playbooks](skills.md). |
 | **Memory across runs** | What an engagement learns is remembered. The next run against the same estate opens knowing what the last one found, and something that used to be there and is not any more is itself a finding. See [Memory](memory.md). |
 | **Your own tools** | The built-ins are a floor, not a ceiling. Agents run nmap, ffuf, sqlmap, impacket — whatever is installed — through the terminal, with every host the command names checked against the engagement first. See [The toolbox](toolbox.md). |
 
@@ -57,8 +57,11 @@ A scanner tells you what it saw. This tells you what it could do, and shows you.
 ## Where to start
 
 - [Getting started](getting-started.md) — install, sign in, connect a model.
+- [Your first engagement](first-engagement.md) — a test end to end: authorize, plan, run, prove, report.
 - [Engagements and scope](engagements.md) — the boundary, and how it is enforced.
 - [Findings and the attack path](findings.md) — what this instance is willing to call a finding.
+- [Chat commands](commands.md) — `/skill` to aim a playbook, `/deep` to keep digging, and the rest.
+- [The CLI](cli.md) — the same engine from a terminal, a CI job or an MCP client.
 - [The toolbox](toolbox.md) — what the engine can run and what this machine has.
 
 ## Licence

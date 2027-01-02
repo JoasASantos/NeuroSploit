@@ -17,6 +17,7 @@ A message that starts with anything other than the commands below is sent to the
 | Command | What it does |
 |---|---|
 | `/help` | Lists the chat commands and the chat's current permissions. |
+| `/skill <name>` | Put a reviewed [playbook](arsenal.md) on this work — one, several, or a whole class. See [/skill](#skill). |
 | `/permissions [project\|full]` | Keep agents in the project, or give them the whole machine. |
 | `/mode [auto\|manual]` | Auto: approval steps approve themselves; sending, paying and deleting still ask. Manual: they wait for you. |
 | `/deep <what to do>` | Deep work: the step that investigates works in rounds until nothing new turns up. How many rounds, and how many empty ones end it, are in Settings → Run limits → Deep work. See [Deep work](workflows.md#deep-work). |
@@ -34,6 +35,30 @@ Lists every command with its usage, and ends with the permissions of the current
 ```text
 /help
 ```
+
+## /skill
+
+Aims the playbook library at this work. The library holds 532 reviewed methodologies, one per class of finding, each with its own rules about what counts as proof; the planner picks from it on its own, and `/skill` is how you pick instead.
+
+```text
+/skill bola test the order API of https://app.example.com
+/skill jwt-none, auth-bypass the login flow on staging
+/skill vulns go after anything the tenant isolation work touched
+/skill group:recon map the estate before anything active
+```
+
+| What you type | What it does |
+|---|---|
+| `/skill <name>` | That playbook, in full, on the steps that do that kind of testing. |
+| `/skill <a>, <b>` | Several. A comma says the next word is another playbook, so a name that matches nothing is reported rather than silently dropped. |
+| `/skill <class>` | A whole class — `vulns`, `recon`, `infra`, `code`, `mobile`, `ai`, `container`, `chains`, `meta` — and the planner picks inside it. |
+| `/skill group:<class>` | The class, where a playbook has the same name. `recon` is both; `group:recon` says which one you meant. |
+
+The list ends where your sentence begins: `/skill bola sqli on staging` takes two playbooks and leaves the rest as the request. A playbook that hands off to another has its partner offered to the planner, never forced — the handoff is part of some engagements and not others.
+
+A name of your own [skill](skills.md) inside `/skill` is left to the skills path, so the two libraries never fight over a word. `/skill` names playbooks; `/<your-skill>` invokes what you wrote.
+
+Attached playbooks show on the step in the editor, where you can add and remove them by hand.
 
 ## /permissions
 
@@ -79,6 +104,22 @@ Turning auto mode on also approves the steps that are waiting right now, except 
 
 What an auto-approved step answers is explained in [Approvals in auto mode](workflows.md#approvals-in-auto-mode).
 
+## /deep
+
+Deep work: the step that investigates goes round after round and stops only when nothing new turns up. Each round is told what was found, what was tried and which leads are open; each new finding is checked by an independent agent before it counts.
+
+```text
+/deep hunt for broken access control across every role on https://app.example.com
+/deep keep working the SSRF at /api/fetch until you get internal access or rule it out
+/deep enumerate this estate until no new host, service or endpoint appears
+```
+
+Use it when one pass is too shallow: a surface nobody has mapped, a lead that smells right but does not reproduce yet, a retest that has to be exhaustive rather than quick.
+
+How many rounds, and how many empty rounds end it, come from **Settings → Run limits → Deep work** (10 and 2 by default, up to 50 and 10). `/deep` also raises the run's limits for you — a deep step does not fit in the default 45 minutes. One step can ask for other numbers in the editor or in a [workflow file](workflow-format.md).
+
+It takes much longer and costs much more than a normal step. The whole of it is in [Deep work](workflows.md#deep-work).
+
 ## /stop
 
 Stops the run in progress in this chat. Finished steps are kept, and `/resume` continues it. If no run is going, the reply says so.
@@ -110,13 +151,14 @@ Asks a quick question about your NeuroSploit instance without starting a workflo
 
 If the model cannot answer, the raw status is shown instead.
 
-## /skill-name
+## /your-skill-name
 
-Any of your skills can be invoked by its command name, for example:
+Any skill **you** wrote is invoked by its own name — as opposed to [`/skill`](#skill) above, which names a playbook from the library. For example:
 
 ```text
+/pentest-report test https://app.example.com (my own staging) and write the report
+/rules-of-engagement retest the three findings from last month
 /brand-voice write the announcement for our new opening hours
-/pentest-report scan example.com (I own it) and write the report
 ```
 
 The planner attaches the skill to the agents that need it. See [Skills](skills.md).
