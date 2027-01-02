@@ -13,7 +13,7 @@ gate that asks before an intrusive action.
 
 Report these privately. **Do not open a public issue.**
 
-- Email **joasantonio108@gmail.com** with `NeuroSploit security` in the
+- Email **joas.santos@redteamleaders.com** with `NeuroSploit security` in the
   subject, or
 - Use GitHub's private advisory form:
   <https://github.com/JoasASantos/NeuroSploit/security/advisories/new>
