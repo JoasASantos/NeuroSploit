@@ -26,8 +26,63 @@ permissions:
   attestations: write
 
 jobs:
+  # The release has to exist before anything tries to upload to it.
+  #
+  # `gh release upload` does not create one, and on v5.0.1 three of the six builds finished before
+  # the release was made by hand and died with "release not found" — the fast architectures lost a
+  # race nobody knew they were in, and the slow ones passed. Making it here, once, in a job the
+  # matrix waits for, is what removes the race rather than making it less likely.
+  #
+  # Idempotent: a release made by hand beforehand is left exactly as it is, notes included.
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve tag
+        id: tag
+        shell: bash
+        run: echo "tag=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      - name: Create it if it is not there
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG="${{ steps.tag.outputs.tag }}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG already exists — leaving it alone."
+            exit 0
+          fi
+          # Notes come from RELEASE.md when it has a section for this version, so what a release says
+          # is reviewed in a pull request like everything else. Failing that, the commit list.
+          # `$2 ==` and not a prefix test: `## v5.0.1` must not match a v5.0.10 heading.
+          SECTION='$1 == "##" && ($2 == tag || $2 == bare)'
+          NOTES=()
+          if [ -f RELEASE.md ] && awk -v tag="$TAG" -v bare="${TAG#v}" "$SECTION"' { found = 1 } END { exit !found }' RELEASE.md; then
+            awk -v tag="$TAG" -v bare="${TAG#v}" "$SECTION"' { on = 1; next }
+              on && /^## / { exit }
+              on { print }
+            ' RELEASE.md > notes.md
+            echo "--- notes from RELEASE.md ---"
+            cat notes.md
+            NOTES=(--notes-file notes.md)
+          else
+            echo "No RELEASE.md section for $TAG — using the generated commit list."
+            NOTES=(--generate-notes)
+          fi
+          # A tag with a suffix (v5.1.0-rc1) is a pre-release and must not become Latest.
+          case "$TAG" in
+            *-*) FLAG=--prerelease ;;
+            *)   FLAG=--latest ;;
+          esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" "$FLAG" "${NOTES[@]}"
+
   build:
     name: ${{ matrix.label }}
+    needs: release
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
