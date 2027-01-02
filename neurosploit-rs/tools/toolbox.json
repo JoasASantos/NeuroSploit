@@ -495,7 +495,8 @@
       "requires_root": false,
       "install": {
         "apt": "binwalk",
-        "brew": "binwalk"
+        "brew": "binwalk",
+        "pipx": "binwalk"
       },
       "mcp": null
     },
@@ -3659,7 +3660,9 @@
       ],
       "intrusive": true,
       "requires_root": false,
-      "install": {},
+      "install": {
+        "pipx": "openredirex"
+      },
       "mcp": null
     },
     {
