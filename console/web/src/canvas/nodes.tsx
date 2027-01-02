@@ -1,11 +1,12 @@
 import { describeEvent } from '@shared/event-trigger.ts';
 import clsx from 'clsx';
-import { Check, ChevronDown, Loader2, Play, X, CircleSlash, AlertTriangle, Hourglass, Users, Wrench, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, Loader2, Play, X, CircleSlash, AlertTriangle, Hourglass, Users, Wrench, Sparkles, BookOpen } from 'lucide-react';
 import { memo, useEffect, useRef, type ReactNode } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { ModelPicker, ProviderGlyph } from '@/components/ui';
 import { modelLabel, useApp } from '@/lib/store';
 import type { NodeRunState } from '@/lib/types';
+import { categoryOf, isCategoryRef } from '@/components/LibraryPicker';
 import { useCanvas, useNodeRun } from './context';
 import { NODE_META, OUTPUT_ICONS, TOOL_ICONS, TRIGGER_ICONS, toolChipLabel, toolIcon } from './meta';
 import { fmtDuration, fmtNum } from '@/lib/format';
@@ -249,7 +250,7 @@ export const AgentNode = memo(function AgentNode({ id, data, selected }: NodePro
         </div>
       </Inner>
 
-      {(workers.length > 0 || d.tools?.length > 0 || d.skills?.length > 0) && (
+      {(workers.length > 0 || d.tools?.length > 0 || d.skills?.length > 0 || d.agents?.length > 0) && (
         <div className="mt-2 px-1 space-y-1">
           {workers.length > 0 && (
             <div className="flex items-center gap-1.5 text-[10.5px] uppercase tracking-wider text-ink-400 px-1 pt-1">
@@ -288,6 +289,17 @@ export const AgentNode = memo(function AgentNode({ id, data, selected }: NodePro
           {d.skills?.length > 0 && (
             <div className="flex flex-wrap gap-1 pt-1">
               {d.skills.map((k: string) => {
+                // A whole category, as a reference: what it resolves to is whatever the library holds
+                // when the step runs, so the chip says the category and counts today's skills in it.
+                if (isCategoryRef(k)) {
+                  const cat = categoryOf(k);
+                  const n = skills.filter((x) => (x.category || '').trim().toLowerCase() === cat.toLowerCase()).length;
+                  return (
+                    <span key={k} title={`Every skill filed under ${cat} — ${n} today, and any added later`} className="inline-flex items-center gap-1 rounded-md border border-acc-400/35 bg-acc-400/10 px-1.5 py-0.5 text-[10.5px] text-acc-200">
+                      <Sparkles className="size-2.5" /> {cat} · {n}
+                    </span>
+                  );
+                }
                 const sk = skills.find((x) => x.name === k);
                 const c = sk?.color || '#45b4ff';
                 return (
@@ -296,6 +308,28 @@ export const AgentNode = memo(function AgentNode({ id, data, selected }: NodePro
                   </span>
                 );
               })}
+            </div>
+          )}
+          {/*
+            * The reviewed playbooks this step follows.
+            *
+            * They were always being attached — the planner picks four or six per step — and the node drew
+            * none of them, so the library looked unused when it was only invisible. Six names of this
+            * length would swamp a 310px node, so the node shows five and counts the rest; the inspector
+            * and the details panel list them all.
+            */}
+          {d.agents?.length > 0 && (
+            <div className="flex flex-wrap gap-1 pt-1">
+              {d.agents.slice(0, 5).map((a: string) => (
+                <span key={a} title="Reviewed playbook — its methodology and its rules of proof reach this step in full" className="inline-flex items-center gap-1 rounded-md border border-violet-400/30 bg-violet-400/10 px-1.5 py-0.5 font-mono text-[10.5px] text-violet-200">
+                  <BookOpen className="size-2.5" /> {a}
+                </span>
+              ))}
+              {d.agents.length > 5 && (
+                <span title={d.agents.slice(5).join(', ')} className="inline-flex items-center rounded-md border border-violet-400/20 px-1.5 py-0.5 font-mono text-[10.5px] text-violet-300/80">
+                  +{d.agents.length - 5}
+                </span>
+              )}
             </div>
           )}
         </div>

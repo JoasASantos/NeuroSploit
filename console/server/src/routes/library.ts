@@ -181,11 +181,51 @@ async function unpackSkillZipMulti(userId: string, buf: Buffer, fallbackName: st
 }
 
 export const listSkills = (userId: string) => all('SELECT * FROM skills WHERE user_id=? ORDER BY name', userId).map(skillOut);
+
+/** A step asking for a whole category writes `cat:Reporting`; one skill writes its name. */
+export const SKILL_CATEGORY_PREFIX = 'cat:';
+export const skillCategoryRef = (category: string) => `${SKILL_CATEGORY_PREFIX}${category}`;
+
+/**
+ * The skills a step asked for, by name or by category.
+ *
+ * A category is a reference rather than a copy: a step that asks for `cat:Reporting` gets the reporting
+ * skills as the library holds them today, so a skill written next month lands on that step without anybody
+ * reopening the workflow. That is the whole point of a library — the alternative is pinning four names and
+ * finding out at report time that the fifth was never attached anywhere.
+ *
+ * Order follows what was asked for, and a skill named twice (on its own and through its category) appears once.
+ */
 export function skillsByName(userId: string, names: string[]): Skill[] {
   if (!names?.length) return [];
-  const want = new Set(names.map((n) => String(n).replace(/^\//, '').toLowerCase()));
-  return listSkills(userId).filter((s) => want.has(s.name));
+  const mine = listSkills(userId);
+  const out = new Map<string, Skill>();
+  for (const raw of names) {
+    const token = String(raw).trim();
+    if (!token) continue;
+    if (token.toLowerCase().startsWith(SKILL_CATEGORY_PREFIX)) {
+      // `cat:` with nothing after it would otherwise sweep in every skill filed under no category,
+      // which is the opposite of asking for a category.
+      const want = token.slice(SKILL_CATEGORY_PREFIX.length).trim().toLowerCase();
+      if (want) for (const s of mine) if ((s.category || '').trim().toLowerCase() === want) out.set(s.name, s);
+      continue;
+    }
+    const want = token.replace(/^\//, '').toLowerCase();
+    const hit = mine.find((s) => s.name === want);
+    if (hit) out.set(hit.name, hit);
+  }
+  return [...out.values()];
 }
+
+/** The categories the user's skills are filed under, with how many are in each. */
+export const skillCategories = (userId: string): { name: string; count: number }[] => {
+  const by = new Map<string, number>();
+  for (const s of listSkills(userId)) {
+    const c = (s.category || '').trim();
+    if (c) by.set(c, (by.get(c) || 0) + 1);
+  }
+  return [...by].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+};
 /** `/skill-name` tokens in a chat message that match the user's skills. */
 export function invokedSkills(userId: string, text: string): Skill[] {
   const names = [...text.matchAll(/(?:^|\s)\/([a-z0-9][a-z0-9-]{0,47})\b/g)].map((m) => m[1]);

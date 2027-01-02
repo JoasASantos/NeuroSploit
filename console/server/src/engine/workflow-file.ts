@@ -175,6 +175,7 @@ export function buildImport(userId: string, input: unknown): { file: WorkflowFil
   if (f.defaults?.model) report.models.push({ step: 'Default model', wanted: fmtWant(f.defaults.model), got: fmtGot(userId, defModel) });
 
   const ownSkills = new Set(all('SELECT name FROM skills WHERE user_id=?', userId).map((s) => String(s.name)));
+  const ownCategories = new Set(all('SELECT DISTINCT category FROM skills WHERE user_id=?', userId).map((s) => String(s.category || '').trim().toLowerCase()).filter(Boolean));
   const embedded = new Map((Array.isArray(f.skills) ? f.skills : []).filter((s) => s?.name && typeof s.instructions === 'string').map((s) => [String(s.name), s]));
   const skillsToCreate: NonNullable<WorkflowFile['skills']> = [];
   const servers = new Set(all('SELECT slug FROM mcp_servers WHERE user_id=?', userId).map((s) => String(s.slug)));
@@ -225,6 +226,14 @@ export function buildImport(userId: string, input: unknown): { file: WorkflowFil
       data.outputFormat = ['markdown', 'html', 'json', 'code', 'text'].includes(data.outputFormat) ? data.outputFormat : 'markdown';
       data.skills = (Array.isArray(data.skills) ? data.skills : []).filter((k: unknown) => typeof k === 'string');
       for (const k of data.skills as string[]) {
+        // A step can ask for a whole category of the importer's own library. Nothing is created for one:
+        // it resolves against whatever they have filed there, and is only worth reporting when that is nothing.
+        if (k.toLowerCase().startsWith('cat:')) {
+          const cat = k.slice(4).trim().toLowerCase();
+          const has = cat && [...ownCategories].some((c) => c === cat);
+          if (!has && !report.missingSkills.includes(k)) report.missingSkills.push(k);
+          continue;
+        }
         if (ownSkills.has(k) || skillsToCreate.some((x) => x.name === k)) continue;
         const e = embedded.get(k);
         if (e) skillsToCreate.push(e);

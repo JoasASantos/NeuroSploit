@@ -51,7 +51,22 @@ function plannerSystem(userId: string, current: Graph | null, team: ModelRef[] =
   const servers = new Map<string, { name: string; tools: typeof toolset.list }>();
   for (const t of toolset.list) if (t.server) (servers.get(t.server.slug) || servers.set(t.server.slug, { name: t.server.name, tools: [] }).get(t.server.slug)!).tools.push(t);
   const mcp = [...servers].map(([slug, v]) => `- mcp__${slug}__* — ${v.name} (${v.tools.length} tools), e.g.: ${v.tools.slice(0, 12).map((t) => `${t.def.name} (${t.def.description.replace(/^\[[^\]]*\]\s*/, '').slice(0, 70)})`).join('; ')}`).join('\n');
-  const skills = listSkills(userId).map((k) => `- ${k.name}: ${applyReplacements(`${k.title} — ${k.description}`, k.replacements)}${k.overrides.trim() ? ` (user adjustments: ${applyReplacements(k.overrides.trim(), k.replacements).slice(0, 300)})` : ''}`).join('\n');
+  /*
+   * The user's skills, filed the way the library files them.
+   *
+   * A flat list of forty names reads as forty unrelated options and the planner attaches the one the user
+   * typed. Grouped, it reads as what it is — the house rules for reporting, for engagement, for a kind of
+   * work — and a category can be attached whole, so the step keeps working when the library grows.
+   */
+  const skillLine = (k: ReturnType<typeof listSkills>[number]) =>
+    `  - ${k.name}: ${applyReplacements(`${k.title} — ${k.description}`, k.replacements)}${k.overrides.trim() ? ` (user adjustments: ${applyReplacements(k.overrides.trim(), k.replacements).slice(0, 300)})` : ''}`;
+  const mySkills = listSkills(userId);
+  const byCategory = new Map<string, typeof mySkills>();
+  for (const k of mySkills) (byCategory.get(k.category || '') ?? byCategory.set(k.category || '', []).get(k.category || '')!).push(k);
+  const skills = [...byCategory]
+    .sort((a, b) => (a[0] ? 0 : 1) - (b[0] ? 0 : 1) || b[1].length - a[1].length)
+    .map(([cat, list]) => [cat ? `- category "${cat}" (${list.length}) — attach them all with "skills": ["cat:${cat}"]` : '- filed under no category', ...list.map(skillLine)].join('\n'))
+    .join('\n');
   return `NEUROSPLOIT_PLANNER
 You are the workflow architect of NeuroSploit, a multi-agent orchestration platform. Turn the user's request into an executable workflow of agents and steps.
 
@@ -116,8 +131,11 @@ ${record ? `
 TRACK RECORD — how models did in this user's own past work, by kind of step. Weigh it when you assign models: for a kind of work, prefer the cheaper model among those that do it right:
 ${record}
 ` : ''}
-Skills in the user's library (attach to agents via "skills" when the user invokes one with /name, or when clearly relevant):
+Skills in the user's library — their own standing instructions, grouped by category. Attach them through a step's "skills": a single name (["report-style"]), several (["report-style","evidence-pack"]), or a whole category by reference (["cat:Reporting"], which also picks up skills added to that category later):
 ${skills || '(none)'}
+- Attach a skill to EVERY step it governs, not only to the one the user named it on. House rules for writing up a finding belong on every step that writes findings; rules of engagement belong on every step that touches the target; a skill for one kind of deliverable belongs on the step that makes it. A library the plan ignores is the most common thing wrong with a plan.
+- Prefer "cat:<Category>" when every skill in that category applies to the step, and name skills one by one when only some do. A step gets the full text of what you attach, so never copy a skill's text into an instruction.
+- A skill is not a playbook: skills are the user's own rules, "agents" below are the reviewed methodologies. A step can have both.
 ${((p) => (p ? `\n${p}\n- Name agents on the step that does that kind of testing, two to six of them, chosen for what recon actually found rather than for coverage. A step with a playbook follows its rules about proof, so prefer a few relevant playbooks over many.\n- The meta agents are for the shape of the work, not a finding class: recon maps the surface, exploit_validator re-proves a candidate independently, false_positive_filter drops what is unproven, severity_assessor grades it, reporter writes it up. Give those to the steps that do those jobs.\n` : ''))(packForPlanner())}
 ${current ? `\nThe user's CURRENT workflow (each step with its id):\n${JSON.stringify(compactGraph(current))}
 

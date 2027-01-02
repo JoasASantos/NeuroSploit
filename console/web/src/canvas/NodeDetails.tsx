@@ -1,13 +1,14 @@
 import { ToolCalls } from '@/components/ToolCalls';
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, Globe, Users, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, Globe, Users, Wrench, X, BookOpen } from 'lucide-react';
 import { useState } from 'react';
 import type { GraphNode, NodeRunState, RunState } from '@/lib/types';
 import { stepError, fmtDuration, fmtTokens } from '@/lib/format';
 import { Markdown, ModelPicker, StatusBadge, toast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { announceRunRestarted } from '@/lib/useRunStream';
+import { categoryOf, isCategoryRef } from '@/components/LibraryPicker';
 import { NODE_META } from './meta';
 import { ResultFiles } from './ResultFiles';
 import { DeepWork } from './DeepWork';
@@ -99,7 +100,12 @@ function Body({ node, st, run, runId, onClose, onPreview, focusWorkerId }: { nod
                 </Chip>
               ))}
               {(d.skills || []).map((s: string) => (
-                <Chip key={s}>/{s}</Chip>
+                <Chip key={s}>{isCategoryRef(s) ? `skills: ${categoryOf(s)}` : `/${s}`}</Chip>
+              ))}
+              {(d.agents || []).map((a: string) => (
+                <Chip key={a}>
+                  <BookOpen className="size-3" /> {a}
+                </Chip>
               ))}
             </div>
           </Section>

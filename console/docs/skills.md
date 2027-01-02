@@ -56,7 +56,15 @@ The planner also knows your whole library and may attach a skill when it is clea
 
 ## Attaching a skill to an agent
 
-In the editor, select an agent and click skills under **Skills** to attach or detach them. Each attached skill's instructions are added to that agent's system prompt.
+In the editor, select an agent and use **Skills**: the library is grouped by category there, with a filter once you have more than eight skills. Click a skill to attach or detach it; each attached skill's instructions are added to that agent's system prompt.
+
+**A whole category.** **Use all** on a category header attaches the category itself rather than the names in it, and the step shows it as one chip (`Reporting · 4`). It is resolved when the step runs, so a skill you file under that category next month reaches the step without you reopening the workflow. In a workflow file this is written `"skills": ["cat:Reporting"]`.
+
+## Attaching a playbook to an agent
+
+Below **Skills**, **Playbooks** holds NeuroSploit's own library — the reviewed methodologies in `agents_md/`, each with its own rules about what counts as proof. Search across all of them, or open a category and tick what the target justifies. The step is handed each one in full when it runs, and the field says how much of the step's budget (about 60 KB of playbook) is used; past it, each playbook is cut to fit, so a few relevant ones beat many.
+
+Attached playbooks show on the node, so you can see what a step actually follows without opening it. The planner attaches them too, two to six per step.
 
 ## Scripts shipped with skills
 

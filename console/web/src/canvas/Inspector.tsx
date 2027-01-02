@@ -1,7 +1,7 @@
 import { EventEditor } from '@/components/EventEditor';
 import { ContractEditor } from '@/components/Contract';
 import clsx from 'clsx';
-import { Copy, Plus, Trash2, Users, X, Sparkles } from 'lucide-react';
+import { Copy, Plus, Trash2, Users, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useApp } from '@/lib/store';
 import type { Graph, GraphNode } from '@/lib/types';
@@ -9,6 +9,7 @@ import { IconButton, ModelPicker, Segmented, Select, Toggle, toast } from '@/com
 import { NODE_META, TOOL_ICONS, newWorker } from './meta';
 import { ScheduleEditor } from '@/components/ScheduleEditor';
 import { ToolPicker } from '@/components/ToolPicker';
+import { PlaybookPicker, SkillPicker } from '@/components/LibraryPicker';
 import { DEEP_CAPS, deepDepth } from '@shared/deep.ts';
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
@@ -179,27 +180,14 @@ export function Inspector({
               <ToolPicker value={d.tools || []} onChange={(v) => onChange({ tools: v })} />
             </Field>
 
+            {/* Your own rules. A category is attached by reference, so the step follows it as it grows. */}
             <Field label="Skills" hint={skills.length ? `${(d.skills || []).length} attached` : undefined}>
-              {skills.length ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {skills.map((k) => {
-                    const on = (d.skills || []).includes(k.name);
-                    return (
-                      <button
-                        key={k.id}
-                        title={k.description}
-                        onClick={() => onChange({ skills: on ? d.skills.filter((x: string) => x !== k.name) : [...(d.skills || []), k.name] })}
-                        className={clsx('inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] font-mono transition', on ? 'text-ink-50' : 'border-edge/[0.06] text-ink-300 hover:text-ink-100')}
-                        style={on ? { borderColor: k.color + '66', background: k.color + '18' } : undefined}
-                      >
-                        <Sparkles className="size-3" style={{ color: k.color }} /> /{k.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <a href="/skills" className="text-[11.5px] text-acc-300 hover:text-acc-200">Create skills in the library →</a>
-              )}
+              <SkillPicker value={d.skills || []} onChange={(v) => onChange({ skills: v })} />
+            </Field>
+
+            {/* The reviewed methodologies. The step is handed each one in full when it runs. */}
+            <Field label="Playbooks" hint={(d.agents || []).length ? `${(d.agents || []).length} attached` : undefined}>
+              <PlaybookPicker value={d.agents || []} onChange={(v) => onChange({ agents: v })} />
             </Field>
 
             <div className="space-y-2">
