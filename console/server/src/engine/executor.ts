@@ -1,6 +1,6 @@
 import { author } from '../actor.ts';
 import { applyChecks, CHECK_SYSTEM, closeRound, deepLog, deepDepth, HARVEST_SYSTEM, harvest, DEEP_TOOL_DEF, deepSetting, DEEP_TOOL, newDeep, reportBrief, roundBrief, type DeepDepth, type DeepFinding, type DeepState } from './deep.ts';
-import { actionPolicy, actionQuestion, browserQuestion, classifyBrowser, type ActionRecord, type BrowserTarget, allowAlways, allowedActions, ALWAYS, classifyAction, closeInterruptedActions, finishAction, recordAction, type ActionKind } from './actions.ts';
+import { actionPolicy, actionQuestion, browserQuestion, classifyBrowser, type ActionRecord, type BrowserTarget, allowAlways, allowedActions, ALWAYS, classifyAction, closeInterruptedActions, finishAction, mayStand, recordAction, type ActionKind } from './actions.ts';
 import { agentsByName } from '../offensive/agent-pack.ts';
 import { kindOfProfile as kindOfVpnProfile, lowerForRun as lowerTunnelForRun, summarise as summariseVpn } from '../offensive/tunnel.ts';
 import { artefactByName as artefactForVpn, cleanName as cleanArtefact } from '../offensive/arsenal.ts';
@@ -11,6 +11,7 @@ import { authorizationInForce, engagementBlocked, getEngagement, ScopeError } fr
 import { append as auditAppend } from '../offensive/audit.ts';
 import { engagementOf, guard, refusal } from '../offensive/gate.ts';
 import { pivotBlock } from '../offensive/pivot.ts';
+import { saveWithRun as saveEngagementReport } from '../offensive/report.ts';
 import { recallBlock } from '../offensive/memory.ts';
 
 import { activeLessons, lessonBlock, suggestLessons } from './learning.ts';
@@ -826,19 +827,22 @@ async function execute(runId: string, lr: LiveRun, o: StartRunOptions, resumed =
       checkWrites(graph, lr.state, ancestors, !!project);
       publishSuccessfulRun(runId);
     }
+    // An automatic resume planned after a usage limit is said at run level, where Stop can call it off.
+    const retryAt: number | undefined = errors.length && !undelivered.length
+      ? parse<any>(get('SELECT options_json FROM runs WHERE id=?', runId)?.options_json, {}).retryAt || undefined
+      : undefined;
     emit({
       type: 'run:done',
       status: errors.length || undelivered.length ? 'failed' : 'completed',
       ts: now(),
-      // An automatic resume planned after a usage limit is said at run level, where Stop can call it off.
       error: undelivered.length
         ? `Not delivered: ${undelivered.map((i) => `${i.title} — ${i.missing}`).join('; ').slice(0, 900)}`
         : errors.length
-        ? (() => {
-            const at = parse<any>(get('SELECT options_json FROM runs WHERE id=?', runId)?.options_json, {}).retryAt;
-            return at ? `${errors.length} step(s) ran out of usage — finished work is saved; NeuroSploit resumes this run by itself at ${fmtWhen(at)} (Stop to call it off).` : `${errors.length} step(s) failed`;
-          })()
+        ? retryAt
+          ? `${errors.length} step(s) ran out of usage — finished work is saved; NeuroSploit resumes this run by itself at ${fmtWhen(retryAt)} (Stop to call it off).`
+          : `${errors.length} step(s) failed`
         : undefined,
+      retryAt,
       output,
       html,
     });
@@ -872,6 +876,16 @@ async function execute(runId: string, lr: LiveRun, o: StartRunOptions, resumed =
     lowerTunnelForRun(runId)
       .then((down) => down && console.log(`[tunnel] taken down with run ${runId}`))
       .catch((e) => console.error('[tunnel]', runId, e?.message || e));
+    /*
+     * However the run ended, the report goes in its files.
+     *
+     * On failure too, and that is the case worth stating: a run that died after filing four findings
+     * still found them, and the operator reading the wreckage is exactly who needs the document.
+     */
+    if (ctx.engagementId)
+      saveEngagementReport(o.userId, ctx.engagementId, runId)
+        .then((files) => files.length && log(`Report written to this run's files (${files.length} formats)`))
+        .catch((e) => console.error('[report]', runId, e?.message || e));
     try {
       recordRun(runId, o.userId, o.workflowId, lr.state, graph);
     } catch (e) {
@@ -1329,6 +1343,22 @@ export function briefArgs(args: unknown): string {
 export async function deliveryCheck(ctx: ExecCtx, n: GraphNode, withRepair = false): Promise<string | null> {
   // The tests step is judged by running what it wrote (writeTests), not by asking a model about it.
   if (n.data?.acceptance === true) return null;
+  /*
+   * Say that this is happening.
+   *
+   * The step has already shown its answer and reads as done, so without this the canvas has nothing
+   * moving while the run spends a model call — sometimes a long one — deciding whether the step
+   * really delivered. A person looking at it sees Running and an idle graph, and stops a working run.
+   */
+  ctx.emit({ type: 'node:busy', nodeId: n.id, busy: withRepair ? 'repairing' : 'checking' });
+  try {
+    return await deliveryVerdict(ctx, n, withRepair);
+  } finally {
+    ctx.emit({ type: 'node:busy', nodeId: n.id, busy: undefined });
+  }
+}
+
+async function deliveryVerdict(ctx: ExecCtx, n: GraphNode, withRepair: boolean): Promise<string | null> {
   // Checking a repair's work needs a clear "delivered" to finish the step; a check that could not run is not one.
   const unsure = withRepair ? 'the delivery check could not confirm it' : null;
   if (ctx.signal.aborted) return unsure;
@@ -1689,6 +1719,8 @@ async function runWithRetry(ctx: ExecCtx, n: GraphNode) {
       // A failed attempt's partial edits are not carried into the next one.
       ctx.emit({ type: 'node:reset_text', nodeId: n.id });
       ctx.emit({ type: 'node:status', nodeId: n.id, status: 'queued', ts: now() });
+      // Queued and asleep looks exactly like queued and forgotten; the wait is up to 45 seconds.
+      ctx.emit({ type: 'node:busy', nodeId: n.id, busy: 'retrying' });
       await sleep(wait);
       if (ctx.signal.aborted) throw err;
     }
@@ -2920,10 +2952,22 @@ async function gateAction(ctx: ExecCtx, n: GraphNode, call: { name: string; args
     ctx.log(`${label(n)}: ${base.tool} was blocked by your rules (Settings → Actions)`, 'warn', n.id);
     throw new RefusedError(`Not allowed: the person's rules block actions of this kind (${kind}). Do not look for a way around it. Continue without it, or answer BLOCKED: and say what the person must do.`);
   }
-  // Full access is its own explicit permission: commands there ask only when they look destructive.
-  // "Always allow" and an allow rule cover the person's own things. Reaching a target is asked every time:
-  // one yes on one host must never become a standing yes for an engagement.
-  if (kind !== 'intrusive' && (rule === 'allow' || allowedActions(ctx.graph).includes(key))) return settle('allowed', 'running');
+  /*
+   * A standing yes: the rule in Settings → Actions, or "always allow" given in this workflow.
+   *
+   * Reaching a target is one of those rules now ("Reach a target"), and it defaults to asking. An
+   * operator running an authorized engagement should be able to say once that the testing itself needs
+   * no permission — every request of a scan is the same question — instead of answering the same prompt
+   * for every host. It stays a decision they make knowingly, on a page that says what it covers, rather
+   * than one they fall into by clicking "always allow" on the first prompt of a run.
+   *
+   * It is not a way around the scope: out-of-scope calls were refused further up, before any rule was
+   * read, and no answer here can move that boundary.
+   *
+   * The tunnel is the exception no standing yes covers: mayStand says so, and says why.
+   */
+  const standing = mayStand(call.name);
+  if (standing && (rule === 'allow' || allowedActions(ctx.graph).includes(key))) return settle('allowed', 'running');
   // Auto mode answers only for what can be changed back. Sending, paying and deleting need the person, or a rule of theirs (above).
   const auto = autoApprove(ctx.userId, ctx.sessionId, ctx.workflowId);
   if (auto && kind === 'change') return settle('auto', 'running');
@@ -2938,15 +2982,9 @@ async function gateAction(ctx: ExecCtx, n: GraphNode, call: { name: string; args
   // Ask one thing at a time, even when several calls arrive together.
   const turn = (ctx.lr.asking || Promise.resolve()).catch(() => {}).then(async () => {
     signal.throwIfAborted();
-    /*
-     * "Always allow" covers a tool. It must not cover this one.
-     *
-     * Every other action it covers is repeated work on the same target — the person said yes once
-     * because the tenth time is the same as the first. A tunnel is not: the profile can be a
-     * different network each time, and a standing yes would hand an agent the routing table of
-     * whatever profile happens to be in the arsenal.
-     */
-    if (call.name !== 'vpn_connect' && allowedActions(ctx.graph).includes(key)) return { approved: true, reply: undefined as string | undefined };
+    // Asked again here, not only above: two calls can arrive together, and the first may have been
+    // answered with "always allow" while this one waited its turn in the queue.
+    if (standing && allowedActions(ctx.graph).includes(key)) return { approved: true, reply: undefined as string | undefined };
     const question = call.name === 'vpn_connect'
       ? vpnQuestion(ctx.userId, label(n), call.args)
       : seen ? browserQuestion(label(n), kind as Exclude<ActionKind, 'read'>, call.args, seen) : actionQuestion(label(n), kind as Exclude<ActionKind, 'read'>, call.name, call.args, impl);

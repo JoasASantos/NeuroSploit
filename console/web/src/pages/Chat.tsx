@@ -26,7 +26,7 @@ import { announceRunRestarted, useRunStream } from '@/lib/useRunStream';
 import { GraphView } from '@/canvas/GraphView';
 import { NODE_META } from '@/canvas/meta';
 import { ApprovalPrompt, RunHeader, RunPanel, useLiveHtml, useNow, type RunTab } from '@/components/RunPanel';
-import { Button, IconButton, Markdown, StatusBadge, runStatus, TeamPicker, Toggle, TokenPill, toast } from '@/components/ui';
+import { Button, IconButton, Markdown, StatusBadge, runStatus, TeamPicker, Toggle, TokenPill, UsageLimitNote, toast } from '@/components/ui';
 
 interface SessionDetail extends Omit<SessionSummary, "runs"> {
   messages: ChatMessage[];
@@ -1065,6 +1065,8 @@ function RunCard({ runId, active, state, summary, onSelect, onApprove, onResume,
   const tin = state?.usage.input ?? summary?.tokensIn ?? 0;
   const tout = state?.usage.output ?? summary?.tokensOut ?? 0;
   const dur = state ? (state.finishedAt || now) - state.startedAt : summary?.finishedAt ? summary.finishedAt - summary.startedAt : undefined;
+  // The live state carries it while the run is open; the summary carries it for a card scrolled back to later.
+  const retryAt = state?.retryAt || summary?.retryAt;
   return (
     <div onClick={onSelect} className={clsx('rounded-xl border p-3 cursor-pointer transition', active ? 'border-acc-400/30 bg-acc-400/[0.04]' : 'border-edge/[0.06] bg-ink-800/40 hover:border-edge/10')}>
       <div className="flex items-center gap-2">
@@ -1086,12 +1088,20 @@ function RunCard({ runId, active, state, summary, onSelect, onApprove, onResume,
           <ApprovalPrompt key={waiting[0] + (waiting[1].question || '')} compact question={waiting[1].question || ''} choices={waiting[1].choices} onDecide={(ok, reply) => onApprove(waiting[0], ok, reply)} />
         </div>
       )}
+      {shown === 'paused' && retryAt && (
+        <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
+          <UsageLimitNote at={retryAt} />
+        </div>
+      )}
       {(status === 'failed' || status === 'cancelled') && (
         <div className="mt-2.5 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
           <Button size="sm" variant="accent" icon={<Play className="size-3" />} onClick={onResume}>
             Resume
           </Button>
-          <span className="text-[11px] text-ink-400">Keeps the {state ? Object.values(state.nodes).filter((n) => n.status === 'done').length : ''} finished steps and runs the failed and skipped ones; an interrupted step continues from its checkpoint.</span>
+          {/* The paused case says its own piece above; repeating the mechanics under it would bury the time. */}
+          {shown !== 'paused' && (
+            <span className="text-[11px] text-ink-400">Keeps the {state ? Object.values(state.nodes).filter((n) => n.status === 'done').length : ''} finished steps and runs the failed and skipped ones; an interrupted step continues from its checkpoint.</span>
+          )}
         </div>
       )}
       {active && state && graph && !isLive && (

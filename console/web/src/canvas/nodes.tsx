@@ -91,6 +91,25 @@ function StatusBar({ st, idle, done = 'Done', onIdleClick }: { st?: NodeRunState
     error: { cls: 'bg-bad/10 text-bad', icon: <AlertTriangle className="size-3.5" />, text: 'Failed' },
     skipped: { cls: 'bg-edge/[0.03] text-ink-400', icon: <CircleSlash className="size-3.5" />, text: 'Skipped' },
   };
+  /*
+   * Work on a step that is not the step itself: the delivery check, a repair pass, the wait before a
+   * retry. It wins over the status because the status is the stale half of the truth here — "Done"
+   * while the run is still in a model call about this step is what makes a busy run look stopped.
+   */
+  const BUSY: Record<string, string> = {
+    checking: 'Checking what it delivered…',
+    repairing: 'Repairing…',
+    merging: 'Merging its files…',
+    retrying: 'Failed — waiting to try again…',
+  };
+  const busy = st?.busy ? BUSY[st.busy] : '';
+  if (busy)
+    return (
+      <div className="mt-2 h-8 rounded-xl text-[12.5px] font-medium flex items-center justify-center gap-1.5 bg-acc-400/10 text-acc-300">
+        <Loader2 className="size-3.5 animate-spin" />
+        {busy}
+      </div>
+    );
   const m = map[s] || map.queued;
   return <div className={clsx('mt-2 h-8 rounded-xl text-[12.5px] font-medium flex items-center justify-center gap-1.5', m.cls)}>{m.icon}{m.text}</div>;
 }

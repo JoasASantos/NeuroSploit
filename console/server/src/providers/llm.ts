@@ -144,22 +144,83 @@ async function errorText(res: Response): Promise<string> {
 }
 
 /** Yields the `data:` payloads of a server-sent-events body. */
-async function* sse(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+/**
+ * How long a stream may say nothing at all before it is treated as dead.
+ *
+ * A provider that accepts the request and then sends no bytes holds the step open for ever: `fetch`
+ * has the run's abort signal and nothing else, and `reader.read()` below waits as long as the socket
+ * is open. A run sits on Running with no step running, no tokens moving and nothing on the canvas,
+ * which reads as a hung console and is indistinguishable from one.
+ *
+ * It counts silence, not slowness: every byte resets it, keep-alives and SSE comments included, so a
+ * model thinking hard for twenty minutes is never cut off as long as the connection is alive. Five
+ * minutes without a single byte is already far outside what a working provider does.
+ */
+const STALL_MS = Math.max(1, Number(process.env.NEUROSPLOIT_STREAM_STALL_SECONDS) || 300) * 1000;
+
+export class StreamStalled extends Error {}
+
+/**
+ * A clock on one streaming call that only silence runs down.
+ *
+ * It is armed when the request goes out, not when the first byte arrives, because both halves hang
+ * the same way and only one of them is obvious. A provider can accept the connection and never send
+ * the response head — then `await fetch()` waits, and a guard that starts at the first read never
+ * starts at all. Every byte after that resets it, so a model thinking for twenty minutes is safe as
+ * long as the connection is alive; what is not safe is a socket that is open and mute.
+ *
+ * It aborts the request rather than cancelling the reader. Cancelling asks the stream to end and
+ * waits for the other side, which on a server that has stopped talking is the same wait again — the
+ * first version of this guard hung inside its own cancel. Aborting needs nothing from the provider,
+ * and the reason travels out of `fetch` as the error the step sees.
+ */
+function stallGuard(signal?: AbortSignal) {
+  const ac = new AbortController();
+  const stop = () =>
+    ac.abort(new StreamStalled(`The provider accepted the request and then sent nothing for ${Math.round(STALL_MS / 1000)}s. Treating the call as failed so the step can be tried again or moved to another model.`));
+  let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(stop, STALL_MS);
+  timer.unref?.();
+  return {
+    signal: signal ? AbortSignal.any([signal, ac.signal]) : ac.signal,
+    /** A byte arrived: the provider is alive, whatever it has not finished saying. */
+    beat() {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = setTimeout(stop, STALL_MS);
+      timer.unref?.();
+    },
+    /** The call is over, one way or the other. */
+    done() {
+      clearTimeout(timer);
+      timer = undefined;
+    },
+  };
+}
+type StallGuard = ReturnType<typeof stallGuard>;
+
+async function* sse(body: ReadableStream<Uint8Array>, guard?: StallGuard): AsyncGenerator<string> {
   const reader = body.getReader();
   const dec = new TextDecoder();
   let buf = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let i: number;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i).replace(/\r$/, '');
-      buf = buf.slice(i + 1);
-      if (line.startsWith('data:')) yield line.slice(5).trimStart();
+  // The generator's own finally: it runs when the loop ends, when the caller breaks out of it and
+  // when anything throws, which is every way a call can be over.
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      guard?.beat();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i: number;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).replace(/\r$/, '');
+        buf = buf.slice(i + 1);
+        if (line.startsWith('data:')) yield line.slice(5).trimStart();
+      }
     }
+    if (buf.startsWith('data:')) yield buf.slice(5).trimStart();
+  } finally {
+    guard?.done();
   }
-  if (buf.startsWith('data:')) yield buf.slice(5).trimStart();
 }
 
 function safeJson(s: string): Record<string, any> {
@@ -234,13 +295,14 @@ async function openaiStream(p: ProviderRecord, o: StreamOptions): Promise<Stream
   else if (o.effort && p.kind === 'openrouter') body.reasoning = { effort: o.effort };
 
   // Providers disagree on optional params: retry with the offending one removed.
+  const guard = stallGuard(o.signal);
   let res: Response | undefined;
   for (let attempt = 0; attempt < 4; attempt++) {
     res = await fetch(`${trim(p.baseUrl)}/chat/completions`, {
       method: 'POST',
       headers: openaiHeaders(p),
       body: JSON.stringify(body),
-      signal: o.signal,
+      signal: guard.signal,
     });
     if (res.ok) break;
     const err = await errorText(res);
@@ -263,7 +325,7 @@ async function openaiStream(p: ProviderRecord, o: StreamOptions): Promise<Stream
   const calls = new Map<number, { id: string; name: string; args: string }>();
   let usage: Usage | null = null;
   let stopReason: string | undefined;
-  for await (const data of sse(res.body)) {
+  for await (const data of sse(res.body, guard)) {
     if (data === '[DONE]') break;
     let chunk: any;
     try {
@@ -438,11 +500,12 @@ async function googleStream(p: ProviderRecord, o: StreamOptions): Promise<Stream
   if (o.tools?.length)
     body.tools = [{ functionDeclarations: o.tools.map((t) => ({ name: t.name, description: t.description, parameters: geminiSchema(t.parameters) })) }];
 
+  const guard = stallGuard(o.signal);
   const res = await fetch(`${trim(p.baseUrl)}/models/${encodeURIComponent(o.model)}:streamGenerateContent?alt=sse`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': p.apiKey, ...p.headers },
     body: JSON.stringify(body),
-    signal: o.signal,
+    signal: guard.signal,
   });
   if (!res.ok || !res.body) throw new Error(await errorText(res));
 
@@ -451,7 +514,7 @@ async function googleStream(p: ProviderRecord, o: StreamOptions): Promise<Stream
   const toolCalls: ToolCall[] = [];
   let usage: Usage = { input: 0, output: 0 };
   let stopReason: string | undefined;
-  for await (const data of sse(res.body)) {
+  for await (const data of sse(res.body, guard)) {
     let chunk: any;
     try {
       chunk = JSON.parse(data);

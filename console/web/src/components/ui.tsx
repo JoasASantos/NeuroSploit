@@ -1,7 +1,7 @@
 import clsx from 'clsx';
 import { Logo as BrandLogo, modelLogo } from './logos';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronDown, Loader2, Search, Users, X } from 'lucide-react';
+import { Check, ChevronDown, Hourglass, Loader2, Search, Users, X } from 'lucide-react';
 import { forwardRef, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
@@ -78,6 +78,77 @@ const STATUS: Record<string, { label: string; cls: string; dot: string }> = {
 
 /** A run that ran out of usage is paused, not failed: it goes on by itself when the limit resets. */
 export const runStatus = (status: string, error?: string | null) => (status === 'failed' && /resumes this run by itself/.test(error || '') ? 'paused' : status);
+
+/** Coarse ticking clock: a countdown in minutes does not need a quarter-second one. */
+function useTick(active: boolean) {
+  const [n, setN] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => setN(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, [active]);
+  return n;
+}
+
+const leftIn = (ms: number) => {
+  const m = Math.round(ms / 60_000);
+  if (m < 1) return 'in under a minute';
+  if (m < 60) return `in ${m} min`;
+  const h = Math.floor(m / 60);
+  return `in ${h}h${m % 60 ? ` ${m % 60}m` : ''}`;
+};
+
+/**
+ * The same time, in one line, for a header strip that has no room for the rest.
+ *
+ * It sits beside the Paused badge, which without it says that something is waiting and nothing about
+ * for how long — the question anyone reading that badge is actually asking.
+ */
+export function UsageLimitChip({ at }: { at: number }) {
+  const now = useTick(at > Date.now());
+  const left = at - now;
+  return (
+    <span className="font-mono text-[11px] text-warn shrink-0" title="When the usage limit lifts and this run carries on by itself">
+      ⧗ {new Date(at).toTimeString().slice(0, 5)}
+      <span className="text-ink-400"> · {left > 0 ? leftIn(left) : 'any moment'}</span>
+    </span>
+  );
+}
+
+/**
+ * When a run paused on a usage limit starts again, counted down.
+ *
+ * "Paused" on its own is the least useful thing the page can say. The person cannot tell whether this
+ * is two minutes or six hours, so they sit and refresh, or abandon a run that was about to carry on by
+ * itself. The time it lifts is the fact that decides it, and it has been computed all along — it was
+ * just buried mid-sentence in the run's error, where nothing could count down from it.
+ *
+ * The pointer to fallback models is the other half. A limit only stops a run when no fallback is set;
+ * with one, the step moves to another model and never waits at all. Somebody reading this banner is
+ * exactly the person who wants to know that, and they are reading it at the moment it would have helped.
+ */
+export function UsageLimitNote({ at, className }: { at: number; className?: string }) {
+  const now = useTick(at > Date.now());
+  const left = at - now;
+  const d = new Date(at);
+  const hm = d.toTimeString().slice(0, 5);
+  const day = d.toDateString() === new Date().toDateString() ? '' : ` on ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+  return (
+    <div className={clsx('flex items-start gap-2 rounded-lg border border-warn/25 bg-warn/[0.06] px-2.5 py-2 text-[11.5px] leading-relaxed text-ink-300', className)}>
+      <Hourglass className="size-3.5 text-warn shrink-0 mt-[2px]" />
+      <span>
+        {left > 0 ? (
+          <>
+            Out of usage. It carries on by itself at <span className="text-warn font-mono">{hm}{day}</span>, {leftIn(left)}.
+          </>
+        ) : (
+          <>Out of usage, and the limit has lifted — it carries on at the next check, within a minute.</>
+        )}{' '}
+        To spend none of that waiting, set a fallback model in Settings → Fallback models: a step that runs out moves to it instead of stopping. Resume to start now on whatever model the steps carry.
+      </span>
+    </div>
+  );
+}
 
 export function StatusBadge({ status, className }: { status: string; className?: string }) {
   const s = STATUS[status] || STATUS.idle;

@@ -209,6 +209,8 @@ export interface RunSummary {
   tokensIn: number;
   tokensOut: number;
   error?: string;
+  /** Paused on a usage limit: when it starts again by itself. */
+  retryAt?: number;
   startedAt: number;
   finishedAt?: number;
   /** Who started it, in an organization. */

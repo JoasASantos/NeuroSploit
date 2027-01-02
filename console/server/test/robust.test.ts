@@ -133,6 +133,9 @@ test('a run out of usage on every model keeps its work and continues by itself o
   assert.match(st.error, /resumes this run by itself/);
   const opts = JSON.parse(get('SELECT options_json FROM runs WHERE id=?', id)!.options_json);
   assert.ok(opts.retryAt > Date.now() + 55 * 60_000, 'waits for the reset time the provider gave');
+  // The same time as a number, not only as words inside the error: the page counts down from it, and
+  // somebody deciding whether to wait or move the work to another model reads the countdown, not the prose.
+  assert.equal(st.retryAt, opts.retryAt);
 
   // Not yet due: nothing happens.
   resumeRunsAfterLimits();
@@ -140,11 +143,14 @@ test('a run out of usage on every model keeps its work and continues by itself o
 
   // The limit resets: only the unfinished step runs again.
   limited = false;
+  // Resuming clears it, so a run going again never shows a countdown to a limit that has lifted.
+  assert.equal(JSON.parse(get('SELECT options_json FROM runs WHERE id=?', id)!.options_json).retryAt > 0, true);
   const before = calls;
   sqlRun("UPDATE runs SET options_json=json_set(options_json,'$.retryAt',0) WHERE id=?", id);
   resumeRunsAfterLimits();
   st = await settle(id);
   assert.equal(st.status, 'completed');
+  assert.equal(st.retryAt, undefined, 'and the run that completed carries no reset time at all');
   assert.equal(st.nodes.second.output, 'finished after reset');
   assert.equal(calls - before, 1, 'the finished first step was not run again');
   assert.equal(JSON.parse(get('SELECT options_json FROM runs WHERE id=?', id)!.options_json).limitRetries, 1);

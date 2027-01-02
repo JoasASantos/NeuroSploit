@@ -878,6 +878,9 @@ const runOut = (r: Record<string, any>, full = false) => ({
   tokensIn: getLiveRun(r.id)?.state.usage.input ?? r.tokens_in,
   tokensOut: getLiveRun(r.id)?.state.usage.output ?? r.tokens_out,
   error: r.error,
+  // The one number behind a paused run: when its usage limit lifts. The page counts down to it, so it
+  // travels as a number and not only inside the sentence in `error`.
+  retryAt: parse<any>(r.options_json, {}).retryAt || undefined,
   startedAt: r.started_at,
   finishedAt: r.finished_at,
   startedBy: r.started_by || null,

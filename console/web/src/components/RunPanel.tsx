@@ -21,9 +21,17 @@ import { DeliveryTab } from './Contract';
 import { TerminalTab } from './TerminalTab';
 import { AppPreview, looksLikePage, useDevServers } from './AppPreview';
 import { useArtifacts } from './code/MediaPanel';
-import { Button, Markdown, StatusBadge, runStatus, toast } from './ui';
+import { Button, Markdown, StatusBadge, UsageLimitChip, UsageLimitNote, runStatus, toast } from './ui';
 
 export type RunTab = 'output' | 'delivery' | 'findings' | 'attack' | 'preview' | 'files' | 'code' | 'agents' | 'board' | 'logs' | 'trace' | 'tokens' | 'terminal';
+
+/** What the run is doing to a step that is not the step running. */
+const BUSY_LABEL: Record<string, string> = {
+  checking: 'checking delivery…',
+  repairing: 'repairing…',
+  merging: 'merging files…',
+  retrying: 'waiting to retry…',
+};
 
 export function useNow(active: boolean) {
   const [now, setNow] = useState(Date.now());
@@ -63,6 +71,7 @@ export function RunHeader({ run, runId, title, extra }: { run: RunState; runId: 
     <div className="flex items-center gap-3 min-w-0 overflow-hidden whitespace-nowrap">
       {title}
       <StatusBadge status={runStatus(run.status, run.error)} />
+      {run.retryAt && runStatus(run.status, run.error) === 'paused' && <UsageLimitChip at={run.retryAt} />}
       <span className="font-mono text-[11px] text-ink-300">{fmtDuration(dur)}</span>
       <span className="font-mono text-[11px] text-ink-300" title="Input / output tokens">
         <span className="text-ink-500">in</span> {run.usage.input.toLocaleString()}
@@ -292,6 +301,8 @@ function OutputTab({ run, graph, runId }: { run: RunState; graph: Graph; runId: 
           </div>
         )}
       </div>
+      {/* A pause is not a failure: the time it lifts goes above the red box, where it is read first. */}
+      {run.retryAt && runStatus(run.status, run.error) === 'paused' && <UsageLimitNote at={run.retryAt} className="mb-3" />}
       {run.error && (
         <div className="mb-3 text-[12.5px] text-bad bg-bad/10 border border-bad/20 rounded-lg px-3 py-2">
           {run.error}
@@ -346,6 +357,8 @@ function StepRow({ node, st, open, onToggle }: { node: GraphNode; st?: NodeRunSt
         </div>
         {st && (st.usage.input > 0 || st.usage.output > 0) && <span className="font-mono text-[10.5px] text-ink-400">↑{fmtTokens(st.usage.input)} ↓{fmtTokens(st.usage.output)}</span>}
         {st?.startedAt && <span className="font-mono text-[10.5px] text-ink-400 w-12 text-end">{fmtDuration((st.finishedAt || now) - st.startedAt)}</span>}
+        {/* The step's own status is true and not the whole truth while the run is still working on it. */}
+        {st?.busy && <span className="text-[10.5px] text-acc-300 shrink-0">{BUSY_LABEL[st.busy]}</span>}
         <StatusBadge status={st?.status || 'idle'} />
       </button>
       {open && st && (

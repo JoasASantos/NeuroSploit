@@ -56,6 +56,16 @@ export interface NodeRunState {
   /** Deep work: rounds, findings and leads. Kept across resumes. */
   deep?: DeepState;
   status: NodeStatus;
+  /**
+   * Work being done on a step that has already shown its answer: the delivery check, a repair pass,
+   * the merge of its files.
+   *
+   * It has a field of its own because none of it fits a status. The step is genuinely `done` — its
+   * text is final and later steps may already be reading it — yet the run is in a model call about it
+   * and will spend minutes and tokens there. Without this the canvas has nothing moving while the run
+   * says Running, which reads as a hung run and is the reason people stop one that was working.
+   */
+  busy?: 'checking' | 'repairing' | 'merging' | 'retrying';
   text: string;
   output?: string;
   error?: string;
@@ -107,6 +117,14 @@ export interface RunState {
   startedAt: number;
   finishedAt?: number;
   error?: string;
+  /**
+   * When a run paused on a usage limit starts again by itself, as a timestamp.
+   *
+   * The time was always in `error`, in the middle of a sentence, which is no use to a person deciding
+   * whether to wait or move the work to another model — and no use at all to a countdown. Here it is a
+   * number, so the page can say how long is left and keep saying it as the minutes pass.
+   */
+  retryAt?: number;
   output?: string;
   html?: string;
   logs: { ts: number; level: 'info' | 'warn' | 'error'; message: string; nodeId?: string }[];
@@ -153,12 +171,13 @@ export type RunEvent =
   | { type: 'node:done'; nodeId: string; output: string; branch?: string; html?: string; reply?: string; ts: number }
   | { type: 'node:error'; nodeId: string; error: string; ts: number }
   | { type: 'node:approval'; nodeId: string; question: string; choices?: string[] }
+  | { type: 'node:busy'; nodeId: string; busy?: 'checking' | 'repairing' | 'merging' | 'retrying' }
   | { type: 'run:status'; status: RunStatus }
   | { type: 'run:contract'; items: ContractItem[] }
   | { type: 'run:board'; board: Board }
   | { type: 'run:tests'; tests: TestsState }
   | { type: 'run:app'; app: AppState }
-  | { type: 'run:done'; status: RunStatus; ts: number; error?: string; output?: string; html?: string }
+  | { type: 'run:done'; status: RunStatus; ts: number; error?: string; output?: string; html?: string; retryAt?: number }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; message: string; nodeId?: string; ts: number };
 
 export const emptyNode = (): NodeRunState => ({ status: 'idle', text: '', usage: { input: 0, output: 0 }, tools: [], workers: {} });
@@ -191,6 +210,7 @@ export function applyEvent(s: RunState, e: RunEvent): RunState {
       break;
     case 'node:status': {
       const n = node(e.nodeId);
+      n.busy = undefined;
       n.status = e.status;
       if (e.status === 'running' && !n.startedAt) n.startedAt = e.ts;
       if (e.model) n.model = e.model;
@@ -304,6 +324,8 @@ export function applyEvent(s: RunState, e: RunEvent): RunState {
     case 'node:done': {
       const n = node(e.nodeId);
       n.status = 'done';
+      // Whatever was being done to it has finished with it, or it would not be done.
+      n.busy = undefined;
       n.resumeText = undefined;
       n.output = e.output;
       n.finishedAt = e.ts;
@@ -320,6 +342,9 @@ export function applyEvent(s: RunState, e: RunEvent): RunState {
       n.finishedAt = e.ts;
       break;
     }
+    case 'node:busy':
+      node(e.nodeId).busy = e.busy;
+      break;
     case 'node:approval': {
       const n = node(e.nodeId);
       n.status = 'waiting';
@@ -347,6 +372,7 @@ export function applyEvent(s: RunState, e: RunEvent): RunState {
       s.status = e.status;
       s.finishedAt = e.ts;
       s.error = e.error;
+      s.retryAt = e.retryAt;
       s.output = e.output;
       s.html = e.html;
       // A step that never got to finish (stopped, or stuck when the run ended) must not keep showing "Running…".
