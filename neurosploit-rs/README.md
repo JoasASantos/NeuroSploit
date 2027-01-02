@@ -8,15 +8,12 @@ project as a whole, the [root README](../README.md).
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/install-cli.sh | sh
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.2/install-cli.sh | sh
 ```
 
-```powershell
-irm https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/install.ps1 | iex
-```
-
-Both verify the download against the release's `SHA256SUMS` and refuse a binary whose hash does not
-match. Builds exist for Linux, macOS and Windows, on x64 and ARM64.
+It verifies the download against the release's `SHA256SUMS` and refuses a binary whose hash does not
+match. Builds exist for Linux, macOS and Windows, on x64 and ARM64; on Windows, take the archive
+straight from the [releases page](https://github.com/JoasASantos/NeuroSploit/releases).
 
 From source:
 

@@ -42,7 +42,7 @@ fetch_to() { if have curl; then curl -fsSL "$1" -o "$2"; else wget -qO "$2" "$1"
 case "$(uname -s)" in
   Linux)  os=linux ;;
   Darwin) os=macos ;;
-  *) die "unsupported system: $(uname -s). On Windows use install.ps1." ;;
+  *) die "unsupported system: $(uname -s). On Windows, download the release archive from https://github.com/JoasASantos/NeuroSploit/releases, or run the console with Docker." ;;
 esac
 case "$(uname -m)" in
   x86_64|amd64) arch=x64 ;;

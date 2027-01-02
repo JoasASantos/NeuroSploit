@@ -37,11 +37,11 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - name: Install NeuroSploit
-        run: curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/main/setup.sh | bash
+        run: curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.2/install-cli.sh | sh
 
       - name: Enable the GitHub integration (for status + review)
         run: |
-          export NEUROSPLOIT_BASE="$HOME/.neurosploit-app"
+          export NEUROSPLOIT_BASE="$HOME/.local/share/neurosploit"
           "$HOME/.local/bin/neurosploit" integrations enable github
 
       - name: Review the PR and enforce the gate

@@ -1077,7 +1077,7 @@ fn find_base() -> PathBuf {
             }
         }
     }
-    // 4) Common install locations (matches setup.sh / install.ps1 defaults).
+    // 4) Common install locations (where install-cli.sh puts it, and older installs).
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         for c in [home.join(".neurosploit-app"), home.join(".local/share/neurosploit")] {
             if c.join("agents_md").is_dir() { return c; }
