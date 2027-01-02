@@ -43,6 +43,7 @@ import { applyReplacements, bumpSkillUse, invokedSkills, library, skillsByName, 
 import { arsenalForPlanner, invokedAgents } from '../offensive/agent-pack.ts';
 import { attachmentsBlock } from '../uploads.ts';
 import { bundleHtml, runFiles } from '../engine/reducer.ts';
+import { claudeProfileEnv, claudeProfilesDir, listClaudeProfiles } from '../providers/claude-profiles.ts';
 import { allCliStatus, cliLogin, cliStatus, isCliKind } from '../providers/cli.ts';
 import { getProvider, listProviders, userSettings, mergeModelStatus, markModel, MODEL_UNAVAILABLE, resolveModel } from '../providers/registry.ts';
 import { actorIdOf, encrypt, hashPassword, hostExecAllowed, isOwner, requireAuth, revokeSignIns, signInOf, signToken, signupAllowed, userIdOf, verifyPassword } from '../security.ts';
@@ -60,7 +61,7 @@ import { mcpServerRoutes } from './mcp-server.ts';
 import { currentVersion, ROOT_DIR } from '../version.ts';
 import { createKey, listKeys, MAX_KEYS, publicKey, revokeKey, SCOPES } from '../api-keys.ts';
 import { bridgeRoutes } from '../tools/bridge.ts';
-import type { Graph } from '../types.ts';
+import type { Graph, ModelInfo, ProviderOptions } from '../types.ts';
 
 export const api = Router();
 
@@ -357,12 +358,22 @@ const providerOut = (p: ReturnType<typeof listProviders>[number]) => ({
 const canPool = (p: { kind: string }) => p.kind !== 'sandbox' && presetOf(p.kind).protocol !== 'cli' && presetOf(p.kind).protocol !== 'bedrock';
 
 // Bring-your-own-subscription CLIs: installed? signed in?
-api.get('/cli/status', wrap(async (_req, res) => res.json(await allCliStatus())));
+/** The Claude login this person's Claude Code provider uses ('' = the default one). */
+const claudeProfileOf = (userId: string) => listProviders(userId).find((p) => p.kind === 'cli-claude')?.options?.claudeProfile;
+/** The account's email is for people who can use that login, not for members of an organization. */
+const withoutAccount = (req: Request, s: Awaited<ReturnType<typeof cliStatus>>) => (sharedLogin(req, s.kind) ? { ...s, auth: { ...s.auth, account: undefined } } : s);
+api.get('/cli/status', wrap(async (req, res) => res.json((await allCliStatus(claudeProfileOf(userIdOf(req)))).map((s) => withoutAccount(req, s)))));
+/** The Claude Code logins on this machine, the default one first, and whether each is signed in. */
+api.get('/cli/claude-profiles', wrap(async (req, res) => {
+  if (sharedLogin(req, 'cli-claude')) return res.status(400).json({ error: SHARED_LOGIN });
+  const profiles = await Promise.all(['', ...listClaudeProfiles()].map(async (name) => ({ name, auth: (await cliStatus('cli-claude', undefined, name)).auth })));
+  res.json({ dir: claudeProfilesDir(), profiles });
+}));
 api.get('/sandbox/status', wrap(async (_req, res) => res.json(await dockerStatus())));
 api.get('/cli/:kind/status', wrap(async (req, res) => {
   const kind = String(req.params.kind);
   if (!isCliKind(kind)) return res.status(404).json({ error: 'Unknown CLI' });
-  res.json(await cliStatus(kind));
+  res.json(withoutAccount(req, await cliStatus(kind, undefined, claudeProfileOf(userIdOf(req)))));
 }));
 api.post('/cli/:kind/login', wrap(async (req, res) => {
   const kind = String(req.params.kind);
@@ -378,7 +389,7 @@ const ProviderBody = z.object({
   baseUrl: z.string().max(500).optional(),
   apiKey: z.string().max(4000).optional(),
   headers: z.record(z.string(), z.string()).optional(),
-  options: z.object({ userSettings: z.boolean().optional() }).optional(),
+  options: z.object({ userSettings: z.boolean().optional(), claudeProfile: z.string().max(64).optional() }).optional(),
 });
 
 /**
@@ -439,6 +450,20 @@ api.post('/providers/test', wrap(async (req, res) => {
   }
 }));
 
+/** Why a provider cannot use this Claude login; '' = it can. */
+async function claudeLoginProblem(kind: string, bin: string, profile: string): Promise<string> {
+  if (kind !== 'cli-claude') return 'Only Claude Code has login profiles';
+  try {
+    claudeProfileEnv(profile);
+  } catch (e: any) {
+    return e.message;
+  }
+  const { auth } = await cliStatus(kind, bin, profile);
+  if (auth.ok !== false) return '';
+  const command = profile ? `CLAUDE_CONFIG_DIR="${path.join(claudeProfilesDir(), profile)}" claude auth login` : 'claude auth login';
+  return `${profile ? `Profile "${profile}"` : 'The default login'}: ${auth.detail}. Sign in with: ${command}`;
+}
+
 api.post('/providers', wrap(async (req, res) => {
   const uid = userIdOf(req);
   const b = ProviderBody.parse(req.body);
@@ -457,8 +482,10 @@ api.post('/providers', wrap(async (req, res) => {
   const baseUrl = (b.baseUrl || preset.baseUrl).trim();
   if (!baseUrl) return res.status(400).json({ error: 'Base URL is required for custom providers' });
   if (preset.keyRequired && !b.apiKey) return res.status(400).json({ error: 'API key is required' });
+  const refused = b.options?.claudeProfile ? await claudeLoginProblem(b.kind, baseUrl, b.options.claudeProfile) : '';
+  if (refused) return res.status(400).json({ error: refused });
   const pid = newId('prv_');
-  sqlRun('INSERT INTO providers (id,user_id,name,kind,base_url,api_key_enc,headers_json,created_at) VALUES (?,?,?,?,?,?,?,?)', pid, uid, b.name, b.kind, baseUrl, b.apiKey ? encrypt(b.apiKey) : null, JSON.stringify(b.headers || {}), now());
+  sqlRun('INSERT INTO providers (id,user_id,name,kind,base_url,api_key_enc,headers_json,options_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)', pid, uid, b.name, b.kind, baseUrl, b.apiKey ? encrypt(b.apiKey) : null, JSON.stringify(b.headers || {}), JSON.stringify(b.options || {}), now());
   let warning: string | undefined;
   try {
     const models = await refreshModels(uid, pid);
@@ -478,11 +505,20 @@ api.patch('/providers/:id', wrap(async (req, res) => {
   const p = get('SELECT * FROM providers WHERE id=? AND user_id=?', req.params.id, uid);
   if (!p) return res.status(404).json({ error: 'Not found' });
   const b = ProviderBody.partial().parse(req.body);
+  const before = parse<ProviderOptions>(p.options_json, {});
+  const profile = b.options?.claudeProfile;
+  const switched = profile !== undefined && profile !== (before.claudeProfile || '');
+  if (switched) {
+    const refused = await claudeLoginProblem(p.kind, p.base_url, profile);
+    if (refused) return res.status(400).json({ error: refused });
+  }
   if (b.name) sqlRun('UPDATE providers SET name=? WHERE id=?', b.name, p.id);
   if (b.baseUrl !== undefined) sqlRun('UPDATE providers SET base_url=? WHERE id=?', b.baseUrl, p.id);
   if (b.apiKey) sqlRun('UPDATE providers SET api_key_enc=? WHERE id=?', encrypt(b.apiKey), p.id);
   if (b.headers) sqlRun('UPDATE providers SET headers_json=? WHERE id=?', JSON.stringify(b.headers), p.id);
-  if (b.options) sqlRun('UPDATE providers SET options_json=? WHERE id=?', JSON.stringify({ ...parse(p.options_json, {}), ...b.options }), p.id);
+  if (b.options) sqlRun('UPDATE providers SET options_json=? WHERE id=?', JSON.stringify({ ...before, ...b.options }), p.id);
+  // Which models work was learned on the other account's plan.
+  if (switched) sqlRun('UPDATE providers SET models_json=? WHERE id=?', JSON.stringify(parse<ModelInfo[]>(p.models_json, []).map(({ status: _s, note: _n, checkedAt: _c, ...m }) => m)), p.id);
   res.json(providerOut(getProvider(uid, p.id)!));
 }));
 

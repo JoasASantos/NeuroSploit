@@ -110,4 +110,6 @@ export interface ProviderRecord {
 export interface ProviderOptions {
   /** cli-claude: pass --setting-sources user so skills in ~/.claude/skills (and user settings) load. */
   userSettings?: boolean;
+  /** cli-claude: which login to use, a folder name in ~/.claude-profiles. Empty: the default login. */
+  claudeProfile?: string;
 }

@@ -6,9 +6,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleCheck, CircleX, CircleHelp } from 'lucide-react';
 import { api, streamNdjson } from '@/lib/api';
 import { useCan, useApp } from '@/lib/store';
-import type { CliStatus, ModelInfo, Preset, Provider } from '@/lib/types';
+import type { ClaudeProfile, CliStatus, ModelInfo, Preset, Provider } from '@/lib/types';
 import { PageHeader } from '@/components/Shell';
-import { Button, IconButton, Modal, ProviderGlyph, Toggle, toast } from '@/components/ui';
+import { Button, IconButton, Modal, ProviderGlyph, Select, Toggle, toast } from '@/components/ui';
 import { modelLogo } from '@/components/logos';
 
 export function ProvidersPage() {
@@ -115,9 +115,11 @@ function Subscriptions({ presets, connected, onChange }: { presets: Preset[]; co
       setLoading(false);
     }
   }, []);
+  // Switching the Claude login changes whose plan the card shows.
+  const claudeProfile = connected.find((p) => p.kind === 'cli-claude')?.options?.claudeProfile;
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, claudeProfile]);
 
   const ready = presets.filter((p) => status[p.kind]?.installed).length;
   return (
@@ -161,10 +163,17 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
           ? 'signin'
           : 'ready';
 
-  const connect = async () => {
+  // Signed in through a profile folder only: the card can connect with that one.
+  const [profiles, setProfiles] = useState<ClaudeProfile[]>([]);
+  useEffect(() => {
+    if (preset.kind !== 'cli-claude' || state !== 'signin') return;
+    api.get<{ profiles: ClaudeProfile[] }>('/cli/claude-profiles').then((r) => setProfiles(r.profiles.filter((x) => x.name && x.auth.ok)), () => {});
+  }, [preset.kind, state]);
+
+  const connect = async (claudeProfile?: string) => {
     setBusy('connect');
     try {
-      const r = await api.post<{ warning?: string }>('/providers', { name: preset.label, kind: preset.kind, baseUrl: st?.path || preset.baseUrl });
+      const r = await api.post<{ warning?: string }>('/providers', { name: preset.label, kind: preset.kind, baseUrl: st?.path || preset.baseUrl, ...(claudeProfile ? { options: { claudeProfile } } : {}) });
       await onChange();
       toast(r.warning || `${preset.label} connected — its models are ready to use`, r.warning ? 'error' : 'ok');
     } catch (e: any) {
@@ -236,6 +245,7 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
             {st.version} · {st.auth.detail}
           </div>
         )}
+        {provider?.kind === 'cli-claude' && st?.installed && <ClaudeLogin p={provider} onChange={onChange} compact />}
         <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
           {state === 'missing' && st?.install && (
             <button onClick={() => copy(st.install)} className="group inline-flex items-center gap-1.5 rounded-lg bg-ink-900/70 border border-edge/[0.06] px-2 py-1 font-mono text-[11px] text-ink-200 hover:border-edge/[0.14] max-w-full">
@@ -254,8 +264,13 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
                 <Terminal className="size-3 text-ink-400" /> {st?.loginHint} <Copy className="size-3 text-ink-400" />
               </button>
             ))}
+          {state === 'signin' && profiles.map((x) => (
+            <Button key={x.name} size="sm" disabled={!!busy} icon={<Plug className="size-3.5" />} title={x.auth.account || x.auth.detail} onClick={() => connect(x.name)}>
+              Use {x.name}
+            </Button>
+          ))}
           {state === 'ready' && (
-            <Button size="sm" variant="primary" loading={busy === 'connect'} icon={<Plug className="size-3.5" />} onClick={connect}>
+            <Button size="sm" variant="primary" loading={busy === 'connect'} icon={<Plug className="size-3.5" />} onClick={() => connect()}>
               Connect
             </Button>
           )}
@@ -272,6 +287,56 @@ function CliCard({ preset, st, loading, provider, onRecheck, onChange }: { prese
 }
 
 // ---------------------------------------------------------------- connected providers
+
+/** Which Claude account this provider runs on: the default login, or one of the profile folders. */
+function ClaudeLogin({ p, onChange, compact }: { p: Provider; onChange: () => void; compact?: boolean }) {
+  const [data, setData] = useState<{ dir: string; profiles: ClaudeProfile[] } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const current = p.options?.claudeProfile || '';
+  useEffect(() => {
+    api.get<{ dir: string; profiles: ClaudeProfile[] }>('/cli/claude-profiles').then(setData, (e) => setError(e.message));
+  }, []);
+  const choices = (data?.profiles || []).map((x) => ({ value: x.name, label: `${x.name || 'Default login'} — ${x.auth.account || x.auth.detail}` }));
+  // The chosen folder may have been deleted since; keep showing it rather than another account.
+  if (!choices.some((c) => c.value === current)) choices.unshift({ value: current, label: `${current || 'Default login'}${data ? ' — not found' : ''}` });
+  const pick = async (name: string) => {
+    if (busy || name === current) return;
+    setBusy(true);
+    try {
+      await api.patch(`/providers/${p.id}`, { options: { claudeProfile: name } });
+      await onChange();
+      toast(`Claude Code now uses ${name ? `the ${name} profile` : 'the default login'}`, 'ok');
+    } catch (e: any) {
+      toast(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (compact)
+    return (
+      <div className="mt-2.5">
+        <div className="flex items-center gap-1.5 text-[11.5px] text-ink-300 mb-1">
+          Claude login {(busy || (!data && !error)) && <Loader2 className="size-3 animate-spin text-ink-400" />}
+          {error && <span className="text-warn">{error}</span>}
+        </div>
+        <Select value={current} onChange={pick} options={choices} />
+      </div>
+    );
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-lg border border-edge/[0.06] bg-ink-800/50 px-3 py-2.5 mb-3">
+      <span>
+        <span className="flex items-center gap-1.5 text-[13px] text-ink-100">
+          Claude login {(busy || (!data && !error)) && <Loader2 className="size-3 animate-spin text-ink-400" />}
+        </span>
+        <span className="block text-[11.5px] text-ink-400 mt-0.5">
+          {error || <>Each folder in <span className="font-mono">{data?.dir || '~/.claude-profiles'}</span> is a separate account. Steps already running finish on the login they started with.</>}
+        </span>
+      </span>
+      <Select className="w-80 shrink-0" value={current} onChange={pick} options={choices} />
+    </div>
+  );
+}
 
 function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Provider; open: boolean; onToggle: () => void; def?: { providerId?: string; model?: string }; onDefault: (pid: string, m: string) => void; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -325,6 +390,7 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
           <div className="flex items-center gap-2">
             <span className="text-[14px] font-medium text-ink-50">{p.name}</span>
             {p.builtin && <span className="text-[10px] uppercase tracking-wider text-acc-300 bg-acc-400/10 rounded px-1.5 py-0.5">Simulated</span>}
+            {p.options?.claudeProfile && <span className="text-[11px] font-mono text-ink-300 bg-edge/[0.05] rounded px-1.5 py-0.5" title="Claude login profile">{p.options.claudeProfile}</span>}
             {isCli && <span className="text-[10px] uppercase tracking-wider text-ok bg-ok/10 rounded px-1.5 py-0.5">Subscription</span>}
           </div>
           <div className="text-[11.5px] text-ink-400 truncate">
@@ -360,6 +426,7 @@ function ProviderCard({ p, open, onToggle, def, onDefault, onChange }: { p: Prov
       </div>
       {open && (
         <div className="border-t border-edge/[0.05] p-4">
+          {p.kind === 'cli-claude' && <ClaudeLogin p={p} onChange={onChange} />}
           {p.kind === 'cli-claude' && (
             <label className="flex items-start justify-between gap-4 rounded-lg border border-edge/[0.06] bg-ink-800/50 px-3 py-2.5 mb-3 cursor-pointer">
               <span>

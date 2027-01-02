@@ -186,6 +186,15 @@ The **Bring your own subscription** section lists the supported CLIs (Claude Cod
 
 For Claude Code there is an extra switch, **Load my Claude Code settings and skills**. On, Claude Code runs with `--setting-sources user` and the Skill tool, so skills in `~/.claude/skills` are available to agents (your user settings, permissions and hooks apply too). Off, it runs clean and isolated.
 
+**Claude login**, on the Claude Code card once it is connected, switches between Claude accounts. Each folder in `~/.claude-profiles` is one account; add one by signing in to a new folder:
+
+```bash
+mkdir -p ~/.claude-profiles/work
+CLAUDE_CONFIG_DIR=~/.claude-profiles/work claude auth login
+```
+
+The switch applies to every step that starts after it; a step already running finishes on the login it started with. NeuroSploit never moves on to another account by itself: if the chosen profile is gone or signed out, the call fails. Profiles use their own sign-in, so `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are ignored for them. Set `NEUROSPLOIT_CLAUDE_PROFILES_DIR` to keep the folders elsewhere. The `neurosploit` command line uses whichever login `CLAUDE_CONFIG_DIR` points to.
+
 ### API providers
 
 For Amazon Bedrock, see [its own page](bedrock.md).
