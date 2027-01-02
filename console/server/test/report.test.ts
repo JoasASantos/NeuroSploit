@@ -10,7 +10,7 @@ import './helpers.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { gather, toJson, toMarkdown, toHtml, toTypst, filename, findingRef } = await import('../src/offensive/report.ts');
+const { gather, toJson, toMarkdown, toHtml, toTypst, filename, findingRef, saveWithRun } = await import('../src/offensive/report.ts');
 const { createEngagement, authorize } = await import('../src/offensive/engagement.ts');
 const { report: file, confirm } = await import('../src/offensive/findings.ts');
 const { record } = await import('../src/offensive/attack-path.ts');
@@ -198,4 +198,33 @@ test('a dropped finding stays out of the report with the rules off', async () =>
   assert.equal(r.findings.length, 0);
   assert.equal(r.dropped.length, 1);
   assert.equal(r.tally.bySeverity.medium, 0);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The report as a file of the run.
+
+test('a run that found something leaves the report among its files', async () => {
+  const { artifactsOfRun } = await import('../src/engine/artifacts.ts');
+  const written = await saveWithRun(USER, e.id, 'run_report_files');
+  assert.equal(written.length, 2, 'Markdown for the person, JSON for whatever comes next');
+
+  const files = artifactsOfRun(USER, 'run_report_files');
+  const names = files.map((a) => a.name).sort();
+  assert.deepEqual(names, [`report/${filename(built, 'json')}`, `report/${filename(built, 'md')}`]);
+  // Both open in the viewer rather than as a download: a report nobody can read on the spot is a file, not a report.
+  assert.deepEqual([...new Set(files.map((a) => a.kind))], ['doc']);
+
+  const fs = await import('node:fs');
+  const md = fs.readFileSync(files.find((a) => a.name.endsWith('.md'))!.location, 'utf8');
+  assert.match(md, /Checkout review/);
+});
+
+test('a run that found nothing leaves no report behind', async () => {
+  const empty = createEngagement({ userId: USER, name: 'Nothing doing', grant: { inScope: ['*.example.test'], outOfScope: [] } });
+  assert.deepEqual(await saveWithRun(USER, empty.id, 'run_report_empty'), [], 'an empty document in every reconnaissance run is noise');
+});
+
+test('writing the report cannot break the run that is ending', async () => {
+  // It is called during teardown, where anything that throws takes the run's own ending with it.
+  assert.deepEqual(await saveWithRun(USER, 'eng_does_not_exist', 'run_report_gone'), []);
 });

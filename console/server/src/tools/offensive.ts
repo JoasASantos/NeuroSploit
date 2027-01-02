@@ -14,6 +14,7 @@
  *   - **Nothing is filed without an engagement.** A finding belongs to an authorization; one that does
  *     not is a claim about somebody's system with nothing saying we were allowed to look.
  */
+import path from 'node:path';
 import type { ToolImpl } from './index.ts';
 import { confirm as confirmFinding, drop as dropFinding, findingsOfEngagement, report as reportFinding } from '../offensive/findings.ts';
 import { artefactByName, cleanName } from '../offensive/arsenal.ts';
@@ -23,6 +24,7 @@ import { NODE_KINDS, recall, relate, remember, type EdgeKind, type NodeKind, rem
 import { offensiveSettings } from '../offensive/settings.ts';
 import { getEngagement, implicitFor } from '../offensive/engagement.ts';
 import { check as inScope, hostOf } from '../offensive/scope.ts';
+import { registerArtifact, snapshotFiles } from '../engine/artifacts.ts';
 import { runOnHost } from '../engine/sandbox.ts';
 import { hostExecAllowed } from '../security.ts';
 import { terminalFolder } from '../terminal/terminal.ts';
@@ -70,8 +72,16 @@ export function targetsIn(command: string): string[] {
   const out = new Set<string>();
   for (const m of command.matchAll(/\bhttps?:\/\/[^\s'"`]+|\b(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?\b|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/gi)) {
     const h = hostOf(m[0]);
-    // A file name is not a host. `report.md` and `setup.py` match the same shape as `example.com`.
-    if (!h || /\.(md|txt|json|ya?ml|py|sh|js|ts|conf|cfg|log|xml|csv|html?|pdf|png|jpe?g|zip|tar|gz)$/i.test(h)) continue;
+    /*
+     * A file name is not a host. `report.md` and `setup.py` match the same shape as `example.com`.
+     *
+     * The list is hand-picked and not taken from the artifact table, although that table now knows
+     * every extension here and more. Half of what it knows are also country domains — .so, .pl, .cs,
+     * .sh — and skipping those would stop a real host from being checked, which is the one mistake
+     * this function must not make. An extension that could be somebody's country stays off the list
+     * and gets checked; the cost is a refusal the operator can read and rename their way out of.
+     */
+    if (!h || /\.(md|txt|json|jsonl|ya?ml|py|sh|js|ts|map|conf|cfg|log|xml|har|csv|html?|pdf|png|jpe?g|zip|tar|gz|sql|bak|env|pem|crt|key|exe|dll|jar|war|apk|pcapn?g?|nmap|gnmap|nessus|dump)$/i.test(h)) continue;
     out.add(h);
   }
   return [...out];
@@ -87,6 +97,7 @@ export const RUN_LOCAL_TOOL: ToolImpl = {
     description:
       'Run a command-line tool on this machine: nmap, ffuf, sqlmap, nuclei, impacket, anything installed. This is the terminal, not a sandbox — use it when a real tool does the job better than a built-in, which is most of the time. ' +
       'Every host the command names is checked against the engagement before it runs, and a host outside it refuses the whole command rather than running part of it. ' +
+      'Anything the command writes in its working folder is kept with the run and shown to the operator, so write output to a file rather than only to the screen: -oX scan.xml, -o results.json, curl -O, | tee. ' +
       'Write the command as you would type it. One command per call; chain with && if you must.',
     parameters: {
       type: 'object',
@@ -127,17 +138,45 @@ export const RUN_LOCAL_TOOL: ToolImpl = {
     const seconds = Math.min(Math.max(Number(a.timeout_seconds) || 180, 5), 900);
     const dir = terminalFolder(opts.userId, opts.runId || 'adhoc').dir;
     opts.onLog?.(`run_tool: ${command.slice(0, 160)}`);
+    const before = snapshotFiles(dir);
     const r = await runOnHost({ dir, command, timeoutMs: seconds * 1000, signal });
+    const kept = keepWhatItLeft(before, dir, opts);
     return {
       exit: r.exitCode,
       timedOut: r.timedOut,
       seconds: Math.round(r.durationMs / 100) / 10,
       output: r.output,
       dir,
+      ...(kept.length ? { files: kept } : {}),
       note: r.timedOut ? `It did not finish within ${seconds}s. Narrow it and run again rather than raising the timeout.` : undefined,
     };
   },
 };
+
+/**
+ * Files on disk at the end of a command that were not there (or not the same) at the start.
+ *
+ * This is how an engagement's loot reaches the operator. `nmap -oX scan.xml`, `curl -O app.js.map`,
+ * `sqlmap --dump`, `unzip backup.zip` — each leaves its real output in the folder and says almost
+ * nothing about it on stdout, which the agent then summarizes into prose and the file is lost to
+ * everyone but whoever has a shell on this machine. Registering it costs nothing (the row holds a path,
+ * the file is not copied) and it is the difference between a run that reports and a run that proves.
+ *
+ * Capped, because `git clone` and `pip install` also leave files behind and a run is not improved by
+ * ten thousand of them. Newest first, so a cap that bites drops the scaffolding and not the dump.
+ */
+const MOST_FILES = 200;
+
+function keepWhatItLeft(before: Map<string, number>, dir: string, opts: { userId?: string; runId?: string; onLog?: (l: string) => void }): string[] {
+  if (!opts.userId) return [];
+  const fresh = [...snapshotFiles(dir)].filter(([file, at]) => before.get(file) !== at).sort(([, a], [, b]) => b - a);
+  const kept: string[] = [];
+  for (const [file] of fresh.slice(0, MOST_FILES)) {
+    if (registerArtifact({ userId: opts.userId, runId: opts.runId, file, name: path.relative(dir, file), source: 'loot', keep: true })) kept.push(path.relative(dir, file));
+  }
+  if (fresh.length > MOST_FILES) opts.onLog?.(`The command left ${fresh.length} files; the newest ${MOST_FILES} are in this run's Files, the rest are in ${dir}`);
+  return kept;
+}
 
 const EDGE_KINDS = ['hosts', 'serves', 'runs', 'authenticates', 'belongs_to', 'same_as', 'seen_with'];
 

@@ -9,7 +9,7 @@ import { mentionedIn, pickFinal } from '@/canvas/ResultFiles';
 import { Markdown, toast } from './ui';
 import { HtmlFilePreview } from './HtmlFilePreview';
 
-/** Everything a run produced on disk (renders, audio, images, scripts, scene lists, reports), by folder. */
+/** Everything a run left on disk — scan output, downloads, dumps, the report, and any media it made — by folder. */
 export function FilesTab({ runId, run }: { runId?: string | null; run: RunState }) {
   const live = run.status === 'running' || run.status === 'waiting';
   const files = useArtifacts(runId || null, live);
@@ -45,7 +45,9 @@ export function FilesTab({ runId, run }: { runId?: string | null; run: RunState 
   if (!files.list.length)
     return (
       <div className="h-full grid place-items-center text-[13px] text-ink-400 text-center px-6">
-        {live ? 'Files the agents save (renders, audio, images, scripts) appear here as they are made.' : 'This run saved no files.'}
+        {live
+          ? 'Files appear here as the run makes them: what a tool wrote (scan output, dumps), what the agents downloaded (source maps, archives), and the report.'
+          : 'This run saved no files. A tool whose output only went to the screen leaves nothing here — written to a file, it is kept.'}
       </div>
     );
 
@@ -147,7 +149,8 @@ export function DocViewer({ a }: { a: Artifact }) {
     };
   }, [a.id, a.url, readable, a.exists]);
   const pretty = useMemo(() => {
-    if (text == null || ext !== 'json') return text;
+    // A source map is JSON with an extension of its own, and unformatted it is one line of 2 MB.
+    if (text == null || (ext !== 'json' && ext !== 'map')) return text;
     try {
       return JSON.stringify(JSON.parse(text), null, 2);
     } catch {

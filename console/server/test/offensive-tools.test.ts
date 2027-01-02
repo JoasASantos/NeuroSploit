@@ -66,6 +66,10 @@ test('every host in a command line is found, and a filename is not one', () => {
   assert.deepEqual(targetsIn('nmap -sV 10.0.5.7 10.0.9.9').sort(), ['10.0.5.7', '10.0.9.9']);
   assert.deepEqual(targetsIn('ffuf -u https://api.example.com/FUZZ -w list.txt'), ['api.example.com']);
   assert.deepEqual(targetsIn('cat report.md && python3 setup.py'), [], 'a file name is not a host');
+  // The loot an engagement pulls down is named in commands too, and refusing those is the scope check
+  // getting in the way of the work it exists to permit.
+  assert.deepEqual(targetsIn('curl -sO app.js.map'), [], 'a source map is a file');
+  assert.deepEqual(targetsIn('nmap -oX scan.xml api.example.com'), ['api.example.com']);
   assert.deepEqual(targetsIn('echo hello'), []);
 });
 

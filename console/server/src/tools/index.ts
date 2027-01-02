@@ -1,7 +1,10 @@
 import { browserConnected } from '../browser-bridge.ts';
 import dns from 'node:dns/promises';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import tls from 'node:tls';
+import { ARTIFACT_DIR, registerArtifact } from '../engine/artifacts.ts';
 import type { ToolDef } from '../types.ts';
 
 export interface ToolRunOpts {
@@ -34,6 +37,36 @@ export interface ToolImpl {
 
 const MAX_OUT = 12000;
 const UA = 'Mozilla/5.0 (compatible; NeuroSploitAgent/1.0)';
+
+/** How much of a response body goes back to the agent. The rest is on disk. */
+const BODY_SHOWN = 6000;
+
+/**
+ * Keep a response body that was too big to return, as a file of the run.
+ *
+ * A source map is the case this is for. It arrives as one line of several megabytes, the agent sees
+ * the first six thousand characters of it, and the rest — every original file name, every path, often
+ * the sources themselves — is thrown away at the end of the call. The agent then either gives up or
+ * fetches it again with Range headers to page through it, which costs the target bandwidth and the
+ * operator tokens to rebuild something we already had in memory.
+ *
+ * Best effort: a response that cannot be written is a response the agent still got the start of.
+ */
+function keepBody(url: string, body: string, opts: { userId?: string; runId?: string } | undefined): string | null {
+  if (!opts?.userId || !opts.runId) return null;
+  try {
+    const dir = path.join(ARTIFACT_DIR, opts.runId, 'responses');
+    fs.mkdirSync(dir, { recursive: true });
+    const base = (path.basename(new URL(url).pathname) || new URL(url).hostname).replace(/[^\w.-]+/g, '-').slice(0, 80) || 'response';
+    let file = path.join(dir, base);
+    for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, base.replace(/(\.[^.]+)?$/, `-${i}$1`));
+    fs.writeFileSync(file, body);
+    registerArtifact({ userId: opts.userId, runId: opts.runId, file, name: `responses/${path.basename(file)}`, source: 'response', keep: true });
+    return `responses/${path.basename(file)}`;
+  } catch {
+    return null;
+  }
+}
 
 export function stringifyResult(v: unknown): string {
   const s = typeof v === 'string' ? v : JSON.stringify(v, null, 2);
@@ -194,7 +227,9 @@ export const TOOLS: ToolImpl[] = [
     untrusted: true,
     def: {
       name: 'http_request',
-      description: 'Perform an HTTP request and return status, headers and body (truncated). Supports any method, custom headers and a body.',
+      description:
+        'Perform an HTTP request and return status, headers and body. Supports any method, custom headers and a body. ' +
+        `A body over ${BODY_SHOWN} characters is cut short in the answer and the whole of it is kept as a file of the run, named in savedTo — so fetching a source map or a large response once is enough.`,
       parameters: {
         type: 'object',
         properties: {
@@ -221,7 +256,19 @@ export const TOOLS: ToolImpl[] = [
         false,
       );
       const body = method === 'HEAD' ? '' : await res.text();
-      return { status: res.status, durationMs: Date.now() - started, headers: Object.fromEntries(res.headers), body: body.slice(0, 6000) };
+      const saved = body.length > BODY_SHOWN ? keepBody(a.url, body, opts) : null;
+      return {
+        status: res.status,
+        durationMs: Date.now() - started,
+        headers: Object.fromEntries(res.headers),
+        body: body.slice(0, BODY_SHOWN),
+        ...(body.length > BODY_SHOWN
+          ? {
+              truncated: { shown: BODY_SHOWN, of: body.length },
+              ...(saved ? { savedTo: saved, note: `The whole response is in this run's files as ${saved}. Read it from there rather than fetching it again in pieces.` } : {}),
+            }
+          : {}),
+      };
     },
   },
   {

@@ -30,6 +30,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { get } from '../db.ts';
+import { ARTIFACT_DIR, registerArtifact } from '../engine/artifacts.ts';
 import { authorizationsOf, getEngagement, type Engagement } from './engagement.ts';
 import { findingsOfEngagement, tally, type Finding, type Tally } from './findings.ts';
 import { graph as attackGraph, paths as attackPaths, type AttackStep, type Severity } from './attack-path.ts';
@@ -668,6 +669,40 @@ export async function toPdf(r: Report): Promise<Buffer> {
     throw new ReportError(`Typst could not compile the report:\n${why}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/**
+ * Write the engagement's report into a run's files, as Markdown and as JSON.
+ *
+ * A report that exists only behind a download button on the engagement page is a report nobody reads:
+ * the operator finishes a run, looks at what it produced, and the document the run was for is not
+ * among it. So each run that filed anything leaves the report beside its other files, at the state the
+ * engagement was in when that run ended.
+ *
+ * Both formats, because they answer to different readers — the Markdown is the one a person opens in
+ * the viewer, the JSON is the one the next pipeline parses — and writing one without the other invites
+ * somebody to reconstruct the other by hand.
+ *
+ * It never throws. This is called while a run is being torn down, and a report that could not be
+ * written is not a reason to fail a run that has already done its work.
+ */
+export async function saveWithRun(userId: string, engagementId: string, runId: string): Promise<string[]> {
+  try {
+    const r = await gather(userId, engagementId);
+    // Nothing was found and nothing was tried: a file saying so is noise in every run that recons and stops.
+    if (!r.findings.length && !r.candidates.length && !r.dropped.length && !r.provenPaths.length) return [];
+    const dir = path.join(ARTIFACT_DIR, runId, 'report');
+    fs.mkdirSync(dir, { recursive: true });
+    const written: string[] = [];
+    for (const [ext, body] of [['md', toMarkdown(r)], ['json', toJson(r)]] as const) {
+      const file = path.join(dir, filename(r, ext));
+      fs.writeFileSync(file, body);
+      if (registerArtifact({ userId, runId, file, name: `report/${filename(r, ext)}`, source: 'report' })) written.push(file);
+    }
+    return written;
+  } catch {
+    return [];
   }
 }
 

@@ -165,7 +165,10 @@ export function downloadToolImpl(userId: string): ToolImpl {
         }
       }
       const bytes = fs.statSync(file).size;
-      if (opts?.userId) registerArtifact({ userId: opts.userId, runId: opts.runId, file, source: 'download' });
+      // keep: the agent named this URL and the file is on disk because of that. A source map, a JAR, a
+      // backup with no extension — none of them are a type the artifact table predicts, and all of them
+      // are why the download was made, so the run's Files lists the file rather than the type.
+      if (opts?.userId) registerArtifact({ userId: opts.userId, runId: opts.runId, file, source: 'download', keep: true });
       opts?.onLog?.(`Downloaded ${path.basename(file)} (${(bytes / 1024 ** 2).toFixed(1)} MB)`);
       return { saved: file, file: path.relative(dest.root, file), bytes, ...(title ? { title } : {}) };
     },

@@ -23,11 +23,50 @@ export const MEDIA_TYPES: Record<string, string> = {
 export const DOC_TYPES: Record<string, string> = {
   md: 'text/markdown', txt: 'text/plain', json: 'application/json', html: 'text/html', csv: 'text/csv', pdf: 'application/pdf', ass: 'text/plain',
 };
+/**
+ * What a test brings back, as opposed to what a run delivers.
+ *
+ * A source map, a captured response, an nmap XML, a credentials dump and a pulled archive are the
+ * substance of an engagement, and until this table existed none of them had a type here, so
+ * `registerArtifact` refused them and a download of `app.js.map` vanished the moment the tool returned.
+ *
+ * The table decides how a file is SHOWN, not whether it is kept: `registerArtifact({ keep: true })`
+ * keeps anything, because a pentest also brings back `id_rsa`, `shadow` and files with no extension at
+ * all, and an allowlist is the wrong shape for that. What a type buys is a reader — a mime here that
+ * reads as text opens in the viewer instead of offering a download link.
+ */
+export const LOOT_TYPES: Record<string, string> = {
+  // Front-end source recovered from a target: the map first, since reading one is how an engagement starts.
+  map: 'application/json', js: 'text/javascript', mjs: 'text/javascript', cjs: 'text/javascript', jsx: 'text/javascript',
+  ts: 'text/plain', tsx: 'text/plain', css: 'text/css', scss: 'text/plain', wasm: 'application/wasm',
+  // Scan and capture output.
+  xml: 'application/xml', nmap: 'text/plain', gnmap: 'text/plain', nessus: 'application/xml', jsonl: 'application/json',
+  har: 'application/json', pcap: 'application/vnd.tcpdump.pcap', pcapng: 'application/vnd.tcpdump.pcap', log: 'text/plain',
+  // Configuration and secrets found on a host.
+  yaml: 'text/plain', yml: 'text/plain', toml: 'text/plain', ini: 'text/plain', conf: 'text/plain', cfg: 'text/plain',
+  env: 'text/plain', properties: 'text/plain', bak: 'text/plain', old: 'text/plain',
+  pem: 'text/plain', crt: 'text/plain', cer: 'text/plain', key: 'text/plain', pub: 'text/plain', ppk: 'text/plain',
+  // Code and data pulled off a target.
+  sql: 'application/sql', sh: 'text/plain', bash: 'text/plain', ps1: 'text/plain', bat: 'text/plain',
+  py: 'text/plain', rb: 'text/plain', php: 'text/plain', pl: 'text/plain', java: 'text/plain', go: 'text/plain', cs: 'text/plain',
+  db: 'application/octet-stream', sqlite: 'application/octet-stream', sqlite3: 'application/octet-stream', dump: 'application/octet-stream',
+  // Archives and binaries.
+  zip: 'application/zip', gz: 'application/gzip', tgz: 'application/gzip', tar: 'application/x-tar', bz2: 'application/x-bzip2',
+  xz: 'application/x-xz', '7z': 'application/x-7z-compressed', rar: 'application/vnd.rar',
+  jar: 'application/java-archive', war: 'application/java-archive', apk: 'application/vnd.android.package-archive',
+  exe: 'application/octet-stream', dll: 'application/octet-stream', so: 'application/octet-stream', bin: 'application/octet-stream',
+};
 const EXT_OF: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'video/mp4': 'mp4', 'video/webm': 'webm' };
 
-export const mimeOf = (file: string) => { const e = path.extname(file).slice(1).toLowerCase(); return MEDIA_TYPES[e] || DOC_TYPES[e]; };
+export const mimeOf = (file: string) => { const e = path.extname(file).slice(1).toLowerCase(); return MEDIA_TYPES[e] || DOC_TYPES[e] || LOOT_TYPES[e]; };
 export const isMedia = (file: string) => !!MEDIA_TYPES[path.extname(file).slice(1).toLowerCase()];
-export const isOutputFile = (file: string) => !!mimeOf(file);
+/**
+ * What a run DELIVERS: media and documents, and deliberately not the loot types.
+ *
+ * This is what the media pipeline sweeps a working folder for, so it has to stay narrow. Widening it to
+ * everything `mimeOf` now knows would make a render step file its own shell scripts and logs as output.
+ */
+export const isOutputFile = (file: string) => { const e = path.extname(file).slice(1).toLowerCase(); return !!(MEDIA_TYPES[e] || DOC_TYPES[e]); };
 
 export interface ArtifactOut {
   id: string;
@@ -47,12 +86,33 @@ export interface ArtifactOut {
   siteUrl?: string;
 }
 
-const kindOf = (mime: string): ArtifactOut['kind'] =>
-  mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : mime.startsWith('image/') ? 'image' : Object.values(DOC_TYPES).includes(mime) ? 'doc' : 'text';
+/** Mime types the file viewer can read out as text rather than offer as a download. */
+const TEXTUAL = /^text\/|^application\/(json|xml|sql)$|\+(json|xml)$/;
 
-/** Record a file on disk as an artifact of a run (idempotent per run + path). */
-export function registerArtifact(o: { userId: string; runId?: string | null; file: string; name?: string; source?: string }): string | null {
-  const mime = mimeOf(o.file);
+/**
+ * Which viewer a file gets. 'doc' is read in place, everything else is a download link.
+ *
+ * PDF is named rather than matched: it is a document a person opens, even though the viewer hands it
+ * over instead of rendering it. Everything that was a 'doc' before the loot table existed still is one,
+ * and an archive or a binary falls through to 'text', which is the download link.
+ */
+const kindOf = (mime: string): ArtifactOut['kind'] =>
+  mime.startsWith('video/') ? 'video'
+    : mime.startsWith('audio/') ? 'audio'
+    : mime.startsWith('image/') ? 'image'
+    : mime === 'application/pdf' || TEXTUAL.test(mime) ? 'doc'
+    : 'text';
+
+/**
+ * Record a file on disk as an artifact of a run (idempotent per run + path).
+ *
+ * `keep` is for a file we already know is wanted: one the agent downloaded by URL, or one a tool it ran
+ * left behind. For those the extension is not our business — `id_rsa`, `shadow`, `core.1293` and
+ * `backup.tar.gz.enc` are the point of the exercise — so an unknown type is kept as bytes rather than
+ * dropped. Without it the table decides, which is right for a folder we are sweeping on spec.
+ */
+export function registerArtifact(o: { userId: string; runId?: string | null; file: string; name?: string; source?: string; keep?: boolean }): string | null {
+  const mime = mimeOf(o.file) || (o.keep ? 'application/octet-stream' : undefined);
   if (!mime) return null;
   let size = 0;
   try {
@@ -190,7 +250,20 @@ export function removeArtifact(userId: string, id: string) {
 }
 
 /** Media files (recursively, a few levels) with their modification times — to see what a command produced. */
-export function snapshotMedia(dir: string, depth = 3, withDocs = false): Map<string, number> {
+export const snapshotMedia = (dir: string, depth = 3, withDocs = false): Map<string, number> =>
+  walkFiles(dir, depth, withDocs ? isOutputFile : isMedia);
+
+/**
+ * Every file in a folder with its modification time, whatever it is — to see what a command left behind.
+ *
+ * Separate from `snapshotMedia` because the question is different. That one asks what a run produced and
+ * can afford to be choosy. This one is asked after a tool ran in an engagement's folder, where the
+ * interesting files are exactly the ones no table predicts: a dump with a timestamp for a name, a
+ * sourcemap, whatever the target was persuaded to hand over.
+ */
+export const snapshotFiles = (dir: string, depth = 4): Map<string, number> => walkFiles(dir, depth, () => true);
+
+function walkFiles(dir: string, depth: number, keep: (name: string) => boolean): Map<string, number> {
   const seen = new Map<string, number>();
   // Folders are often symlinks (an output dir that links each channel elsewhere): follow them, once each.
   const visited = new Set<string>();
@@ -220,7 +293,7 @@ export function snapshotMedia(dir: string, depth = 3, withDocs = false): Map<str
       }
       if (isDir) {
         if (level < depth) walk(p, level + 1);
-      } else if (isFile && (withDocs ? isOutputFile(e.name) : isMedia(e.name))) {
+      } else if (isFile && keep(e.name)) {
         try {
           const st = fs.statSync(p);
           seen.set(p, st.mtimeMs + st.size / 1e12);
