@@ -69,10 +69,16 @@ export interface Provider {
   logo?: string;
   protocol?: string;
   builtin: boolean;
-  options?: { userSettings?: boolean };
+  options?: { userSettings?: boolean; claudeProfile?: string };
   /** API keys calls are spread over (previews only). */
   keys?: { id: string; label: string; preview: string; restUntil?: number; why?: string }[];
   pooling?: boolean;
+}
+
+/** A Claude Code login on the server's machine; name '' is the default one. */
+export interface ClaudeProfile {
+  name: string;
+  auth: CliStatus['auth'];
 }
 
 export interface CliStatus {
@@ -81,7 +87,7 @@ export interface CliStatus {
   installed: boolean;
   path?: string;
   version?: string;
-  auth: { ok: boolean | null; detail: string };
+  auth: { ok: boolean | null; detail: string; account?: string };
   install: string;
   loginHint: string;
   canLogin: boolean;

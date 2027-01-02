@@ -14,6 +14,7 @@ import path from 'node:path';
 import { DATA_DIR } from '../db.ts';
 import type { ChatMessage, ModelInfo, ProviderRecord, ToolCall, ToolDef, Usage } from '../types.ts';
 import { PRESETS } from './catalog.ts';
+import { claudeProfileEnv } from './claude-profiles.ts';
 import type { StreamOptions, StreamResult } from './llm.ts';
 
 type Parser = 'claude' | 'gemini' | 'codex' | 'opencode' | 'cursor' | 'text';
@@ -70,7 +71,7 @@ interface Driver {
   maxParallel?: number;
   /** Added to the system prompt: what the CLI's own tools may and may not do here. */
   note?: string | ((native: boolean, full: boolean) => string);
-  auth?: (bin: string) => Promise<AuthState>;
+  auth?: (bin: string, env?: NodeJS.ProcessEnv) => Promise<AuthState>;
   login?: string[];
   loginHint: string;
   install: string;
@@ -79,6 +80,8 @@ interface Driver {
 export interface AuthState {
   ok: boolean | null; // null = unknown
   detail: string;
+  /** Email of the signed-in account: several logins can share one organization and plan. */
+  account?: string;
 }
 
 const m = (id: string, name = id, contextWindow?: number): ModelInfo => ({ id, name, contextWindow });
@@ -132,13 +135,13 @@ const DRIVERS: Record<string, Driver> = {
       m('claude-opus-5-5', 'Claude Opus 5.5', 1_000_000), m('claude-sonnet-5-5', 'Claude Sonnet 5.5', 1_000_000),
       m('claude-haiku-5-5', 'Claude Haiku 5.5', 1_000_000), m('claude-fable-5-2', 'Claude Fable 5.2', 1_000_000),
     ],
-    auth: async (bin) => {
-      const out = await run(bin, ['auth', 'status', '--json'], 10_000);
+    auth: async (bin, env) => {
+      const out = await run(bin, ['auth', 'status', '--json'], 10_000, env);
       try {
         const j = JSON.parse(out.stdout);
         if (!j.loggedIn) return { ok: false, detail: 'Not signed in' };
         const plan = j.subscriptionType ? `${j.subscriptionType} plan` : j.authMethod;
-        return { ok: true, detail: `Signed in · ${plan}${j.orgName ? ` · ${j.orgName}` : ''}` };
+        return { ok: true, detail: `Signed in · ${plan}${j.orgName ? ` · ${j.orgName}` : ''}`, ...(typeof j.email === 'string' ? { account: j.email } : {}) };
       } catch {
         return { ok: null, detail: out.stderr.trim().slice(0, 160) || 'Could not read auth status' };
       }
@@ -348,9 +351,9 @@ export const WORKDIR = path.join(DATA_DIR, 'cli-workspace');
 const MCP_DIR = path.join(DATA_DIR, 'cli-mcp');
 fs.mkdirSync(WORKDIR, { recursive: true });
 
-function run(bin: string, args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function run(bin: string, args: string[], timeoutMs: number, extraEnv?: NodeJS.ProcessEnv): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(bin, args, { cwd: WORKDIR, env: childEnv(), timeout: timeoutMs, maxBuffer: 8 << 20 }, (err: any, stdout, stderr) => {
+    execFile(bin, args, { cwd: WORKDIR, env: { ...childEnv(), ...extraEnv }, timeout: timeoutMs, maxBuffer: 8 << 20 }, (err: any, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout), stderr: String(stderr || err?.message || '') });
     });
   });
@@ -391,7 +394,10 @@ export interface CliStatus {
   canLogin: boolean;
 }
 
-export async function cliStatus(kind: string, binOverride?: string): Promise<CliStatus> {
+/** Environment of the login this provider uses. */
+const loginEnv = (kind: string, profile?: string) => (kind === 'cli-claude' ? claudeProfileEnv(profile) : {});
+
+export async function cliStatus(kind: string, binOverride?: string, claudeProfile?: string): Promise<CliStatus> {
   const d = DRIVERS[kind];
   const bin = binOverride || PRESETS.find((p) => p.kind === kind)?.baseUrl || '';
   const resolved = resolveBin(bin);
@@ -399,14 +405,14 @@ export async function cliStatus(kind: string, binOverride?: string): Promise<Cli
   if (!resolved) return { ...base, installed: false, auth: { ok: false, detail: 'Not installed' } };
   const [ver, auth] = await Promise.all([
     run(resolved, ['--version'], 8_000),
-    d.auth ? d.auth(resolved).catch((e) => ({ ok: null, detail: String(e?.message || e) })) : Promise.resolve({ ok: null, detail: 'Uses the CLI’s own sign-in' } as AuthState),
+    d.auth ? (async () => d.auth!(resolved, loginEnv(kind, claudeProfile)))().catch((e) => ({ ok: null, detail: String(e?.message || e) })) : Promise.resolve({ ok: null, detail: 'Uses the CLI’s own sign-in' } as AuthState),
   ]);
   const version = stripAnsi(ver.stdout || ver.stderr).trim().split('\n')[0]?.slice(0, 60);
   return { ...base, installed: true, path: resolved, version, auth };
 }
 
-export async function allCliStatus(): Promise<CliStatus[]> {
-  return Promise.all(PRESETS.filter((p) => p.protocol === 'cli' && p.kind !== 'custom-cli').map((p) => cliStatus(p.kind)));
+export async function allCliStatus(claudeProfile?: string): Promise<CliStatus[]> {
+  return Promise.all(PRESETS.filter((p) => p.protocol === 'cli' && p.kind !== 'custom-cli').map((p) => cliStatus(p.kind, undefined, claudeProfile)));
 }
 
 /** Start the CLI's browser sign-in flow (runs detached; the CLI opens the browser itself). */
@@ -437,7 +443,7 @@ export async function cliListModels(p: ProviderRecord): Promise<ModelInfo[]> {
   const bin = resolveBin(p.baseUrl);
   if (!bin) throw new Error(`\`${p.baseUrl}\` is not installed or not on PATH. Install it with: ${d.install}`);
   if (d.auth) {
-    const a = await d.auth(bin);
+    const a = await d.auth(bin, loginEnv(p.kind, p.options?.claudeProfile));
     if (a.ok === false) throw new Error(`${a.detail}. Sign in with: ${d.loginHint}`);
   }
   if (d.listModels) {
@@ -594,8 +600,8 @@ async function cliStreamOnce(p: ProviderRecord, o: StreamOptions): Promise<Strea
         ? `MCP tools from the configured servers are available to you directly: call them yourself when they help. NeuroSploit tools named in your instructions (run_media_pipeline, generate_image, web_fetch, ...) are the ${d.mcpToolName('neurosploit', '*')} tools.`
         : 'NeuroSploit tools named in your instructions (run_media_pipeline, generate_image, web_fetch, ...) are real tools of the MCP server "neurosploit" that you have in this session: call them yourself, they are already approved. Never say they are unavailable without calling them first.'
       : '',
-    userSettings && !full ? 'Your skills from ~/.claude/skills are available through the Skill tool. You cannot run shell commands here: when a skill says to run a script with Bash, use the run_media_pipeline tool instead if it is offered.' : '',
-    userSettings && full ? 'Your skills from ~/.claude/skills are available through the Skill tool, and you can run the scripts they mention yourself.' : '',
+    userSettings && !full ? 'Your installed Claude Code skills are available through the Skill tool. You cannot run shell commands here: when a skill says to run a script with Bash, use the run_media_pipeline tool instead if it is offered.' : '',
+    userSettings && full ? 'Your installed Claude Code skills are available through the Skill tool, and you can run the scripts they mention yourself.' : '',
   ].filter(Boolean).join('\n');
   const system = [o.system, note, o.tools?.length ? toolProtocol(o.tools) : ''].filter(Boolean).join('\n\n');
   const transcript = renderTranscript(o.messages);
@@ -617,11 +623,12 @@ async function cliStreamOnce(p: ProviderRecord, o: StreamOptions): Promise<Strea
 }
 
 async function spawnAndParse(p: ProviderRecord, o: StreamOptions, d: Driver, argv0: string, extra: string[], built: Built, system: string, prompt: string): Promise<StreamResult> {
+  const login = loginEnv(p.kind, p.options?.claudeProfile);
   const native = !!o.nativeFiles && !!d.nativeFiles;
   const unlocked = !!o.fullAccess && FULL_ACCESS_KINDS.has(p.kind);
 
   const cwd = o.cwd && fs.existsSync(o.cwd) ? o.cwd : WORKDIR;
-  const child = spawn(argv0, [...extra, ...built.args], { cwd, env: { ...childEnv(cwd), ...(typeof d.env === 'function' ? d.env(native, unlocked, o.mcp?.config?.mcpServers) : d.env), ...(built.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(argv0, [...extra, ...built.args], { cwd, env: { ...childEnv(cwd), ...login, ...(typeof d.env === 'function' ? d.env(native, unlocked, o.mcp?.config?.mcpServers) : d.env), ...(built.env || {}) }, stdio: ['pipe', 'pipe', 'pipe'] });
   let full = '';
   let shown = 0;
   let usage: Usage | null = null;
