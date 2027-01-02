@@ -118,8 +118,9 @@ examples/scopes/rockstargames.yaml
 # repository: the v4.4.0 CLI walkthrough, the integrations write-up and the
 # competitor comparison. Deliberately untracked — see RELEASE.md for history.
 /TUTORIAL.md
-/TUTORIAL-INTEGRATION.md
 /BENCHMARK.md
 /STAGING-upgrades.md
 /docs/*.md
 /bench/
+/RELEASE.md
+examples/scopes/nasa.yaml

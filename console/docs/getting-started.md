@@ -84,7 +84,7 @@ Without it the toolbox can still run, but only connect scans.
 No console, no Docker — just the engine:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.3/install-cli.sh | sh
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.2/install-cli.sh | sh
 ```
 
 It verifies the download against the release's `SHA256SUMS` and refuses a binary whose hash does not

@@ -56,23 +56,10 @@ jobs:
             echo "$TAG already exists — leaving it alone."
             exit 0
           fi
-          # Notes come from RELEASE.md when it has a section for this version, so what a release says
-          # is reviewed in a pull request like everything else. Failing that, the commit list.
-          # `$2 ==` and not a prefix test: `## v5.0.1` must not match a v5.0.10 heading.
-          SECTION='$1 == "##" && ($2 == tag || $2 == bare)'
-          NOTES=()
-          if [ -f RELEASE.md ] && awk -v tag="$TAG" -v bare="${TAG#v}" "$SECTION"' { found = 1 } END { exit !found }' RELEASE.md; then
-            awk -v tag="$TAG" -v bare="${TAG#v}" "$SECTION"' { on = 1; next }
-              on && /^## / { exit }
-              on { print }
-            ' RELEASE.md > notes.md
-            echo "--- notes from RELEASE.md ---"
-            cat notes.md
-            NOTES=(--notes-file notes.md)
-          else
-            echo "No RELEASE.md section for $TAG — using the generated commit list."
-            NOTES=(--generate-notes)
-          fi
+          # Release notes are written by hand: create the release first, with its notes, and this
+          # job leaves it alone. Reached without one — a tag pushed on its own — it falls back to
+          # the generated commit list so the assets still have somewhere to go.
+          NOTES=(--generate-notes)
           # A tag with a suffix (v5.1.0-rc1) is a pre-release and must not become Latest.
           case "$TAG" in
             *-*) FLAG=--prerelease ;;

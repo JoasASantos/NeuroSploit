@@ -52,7 +52,7 @@ and take only the memory store from here with `docker compose up -d postgres`.
 minute ago, while a tag is a fixed thing you can read first.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.3/install-cli.sh | sh
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.2/install-cli.sh | sh
 ```
 
 It verifies what it downloads against the release's `SHA256SUMS`, and a binary whose hash does not
@@ -60,7 +60,7 @@ match is deleted rather than installed. Assets carry build provenance, so you ca
 trusting the download at all:
 
 ```bash
-gh attestation verify neurosploit-v5.0.3-linux-x64.tar.gz --repo JoasASantos/NeuroSploit
+gh attestation verify neurosploit-v5.0.2-linux-x64.tar.gz --repo JoasASantos/NeuroSploit
 ```
 
 ## Three checks, every time

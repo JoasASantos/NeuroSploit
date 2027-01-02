@@ -1,7 +1,7 @@
 {
   "name": "neurosploit",
   "private": true,
-  "version": "5.0.3",
+  "version": "5.0.2",
   "license": "AGPL-3.0-only",
   "workspaces": [
     "server",
