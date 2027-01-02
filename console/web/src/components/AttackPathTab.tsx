@@ -14,7 +14,7 @@ import clsx from 'clsx';
 import { ArrowRight, GitBranch, Lightbulb, Network } from 'lucide-react';
 import { api } from '@/lib/api';
 import { keepIfSame } from '@/lib/poll';
-import { AttackGraph } from './AttackGraph';
+import { AttackGraph, graphHeight } from './AttackGraph';
 import { SeverityChip } from './FindingsTab';
 import { Modal } from './ui';
 
@@ -140,7 +140,7 @@ function Pivots({ engagementId, live }: { engagementId: string; live: boolean })
       api
         .get<{ pivots: Pivot[] }>(`/offensive/engagements/${engagementId}/pivots`)
         .then((x) => !stop && setList(x.pivots))
-        .catch(() => !stop && setList([]));
+        .catch(() => !stop && setList((cur) => cur ?? []));
     load();
     if (!live) return () => void (stop = true);
     const t = setInterval(load, 5000);
@@ -243,7 +243,14 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
     let stop = false;
     const load = () =>
       api.get<Data>(`/offensive/engagements/${engagementId}/attack-graph`)
-        .then((x) => !stop && setD((cur) => keepIfSame(cur, x)))
+        .then((x) => {
+          if (stop) return;
+          // A read that worked clears the last failure. Without this, one bad poll during a live run
+          // — the server restarting, a dropped request — pinned "No attack path yet" to the tab for
+          // the rest of the run, while every poll after it was coming back with the path.
+          setError('');
+          setD((cur) => keepIfSame(cur, x));
+        })
         .catch((e) => !stop && setError(String(e.message || e)));
     load();
     if (!live) return () => { stop = true; };
@@ -348,7 +355,7 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
           <p className="text-[11.5px] text-ink-400 leading-snug max-w-2xl">
             Every thing a step reached, and every step between them. Drag a node; hold ctrl and scroll, or use the buttons, to zoom.
           </p>
-          <AttackGraph things={onPath} steps={d.steps} findings={d.findings} height={Math.max(420, Math.min(620, 180 + onPath.length * 80))} />
+          <AttackGraph things={onPath} steps={d.steps} findings={d.findings} height={graphHeight(onPath, d.steps)} />
         </section>
       )}
 
@@ -418,7 +425,7 @@ export function AttackPathTab({ engagementId, live }: { engagementId: string; li
                     </span>
                     <span dir="ltr" className="truncate font-mono text-[11px] text-ink-400">{g.finding.target}</span>
                   </div>
-                  <AttackGraph things={d.nodes.filter((n) => ids.has(n.id))} steps={g.steps} findings={[g.finding]} height={360} />
+                  <AttackGraph things={d.nodes.filter((n) => ids.has(n.id))} steps={g.steps} findings={[g.finding]} height={graphHeight(d.nodes.filter((n) => ids.has(n.id)), g.steps)} />
                   <div className="space-y-1.5">
                     {g.steps.map((x) => (
                       <StepRow key={x.id} s={x} names={names} />

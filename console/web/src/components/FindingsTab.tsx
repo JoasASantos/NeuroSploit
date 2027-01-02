@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowRight, Check, ChevronRight, ShieldQuestion, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, ChevronRight, ShieldOff, ShieldQuestion, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { keepIfSame } from '@/lib/poll';
 import { Button, toast } from '@/components/ui';
@@ -98,15 +98,26 @@ function Part({ label, hint, copy, children }: { label: string; hint?: string; c
 export function FindingCard({ f, onChange }: { f: Finding; onChange: () => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState('');
+  /*
+   * The reason is written here, under the finding, rather than in a `window.prompt`.
+   *
+   * A prompt covers the page while you answer it, and the page is the evidence you are judging —
+   * you were being asked why this is not real with the exchange hidden behind the dialog. It is
+   * also the browser's own box: unstyled, untranslatable, and in an embedded view (the desktop
+   * app's preview pane, a kiosk) it does not open at all, so Discard silently did nothing.
+   */
+  const [why, setWhy] = useState<string | null>(null);
 
-  const act = (what: 'confirm' | 'drop') => {
+  const act = (what: 'confirm' | 'drop', reason = '') => {
     // Dropping keeps the row and the reason: "we looked at this and it was not real" is part of the
     // work, and the next run should not spend its budget finding it again.
-    const why = what === 'drop' ? window.prompt('Why is this not a finding? It stays on the record with the reason.') : null;
-    if (what === 'drop' && !why?.trim()) return;
+    if (what === 'drop' && !reason.trim()) return;
     setBusy(what);
-    api.post(`/offensive/findings/${f.id}/${what}`, what === 'drop' ? { why } : {})
-      .then(() => onChange())
+    api.post(`/offensive/findings/${f.id}/${what}`, what === 'drop' ? { why: reason.trim() } : {})
+      .then(() => {
+        setWhy(null);
+        onChange();
+      })
       .catch((e) => toast(String(e.message || e), 'error'))
       .finally(() => setBusy(''));
   };
@@ -190,11 +201,43 @@ export function FindingCard({ f, onChange }: { f: Finding; onChange: () => void 
               >
                 {busy === 'confirm' ? 'Validating…' : 'Validate'}
               </Button>
-              {f.status === 'candidate' && (
-                <Button size="sm" variant="ghost" icon={<X className="size-3" />} disabled={!!busy} onClick={() => act('drop')}>
-                  {busy === 'drop' ? 'Discarding…' : 'Discard'}
+              {f.status === 'candidate' && why === null && (
+                <Button size="sm" variant="ghost" icon={<X className="size-3" />} disabled={!!busy} onClick={() => setWhy('')}>
+                  Discard
                 </Button>
               )}
+            </div>
+          )}
+          {why !== null && (
+            <div className="space-y-2 rounded-lg border border-edge/[0.08] bg-ink-900/50 p-2.5">
+              <label className="block text-[11.5px] text-ink-300" htmlFor={`why-${f.id}`}>
+                Why is this not a finding? It stays on the record with the reason.
+              </label>
+              <textarea
+                id={`why-${f.id}`}
+                autoFocus
+                rows={2}
+                className="field w-full text-[12px]"
+                placeholder="e.g. the parameter is reflected but never rendered as HTML"
+                value={why}
+                onChange={(e) => setWhy(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setWhy(null);
+                  // Enter submits; a reason is a sentence, not a document, and Shift+Enter still breaks a line.
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    act('drop', why);
+                  }
+                }}
+              />
+              <div className="flex items-center gap-2">
+                <Button size="sm" icon={<X className="size-3" />} disabled={!!busy || !why.trim()} onClick={() => act('drop', why)}>
+                  {busy === 'drop' ? 'Discarding…' : 'Discard it'}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setWhy(null)}>
+                  Cancel
+                </Button>
+              </div>
             </div>
           )}
         </div>
@@ -221,29 +264,48 @@ function Group({ title, hint, icon: Icon, tone, list, onChange }: { title: strin
   );
 }
 
+export interface RunFindings {
+  findings: Finding[];
+  tally: Tally;
+  /** Whether this space still asks for proof; with the rules off nothing ever reaches `confirmed`. */
+  proof: boolean;
+}
+
 /**
- * The tally, polled while the run is going, for the badge on the tab.
+ * This run's findings, read once for both the badge on the tab and the list inside it.
  *
- * The tab itself only exists while you are looking at it, so the count has to be fetched by whoever
- * draws the tab strip. Without this you had to keep opening Findings to see whether anything had
- * turned up — on a run that takes an hour, that is the difference between watching the work and
- * waiting for it.
+ * The tab strip needs the count whether or not anyone has opened Findings — on a run that takes an
+ * hour, that is the difference between watching the work and waiting for it. The tab needs the same
+ * numbers. They were two polls of the same endpoint living in two components, and after you pressed
+ * Validate only the open list was read again: the badge went on saying two candidates while the list
+ * below it showed one. One read, one `reload`, and they cannot disagree.
  */
-export function useFindingCount(runId: string | null, live: boolean): Tally | null {
-  const [tally, setTally] = useState<Tally | null>(null);
+export function useRunFindings(runId: string | null, live: boolean) {
+  const [data, setData] = useState<RunFindings | null>(null);
+  const [error, setError] = useState('');
+
+  /** Read the list again. Used by the poll, and after you validate or discard something. */
+  const reload = useCallback(() => {
+    if (!runId) return;
+    api.get<RunFindings>(`/offensive/runs/${runId}/findings`)
+      .then((x) => {
+        // A read that worked clears the last failure. Without this one bad poll — a restart, a
+        // hiccup — left the error on screen for good, while every poll after it quietly succeeded.
+        setError('');
+        setData((cur) => keepIfSame(cur, x));
+      })
+      .catch((e) => setError(String(e.message || e)));
+  }, [runId]);
+
   useEffect(() => {
     if (!runId) return;
-    let stop = false;
-    const load = () =>
-      api.get<{ tally: Tally }>(`/offensive/runs/${runId}/findings`)
-        .then((d) => !stop && setTally((cur) => keepIfSame(cur, d.tally)))
-        .catch(() => {/* a run with nothing yet 404s; the badge simply stays away */});
-    load();
-    if (!live) return () => { stop = true; };
-    const t = setInterval(load, 4000);
-    return () => { stop = true; clearInterval(t); };
-  }, [runId, live]);
-  return tally;
+    reload();
+    if (!live) return;
+    const t = setInterval(reload, 4000);
+    return () => clearInterval(t);
+  }, [runId, live, reload]);
+
+  return { data, error, reload };
 }
 
 /**
@@ -270,31 +332,26 @@ export function FindingsBadge({ tally }: { tally: Tally }) {
   );
 }
 
-export function FindingsTab({ runId, live, engagementId }: { runId: string | null; live: boolean; engagementId?: string }) {
-  const [data, setData] = useState<{ findings: Finding[]; tally: Tally } | null>(null);
-  const [error, setError] = useState('');
-
-  /** Read the list again. Used by the poll, and after you validate or discard something. */
-  const reload = useCallback(() => {
-    if (!runId) return;
-    api.get<{ findings: Finding[]; tally: Tally }>(`/offensive/runs/${runId}/findings`)
-      .then((x) => setData((cur) => keepIfSame(cur, x)))
-      .catch((e) => setError(String(e.message || e)));
-  }, [runId]);
-
-  useEffect(() => {
-    if (!runId) return;
-    reload();
-    if (!live) return;
-    const t = setInterval(reload, 4000);
-    return () => clearInterval(t);
-  }, [runId, live, reload]);
-
+export function FindingsTab({
+  runId,
+  engagementId,
+  data,
+  error,
+  reload,
+}: {
+  runId: string | null;
+  engagementId?: string;
+  data: RunFindings | null;
+  error: string;
+  reload: () => void;
+}) {
   if (!runId) return <div className="h-full grid place-items-center text-[13px] text-ink-400">No run selected</div>;
   if (error) return <div className="p-4 text-[13px] text-bad">{error}</div>;
   if (!data) return <div className="p-4 text-[13px] text-ink-400">Loading…</div>;
 
   const { findings, tally } = data;
+  // With the rules off nothing ever reaches `confirmed`, so the words around the list change with them.
+  const proof = data.proof !== false;
   if (!findings.length)
     return (
       <div className="h-full grid place-items-center px-8">
@@ -309,14 +366,36 @@ export function FindingsTab({ runId, live, engagementId }: { runId: string | nul
 
   return (
     <div className="p-4 space-y-6 max-w-3xl">
+      {/*
+        * Said here too, not only on the Findings page.
+        *
+        * This tab is where a run's work is read while it is still fresh, and with the rules off it is
+        * the one place that can mislead: the Confirmed group stays empty whatever the agents found, and
+        * that reads as "nothing serious" rather than "nothing was re-proved".
+        */}
+      {!proof && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-warn/25 bg-warn/[0.06] px-3.5 py-3">
+          <ShieldOff className="size-4 text-warn shrink-0 mt-px" />
+          <p className="text-[12px] leading-relaxed text-ink-300">
+            <span className="text-warn">The proof rules are off.</span>{' '}
+            Nothing re-proves a finding in this run: no second agent, no independent re-prove, no skeptic. Everything
+            below stays waiting on you until you validate or discard it yourself, and a report generated now prints
+            these as reported rather than as proved.{' '}
+            <Link to="/settings" className="text-acc-300 hover:underline">Settings → Proof</Link> turns them back on.
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         {SEV.filter((s) => tally.bySeverity[s]).map((s) => (
           <span key={s} className={clsx('rounded-sm border px-2 py-0.5 font-mono text-[11px] tabular-nums', sevClass[s])}>
             {tally.bySeverity[s]} {s}
           </span>
         ))}
-        {!tally.confirmed && <span className="text-[11.5px] text-ink-400">Nothing confirmed yet.</span>}
-        {tally.candidates > 0 && <span className="text-[11px] text-ink-400 font-mono">· {tally.candidates} waiting on you</span>}
+        {/* With the rules off this is not news, it is the setting — the banner above already said it. */}
+        {proof && !tally.confirmed && <span className="text-[11.5px] text-ink-400">Nothing confirmed yet.</span>}
+        {tally.candidates > 0 && (
+          <span className="font-mono text-[11px] text-ink-400">· {tally.candidates} {proof ? 'waiting on you' : 'unproved'}</span>
+        )}
         {/*
           * This tab is one run. The page is the target: the same missing header found three times in
           * three weeks is one fact, and you only see that across runs.
@@ -338,8 +417,12 @@ export function FindingsTab({ runId, live, engagementId }: { runId: string | nul
         onChange={reload}
       />
       <Group
-        title="Candidates"
-        hint="Reported, waiting on you. Open one, read the exchange, and validate it or discard it with the reason. Until you do it is not a finding and does not belong in a client's report as one."
+        title={proof ? 'Candidates' : 'Unproved'}
+        hint={
+          proof
+            ? "Reported, waiting on you. Open one, read the exchange, and validate it or discard it with the reason. Until you do it is not a finding and does not belong in a client's report as one."
+            : "Everything the run reported. Nothing here was re-proved, so each is an agent's word: open one, read the exchange, and validate it or discard it with the reason."
+        }
         icon={ShieldQuestion}
         tone="text-warn"
         list={findings.filter((f) => f.status === 'candidate')}

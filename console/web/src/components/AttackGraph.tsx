@@ -40,35 +40,12 @@ import {
   X,
 } from 'lucide-react';
 
-export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
+import { graphHeight, layout, type GraphFinding, type GraphStep, type GraphThing, type Severity } from '@/lib/attack-layout';
 
-export interface GraphStep {
-  id: string;
-  findingId?: string | null;
-  src: string;
-  dst: string;
-  technique: string;
-  title: string;
-  severity: Severity;
-  proven: boolean;
-  evidence: string;
-}
-
-export interface GraphThing {
-  id: string;
-  kind: string;
-  key: string;
-  label: string;
-}
-
-export interface GraphFinding {
-  id: string;
-  target: string;
-  title?: string;
-  severity?: Severity;
-  status?: 'candidate' | 'confirmed' | 'dropped';
-  technique?: string;
-}
+// The arithmetic lives in lib/attack-layout.ts, where it can be checked without a browser; it is
+// re-exported here so callers keep importing the graph and its measurements from one place.
+export { graphHeight, layout };
+export type { GraphFinding, GraphStep, GraphThing, Severity };
 
 const SEV_COLOR: Record<Severity, string> = {
   critical: '#f0504a',
@@ -192,47 +169,6 @@ function ThingNode({ data }: { data: any }) {
 }
 
 const nodeTypes = { thing: ThingNode };
-
-/**
- * Lay the things out in columns by how far they are from an entry point.
- *
- * Depth, not a force simulation: an attack path is read left to right, and a picture that settles
- * somewhere different on every load is one nobody can point at in a meeting. A cycle keeps the depth
- * it was first reached at, so it cannot push anything infinitely right.
- */
-function layout(things: GraphThing[], steps: GraphStep[]): Map<string, { x: number; y: number }> {
-  const targets = new Set(steps.map((s) => s.dst));
-  const entries = things.filter((t) => !targets.has(t.id)).map((t) => t.id);
-  const depth = new Map<string, number>();
-  const queue = entries.length ? [...entries] : things.slice(0, 1).map((t) => t.id);
-  for (const id of queue) depth.set(id, 0);
-
-  for (let i = 0; i < queue.length; i++) {
-    const id = queue[i];
-    const d = depth.get(id)!;
-    for (const s of steps.filter((x) => x.src === id)) {
-      if (depth.has(s.dst)) continue;
-      depth.set(s.dst, d + 1);
-      queue.push(s.dst);
-    }
-  }
-  // Anything no step reaches still belongs on the canvas: it was observed.
-  for (const t of things) if (!depth.has(t.id)) depth.set(t.id, 0);
-
-  const byDepth = new Map<number, string[]>();
-  for (const t of things) {
-    const d = depth.get(t.id)!;
-    (byDepth.get(d) ?? byDepth.set(d, []).get(d)!).push(t.id);
-  }
-
-  const pos = new Map<string, { x: number; y: number }>();
-  for (const [d, ids] of byDepth) {
-    // Centred per column, so a single entry point sits opposite the fan it opens rather than at the top.
-    const span = (ids.length - 1) * 132;
-    ids.forEach((id, i) => pos.set(id, { x: d * 290, y: i * 132 - span / 2 }));
-  }
-  return pos;
-}
 
 /**
  * Everything known about one thing, beside the picture.

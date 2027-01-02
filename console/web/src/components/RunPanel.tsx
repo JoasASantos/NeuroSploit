@@ -14,7 +14,7 @@ import type { Graph, GraphNode, NodeRunState, RunState } from '@/lib/types';
 import { NODE_META } from '@/canvas/meta';
 import { BrowserPreview } from './BrowserPreview';
 import { FilesTab } from './FilesTab';
-import { FindingsBadge, FindingsTab, useFindingCount } from './FindingsTab';
+import { FindingsBadge, FindingsTab, useRunFindings } from './FindingsTab';
 import { AttackPathTab } from './AttackPathTab';
 import { ToolCalls } from './ToolCalls';
 import { DeliveryTab } from './Contract';
@@ -134,12 +134,18 @@ export function RunPanel({
   const engagementId: string =
     (graph?.nodes.find((n) => n.type === 'trigger')?.data?.engagementId as string) || `eng_run_${runId}`;
   const running = !!run && ['running', 'waiting'].includes(run.status);
-  // Polled while the run goes, so a vulnerability shows up on the tab the moment a step reports it.
-  const findings = useFindingCount(runId, running);
+  /*
+   * Read here rather than inside the tab, so the badge and the list are the same numbers.
+   *
+   * Polled while the run goes, so a vulnerability shows up on the tab the moment a step reports it;
+   * and re-read by the tab itself after you validate or discard one, which is the case the badge
+   * used to miss.
+   */
+  const findings = useRunFindings(runId, running);
 
   const tabs: { key: RunTab; label: string; icon: any; hidden?: boolean; badge?: ReactNode }[] = [
     { key: 'output', label: 'Output', icon: FileText },
-    { key: 'findings', label: 'Findings', icon: ShieldAlert, badge: findings ? <FindingsBadge tally={findings} /> : null },
+    { key: 'findings', label: 'Findings', icon: ShieldAlert, badge: findings.data ? <FindingsBadge tally={findings.data.tally} /> : null },
     { key: 'attack', label: 'Attack path', icon: Route },
     { key: 'delivery', label: 'Delivery', icon: ListChecks, hidden: !run?.contract?.length, badge: run?.contract?.length ? <DeliveryBadge items={run.contract} /> : null },
     { key: 'preview', label: 'Preview', icon: Globe, hidden: !hasPreview, badge: live.streaming ? <span className="size-1.5 rounded-full bg-acc-400 animate-pulse" /> : null },
@@ -198,7 +204,7 @@ export function RunPanel({
         ) : tab === 'output' ? (
           <OutputTab run={run} graph={graph} runId={runId} />
         ) : tab === 'findings' ? (
-          <FindingsTab runId={runId} live={running} engagementId={engagementId} />
+          <FindingsTab runId={runId} engagementId={engagementId} data={findings.data} error={findings.error} reload={findings.reload} />
         ) : tab === 'attack' ? (
           <AttackPathTab engagementId={engagementId} live={running} />
         ) : tab === 'delivery' ? (
