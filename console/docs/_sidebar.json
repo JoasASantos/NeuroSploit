@@ -17,6 +17,10 @@
       {
         "file": "keys-and-budgets.md",
         "title": "API keys and budgets"
+      },
+      {
+        "title": "Local and offline models",
+        "file": "local-models.md"
       }
     ]
   },
