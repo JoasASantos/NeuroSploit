@@ -10,6 +10,24 @@ warn(){ printf '\033[33m[!]\033[0m %s\n' "$*"; }
 die(){  printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 rand(){ head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24; }
 
+# ── Which toolbox ──────────────────────────────────────────────────────
+# Default: the console on the Kali image, tools on PATH inside the container.
+# --light: no toolbox. Right when the offensive terminal is not what you want from
+# this install; if you are already on your own Kali, run the console on it directly
+# instead (console/: npm install && npm run build && npm start) and use only
+# `docker compose up -d postgres` from here.
+LIGHT=""
+for arg in "$@"; do
+  case "$arg" in
+    --light) LIGHT=1 ;;
+    -h|--help)
+      printf 'Usage: ./install.sh [--light]\n\n'
+      printf '  --light   build the console without the Kali toolbox (no nmap, sqlmap, metasploit)\n'
+      exit 0 ;;
+  esac
+done
+
+
 # ── Environment setup ──────────────────────────────────────────────────
 if [ ! -f .env ]; then
   info "Creating .env from template..."
@@ -31,6 +49,12 @@ set_env(){
   chmod --reference=.env "$tmp" 2>/dev/null || true
   mv "$tmp" .env
 }
+
+# The memory graph and attack path live in PostgreSQL so they outlive the container.
+if ! grep -q '^POSTGRES_PASSWORD=[^[:space:]]' .env 2>/dev/null; then
+  set_env POSTGRES_PASSWORD "$(rand)"
+  ok "POSTGRES_PASSWORD generated"
+fi
 
 # Generate secrets if not set. NEUROSPLOIT_SECRET is what the console derives its
 # encryption key from; change it later and the provider keys already stored with it
@@ -76,17 +100,25 @@ ok "Docker Compose: $COMPOSE_CMD"
 # ── Build ──────────────────────────────────────────────────────────────
 # Order is load-bearing: the console image is FROM neurosploit-kali:local, so
 # the toolbox has to exist before the second build can resolve its base.
-info "Building the Kali toolbox image (first run pulls ~2GB, takes a while)..."
-$COMPOSE_CMD --profile build-only build kali-base
+if [ -n "$LIGHT" ]; then
+  set_env NS_BASE "node:26-slim"
+  warn "--light: building without the toolbox. The offensive terminal will have nothing to run."
+  info "Building the console..."
+  NS_BASE="node:26-slim" $COMPOSE_CMD build neurosploit
+else
+  set_env NS_BASE "neurosploit-kali:local"
+  info "Building the Kali toolbox image (first run pulls ~2GB and needs ~8GB free, takes a while)..."
+  $COMPOSE_CMD --profile build-only build kali-base
 
-info "Building the console on top of it..."
-$COMPOSE_CMD build neurosploit
+  info "Building the console on top of it..."
+  $COMPOSE_CMD build neurosploit
+fi
 
 ok "Images built"
 
 # ── Start ──────────────────────────────────────────────────────────────
-info "Starting the console..."
-$COMPOSE_CMD up -d neurosploit
+info "Starting PostgreSQL and the console..."
+$COMPOSE_CMD up -d postgres neurosploit
 
 info "Waiting for the console..."
 PORT="$(grep -E '^NS_PORT=' .env 2>/dev/null | cut -d= -f2)"
@@ -103,11 +135,15 @@ done
 [ -n "$READY" ] || warn "The console did not answer on port $PORT within 60s. Check: $COMPOSE_CMD logs neurosploit"
 
 echo ""
-ok "NeuroSploit is running — console, harness and toolbox in one Kali container."
+if [ -n "$LIGHT" ]; then
+  ok "NeuroSploit is running — console and engine, without the toolbox."
+else
+  ok "NeuroSploit is running — console, engine and toolbox in one Kali container."
+fi
 echo ""
 printf '\033[1;36m  Web console: \033[1;37mhttp://localhost:%s\033[0m\n' "$PORT"
 printf '\033[1;36m  Login:       \033[1;37madmin@neurosploit.local / (shown above, or in .env)\033[0m\n'
-printf '\033[1;36m  Data:        \033[1;37mSQLite in the neurosploit-data volume (/data)\033[0m\n'
+printf '\033[1;36m  Data:        \033[1;37mneurosploit-data volume; memory graph in PostgreSQL (pgdata)\033[0m\n'
 echo ""
 printf '\033[0;33m  Commands:\033[0m\n'
 printf '    docker compose logs -f neurosploit   # watch logs\n'

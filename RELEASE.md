@@ -36,14 +36,33 @@ What the move needed, in detail:
   and the project sandbox can still start a sibling container.
 - **`NET_RAW` and `NET_ADMIN`.** Without them `nmap -sS/-sU/-O` and `masscan` cannot work,
   whatever the toolbox has installed — capabilities, not the uid, are what decide this.
+- **`./install.sh --help` no longer writes anything.** It generated the secrets and printed a
+  password before it read its arguments.
 
-### PostgreSQL is gone
+### PostgreSQL holds the memory graph, on the variable the console actually reads
 
-Nothing read it. The console keeps everything in SQLite under `/data`, and the six `NS_PG_*`
-variables, the `pgdata` volume and the `db/schema.sql` init mount were only ever consumed by
-the deleted `web/server.js`. The service, the `pg_isready` wait and the generated
-`POSTGRES_PASSWORD` are removed. `NS_JWT_SECRET` and `NS_DEFAULT_USER` went with them; the
-console uses `NEUROSPLOIT_SECRET` and `NEUROSPLOIT_ADMIN_EMAIL` / `NEUROSPLOIT_ADMIN_PASSWORD`.
+The old compose passed six `NS_PG_*` variables that only `web/server.js` ever read, so the
+database it started was, for the v5 console, decoration. The console does speak PostgreSQL —
+`offensive/store.ts` opens a `pg.Pool` when `NEUROSPLOIT_PG_URL` or `DATABASE_URL` is set, and
+keeps the memory graph and the attack path there instead of SQLite, so they survive a console
+rebuilt from scratch. The service is back, wired to that variable. Unset it and the graph falls
+back to SQLite in `/data`; everything else — accounts, runs, uploads, the encryption key — was
+always SQLite and still is.
+
+`NS_JWT_SECRET` and `NS_DEFAULT_USER` belonged to the old tier and are gone: the console uses
+`NEUROSPLOIT_SECRET` and `NEUROSPLOIT_ADMIN_EMAIL` / `NEUROSPLOIT_ADMIN_PASSWORD`.
+
+### The toolbox is a build argument
+
+`BASE` picks what the console sits on. The default, `neurosploit-kali:local`, is the image above.
+`./install.sh --light` sets `node:26-slim` instead: a much smaller console with no toolbox, where
+the offensive terminal has nothing to run — `run_tool` executes on the machine the console is on,
+and there is no code path that sends a command into a separate toolbox container.
+
+Which is also the answer for anyone already working on their own Kali: do not use this image at
+all. Run the console on that machine (`npm install && npm run build && npm start` in `console/`)
+so the terminal uses the toolbox you already have, and take only the memory store from here with
+`docker compose up -d postgres`.
 
 ### The update button worked on a folder that does not exist
 
@@ -88,7 +107,10 @@ patterns are now recursive and `console/data/` is excluded by name.
   integrations guide, the competitor comparison and the root design notes. `console/docs`,
   35 pages, is the documentation.
 
-Install is now `./install.sh` for the console, or `install-cli.sh` for the engine alone.
+Security contact in `SECURITY.md` is now `joas.santos@redteamleaders.com`.
+
+Install is now `./install.sh` for the console, `./install.sh --light` without the toolbox, or
+`install-cli.sh` for the engine alone.
 
 ## v5.0.1 — a run that is working no longer looks like a run that is stuck
 

@@ -2,15 +2,22 @@
 # Usage: ./install.sh    (generates .env, builds in order, starts it)
 #
 # Services:
+#   postgres    — the memory graph and attack path, so they survive a rebuilt console
 #   kali-base   — the pentest toolbox image; builds only, never runs
-#   neurosploit — the console, the engine and the toolbox, in one container
+#   neurosploit — the console, the engine and (by default) the toolbox, in one container
 #
 # neurosploit is FROM neurosploit-kali:local, a local tag. `docker compose build`
 # alone does not honour that order, which is why install.sh builds the two in turn
 # and why kali-base sits behind a profile instead of being a dependency.
 #
-# Everything NeuroSploit keeps — the SQLite database, the encryption key, uploads,
+# Everything NeuroSploit keeps — the console database, the encryption key, uploads,
 # project memory, the subscription CLI sign-ins — lives in the neurosploit-data volume.
+# The offensive memory graph goes to PostgreSQL instead, so it outlives the container.
+#
+# Already working on your own Kali? Then this image is not for you: run the console
+# straight on that machine (npm install && npm run build && npm start in console/) so
+# the offensive terminal uses your real toolbox, and bring up only the memory store:
+#   docker compose up -d postgres
 
 x-logging: &default-logging
   driver: json-file
@@ -19,6 +26,26 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-neurosploit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-neurosploit}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-neurosploit} -d ${POSTGRES_DB:-neurosploit}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      # Loopback only. The console reaches it over the compose network, not this.
+      - "127.0.0.1:${NS_PG_PORT:-5432}:5432"
+    logging: *default-logging
+    restart: unless-stopped
+
   # The toolbox image. Built, never started — neurosploit derives from it, and a run
   # that asks for an isolated sandbox starts it directly.
   kali-base:
@@ -34,7 +61,13 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # neurosploit-kali:local for the toolbox, node:26-slim for a console without it.
+        BASE: ${NS_BASE:-neurosploit-kali:local}
     image: neurosploit:local
+    depends_on:
+      postgres:
+        condition: service_healthy
     # tini is the entrypoint, so PID 1 reaps the PTY helpers the Terminal tab spawns.
     init: false
     environment:
@@ -48,6 +81,9 @@ services:
       NEUROSPLOIT_ALLOW_SIGNUP: ${NEUROSPLOIT_ALLOW_SIGNUP:-}
       NEUROSPLOIT_DISABLE_SIGNUP: ${NEUROSPLOIT_DISABLE_SIGNUP:-}
       TZ: ${TZ:-UTC} # schedules use this time zone
+      # The offensive memory graph and attack path. Unset, they fall back to SQLite
+      # in /data; set, they go to PostgreSQL (console/server/src/offensive/store.ts).
+      NEUROSPLOIT_PG_URL: postgres://${POSTGRES_USER:-neurosploit}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-neurosploit}
       # LLM providers. Read by the Rust engine (crates/harness/src/models.rs) as well
       # as the console, so an exported key works for both.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -85,3 +121,4 @@ services:
 
 volumes:
   neurosploit-data:
+  pgdata:

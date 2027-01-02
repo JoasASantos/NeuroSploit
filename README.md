@@ -41,7 +41,12 @@ git clone https://github.com/JoasASantos/NeuroSploit.git && cd NeuroSploit && ./
 It writes a `.env` with generated secrets, builds the toolbox image and then the console on top of it,
 and prints the first account and the address. The first build pulls Kali and takes a while; after that
 `docker compose up -d` is enough. Everything it keeps — database, encryption key, uploads, project
-memory — lives in the `neurosploit-data` volume.
+memory — lives in the `neurosploit-data` volume, and the memory graph in PostgreSQL beside it.
+
+`./install.sh --light` builds without the toolbox, for a console you are not pointing at anything.
+And if you are already working on your own Kali, skip the image: run the console on that machine
+(`cd console && npm install && npm run build && npm start`) so the terminal uses the tools you have,
+and take only the memory store from here with `docker compose up -d postgres`.
 
 **The CLI alone.** Pin the tag: this pipes a script into a shell, and `main` is whatever was pushed a
 minute ago, while a tag is a fixed thing you can read first.

@@ -14,6 +14,11 @@
 #   docker build -t neurosploit:local -f Dockerfile .
 
 ARG NODE_VERSION=26
+# Which toolbox the console sits on.
+#   neurosploit-kali:local  the full toolbox, nmap/sqlmap/metasploit on PATH (default)
+#   node:26-slim            no toolbox: the offensive terminal has nothing to run
+# Build the light one with:  docker build --build-arg BASE=node:26-slim -t neurosploit:local .
+ARG BASE=neurosploit-kali:local
 
 # ── the web app ─────────────────────────────────────────────────────────
 # Built on the stock Node image. The whole console tree has to be here, not just
@@ -41,25 +46,29 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && strip target/release/neurosploit \
     && cp target/release/neurosploit /out-neurosploit
 
-# ── runtime: the toolbox, plus Node and the console ─────────────────────
-FROM neurosploit-kali:local
+# ── runtime: the chosen base, plus Node and the console ─────────────────
+# One stage for both bases. Every step below is either additive on Kali or a
+# no-op on node:26-slim, so the two images differ only by what the base brought.
+FROM ${BASE}
 USER root
 
 # Node comes from the official image rather than apt: the console runs TypeScript
 # without a build step and opens its database through node:sqlite, and Kali's nodejs
-# is both unpinned and a de-bundled build that may omit the sqlite built-in.
-# COPY merges, so Ghidra's analyzeHeadless symlink in /usr/local/bin survives. It is
-# taken from the build stage, which is that image already, so it is pulled once.
+# is both unpinned and a de-bundled build that may omit the sqlite built-in. COPY
+# merges, so Ghidra's analyzeHeadless symlink in /usr/local/bin survives; on the light
+# base this rewrites the same files it came from. Taken from the build stage, so
+# node:26-slim is pulled once however you build.
 COPY --from=web-build /usr/local /usr/local
 
-# tini so the python3 PTY helpers the Terminal tab spawns are reaped, and the docker
-# CLI so the project sandbox can start sibling containers (the daemon stays on the host).
+# tini so the python3 PTY helpers the Terminal tab spawns are reaped, python3 itself
+# for those helpers, and curl for the healthcheck. Kali already has the last two.
 RUN set -eux; \
     apt-get update; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tini; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tini python3 curl ca-certificates; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*; \
     node --version; npm --version; python3 --version
+# The project sandbox starts sibling containers; the daemon stays on the host.
 COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
 
 WORKDIR /app

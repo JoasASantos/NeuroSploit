@@ -28,13 +28,43 @@ What it does, in order:
    pulls Kali and installs the tools, which takes a while.
 3. **The console.** Builds `neurosploit:local` on top of it: the API, the built web app and the Rust
    engine.
-4. **Start.** Brings it up and waits for `http://127.0.0.1:8787` to answer.
+4. **Start.** Brings up PostgreSQL and the console, and waits for `http://127.0.0.1:8787` to answer.
 
 The order matters — the console image is `FROM neurosploit-kali:local`, and `docker compose build`
 on its own does not honour that. After the first run, `docker compose up -d` is enough.
 
-Everything NeuroSploit keeps — the SQLite database, the encryption key, uploads, project code and
-memory — lives in the `neurosploit-data` volume, so it survives restarts and rebuilds.
+Everything NeuroSploit keeps — the database, the encryption key, uploads, project code and memory
+— lives in the `neurosploit-data` volume, so it survives restarts and rebuilds. The offensive
+memory graph and the attack path go to PostgreSQL instead (`NEUROSPLOIT_PG_URL`, built for you
+from `POSTGRES_*`), so they outlive a console rebuilt from scratch. Unset that variable and they
+fall back to SQLite in `/data`.
+
+### Without the toolbox
+
+```bash
+./install.sh --light
+```
+
+Builds on `node:26-slim` instead of Kali: a much smaller image, and the offensive terminal has
+nothing to run. `run_tool` executes on the machine the console is on, and no command is sent into
+a separate toolbox container — so "no toolbox in the image" means no `nmap`, `sqlmap` or
+`metasploit` for the agent.
+
+### Already on your own Kali
+
+Then do not use the image. Run the console on that machine, so the terminal uses the toolbox you
+already have:
+
+```bash
+cd console && npm install && npm run build && npm start
+```
+
+And take only the memory store from Docker:
+
+```bash
+docker compose up -d postgres
+export NEUROSPLOIT_PG_URL=postgres://neurosploit:<the password in .env>@127.0.0.1:5432/neurosploit
+```
 
 | Variable | Effect |
 |---|---|
@@ -43,6 +73,8 @@ memory — lives in the `neurosploit-data` volume, so it survives restarts and r
 | `NEUROSPLOIT_ADMIN_EMAIL` | The first account (default `admin@neurosploit.local`). |
 | `NEUROSPLOIT_SECRET` | Derives the encryption key. Change it and stored provider keys stop opening. |
 | `TZ` | Time zone schedules run in, e.g. `America/Sao_Paulo`. |
+| `NS_BASE` | What the console image sits on: `neurosploit-kali:local` or `node:26-slim`. |
+| `NEUROSPLOIT_PG_URL` | Where the memory graph goes. Unset, it is SQLite in `/data`. |
 
 Raw-socket scans (`nmap -sS`, `-sU`, `-O`, `masscan`) need `NET_RAW`, which the compose file grants.
 Without it the toolbox can still run, but only connect scans.
