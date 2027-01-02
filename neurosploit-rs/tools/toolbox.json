@@ -531,7 +531,9 @@
       "requires_root": false,
       "install": {
         "apt": "file",
-        "brew": "file-formula"
+        "brew": "file-formula",
+        "scoop": "file",
+        "winget": "GnuWin32.File"
       },
       "mcp": null
     },
@@ -549,7 +551,8 @@
       "requires_root": false,
       "install": {
         "apt": "gdb",
-        "brew": "gdb"
+        "brew": "gdb",
+        "scoop": "gdb"
       },
       "mcp": null
     },
@@ -568,7 +571,8 @@
       "requires_root": false,
       "install": {
         "apt": "ghidra",
-        "brew": "ghidra"
+        "brew": "ghidra",
+        "scoop": "extras/ghidra"
       },
       "mcp": null
     },
@@ -604,7 +608,8 @@
       "requires_root": false,
       "install": {
         "apt": "binutils",
-        "brew": "binutils"
+        "brew": "binutils",
+        "scoop": "binutils"
       },
       "mcp": null
     },
@@ -622,7 +627,8 @@
       "requires_root": false,
       "install": {
         "apt": "binutils",
-        "brew": "binutils"
+        "brew": "binutils",
+        "scoop": "binutils"
       },
       "mcp": null
     },
@@ -655,7 +661,9 @@
       "requires_root": false,
       "install": {
         "apt": "radare2",
-        "brew": "radare2"
+        "brew": "radare2",
+        "scoop": "radare2",
+        "winget": "RadareOrg.Radare2"
       },
       "mcp": null
     },
@@ -673,7 +681,9 @@
       "requires_root": false,
       "install": {
         "apt": "rizin",
-        "brew": "rizin"
+        "brew": "rizin",
+        "scoop": "rizin",
+        "winget": "Rizin.Rizin"
       },
       "mcp": null
     },
@@ -691,7 +701,9 @@
       "requires_root": false,
       "install": {
         "apt": "rizin",
-        "brew": "rizin"
+        "brew": "rizin",
+        "scoop": "rizin",
+        "winget": "Rizin.Rizin"
       },
       "mcp": null
     },
@@ -709,7 +721,9 @@
       "requires_root": false,
       "install": {
         "apt": "binutils",
-        "brew": "binutils"
+        "brew": "binutils",
+        "scoop": "binutils",
+        "winget": "Microsoft.Sysinternals.Strings"
       },
       "mcp": null
     },
@@ -848,7 +862,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "google-cloud-cli"
+        "apt": "google-cloud-cli",
+        "scoop": "extras/gcloud"
       },
       "mcp": null
     },
@@ -936,7 +951,9 @@
       "requires_root": false,
       "install": {
         "apt": "kubectl",
-        "brew": "kubernetes-cli"
+        "brew": "kubernetes-cli",
+        "scoop": "kubectl",
+        "winget": "Kubernetes.kubectl"
       },
       "mcp": null
     },
@@ -971,7 +988,9 @@
       "requires_root": false,
       "install": {
         "apt": "kubescape",
-        "brew": "kubescape"
+        "brew": "kubescape",
+        "scoop": "kubescape",
+        "winget": "kubescape.kubescape"
       },
       "mcp": null
     },
@@ -1096,7 +1115,8 @@
       "requires_root": false,
       "install": {
         "apt": "terrascan",
-        "brew": "terrascan"
+        "brew": "terrascan",
+        "scoop": "terrascan"
       },
       "mcp": null
     },
@@ -1183,7 +1203,9 @@
       "requires_root": false,
       "install": {
         "apt": "grype",
-        "brew": "grype"
+        "brew": "grype",
+        "scoop": "grype",
+        "winget": "Anchore.Grype"
       },
       "mcp": null
     },
@@ -1201,7 +1223,9 @@
       "requires_root": false,
       "install": {
         "apt": "hadolint",
-        "brew": "hadolint"
+        "brew": "hadolint",
+        "scoop": "hadolint",
+        "winget": "hadolint.hadolint"
       },
       "mcp": null
     },
@@ -1237,7 +1261,9 @@
       "requires_root": false,
       "install": {
         "apt": "syft",
-        "brew": "syft"
+        "brew": "syft",
+        "scoop": "syft",
+        "winget": "Anchore.Syft"
       },
       "mcp": null
     },
@@ -1256,7 +1282,9 @@
       "requires_root": false,
       "install": {
         "apt": "trivy",
-        "brew": "trivy"
+        "brew": "trivy",
+        "scoop": "trivy",
+        "winget": "AquaSecurity.Trivy"
       },
       "mcp": null
     },
@@ -1361,7 +1389,8 @@
       "requires_root": false,
       "install": {
         "apt": "hashcat",
-        "brew": "hashcat"
+        "brew": "hashcat",
+        "scoop": "hashcat"
       },
       "mcp": null
     },
@@ -1520,7 +1549,8 @@
       "requires_root": false,
       "install": {
         "apt": "metasploit-framework",
-        "brew-cask": "metasploit"
+        "brew-cask": "metasploit",
+        "scoop": "extras/metasploit-framework"
       },
       "mcp": null
     },
@@ -1538,7 +1568,8 @@
       "requires_root": false,
       "install": {
         "apt": "metasploit-framework",
-        "brew-cask": "metasploit"
+        "brew-cask": "metasploit",
+        "scoop": "extras/metasploit-framework"
       },
       "mcp": null
     },
@@ -1661,7 +1692,9 @@
       "requires_root": false,
       "install": {
         "apt": "libimage-exiftool-perl",
-        "brew": "exiftool"
+        "brew": "exiftool",
+        "scoop": "exiftool",
+        "winget": "OliverBetz.ExifTool"
       },
       "mcp": null
     },
@@ -1697,7 +1730,8 @@
       "requires_root": false,
       "install": {
         "apt": "sleuthkit",
-        "brew": "sleuthkit"
+        "brew": "sleuthkit",
+        "scoop": "sleuthkit"
       },
       "mcp": null
     },
@@ -1784,7 +1818,8 @@
       "requires_root": false,
       "install": {
         "apt": "apktool",
-        "brew": "apktool"
+        "brew": "apktool",
+        "scoop": "apktool"
       },
       "mcp": null
     },
@@ -1838,7 +1873,9 @@
       "requires_root": false,
       "install": {
         "apt": "jadx",
-        "brew": "jadx"
+        "brew": "jadx",
+        "scoop": "extras/jadx",
+        "winget": "Skylot.jadx"
       },
       "mcp": null
     },
@@ -2032,7 +2069,9 @@
       "requires_root": false,
       "install": {
         "apt": "nmap",
-        "brew": "nmap"
+        "brew": "nmap",
+        "scoop": "nmap",
+        "winget": "Insecure.Nmap"
       },
       "mcp": null
     },
@@ -2050,7 +2089,9 @@
       "requires_root": false,
       "install": {
         "apt": "nmap",
-        "brew": "nmap"
+        "brew": "nmap",
+        "scoop": "nmap",
+        "winget": "Insecure.Nmap"
       },
       "mcp": null
     },
@@ -2085,7 +2126,8 @@
       "requires_root": false,
       "install": {
         "apt": "proxychains4",
-        "brew": "proxychains-ng"
+        "brew": "proxychains-ng",
+        "scoop": "proxychains"
       },
       "mcp": null
     },
@@ -2246,7 +2288,8 @@
       "requires_root": false,
       "install": {
         "apt": "sshpass",
-        "brew": "sshpass"
+        "brew": "sshpass",
+        "scoop": "sshpass"
       },
       "mcp": null
     },
@@ -2337,7 +2380,9 @@
       "requires_root": false,
       "install": {
         "apt": "amass",
-        "brew": "amass"
+        "brew": "amass",
+        "scoop": "amass",
+        "winget": "OWASP.Amass"
       },
       "mcp": null
     },
@@ -2390,7 +2435,9 @@
       "requires_root": false,
       "install": {
         "apt": "curl",
-        "brew": "curl"
+        "brew": "curl",
+        "scoop": "curl",
+        "winget": "cURL.cURL"
       },
       "mcp": null
     },
@@ -2408,7 +2455,8 @@
       "requires_root": false,
       "install": {
         "apt": "dnsutils",
-        "brew": "bind"
+        "brew": "bind",
+        "winget": "ISC.Bind"
       },
       "mcp": null
     },
@@ -2580,7 +2628,8 @@
       "requires_root": false,
       "install": {
         "apt": "dnsutils",
-        "brew": "bind"
+        "brew": "bind",
+        "winget": "ISC.Bind"
       },
       "mcp": null
     },
@@ -2807,7 +2856,8 @@
       "requires_root": false,
       "install": {
         "apt": "whois",
-        "brew": "whois"
+        "brew": "whois",
+        "winget": "Microsoft.Sysinternals.Whois"
       },
       "mcp": null
     },
@@ -2825,7 +2875,9 @@
       "requires_root": false,
       "install": {
         "apt": "jq",
-        "brew": "jq"
+        "brew": "jq",
+        "scoop": "jq",
+        "winget": "jqlang.jq"
       },
       "mcp": null
     },
@@ -2894,7 +2946,9 @@
       "requires_root": false,
       "install": {
         "apt": "yq",
-        "brew": "yq"
+        "brew": "yq",
+        "scoop": "yq",
+        "winget": "MikeFarah.yq"
       },
       "mcp": null
     },
@@ -3029,7 +3083,9 @@
       "requires_root": false,
       "install": {
         "apt": "curl",
-        "brew": "curl"
+        "brew": "curl",
+        "scoop": "curl",
+        "winget": "cURL.cURL"
       },
       "mcp": null
     },
@@ -3132,7 +3188,9 @@
       "requires_root": false,
       "install": {
         "apt": "feroxbuster",
-        "brew": "feroxbuster"
+        "brew": "feroxbuster",
+        "scoop": "feroxbuster",
+        "winget": "epi052.feroxbuster"
       },
       "mcp": null
     },
@@ -3218,7 +3276,8 @@
       "requires_root": false,
       "install": {
         "apt": "gobuster",
-        "brew": "gobuster"
+        "brew": "gobuster",
+        "scoop": "gobuster"
       },
       "mcp": null
     },
@@ -3304,7 +3363,9 @@
       "requires_root": false,
       "install": {
         "apt": "grpcurl",
-        "brew": "grpcurl"
+        "brew": "grpcurl",
+        "scoop": "grpcurl",
+        "winget": "fullstorydev.grpcurl"
       },
       "mcp": null
     },
@@ -3493,7 +3554,8 @@
       "requires_root": false,
       "install": {
         "apt": "mitmproxy",
-        "brew-cask": "mitmproxy"
+        "brew-cask": "mitmproxy",
+        "scoop": "extras/mitmproxy"
       },
       "mcp": null
     },
@@ -3511,7 +3573,8 @@
       "requires_root": false,
       "install": {
         "apt": "mitmproxy",
-        "brew-cask": "mitmproxy"
+        "brew-cask": "mitmproxy",
+        "scoop": "extras/mitmproxy"
       },
       "mcp": null
     },
@@ -3768,7 +3831,8 @@
       "requires_root": false,
       "install": {
         "apt": "trufflehog",
-        "brew": "trufflehog"
+        "brew": "trufflehog",
+        "scoop": "trufflehog"
       },
       "mcp": null
     },
@@ -3853,7 +3917,9 @@
       "requires_root": false,
       "install": {
         "apt": "wget",
-        "brew": "wget"
+        "brew": "wget",
+        "scoop": "wget",
+        "winget": "JernejSimoncic.Wget"
       },
       "mcp": null
     },
@@ -3996,7 +4062,8 @@
       "requires_root": false,
       "install": {
         "apt": "adb",
-        "brew-cask": "android-platform-tools"
+        "brew-cask": "android-platform-tools",
+        "scoop": "adb"
       },
       "mcp": null
     },
@@ -4067,7 +4134,9 @@
       ],
       "intrusive": false,
       "requires_root": false,
-      "install": {},
+      "install": {
+        "scoop": "bundletool"
+      },
       "mcp": null
     },
     {

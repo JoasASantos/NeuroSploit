@@ -233,7 +233,19 @@ fn installer_command(kind: &str, pkg: &str) -> Option<String> {
         "winget" => Some(format!(
             "winget install --exact --id {pkg} --accept-package-agreements --accept-source-agreements"
         )),
-        "scoop" => Some(format!("scoop install {pkg}")),
+        // `extras/<app>` needs that bucket added once. Scoop does not add it on
+        // demand, and its "couldn't find manifest" does not say which bucket is
+        // missing — so the recipe adds it. Adding one already present exits
+        // non-zero, which is why the two are sequenced and not chained: the
+        // install must run either way. The separator is the host shell's, known
+        // since the Windows work in #165.
+        "scoop" => Some(match pkg.split_once('/') {
+            Some((bucket, _)) => {
+                let sep = if crate::hostcmd::shell().posix { ";" } else { "&" };
+                format!("scoop bucket add {bucket}{sep} scoop install {pkg}")
+            }
+            None => format!("scoop install {pkg}"),
+        }),
         // A single-file PoC published on GitHub has no package index to
         // install from: `pipx` wants a `pyproject.toml` these repositories do
         // not carry, and `apt` has never heard of a CVE that is three days
@@ -1543,5 +1555,80 @@ mod host_installers {
         assert!(toolchain_install_on("go", Host::Windows, false).is_none());
         // The sandbox keeps the Debian package.
         assert!(toolchain_install_on("go", Host::MacOS, true).unwrap().contains("golang-go"));
+    }
+}
+
+#[cfg(test)]
+mod windows_recipes {
+    use super::super::catalog::all;
+    use super::*;
+
+    /// Every winget id in the catalog was taken from an index built from
+    /// microsoft/winget-pkgs, so the shape is a guarantee the data kept its
+    /// form: `Publisher.Package`, no spaces, never bare.
+    #[test]
+    fn every_winget_id_is_publisher_dot_package() {
+        let mut n = 0;
+        for t in all() {
+            let Some(id) = t.install.get("winget") else { continue };
+            n += 1;
+            assert!(id.contains('.'), "{}: `{id}` has no publisher", t.id);
+            assert!(!id.contains(' '), "{}: `{id}` has a space", t.id);
+            assert!(!id.starts_with('.') && !id.ends_with('.'), "{}: `{id}`", t.id);
+        }
+        assert!(n >= 25, "only {n} winget ids; the catalog lost data");
+    }
+
+    /// nmap is the case that decides it: packaged for Debian, Homebrew, winget
+    /// and scoop, and for no language toolchain.
+    #[test]
+    fn nmap_installs_on_the_three_hosts_with_a_known_manager() {
+        let nmap = find("nmap").unwrap();
+        assert_eq!(nmap.install.get("winget").map(String::as_str), Some("Insecure.Nmap"));
+        assert_eq!(nmap.install.get("scoop").map(String::as_str), Some("nmap"));
+        for on in [Host::Debian, Host::MacOS, Host::Windows] {
+            let first = installer_order(on, false).iter().find(|k| nmap.install.contains_key(**k));
+            assert!(first.is_some(), "nmap has nothing to run on {on:?}");
+        }
+        // Arch and Fedora get nothing here, and that is the honest answer: no
+        // pacman or dnf name is guessed at, so nmap — packaged natively
+        // everywhere and by no language toolchain — has no recipe there. The
+        // hint says so, and --sandbox still works.
+        assert!(installer_order(Host::OtherUnix, false).iter().all(|k| !nmap.install.contains_key(*k)));
+    }
+
+    /// An `extras` app is useless without its bucket, and scoop does not add it
+    /// on demand — its "couldn't find manifest" does not even name the bucket.
+    #[test]
+    fn an_extras_app_brings_its_bucket() {
+        let c = installer_command("scoop", "extras/ghidra").unwrap();
+        assert!(c.contains("scoop bucket add extras"), "{c}");
+        assert!(c.contains("scoop install extras/ghidra"), "{c}");
+        // A main-bucket app needs none of that.
+        assert_eq!(installer_command("scoop", "nmap").unwrap(), "scoop install nmap");
+    }
+
+    /// THC-Hydra is not in either registry. `HydraLauncher.Hydra` is a game
+    /// launcher and matching the name alone would have picked it up — so the
+    /// tool stays honestly unreachable on Windows instead.
+    #[test]
+    fn a_name_collision_was_not_taken_for_the_tool() {
+        let hydra = find("hydra").unwrap();
+        assert!(!hydra.install.contains_key("winget"), "hydra must not claim a winget package");
+        assert!(!hydra.install.contains_key("scoop"));
+        // On a Mac it installs from Homebrew; Windows is where the collision
+        // would have done damage, so that is what this checks.
+        assert!(installer_order(Host::Windows, false).iter().all(|k| !hydra.install.contains_key(*k)));
+    }
+
+    /// Windows is now the reach this claims. Written down so a later edit that
+    /// drops the data fails here rather than quietly on someone's laptop.
+    #[test]
+    fn windows_reaches_what_the_catalog_says_it_does() {
+        let reach = all()
+            .iter()
+            .filter(|t| !installer_order(Host::Windows, false).iter().all(|k| !t.install.contains_key(*k)))
+            .count();
+        assert!(reach >= 165, "Windows reach fell to {reach}");
     }
 }
