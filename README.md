@@ -105,6 +105,31 @@ catalogue checks what this machine already has.
 
 ![MCP servers](docs/screenshots/mcp.png)
 
+## Your own subscription, not a second bill
+
+NeuroSploit drives the official CLIs you already pay for — Claude Code, Codex, Gemini CLI, OpenCode,
+Copilot, Cursor, Qwen, Grok — so agents run on your plan instead of an API key. It finds the ones
+installed on the machine. Any other provider connects by API; keys are encrypted at rest (AES-256-GCM)
+and no route ever sends one back to the browser.
+
+![Providers and models](docs/screenshots/providers.png)
+
+## What it cost, while it is still running
+
+Tokens by day, by model and by project, how much of the input came from the prompt cache, and a budget
+that warns at 80% and stops at 100% — keeping everything done so far.
+
+![Usage](docs/screenshots/usage.png)
+
+## In your language
+
+The interface is in English, Portuguese, Spanish, Chinese, Japanese, Russian and Arabic, with the
+right-to-left layout where it belongs. It does not change what the agents write: a report comes back in
+the language you asked the question in, whatever is set here. A string nobody has translated yet shows
+in English rather than leaving a screen half a sentence.
+
+![Language and theme](docs/screenshots/appearance.png)
+
 ## Your own arsenal and vault
 
 Payloads and scripts by `@name`, credentials by `$name` — and **no route returns a secret's value**, to
