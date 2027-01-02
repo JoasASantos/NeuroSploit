@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { Schedule } from '@shared/schedule.ts';
 import { api } from '@/lib/api';
-import { fmtDuration, fmtTokens } from '@/lib/format';
+import { fmtClock, fmtDay, fmtDuration, fmtTokens } from '@/lib/format';
 import type { Graph, RunState } from '@/lib/types';
 import { fmtIn, fmtWhen, ScheduleEditor } from '@/components/ScheduleEditor';
 import { Button, Markdown, Modal, Select, StatusBadge, Toggle, toast } from '@/components/ui';
@@ -36,8 +36,8 @@ interface Detail {
   runs: RunRow[];
 }
 
-const dayFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const dayFmt = { format: (t: number | Date) => fmtDay(typeof t === 'number' ? t : t.getTime()) };
+const timeFmt = { format: (t: number | Date) => fmtClock(typeof t === 'number' ? t : t.getTime()) };
 function when(ts: number) {
   const d = new Date(ts);
   const today = new Date();

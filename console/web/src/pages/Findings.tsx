@@ -22,6 +22,7 @@ import { api } from '@/lib/api';
 import { PageHeader } from '@/components/Shell';
 import { Modal, Select } from '@/components/ui';
 import { FindingCard, SEV, sevClass, type Finding, type Tally } from '@/components/FindingsTab';
+import { fmtClock, fmtDay } from '@/lib/format';
 
 type GroupBy = 'technique' | 'site' | 'day' | 'run';
 type Show = 'all' | 'confirmed' | 'candidate' | 'dropped';
@@ -94,10 +95,10 @@ function pathOf(target: string): string {
   }
 }
 
-const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const day = (ms: number) => fmtDay(ms, { year: 'numeric', month: 'short', day: 'numeric' });
 
 /** The time of day, which is what you actually compare within a group. */
-const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const clock = (ms: number) => fmtClock(ms);
 
 export function FindingsPage() {
   const [d, setD] = useState<Data | null>(null);

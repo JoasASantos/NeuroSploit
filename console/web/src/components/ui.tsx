@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { modelLabel, useApp } from '@/lib/store';
+import { fmtDay, fmtNum } from '@/lib/format';
 
 // ---------------------------------------------------------------- Button
 
@@ -132,7 +133,7 @@ export function UsageLimitNote({ at, className }: { at: number; className?: stri
   const left = at - now;
   const d = new Date(at);
   const hm = d.toTimeString().slice(0, 5);
-  const day = d.toDateString() === new Date().toDateString() ? '' : ` on ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+  const day = d.toDateString() === new Date().toDateString() ? '' : ` on ${fmtDay(at, { day: 'numeric', month: 'short' })}`;
   return (
     <div className={clsx('flex items-start gap-2 rounded-lg border border-warn/25 bg-warn/[0.06] px-2.5 py-2 text-[11.5px] leading-relaxed text-ink-300', className)}>
       <Hourglass className="size-3.5 text-warn shrink-0 mt-[2px]" />
@@ -165,7 +166,7 @@ export const Spinner = ({ className }: { className?: string }) => <Loader2 class
 export function TokenPill({ input, output, className }: { input: number; output: number; className?: string }) {
   const f = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
   return (
-    <span className={clsx('inline-flex items-center gap-2 font-mono text-[11px] text-ink-300', className)} title={`${input.toLocaleString()} input · ${output.toLocaleString()} output tokens`}>
+    <span className={clsx('inline-flex items-center gap-2 font-mono text-[11px] text-ink-300', className)} title={`${fmtNum(input)} input · ${fmtNum(output)} output tokens`}>
       <span className="inline-flex items-center gap-1">
         <span className="text-ink-500">↑</span>
         {f(input)}

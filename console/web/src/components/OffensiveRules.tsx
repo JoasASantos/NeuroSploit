@@ -12,6 +12,7 @@ import clsx from 'clsx';
 import { AlertTriangle } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Toggle, Select, toast } from '@/components/ui';
+import { fmtNum } from '@/lib/format';
 
 interface Rules {
   requireEngagement: boolean;
@@ -194,7 +195,7 @@ export function OffensiveRules({ only }: { only: 'engagement' | 'proof' | 'toolb
             const v = raw === '' ? null : Number(raw);
             if (v !== null && (!Number.isInteger(v) || v < 1)) return;
             if (v === r.maxRequestsPerRun) return;
-            save({ maxRequestsPerRun: v }, v === null ? 'No request cap' : `At most ${v.toLocaleString()} requests per run`);
+            save({ maxRequestsPerRun: v }, v === null ? 'No request cap' : `At most ${fmtNum(v)} requests per run`);
           }}
         />
       </Row>

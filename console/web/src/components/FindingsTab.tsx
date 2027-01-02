@@ -14,6 +14,7 @@ import { api } from '@/lib/api';
 import { keepIfSame } from '@/lib/poll';
 import { Button, toast } from '@/components/ui';
 import { ReportMenu } from './ReportMenu';
+import { fmtDate } from '@/lib/format';
 
 type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
 
@@ -164,7 +165,7 @@ export function FindingCard({ f, onChange }: { f: Finding; onChange: () => void 
           {f.droppedWhy && <Part label="Why it was dropped"><p className="leading-relaxed text-ink-300">{f.droppedWhy}</p></Part>}
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[10.5px] text-ink-500 font-mono">
-            <span title={new Date(f.createdAt).toString()}>found {new Date(f.createdAt).toLocaleString()}</span>
+            <span title={new Date(f.createdAt).toString()}>found {fmtDate(f.createdAt)}</span>
             {f.cwe && <span>{f.cwe}</span>}
             {f.votes > 1 && <span>{f.votes} agents reported it</span>}
           </div>

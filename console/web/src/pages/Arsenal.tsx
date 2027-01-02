@@ -12,6 +12,7 @@ import { Binary, Copy, FileCode2, FileUp, KeyRound, Lock, Package, Pencil, Plus,
 import { api, auth } from '@/lib/api';
 import { PageHeader } from '@/components/Shell';
 import { Button, Modal, Select, toast } from '@/components/ui';
+import { fmtDay } from '@/lib/format';
 
 interface Artefact {
   id: string;
@@ -89,7 +90,7 @@ const KIND_USE: Record<string, string> = {
 };
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
-const when = (t: number | null) => (t ? new Date(t).toLocaleDateString() : 'never');
+const when = (t: number | null) => (t ? fmtDay(t, { year: 'numeric', month: 'short', day: 'numeric' }) : 'never');
 
 function Ref({ text }: { text: string }) {
   return (

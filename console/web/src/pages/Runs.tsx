@@ -3,7 +3,7 @@ import { ArrowLeft, CalendarClock, ExternalLink, History, MessageSquare, Trash2,
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '@/lib/api';
-import { fmtDate, fmtDuration } from '@/lib/format';
+import { fmtDate, fmtDuration, fmtNum } from '@/lib/format';
 import type { RunSummary } from '@/lib/types';
 import { useRunStream } from '@/lib/useRunStream';
 import { GraphView } from '@/canvas/GraphView';
@@ -80,8 +80,8 @@ export function RunsPage() {
                           {r.trigger}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-end font-mono text-ink-200">{r.tokensIn.toLocaleString()}</td>
-                      <td className="px-4 py-3 text-end font-mono text-ink-200">{r.tokensOut.toLocaleString()}</td>
+                      <td className="px-4 py-3 text-end font-mono text-ink-200">{fmtNum(r.tokensIn)}</td>
+                      <td className="px-4 py-3 text-end font-mono text-ink-200">{fmtNum(r.tokensOut)}</td>
                       <td className="px-4 py-3 text-end font-mono text-ink-300">{r.finishedAt ? fmtDuration(r.finishedAt - r.startedAt) : '…'}</td>
                       <td className="px-4 py-3 text-ink-300">{fmtDate(r.startedAt)}{r.startedBy && <span className="block text-[11px] text-ink-400">{r.startedBy}</span>}</td>
                       <td className="px-2">

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
-import { fmtTokens } from '@/lib/format';
+import { fmtDay, fmtNum, fmtTokens } from '@/lib/format';
 import { PageHeader } from '@/components/Shell';
 import { Stat } from '@/components/RunPanel';
 import { Budgets } from '@/components/Budgets';
@@ -31,7 +31,7 @@ export function UsagePage() {
       const d = new Date(Date.now() - i * 86400000);
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const row = s?.daily.find((x) => x.day === key);
-      out.push({ day: key, label: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), tin: row?.tin || 0, tout: row?.tout || 0, runs: row?.runs || 0 });
+      out.push({ day: key, label: fmtDay(d.getTime()), tin: row?.tin || 0, tout: row?.tout || 0, runs: row?.runs || 0 });
     }
     return out;
   }, [s]);
@@ -47,9 +47,9 @@ export function UsagePage() {
           <Stat
             label="Input tokens"
             value={fmtTokens(s?.tokensIn)}
-            sub={s ? (s.tokensCached ? `${Math.round((s.tokensCached / Math.max(1, s.tokensIn)) * 100)}% from prompt cache (cheaper)` : s.tokensIn.toLocaleString()) : ''}
+            sub={s ? (s.tokensCached ? `${Math.round((s.tokensCached / Math.max(1, s.tokensIn)) * 100)}% from prompt cache (cheaper)` : fmtNum(s.tokensIn)) : ''}
           />
-          <Stat label="Output tokens" value={fmtTokens(s?.tokensOut)} sub={s ? s.tokensOut.toLocaleString() : ''} />
+          <Stat label="Output tokens" value={fmtTokens(s?.tokensOut)} sub={s ? fmtNum(s.tokensOut) : ''} />
           <Stat label="Runs" value={s?.runs ?? '—'} sub={s ? `${s.completed} ok · ${s.failed} failed` : ''} />
           <Stat label="Workflows" value={s?.workflows ?? '—'} />
           <Stat label="Chat sessions" value={s?.sessions ?? '—'} />
@@ -71,7 +71,7 @@ export function UsagePage() {
                 {hover === i && (d.tin || d.tout) ? (
                   <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 z-10 panel !rounded-lg px-2.5 py-1.5 text-[11px] whitespace-nowrap shadow-xl">
                     <div className="text-ink-50 font-medium">{d.label}</div>
-                    <div className="text-ink-300 font-mono">in {d.tin.toLocaleString()} · out {d.tout.toLocaleString()}</div>
+                    <div className="text-ink-300 font-mono">in {fmtNum(d.tin)} · out {fmtNum(d.tout)}</div>
                     <div className="text-ink-400">{d.runs} runs</div>
                   </div>
                 ) : null}
@@ -115,9 +115,9 @@ export function UsagePage() {
                     </div>
                   </td>
                   <td className="px-5 text-end font-mono text-ink-300">{m.calls}</td>
-                  <td className="px-5 text-end font-mono text-ink-200">{m.input.toLocaleString()}</td>
+                  <td className="px-5 text-end font-mono text-ink-200">{fmtNum(m.input)}</td>
                   <td className="px-5 text-end font-mono text-ink-400">{m.cached ? `${Math.round((m.cached / Math.max(1, m.input)) * 100)}%` : '—'}</td>
-                  <td className="px-5 text-end font-mono text-ink-200">{m.output.toLocaleString()}</td>
+                  <td className="px-5 text-end font-mono text-ink-200">{fmtNum(m.output)}</td>
                 </tr>
               ))}
               {s && !s.byModel.length && (

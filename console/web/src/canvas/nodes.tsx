@@ -8,7 +8,7 @@ import { modelLabel, useApp } from '@/lib/store';
 import type { NodeRunState } from '@/lib/types';
 import { useCanvas, useNodeRun } from './context';
 import { NODE_META, OUTPUT_ICONS, TOOL_ICONS, TRIGGER_ICONS, toolChipLabel, toolIcon } from './meta';
-import { fmtDuration } from '@/lib/format';
+import { fmtDuration, fmtNum } from '@/lib/format';
 import { describeSchedule, nextRunPreview } from './schedule';
 
 // ---------------------------------------------------------------- shell
@@ -142,7 +142,7 @@ function ResultBox({ st, placeholder = 'Waiting for upstream…' }: { st?: NodeR
         {st.html && <span className="text-[10px] text-acc-300 bg-acc-400/10 rounded px-1.5">HTML preview</span>}
         {(st.usage.input > 0 || st.usage.output > 0) && (
           <span className="ms-auto font-mono text-[10px] text-ink-400">
-            ↑{st.usage.input.toLocaleString()} ↓{st.usage.output.toLocaleString()}
+            ↑{fmtNum(st.usage.input)} ↓{fmtNum(st.usage.output)}
           </span>
         )}
       </div>

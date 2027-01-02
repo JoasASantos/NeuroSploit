@@ -9,7 +9,7 @@ import { bundleHtml, extractHtml } from '@shared/reducer.ts';
 import type { ContractItem } from '@shared/contract.ts';
 import { CodeTab, useRunFiles } from './code/CodeTab';
 import { api } from '@/lib/api';
-import { stepError, fmtDuration, fmtTokens } from '@/lib/format';
+import { fmtDuration, fmtNum, fmtTokens, stepError } from '@/lib/format';
 import type { Graph, GraphNode, NodeRunState, RunState } from '@/lib/types';
 import { NODE_META } from '@/canvas/meta';
 import { BrowserPreview } from './BrowserPreview';
@@ -74,9 +74,9 @@ export function RunHeader({ run, runId, title, extra }: { run: RunState; runId: 
       {run.retryAt && runStatus(run.status, run.error) === 'paused' && <UsageLimitChip at={run.retryAt} />}
       <span className="font-mono text-[11px] text-ink-300">{fmtDuration(dur)}</span>
       <span className="font-mono text-[11px] text-ink-300" title="Input / output tokens">
-        <span className="text-ink-500">in</span> {run.usage.input.toLocaleString()}
+        <span className="text-ink-500">in</span> {fmtNum(run.usage.input)}
         {!!run.usage.cached && <span className="text-ink-500" title="Input served from the provider's prompt cache, billed at a fraction of fresh input"> ({Math.round((run.usage.cached / Math.max(1, run.usage.input)) * 100)}% cached)</span>}
-        <span className="text-ink-500 ms-1">out</span> {run.usage.output.toLocaleString()}
+        <span className="text-ink-500 ms-1">out</span> {fmtNum(run.usage.output)}
       </span>
       {run.costUsd ? (
         <span className="font-mono text-[11px] text-ink-300" title={`Estimated at API list prices${run.unpriced?.length ? ` — not counted (no price): ${run.unpriced.join(', ')}` : ''}`}>
@@ -430,11 +430,11 @@ function TokensTab({ run, graph }: { run: RunState; graph: Graph }) {
     <div className="p-5">
       <div className="grid grid-cols-3 xl:grid-cols-6 gap-3 mb-5">
         <Stat label="Estimated cost" value={run.costUsd ? fmtUsd(run.costUsd) : '—'} />
-        <Stat label="Input tokens" value={run.usage.input.toLocaleString()} />
-        <Stat label="of which cached" value={run.usage.cached ? `${run.usage.cached.toLocaleString()} · ${Math.round((run.usage.cached / Math.max(1, run.usage.input)) * 100)}%` : '—'} />
-        <Stat label="Not sent (shortened)" value={run.usage.saved ? `≈ ${run.usage.saved.toLocaleString()}` : '—'} />
-        <Stat label="Output tokens" value={run.usage.output.toLocaleString()} />
-        <Stat label="Total" value={(run.usage.input + run.usage.output).toLocaleString()} />
+        <Stat label="Input tokens" value={fmtNum(run.usage.input)} />
+        <Stat label="of which cached" value={run.usage.cached ? `${fmtNum(run.usage.cached)} · ${Math.round((run.usage.cached / Math.max(1, run.usage.input)) * 100)}%` : '—'} />
+        <Stat label="Not sent (shortened)" value={run.usage.saved ? `≈ ${fmtNum(run.usage.saved)}` : '—'} />
+        <Stat label="Output tokens" value={fmtNum(run.usage.output)} />
+        <Stat label="Total" value={fmtNum(run.usage.input + run.usage.output)} />
       </div>
       {!!run.unpriced?.length && (
         <div className="mb-4 text-[11.5px] text-ink-400">
@@ -449,7 +449,7 @@ function TokensTab({ run, graph }: { run: RunState; graph: Graph }) {
                 {n.data.label} <span className="text-ink-400 font-mono text-[11px]">{st!.model}</span>
               </span>
               <span className="font-mono text-[11px] text-ink-300">
-                ↑{st!.usage.input.toLocaleString()} ↓{st!.usage.output.toLocaleString()}
+                ↑{fmtNum(st!.usage.input)} ↓{fmtNum(st!.usage.output)}
                 {st!.costUsd ? <span className="text-ink-100 ms-2">{fmtUsd(st!.costUsd)}</span> : null}
               </span>
             </div>
@@ -460,7 +460,7 @@ function TokensTab({ run, graph }: { run: RunState; graph: Graph }) {
             {Object.values(st!.workers).map((w) => (
               <div key={w.name} className="flex justify-between text-[11px] text-ink-400 ps-3 mt-1">
                 <span>↳ {w.name} <span className="font-mono">{w.model}</span></span>
-                <span className="font-mono">↑{w.usage.input.toLocaleString()} ↓{w.usage.output.toLocaleString()}</span>
+                <span className="font-mono">↑{fmtNum(w.usage.input)} ↓{fmtNum(w.usage.output)}</span>
               </div>
             ))}
           </div>

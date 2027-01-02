@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { api } from '@/lib/api';
-import { fmtDuration, fmtTokens } from '@/lib/format';
+import { fmtClock, fmtDuration, fmtTokens } from '@/lib/format';
 import type { Span, SpanKind } from '@shared/trace.ts';
 
 const KIND: Record<SpanKind, { label: string; bar: string }> = {
@@ -121,7 +121,7 @@ function Details({ s, from }: { s: Span; from: number }) {
     <div className="px-4 py-3 bg-ink-850/60 text-[12px] space-y-3">
       {s.error && <div className="text-bad whitespace-pre-wrap break-words">{s.error}</div>}
       <dl className="flex flex-wrap gap-x-6 gap-y-1.5">
-        <div className="flex gap-1.5"><dt className="text-ink-500">Started</dt><dd className="text-ink-200">{new Date(s.started).toLocaleTimeString()} (+{fmtDuration(s.started - from)})</dd></div>
+        <div className="flex gap-1.5"><dt className="text-ink-500">Started</dt><dd className="text-ink-200">{fmtClock(s.started, { hour: '2-digit', minute: '2-digit', second: '2-digit' })} (+{fmtDuration(s.started - from)})</dd></div>
         {attrs.map(([k, v]) => <div key={k} className="flex gap-1.5"><dt className="text-ink-500">{ATTR[k]}</dt><dd className="text-ink-200 break-all">{show(s, k, v)}</dd></div>)}
       </dl>
       {s.kind === 'tool' && (['input', 'output'] as const).map((k) => s.attrs[k] !== undefined && (

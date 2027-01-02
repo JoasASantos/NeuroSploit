@@ -1,6 +1,7 @@
 import clsx from 'clsx';
 import { describeSchedule, nextRun, weekDays, WEEK, type Every, type Schedule } from '@shared/schedule.ts';
 import { Select } from './ui';
+import { fmtDay } from '@/lib/format';
 
 const OPTIONS: { value: Every; label: string }[] = [
   { value: 'once', label: 'Once' },
@@ -20,7 +21,7 @@ const localInput = (t: number) => {
 
 export function fmtWhen(t: number | null | undefined): string {
   if (!t) return '—';
-  return new Date(t).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+  return fmtDay(t, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 /** "in 3h 20m", "in 2 days", "overdue". */

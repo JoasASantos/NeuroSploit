@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, streamNdjson } from '@/lib/api';
 import { useArsenal } from '@/lib/arsenal';
-import { fmtDuration, fmtTokens, timeAgo } from '@/lib/format';
+import { fmtDuration, fmtNum, fmtTokens, timeAgo } from '@/lib/format';
 import { teamKey, useApp, useCan } from '@/lib/store';
 import type { ChatMessage, Graph, ModelRef, Project, RunState, RunSummary, SessionSummary } from '@/lib/types';
 import { SessionSidebar } from '@/components/SessionSidebar';
@@ -868,7 +868,7 @@ function PlanningBubble({ text }: { text: string }) {
           </AnimatePresence>
           {!steps.length && <span className="h-6 w-40 rounded-lg shimmer bg-edge/[0.03]" />}
         </div>
-        <div className="mt-2 text-[10.5px] font-mono text-ink-500">{text.length ? `${text.length.toLocaleString()} chars streamed` : 'thinking…'}</div>
+        <div className="mt-2 text-[10.5px] font-mono text-ink-500">{text.length ? `${fmtNum(text.length)} chars streamed` : 'thinking…'}</div>
       </div>
     </motion.div>
   );
@@ -924,14 +924,14 @@ function Message({
                       e.preventDefault();
                       downloadUpload(a.id, a.name);
                     }}
-                    title={a.note || `${a.chars.toLocaleString()} characters extracted`}
+                    title={a.note || `${fmtNum(a.chars)} characters extracted`}
                     className="inline-flex items-center gap-2 rounded-xl border border-edge/[0.07] bg-ink-800 px-2.5 py-1.5 text-[11.5px] text-ink-100 hover:border-edge/[0.14] max-w-[240px]"
                   >
                     <I className="size-4 text-acc-300 shrink-0" />
                     <span className="min-w-0">
                       <span className="block truncate">{a.name}</span>
                       <span className="block text-[10px] text-ink-400">
-                        {fmtSize(a.size)} · {a.chars ? `${a.chars.toLocaleString()} chars read` : a.kind}
+                        {fmtSize(a.size)} · {a.chars ? `${fmtNum(a.chars)} chars read` : a.kind}
                       </span>
                     </span>
                   </a>

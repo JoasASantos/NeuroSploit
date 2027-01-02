@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Download, X, Clock, Sparkles, ExternalLink, Loader2, Check, AlertTriangle } from 'lucide-react';
 import { api } from '@/lib/api';
+import { fmtDay } from '@/lib/format';
 
 interface ReleaseInfo {
   version: string;
@@ -40,7 +41,7 @@ function semverGt(a: string, b: string): boolean {
 
 function formatDate(iso: string): string {
   try {
-    return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    return fmtDay(new Date(iso).getTime(), { month: 'short', day: 'numeric', year: 'numeric' });
   } catch {
     return iso;
   }

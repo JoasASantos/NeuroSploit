@@ -123,6 +123,13 @@ the run carries on.
 
 ![Picking several models](docs/screenshots/models.png)
 
+And nothing stops you overruling it. Open the workflow in the editor and every step carries its own
+model picker: Haiku to read what memory already knows, GPT for host recon, Sonnet to map the app,
+something cheap for the parallel testers. The choice is saved with the workflow, so the next run makes
+it again without being asked.
+
+![The workflow editor](docs/screenshots/editor.png)
+
 ## What it cost, while it is still running
 
 Tokens by day, by model and by project, how much of the input came from the prompt cache, and a budget

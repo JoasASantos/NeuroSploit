@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
 import { setUnauthorizedHandler } from './lib/api';
 import { useApp } from './lib/store';
+import { useT } from './lib/i18n';
 import { Shell } from './components/Shell';
 import { Toaster, Spinner } from './components/ui';
 import { LoginPage } from './pages/Login';
@@ -54,6 +55,19 @@ export function App() {
   useEffect(() => {
     boot();
   }, [boot]);
+  /*
+   * Re-render the tree when the language changes.
+   *
+   * `t()` re-renders whatever calls it, but a date or a token count goes through a helper that reads
+   * the language without the component knowing, so those would keep the old language until something
+   * else happened to re-render them. Subscribing at the root covers every child that is not memoized.
+   *
+   * Deliberately not `key={language()}`: that would be exact, and it would also remount the tree and
+   * drop the event stream of a run in progress. A memoised canvas node keeping last language's
+   * thousands separator until its next update is the cheaper of the two wrongs, and navigating
+   * anywhere fixes it.
+   */
+  useT();
   return (
     <BrowserRouter>
       <Routes>
