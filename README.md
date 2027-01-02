@@ -35,15 +35,15 @@ Pin the tag. Each of these pipes a script into a shell, and `main` is whatever w
 a tag is a fixed thing you can read first.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.0/install-cli.sh | sh
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/install-cli.sh | sh
 ```
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.0/setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/setup.sh | bash
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/install.ps1 | iex
 ```
 
 The first installs the CLI alone; the second installs everything, including Docker and the console; the
@@ -52,7 +52,7 @@ third is Windows (x64 and ARM64). All three verify what they download against th
 build provenance, so you can check one without trusting the download at all:
 
 ```bash
-gh attestation verify neurosploit-v5.0.0-linux-x64.tar.gz --repo JoasASantos/NeuroSploit
+gh attestation verify neurosploit-v5.0.1-linux-x64.tar.gz --repo JoasASantos/NeuroSploit
 ```
 
 ## Three checks, every time

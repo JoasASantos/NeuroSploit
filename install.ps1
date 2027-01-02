@@ -42,7 +42,7 @@ $Slug = 'JoasASantos/NeuroSploit'
 # Where to go when the GitHub API cannot be reached. It is two things at once — a version and an
 # admission — so it is bumped with each release and the script says, loudly, when it has been used.
 # Issue #171: this used to be v4.5.0 and slipped past people as one line in a long log.
-$FallbackRef = 'v5.0.0'
+$FallbackRef = 'v5.0.1'
 $NodeMin = 18
 if ($env:NEUROSPLOIT_YES -eq '1') { $Yes = $true }
 if ($env:NEUROSPLOIT_BUILD -eq '1') { $Build = $true }
@@ -144,7 +144,7 @@ if (-not $Ref) {
     Write-Host ""
     Warn "GitHub could not be reached, so the version was not looked up."
     Warn "Installing the built-in fallback $FallbackRef, which may be older than the current release."
-    Warn "To install a specific version instead, re-run with:  -Ref v5.0.0"
+    Warn "To install a specific version instead, re-run with:  -Ref v5.0.1"
     Write-Host ""
   }
 }

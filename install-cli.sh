@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # NeuroSploit CLI installer for Linux and macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.0/install-cli.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/install-cli.sh | sh
 #
 # Pin the tag in that URL. `main` is a moving target, and a pipe to a shell runs whatever is there at
 # the moment you run it — which is exactly the thing this script then refuses to do with the binary.
@@ -16,14 +16,14 @@
 # different thing entirely, and issue #171 was partly about how easy that was to confuse.
 #
 # Options, all optional:
-#   NS_REF=v5.0.0     the release to install (default: the latest one GitHub reports)
+#   NS_REF=v5.0.1     the release to install (default: the latest one GitHub reports)
 #   NS_DIR=~/.local   where to put it (default: ~/.local, so bin/ is usually already on PATH)
 #   NS_NO_VERIFY=1    install without checking the checksum. Do not.
 
 set -eu
 
 SLUG='JoasASantos/NeuroSploit'
-FALLBACK_REF='v5.0.0'
+FALLBACK_REF='v5.0.1'
 DIR="${NS_DIR:-$HOME/.local}"
 REF="${NS_REF:-}"
 
@@ -64,7 +64,7 @@ if [ -z "$REF" ]; then
   REF="$FALLBACK_REF"
   warn "GitHub could not be reached, so the version was not looked up."
   warn "Installing the built-in fallback $REF, which may be older than the current release."
-  warn "To install a specific version instead:  NS_REF=v5.0.0 sh install-cli.sh"
+  warn "To install a specific version instead:  NS_REF=v5.0.1 sh install-cli.sh"
 fi
 
 asset="neurosploit-$REF-$label.tar.gz"

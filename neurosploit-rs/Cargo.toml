@@ -3,7 +3,7 @@ members = ["crates/harness", "app"]
 resolver = "2"
 
 [workspace.package]
-version = "5.0.0"
+version = "5.0.1"
 edition = "2021"
 license = "AGPL-3.0-only"
 repository = "https://github.com/JoasASantos/NeuroSploit"

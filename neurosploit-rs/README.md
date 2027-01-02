@@ -8,11 +8,11 @@ project as a whole, the [root README](../README.md).
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.0/install-cli.sh | sh
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/install-cli.sh | sh
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/install.ps1 | iex
 ```
 
 Both verify the download against the release's `SHA256SUMS` and refuse a binary whose hash does not

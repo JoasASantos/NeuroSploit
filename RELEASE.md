@@ -1,6 +1,56 @@
-# NeuroSploit v4.6.0 — Release Notes
+# NeuroSploit — Release Notes
 
 **Credits:** Joas A Santos & Red Team Leaders
+
+## v5.0.1 — a run that is working no longer looks like a run that is stuck
+
+Three fixes about the same thing: what a run was doing when the console said nothing.
+
+### A stalled provider no longer hangs a step for ever
+A provider that accepted the request and then sent nothing held the step open indefinitely — `fetch`
+had the run's abort signal and nothing else, and the only deadline was the run's own, hours away. On
+the run that prompted this, one step was cut off and resumed three times before the run gave up,
+spending thirty minutes and no tokens.
+
+There is now a clock on each streaming call, armed when the request goes out and reset by every byte.
+It counts **silence, not slowness**: a model thinking for twenty minutes is untouched; a socket that
+is open and mute is dropped and the step retried, then moved to a fallback model. It covers the wait
+for the response head too, because a provider can accept the connection and never send one. Set
+`NEUROSPLOIT_STREAM_STALL_SECONDS` to change it (default 300).
+
+### Work between steps says so
+The delivery check and a repair pass are model calls about a step that already reads **Done**, and the
+wait before a retry is up to 45 seconds of a step that reads **Queued** — so the canvas had nothing
+moving while the run was busy. Steps now show *checking what it delivered*, *repairing*, *merging its
+files* and *waiting to try again*, on the canvas and in the step list.
+
+### A paused run says when it comes back
+The reset time after a usage limit was always computed and always buried mid-sentence in the run's
+error. It is a field now, shown as a live countdown beside the **Paused** badge and as a note that
+points at **Settings → Fallback models**, which is what stops the wait happening at all.
+
+### Files holds what the test brought back
+The artifact table knew video, audio, pictures and a few document types, so a downloaded `app.js.map`
+vanished the moment the tool returned and nmap's XML existed for nobody.
+
+- A loot type table for source maps, scan output, captures, configs, keys, dumps and archives — it
+  decides how a file is **shown**; whether it is **kept** no longer depends on knowing its extension.
+- `run_tool` registers what a command left in its folder (200 newest), and its description now tells
+  the agent to write output to a file.
+- Every download is kept whatever its extension.
+- `http_request` kept 6000 characters of a response and threw the rest away; the whole body is now a
+  file of the run and the reply says where.
+- The engagement report is written into each run's files at teardown, on failure too.
+- Fixed: `targetsIn` treated `app.js.map` as a hostname, so `curl -O` of a source map was refused
+  whole by the scope check.
+
+### A standing yes never covers raising a tunnel
+**Reach a target** joins the action kinds, so an authorized engagement can run unattended instead of
+asking about every request in a scan. It widens nothing — a host outside the grant is refused before
+any rule is read. `vpn_connect` is the one action no rule and no *Always allow* covers: the profile
+can be a different network each time, and it changes what the machine reaches rather than what is
+done to a target.
+
 
 ## v4.6.0 — MCP & C2 operator tools, one-step installers, and a full red-team engine
 
