@@ -124,3 +124,4 @@ examples/scopes/rockstargames.yaml
 /bench/
 /RELEASE.md
 examples/scopes/nasa.yaml
+/env.sh
