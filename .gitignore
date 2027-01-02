@@ -125,3 +125,10 @@ examples/scopes/rockstargames.yaml
 /RELEASE.md
 examples/scopes/nasa.yaml
 /env.sh
+# The previous generation of the skill library, superseded by agents_md/ at the
+# root. It stays on disk, but out of the repository: find_base() walks up from
+# the working directory, so a checkout carrying both loads whichever is nearer —
+# running the binary from neurosploit-rs/ picked up the older, smaller set.
+/neurosploit-rs/agents_md/
+# Stale index: it still says v3.3.0 and 213 agents, and nothing reads it.
+/agents_md/REGISTRY.md

@@ -1,6 +1,6 @@
 ---
 triggers: c2, beacon, implant, reverse, shell, callback
-chains: persistence_linux_windows, defense_evasion_linux_windows
+chains: ad_persistence_review
 priority: 10
 ---
 # Command and Control Operations

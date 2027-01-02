@@ -19,7 +19,7 @@ export const agentsDir = () => process.env.NEUROSPLOIT_AGENTS_DIR || path.resolv
 export interface Agent {
   /** The name a step uses: the file name with hyphens, which is what the planner and `/name` accept. */
   name: string;
-  /** The file's own id, as REGISTRY.md lists it. */
+  /** The file's own id: its path under agents_md/, without the extension. */
   id: string;
   category: string;
   title: string;

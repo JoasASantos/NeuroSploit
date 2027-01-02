@@ -15,53 +15,84 @@ agents; it runs inside the boundary you authorized and reports only what it can 
 
 </div>
 
-![The console](docs/screenshots/chat.png)
+![The console](docs/screenshots/home-dark.png)
 
 ---
 
-## Two ways in
+# The web console — v5.0.2
 
-|  |  |
-|---|---|
-| **[The web console →](console/README.md)** | Plan, gate and watch an engagement. Chat, canvas, findings, attack path, evidence. Self-hosted. |
-| **[The CLI →](neurosploit-rs/README.md)** | The engine. One command, one target, a report at the end. Scriptable, no browser. |
-
-They are one product: the console plans and records, the engine and your own tools put the packets on
-the wire.
-
-## Install
-
-**The console — Docker.** One container: the console, the engine and the Kali toolbox together, so an
-agent that reaches for `nmap` or `sqlmap` finds it on PATH instead of waiting for a container to start.
+**Start here.** A self-hosted console where an engagement is planned, gated, watched and written up.
+You describe the work in chat; a planner turns it into a workflow of specialist agents; you see every
+step as it runs, approve what reaches a target, and end with a report that separates what was proved
+from what was not.
 
 ```bash
 git clone https://github.com/JoasASantos/NeuroSploit.git && cd NeuroSploit && ./install.sh
 ```
 
-It writes a `.env` with generated secrets, builds the toolbox image and then the console on top of it,
-and prints the first account and the address. The first build pulls Kali and takes a while; after that
-`docker compose up -d` is enough. Everything it keeps — database, encryption key, uploads, project
-memory — lives in the `neurosploit-data` volume, and the memory graph in PostgreSQL beside it.
+One container: the console, the engine and the Kali toolbox together, so an agent that reaches for
+`nmap` or `sqlmap` finds it on PATH. It writes a `.env` with generated secrets, builds the images in
+order and prints the first account and the address — `http://localhost:8787`.
 
-`./install.sh --light` builds without the toolbox, for a console you are not pointing at anything.
-And if you are already working on your own Kali, skip the image: run the console on that machine
-(`cd console && npm install && npm run build && npm start`) so the terminal uses the tools you have,
-and take only the memory store from here with `docker compose up -d postgres`.
+`./install.sh --light` builds without the toolbox. Already working on your own Kali? Skip the image:
+run the console on that machine (`cd console && npm install && npm run build && npm start`) so the
+terminal uses the tools you have, and take only the memory store from here with
+`docker compose up -d postgres`.
 
-**The CLI alone.** Pin the tag: this pipes a script into a shell, and `main` is whatever was pushed a
-minute ago, while a tag is a fixed thing you can read first.
+**[Full documentation →](console/README.md)**
+
+### The chat, and the workflow behind it
+
+Describe the engagement. The planner writes the workflow; you watch it run, step by step.
+
+![Chat](docs/screenshots/chat.png)
+
+![Workflows](docs/screenshots/workflows.png)
+
+Open any workflow on the canvas to see the shape of the run, or in the editor to change a step.
+
+![Canvas](docs/screenshots/canvas-dark.png)
+
+### What the run leaves behind
+
+Findings with their evidence, the chain through them, and the hosts they came from.
+
+![Findings](docs/screenshots/pentests-dark.png)
+
+![Domains](docs/screenshots/domains-dark.png)
+
+### Projects, and the code half
+
+The same console reviews repositories and pull requests, with project memory that survives a rebuild.
+
+![Projects](docs/screenshots/projects-dark.png)
+
+![Integrations](docs/screenshots/integrations-dark.png)
+
+---
+
+# The CLI — v5.0.2
+
+The engine on its own: one command, one target, a report at the end. Scriptable, no browser, and the
+same 529 playbooks the console uses.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.2/install-cli.sh | sh
 ```
 
-It verifies what it downloads against the release's `SHA256SUMS`, and a binary whose hash does not
-match is deleted rather than installed. Assets carry build provenance, so you can check one without
-trusting the download at all:
+Pin the tag. This pipes a script into a shell, and `main` is whatever was pushed a minute ago, while a
+tag is a fixed thing you can read first. It verifies the download against the release's `SHA256SUMS`
+and deletes a binary whose hash does not match rather than installing it. Assets carry build
+provenance, so you can check one without trusting the download at all:
 
 ```bash
 gh attestation verify neurosploit-v5.0.2-linux-x64.tar.gz --repo JoasASantos/NeuroSploit
 ```
+
+**[Full documentation →](neurosploit-rs/README.md)**
+
+They are one product: the console plans and records, the engine and your own tools put the packets on
+the wire.
 
 ## Three checks, every time
 
@@ -77,6 +108,8 @@ always wins and a boundary can only be narrowed — nothing a model reads can wi
 break. Identity is a salted hash inside the chain, so removing a name breaks no link.
 
 ![Engagements](docs/screenshots/engagements.png)
+
+![Guardrails](docs/screenshots/guardrails-dark.png)
 
 ## What comes out
 
@@ -163,6 +196,8 @@ never holds a secret cannot log one.
 ![Arsenal](docs/screenshots/arsenal.png)
 
 ## Documentation
+
+![Documentation in the console](docs/screenshots/docs.png)
 
 The console serves its own at `/docs`; the same pages are in [`console/docs/`](console/docs):
 
