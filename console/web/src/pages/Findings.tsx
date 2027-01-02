@@ -5,10 +5,10 @@
  * question — "what do we know about this target" — and that one cuts across runs: the same missing
  * header found three times in three weeks is one fact, not three, and you only see it here.
  *
- * Grouping is the whole feature, so it is a choice rather than a fixed shape. By technique is how you
- * write a report; by target is how you hand work to whoever owns that host; by day is how you answer
- * "what changed since Tuesday". None of the three is the right default for everybody, so the choice
- * is remembered.
+ * Grouping is the whole feature, so it is a choice rather than a fixed shape. By site is how you open
+ * a host and read everything under it, and it is the default because the first question about a test
+ * is what is wrong with that target; by technique is how you write a report; by day is how you answer
+ * "what changed since Tuesday". The choice is remembered once it is made.
  *
  * What is validated and what is still waiting are never mixed. A group header counts them apart and
  * the filter can show one or the other, because the distance between "we showed" and "we think" is
@@ -54,7 +54,7 @@ const SHOW = (proof: boolean): { value: Show; label: string }[] => [
   { value: 'dropped', label: 'Discarded' },
 ];
 
-const KEY = 'ns.findings.groupBy';
+const KEY = 'ns.findings.groupBy.v2';
 
 /**
  * The host a target belongs to.
@@ -102,7 +102,7 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour:
 export function FindingsPage() {
   const [d, setD] = useState<Data | null>(null);
   const [error, setError] = useState('');
-  const [groupBy, setGroupBy] = useState<GroupBy>(() => (localStorage.getItem(KEY) as GroupBy) || 'technique');
+  const [groupBy, setGroupBy] = useState<GroupBy>(() => (localStorage.getItem(KEY) as GroupBy) || 'site');
   const [show, setShow] = useState<Show>('all');
   const [q, setQ] = useState('');
   const [shut, setShut] = useState<Set<string>>(new Set());
@@ -152,13 +152,13 @@ export function FindingsPage() {
   if (error) return <div className="p-6 text-[13px] text-bad">{error}</div>;
 
   return (
-    <>
-      <PageHeader
-        title="Findings"
-        sub="Everything found, across every run. Grouped the way you need to read it — and what has been validated is never mixed with what is still waiting on you."
-      />
-      <div className="flex-1 overflow-y-auto">
-        <div className="px-6 pb-10 space-y-5">
+    <div className="h-full overflow-auto">
+      <div className="mx-auto max-w-[1100px] px-8 py-9">
+        <PageHeader
+          title="Findings"
+          sub="Everything found, across every run. Grouped the way you need to read it — and what has been validated is never mixed with what is still waiting on you."
+        />
+        <div className="space-y-5">
           {/*
             * Proof off, nothing here moves on its own.
             *
@@ -346,6 +346,6 @@ export function FindingsPage() {
           })()}
         </div>
       </div>
-    </>
+    </div>
   );
 }

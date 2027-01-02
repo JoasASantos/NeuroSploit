@@ -114,6 +114,15 @@ and no route ever sends one back to the browser.
 
 ![Providers and models](docs/screenshots/providers.png)
 
+## A team of models, not one
+
+Pick several and the planner casts them: the first one plans the workflow, then each agent gets the
+model that suits its job — the strongest for synthesis and building, faster ones for research and the
+parallel workers. Mix providers freely; a step whose model runs out of usage moves to a fallback and
+the run carries on.
+
+![Picking several models](docs/screenshots/models.png)
+
 ## What it cost, while it is still running
 
 Tokens by day, by model and by project, how much of the input came from the prompt cache, and a budget
