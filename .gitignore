@@ -122,3 +122,4 @@ examples/scopes/rockstargames.yaml
 /BENCHMARK.md
 /STAGING-upgrades.md
 /docs/*.md
+/bench/
