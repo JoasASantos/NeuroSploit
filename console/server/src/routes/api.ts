@@ -2232,9 +2232,12 @@ const semverGt = (a: string, b: string) => {
   for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
   return false;
 };
+/** The git checkout holding this copy: the console workspace, or the repository above it. */
+const REPO_DIR: string | null = [ROOT_DIR, path.resolve(ROOT_DIR, '..')].find((d) => fs.existsSync(path.join(d, '.git'))) || null;
+
 const localHead = (): string | null => {
   try {
-    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT_DIR, encoding: 'utf8', timeout: 5000 }).trim();
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_DIR || ROOT_DIR, encoding: 'utf8', timeout: 5000 }).trim();
   } catch { return null; }
 };
 /**
@@ -2306,7 +2309,10 @@ api.get('/update/status', (_req, res) => {
 /** Starts the update in a detached process and answers at once: the UI follows it on /update/status. */
 api.post('/update/apply', wrap(async (req, res) => {
   if (!hostExecAllowed(userIdOf(req))) return res.status(403).json({ ok: false, error: 'Only an account that may run programs on this machine can update NeuroSploit.' });
-  if (!fs.existsSync(path.join(ROOT_DIR, '.git'))) return res.status(400).json({ ok: false, error: 'This copy of NeuroSploit is not a git checkout, so it cannot update itself. Download the new release, or run setup.sh / setup.bat again.' });
+  // In a container there is no checkout to fast-forward: the new version arrives as a new image.
+  if (process.env.NEUROSPLOIT_DOCKER === '1') return res.status(400).json({ ok: false, error: 'This NeuroSploit runs in a container, so it updates by pulling the new image rather than by changing files. On the host, in the folder holding docker-compose.yml, run: docker compose pull && docker compose up -d' });
+  // ROOT_DIR is the console workspace; the repository is the folder above it.
+  if (!REPO_DIR) return res.status(400).json({ ok: false, error: 'This copy of NeuroSploit is not a git checkout, so it cannot update itself. Install the new release with install.sh, or pull it with git.' });
   try {
     const cur = JSON.parse(fs.readFileSync(UPDATE_STATUS, 'utf8'));
     if (!cur.done && Date.now() - cur.at < 15 * 60_000) return res.json({ ok: true, status: 'started', message: 'An update is already running.' });

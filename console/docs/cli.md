@@ -163,7 +163,7 @@ neurosploit run https://target.example.com \
   --playbook playbooks/tenant-isolation.json --playbook-preview
 ```
 
-`--focus` is free text. `--objective` says why the test is running and what matters. `--only` skips recon-based selection and re-tests named agents (`neurosploit agents` lists them). `--playbook` arms the run with a reviewed engagement playbook ([docs/playbooks.md](https://github.com/JoasASantos/NeuroSploit/blob/main/docs/playbooks.md)) — it is a proposal that can only narrow the grant, and `--playbook-preview` compiles it, prints what it would do and exits without a single request or model call.
+`--focus` is free text. `--objective` says why the test is running and what matters. `--only` skips recon-based selection and re-tests named agents (`neurosploit agents` lists them). `--playbook` arms the run with a reviewed engagement playbook — it is a proposal that can only narrow the grant, and `--playbook-preview` compiles it, prints what it would do and exits without a single request or model call.
 
 ### Turning the opt-in modules on
 

@@ -20,7 +20,7 @@ docker compose exec neurosploit node server/src/admin.ts reset-password admin@ne
 
 ### Node.js is too old
 
-NeuroSploit needs Node.js 22.18 or newer. Run the setup script (`./setup.sh` or `setup.bat`), which installs a current Node if yours is older, or use `--force-node` / `-ForceNode` to install the latest anyway.
+NeuroSploit needs Node.js 22.18 or newer: it opens its database through the built-in `node:sqlite` and runs TypeScript without a build step. Install a current Node, or use the Docker image, which carries its own.
 
 ### "Sign-ups are disabled"
 

@@ -2,7 +2,7 @@
  * The boundary of an engagement: what may be touched, what may never be, and whether one boundary fits inside another.
  *
  * Two rules decide everything here, and they are the same two the Rust engine enforces on the wire
- * (see docs/v5-offensive-edition.md and the Playbook authorization model):
+ * (the Playbook authorization model):
  *
  *   1. An exclusion always wins. A target that any out-of-scope rule matches is refused, even when an
  *      in-scope rule matches it too. There is no ordering to get wrong and no rule that can override one.

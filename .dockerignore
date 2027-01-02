@@ -1,14 +1,33 @@
-# Keep the build context small. Without this it is ~19GB, nearly all of it
-# Rust build artefacts that the builder stage recompiles anyway.
+# Keep the build context small, and keep secrets out of it.
+#
+# Docker matches these with Go's filepath.Match against the path relative to the
+# context root, and `*` never crosses a `/`. So `node_modules/` means the one at
+# the root and nothing else — every pattern that should reach a nested directory
+# needs `**/`. That distinction is load-bearing here: the context includes
+# console/, which holds a live database and the key that decrypts stored API keys.
 
-# Rust build output (18GB)
+# Build output (neurosploit-rs/target alone is ~10GB)
 neurosploit-rs/target/
 target/
+**/node_modules
+**/dist
+**/.vite/
 
 # Engagement data — never belongs in an image
 runs/
 evidence/
+reports/
+reports_anonymized/
+benchmarks/
+.loot/
+.neurosploit/
 *.log
+
+# Local state of a development checkout: the SQLite database with real accounts
+# and secret.key, which decrypts every stored provider key.
+console/data/
+data/
+.playwright-mcp/
 
 # VCS and local tooling
 .git/
@@ -16,16 +35,12 @@ evidence/
 .gitignore
 .claude/
 
-# Node modules are installed inside the image
-node_modules/
-web/node_modules/
-
 # Secrets and local config
 .env
 .env.*
 !.env.example
-*.pem
-*.key
+**/*.pem
+**/*.key
 mcp.servers.json
 creds.json
 
@@ -35,10 +50,12 @@ creds.json
 .DS_Store
 *.swp
 
-# Docs and scratch. Only root-level docs — agents_md/ is the skill catalogue
-# and must reach the image.
+# Docs and scratch. agents_md/ is the skill catalogue and must reach the image.
 /README.md
-/CHANGELOG.md
+/RELEASE.md
+/CONTRIBUTING.md
+/SECURITY.md
 /CLAUDE.md
 docs/
 bench/
+articles/

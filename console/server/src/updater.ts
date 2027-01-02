@@ -95,10 +95,14 @@ async function updateEngine(release: string) {
   const arch = { x64: 'x64', arm64: 'arm64' }[process.arch as string];
   if (!plat || !arch) return;
 
-  // Where the engine lives for this install: beside the checkout, which is where setup.sh puts it.
-  const dir = path.join(root, 'neurosploit-rs', 'target', 'release');
-  const exe = path.join(dir, process.platform === 'win32' ? 'neurosploit.exe' : 'neurosploit');
-  if (!fs.existsSync(exe)) return; // Nothing to replace: this install does not carry the engine.
+  // Where the engine lives for this install. `root` is the console workspace, and the
+  // engine is built in the repository above it — `root/neurosploit-rs` never existed,
+  // which is why this returned early and the engine was silently never updated.
+  const exeName = process.platform === 'win32' ? 'neurosploit.exe' : 'neurosploit';
+  const dir = [path.join(root, '..', 'neurosploit-rs', 'target', 'release'), path.join(root, 'neurosploit-rs', 'target', 'release')]
+    .find((d) => fs.existsSync(path.join(d, exeName)));
+  if (!dir) return; // Nothing to replace: this install does not carry the engine.
+  const exe = path.join(dir, exeName);
 
   status('Updating the engine');
   const base = `https://github.com/JoasASantos/NeuroSploit/releases/download/${release}`;
@@ -134,7 +138,7 @@ async function updateEngine(release: string) {
     log.push(`engine: updated to ${release}`);
   } catch (e: any) {
     // The console is already on the new version; say what did not follow it.
-    log.push(`engine: not updated (${e?.message || e}). The console is new, the engine is not: run setup.sh again, or build it with cargo.`);
+    log.push(`engine: not updated (${e?.message || e}). The console is new, the engine is not: reinstall it with install-cli.sh, or build it with \`cargo build --release\` in neurosploit-rs/.`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

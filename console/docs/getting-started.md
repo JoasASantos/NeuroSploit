@@ -4,73 +4,59 @@ Install NeuroSploit, sign in, connect a model and run your first workflow.
 
 ## Requirements
 
-- Node.js 22.18 or newer. NeuroSploit uses the built-in `node:sqlite` module and TypeScript type stripping. The setup scripts install Node for you if yours is older.
+- Node.js 22.18 or newer, for a checkout you run by hand. NeuroSploit uses the built-in `node:sqlite` module and TypeScript type stripping. The Docker image carries its own Node, so this only applies if you install by hand.
 - macOS, Linux or Windows.
 - Optional: Docker, for [project checks](runs.md#code-tab-and-checks) and the sandboxed `run_command` tool. Without Docker, nothing runs on the host in project mode; those features are simply unavailable.
 - Optional: the command-line tools of the subscriptions you want to use (Claude Code, Codex, Gemini CLI, OpenCode and others).
 
-## Install with the setup script
+## Install with Docker (recommended)
 
-The setup script installs Node.js if needed, gets NeuroSploit, installs the dependencies, builds the web app, and offers to start it.
-
-### macOS and Linux
-
-From anywhere:
+One container holds the console, the engine and the Kali toolbox, so an agent that reaches for
+`nmap`, `sqlmap` or `metasploit` finds it on PATH instead of waiting for a container to start.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/main/setup.sh | bash
-```
-
-Or from a copy of the repository:
-
-```bash
-./setup.sh
+git clone https://github.com/JoasASantos/NeuroSploit.git
+cd NeuroSploit
+./install.sh
 ```
 
 What it does, in order:
 
-1. **Node.js.** Uses yours if it is 22.18 or newer. Otherwise it installs the latest stable release: with Homebrew on macOS if you have it, else the official build from nodejs.org into `~/.neurosploit/node` (checksum verified, no sudo).
-2. **NeuroSploit.** When run outside a copy of NeuroSploit, it clones the repository (or downloads the latest release archive) into `~/neurosploit`. If a copy is already there, it offers to update it with `git pull`.
-3. **Dependencies and build.** Runs `npm ci` (or `npm install`) and `npm run build`.
-4. **Checks and extras.** Reports whether Docker is running, and offers to install the Claude Code and Codex CLIs.
-5. **Start.** Offers to start NeuroSploit and opens `http://127.0.0.1:8787`.
+1. **Secrets.** Writes a `.env` with a generated `NEUROSPLOIT_SECRET` and a password for the first
+   account, and prints them once.
+2. **The toolbox image.** Builds `neurosploit-kali:local` from `Dockerfile.kali`. The first build
+   pulls Kali and installs the tools, which takes a while.
+3. **The console.** Builds `neurosploit:local` on top of it: the API, the built web app and the Rust
+   engine.
+4. **Start.** Brings it up and waits for `http://127.0.0.1:8787` to answer.
 
-Options:
+The order matters — the console image is `FROM neurosploit-kali:local`, and `docker compose build`
+on its own does not honour that. After the first run, `docker compose up -d` is enough.
 
-| Option | Effect |
+Everything NeuroSploit keeps — the SQLite database, the encryption key, uploads, project code and
+memory — lives in the `neurosploit-data` volume, so it survives restarts and rebuilds.
+
+| Variable | Effect |
 |---|---|
-| `--dir <path>` | Where to put NeuroSploit (default `~/neurosploit`). |
-| `--yes`, `-y` | Answer every question with its default; no prompts. |
-| `--start` | Start NeuroSploit at the end. |
-| `--with-clis` | Install the Claude Code and Codex CLIs. |
-| `--no-node` | Never install Node.js. |
-| `--force-node` | Install the latest Node.js even if yours is new enough. |
-| `--help`, `-h` | Show the help text. |
+| `NS_PORT` | Port on the host (default `8787`). |
+| `NS_BIND_ADDR` | `127.0.0.1` by default; `0.0.0.0` exposes it on your network. |
+| `NEUROSPLOIT_ADMIN_EMAIL` | The first account (default `admin@neurosploit.local`). |
+| `NEUROSPLOIT_SECRET` | Derives the encryption key. Change it and stored provider keys stop opening. |
+| `TZ` | Time zone schedules run in, e.g. `America/Sao_Paulo`. |
 
-Example, unattended and started at the end:
+Raw-socket scans (`nmap -sS`, `-sU`, `-O`, `masscan`) need `NET_RAW`, which the compose file grants.
+Without it the toolbox can still run, but only connect scans.
+
+## The CLI alone
+
+No console, no Docker — just the engine:
 
 ```bash
-./setup.sh --yes --start
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.3/install-cli.sh | sh
 ```
 
-### Windows
-
-Double-click `setup.bat`, or run it in a terminal. It passes its options to `setup.ps1`:
-
-```bat
-setup.bat -Yes -Start
-```
-
-| Option | Effect |
-|---|---|
-| `-Dir <path>` | Where to put NeuroSploit (default `%USERPROFILE%\neurosploit`). |
-| `-Yes` | No questions. |
-| `-Start` | Start NeuroSploit at the end. |
-| `-WithClis` | Install the Claude Code and Codex CLIs. |
-| `-NoNode` | Never install Node.js. |
-| `-ForceNode` | Install the latest Node.js anyway. |
-
-Node comes from winget when available, otherwise from the official nodejs.org build into `%LOCALAPPDATA%\NeuroSploit\node`, with no admin rights needed.
+It verifies the download against the release's `SHA256SUMS` and refuses a binary whose hash does not
+match.
 
 ## Install by hand
 
@@ -96,7 +82,10 @@ Other scripts:
 | `npm test` | Runs the server tests (no API keys needed; they use the Sandbox provider). |
 | `npm run reset-password -w server -- <email>` | Resets an account's password. |
 
-## Run with Docker
+## Run the console alone, without the toolbox
+
+From `console/`. A much smaller image (no Kali, no pentest tools) for using the console as an agent
+workspace only — the offensive tools will not be on PATH.
 
 ```bash
 docker compose up -d --build      # http://localhost:8787

@@ -148,15 +148,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Shell
         run: |
-          for f in setup.sh install.sh install-cli.sh; do
+          for f in install.sh install-cli.sh; do
             bash -n "$f" && echo "ok  $f"
           done
-      - name: PowerShell
-        shell: pwsh
+      - name: Compose and Dockerfiles parse
         run: |
-          foreach ($f in @('install.ps1')) {
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errors) | Out-Null
-            if ($errors) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
-            Write-Host "ok  $f"
-          }
+          docker compose -f docker-compose.yml config -q && echo "ok  docker-compose.yml"
+          NEO4J_PASSWORD=ci docker compose -f docker-compose.neo4j.yml config -q && echo "ok  docker-compose.neo4j.yml"
+          docker build --check -f Dockerfile.kali . && echo "ok  Dockerfile.kali"
+          # The root image is FROM a locally built tag, so --check cannot resolve it on a
+          # clean runner; parse it against a stand-in base instead.
+          sed 's|^FROM neurosploit-kali:local$|FROM debian:bookworm-slim|' Dockerfile > /tmp/Dockerfile.check
+          docker build --check -f /tmp/Dockerfile.check . && echo "ok  Dockerfile"

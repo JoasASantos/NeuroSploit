@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="web/public/logo.svg" width="72" alt="">
+<img src="console/web/public/logo.svg" width="72" alt="">
 
 # NeuroSploit
 
@@ -31,28 +31,31 @@ the wire.
 
 ## Install
 
-Pin the tag. Each of these pipes a script into a shell, and `main` is whatever was pushed a minute ago;
-a tag is a fixed thing you can read first.
+**The console — Docker.** One container: the console, the engine and the Kali toolbox together, so an
+agent that reaches for `nmap` or `sqlmap` finds it on PATH instead of waiting for a container to start.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/install-cli.sh | sh
+git clone https://github.com/JoasASantos/NeuroSploit.git && cd NeuroSploit && ./install.sh
 ```
+
+It writes a `.env` with generated secrets, builds the toolbox image and then the console on top of it,
+and prints the first account and the address. The first build pulls Kali and takes a while; after that
+`docker compose up -d` is enough. Everything it keeps — database, encryption key, uploads, project
+memory — lives in the `neurosploit-data` volume.
+
+**The CLI alone.** Pin the tag: this pipes a script into a shell, and `main` is whatever was pushed a
+minute ago, while a tag is a fixed thing you can read first.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.3/install-cli.sh | sh
 ```
 
-```powershell
-irm https://raw.githubusercontent.com/JoasASantos/NeuroSploit/v5.0.1/install.ps1 | iex
-```
-
-The first installs the CLI alone; the second installs everything, including Docker and the console; the
-third is Windows (x64 and ARM64). All three verify what they download against the release's
-`SHA256SUMS`, and a binary whose hash does not match is deleted rather than installed. Assets carry
-build provenance, so you can check one without trusting the download at all:
+It verifies what it downloads against the release's `SHA256SUMS`, and a binary whose hash does not
+match is deleted rather than installed. Assets carry build provenance, so you can check one without
+trusting the download at all:
 
 ```bash
-gh attestation verify neurosploit-v5.0.1-linux-x64.tar.gz --repo JoasASantos/NeuroSploit
+gh attestation verify neurosploit-v5.0.3-linux-x64.tar.gz --repo JoasASantos/NeuroSploit
 ```
 
 ## Three checks, every time

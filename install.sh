@@ -32,33 +32,29 @@ set_env(){
   mv "$tmp" .env
 }
 
-# Generate secrets if not set
-if ! grep -q '^POSTGRES_PASSWORD=[^[:space:]]' .env 2>/dev/null; then
-  PG_PASS="$(rand)"
-  set_env POSTGRES_PASSWORD "$PG_PASS"
-  ok "POSTGRES_PASSWORD generated"
+# Generate secrets if not set. NEUROSPLOIT_SECRET is what the console derives its
+# encryption key from; change it later and the provider keys already stored with it
+# can no longer be read.
+if ! grep -q '^NEUROSPLOIT_SECRET=[^[:space:]]' .env 2>/dev/null; then
+  set_env NEUROSPLOIT_SECRET "$(rand)"
+  ok "NEUROSPLOIT_SECRET generated"
 fi
 
-if ! grep -q '^NS_JWT_SECRET=[^[:space:]]' .env 2>/dev/null; then
-  set_env NS_JWT_SECRET "$(rand)"
-  ok "NS_JWT_SECRET generated"
-fi
-
-# Generate default login password
-if ! grep -q '^NS_DEFAULT_PASSWORD=[^[:space:]]' .env 2>/dev/null; then
+# The first account, created by the console on first boot.
+if ! grep -q '^NEUROSPLOIT_ADMIN_PASSWORD=[^[:space:]]' .env 2>/dev/null; then
   DEFAULT_PASS="$(rand)"
-  set_env NS_DEFAULT_PASSWORD "$DEFAULT_PASS"
-  ok "Default login: neurosploit / $DEFAULT_PASS"
+  set_env NEUROSPLOIT_ADMIN_PASSWORD "$DEFAULT_PASS"
+  ok "First account: admin@neurosploit.local / $DEFAULT_PASS"
   echo ""
   printf '\033[1;33m  ╔══════════════════════════════════════════════╗\033[0m\n'
   printf '\033[1;33m  ║  \033[1;37mDefault Login Credentials\033[1;33m                   ║\033[0m\n'
-  printf '\033[1;33m  ║  \033[0;36mUsername: \033[1;37mneurosploit\033[1;33m                       ║\033[0m\n'
+  printf '\033[1;33m  ║  \033[0;36mEmail:    \033[1;37madmin@neurosploit.local\033[1;33m           ║\033[0m\n'
   printf '\033[1;33m  ║  \033[0;36mPassword: \033[1;37m%-24s\033[1;33m    ║\033[0m\n' "$DEFAULT_PASS"
   printf '\033[1;33m  ║  \033[0;33mChange after first login!\033[1;33m                   ║\033[0m\n'
   printf '\033[1;33m  ╚══════════════════════════════════════════════╝\033[0m\n'
   echo ""
 else
-  info "NS_DEFAULT_PASSWORD already set"
+  info "NEUROSPLOIT_ADMIN_PASSWORD already set"
 fi
 
 # ── Docker check ───────────────────────────────────────────────────────
@@ -89,36 +85,29 @@ $COMPOSE_CMD build neurosploit
 ok "Images built"
 
 # ── Start ──────────────────────────────────────────────────────────────
-info "Starting PostgreSQL and the console..."
-$COMPOSE_CMD up -d postgres neurosploit
-
-# Wait for healthy
-info "Waiting for PostgreSQL..."
-for i in $(seq 1 30); do
-  if $COMPOSE_CMD exec -T postgres pg_isready -U "${POSTGRES_USER:-neurosploit}" >/dev/null 2>&1; then
-    ok "PostgreSQL ready"
-    break
-  fi
-  sleep 1
-done
+info "Starting the console..."
+$COMPOSE_CMD up -d neurosploit
 
 info "Waiting for the console..."
 PORT="$(grep -E '^NS_PORT=' .env 2>/dev/null | cut -d= -f2)"
 PORT="${PORT:-8787}"
-for _ in $(seq 1 30); do
-  if curl -fsS "http://127.0.0.1:${PORT}/api/auth/status" >/dev/null 2>&1; then
+READY=""
+for _ in $(seq 1 60); do
+  if curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
+    READY=1
     ok "Console ready"
     break
   fi
   sleep 1
 done
+[ -n "$READY" ] || warn "The console did not answer on port $PORT within 60s. Check: $COMPOSE_CMD logs neurosploit"
 
 echo ""
 ok "NeuroSploit is running — console, harness and toolbox in one Kali container."
 echo ""
 printf '\033[1;36m  Web console: \033[1;37mhttp://localhost:%s\033[0m\n' "$PORT"
-printf '\033[1;36m  Login:       \033[1;37mneurosploit / (shown above, or in .env)\033[0m\n'
-printf '\033[1;36m  Database:    \033[1;37mPostgreSQL on 127.0.0.1:5432 (volume pgdata)\033[0m\n'
+printf '\033[1;36m  Login:       \033[1;37madmin@neurosploit.local / (shown above, or in .env)\033[0m\n'
+printf '\033[1;36m  Data:        \033[1;37mSQLite in the neurosploit-data volume (/data)\033[0m\n'
 echo ""
 printf '\033[0;33m  Commands:\033[0m\n'
 printf '    docker compose logs -f neurosploit   # watch logs\n'

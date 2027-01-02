@@ -2,6 +2,94 @@
 
 **Credits:** Joas A Santos & Red Team Leaders
 
+## v5.0.3 — the thing Docker installs is the thing the repository develops
+
+For three releases the repository carried two consoles. The one under `web/` was a single
+348KB `server.js` from v4.6.0, and it was what `docker compose up` actually served, what
+`setup.sh` deployed and what `install.ps1` put on a Windows PATH. The one under `console/`
+was the v5 product: the one CI tested, the one the docs described, the one getting every
+commit. Installing NeuroSploit the documented way gave you the old one.
+
+This release deletes the old tier and makes the supported install the new one.
+
+### The image is the console, on the toolbox
+
+`Dockerfile` now builds the v5 console — API, web app and the Rust engine — on top of
+`neurosploit-kali:local`. An agent that reaches for `nmap`, `sqlmap` or `metasploit` finds
+it on PATH in its own container; a sibling container per command is what this design set
+out to avoid, and the Terminal tab's `python3` helper is there for the same reason.
+
+What the move needed, in detail:
+
+- **Node comes from `node:26-slim`, not from apt.** The console runs TypeScript with no
+  build step and opens its database through `node:sqlite`. Kali's `nodejs` is unpinned and
+  de-bundled, so the built-in may not be compiled in at all — a crash at boot, not a
+  degraded feature. It is copied out of the build stage, so that image is pulled once.
+- **`/data` is created and chowned to uid 10001 before `VOLUME`.** A write to a path after
+  its `VOLUME` line is discarded, and SQLite in WAL mode writes beside the database file,
+  so getting this backwards is `SQLITE_CANTOPEN` on first boot.
+- **`HOST=0.0.0.0` and `/api/health`.** The old image set `NEUROSPLOIT_WEB_HOST`, which the
+  v5 console does not read: it would have bound loopback inside the container and answered
+  nothing on the published port. `install.sh` polled `/api/auth/status` for the same reason
+  and now polls `/api/health`, and says so out loud when it times out instead of continuing.
+- **`tini` as the entrypoint and the `docker` CLI in the image**, so PTY helpers are reaped
+  and the project sandbox can still start a sibling container.
+- **`NET_RAW` and `NET_ADMIN`.** Without them `nmap -sS/-sU/-O` and `masscan` cannot work,
+  whatever the toolbox has installed — capabilities, not the uid, are what decide this.
+
+### PostgreSQL is gone
+
+Nothing read it. The console keeps everything in SQLite under `/data`, and the six `NS_PG_*`
+variables, the `pgdata` volume and the `db/schema.sql` init mount were only ever consumed by
+the deleted `web/server.js`. The service, the `pg_isready` wait and the generated
+`POSTGRES_PASSWORD` are removed. `NS_JWT_SECRET` and `NS_DEFAULT_USER` went with them; the
+console uses `NEUROSPLOIT_SECRET` and `NEUROSPLOIT_ADMIN_EMAIL` / `NEUROSPLOIT_ADMIN_PASSWORD`.
+
+### The update button worked on a folder that does not exist
+
+Three separate faults on one path, all of which had to be fixed for a release to be
+collectable:
+
+- `POST /api/update/apply` refused unless `console/.git` existed. The repository is the
+  folder above, so `.git` is never there: the button answered "not a git checkout" on a
+  perfectly ordinary checkout. It now finds the repository and runs git where git lives.
+- `updateEngine()` looked for the compiled engine at `console/neurosploit-rs/target/release`,
+  which also never exists, and returned early without a word. The console updated; the engine
+  silently stayed on the old version. It now looks in the repository.
+- In a container there is nothing to fast-forward. The image sets `NEUROSPLOIT_DOCKER=1` and
+  the button now says to run `docker compose pull && docker compose up -d` on the host
+  instead of failing obscurely.
+
+The release-asset contract was already right and is unchanged:
+`neurosploit-<tag>-<platform>-<arch>.tar.gz|zip` verified against the release's `SHA256SUMS`.
+
+### Secrets that were about to ship in an image
+
+`.dockerignore` used patterns that Docker anchors at the context root — `node_modules/`,
+`*.key`, `docs/`. They never matched anything nested, which was harmless while the build
+context only needed `web/`. The moment `console/` had to be in it, `console/data/secret.key`
+— the key that decrypts every stored provider key — and `console/data/neurosploit.db` with
+real accounts were inside the context, along with 395MB of `console/node_modules`. The
+patterns are now recursive and `console/data/` is excluded by name.
+
+### Removed
+
+- `web/` — the v4.6.0 console, its SPA and its tests.
+- `setup.sh`, `setup.bat`, `install.ps1` — they deployed that console. A user who ran them
+  has leftovers the repository can no longer clean up: `~/.neurosploit-app`, the symlinks
+  `~/.local/bin/neurosploit-web` and `~/.local/bin/typst`, a `# >>> neurosploit >>>` block in
+  the shell rc files, and on macOS `~/Library/LaunchAgents/io.neurosploit.web.plist` or on
+  Linux `~/.config/systemd/user/neurosploit-web.service`, both of which respawn a launcher
+  that can no longer serve anything. Remove those by hand.
+- `env.sh` — it sourced the install directory `setup.sh` created.
+- 35MB of `console/docs/media/` — demo videos inherited from the Synapse import, referenced
+  by nothing.
+- Working notes that were never product documentation: the v4.4.0 CLI walkthrough, the
+  integrations guide, the competitor comparison and the root design notes. `console/docs`,
+  35 pages, is the documentation.
+
+Install is now `./install.sh` for the console, or `install-cli.sh` for the engine alone.
+
 ## v5.0.1 — a run that is working no longer looks like a run that is stuck
 
 Three fixes about the same thing: what a run was doing when the console said nothing.

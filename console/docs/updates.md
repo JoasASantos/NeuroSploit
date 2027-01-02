@@ -46,7 +46,8 @@ Progress is written to `data/update-status.json`, which survives the restart. If
 Requirements:
 
 - Your account must be allowed to run programs on the host ("Only an account that may run programs on this machine can update NeuroSploit."). See [Host access](permissions-and-security.md#host-access).
-- NeuroSploit must be a git checkout. Otherwise: "This copy of NeuroSploit is not a git checkout, so it cannot update itself. Download the new release, or run setup.sh / setup.bat again."
+- NeuroSploit must be a git checkout. Otherwise: "This copy of NeuroSploit is not a git checkout, so it cannot update itself. Install the new release with install.sh, or pull it with git."
+- A NeuroSploit running in a container does not update itself: the new version arrives as a new image, so the button says so and asks you to run `docker compose pull && docker compose up -d` on the host.
 - Only one update runs at a time.
 
 Runs that were going when the server restarted resume automatically. See [Persistence and checkpoints](runs.md#persistence-and-checkpoints).
@@ -62,7 +63,7 @@ npm run build
 npm start
 ```
 
-Or run the setup script again (`./setup.sh` or `setup.bat`): when it finds an existing copy, it offers to update it with `git pull`, then reinstalls the dependencies and rebuilds.
+The engine is a separate binary: `install-cli.sh` fetches the one this release built, verified against its `SHA256SUMS`.
 
 With Docker:
 
