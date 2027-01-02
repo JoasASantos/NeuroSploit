@@ -2259,6 +2259,20 @@ pub(crate) fn spawn_engagement(base: &Path, mut cfg: RunConfig, mut mcp: bool, m
         if cfg.subscription { " · subscription" } else { " · api" },
         if mcp { " · mcp" } else { "" });
 
+    // Why the API path gets no MCP here, said plainly.
+    //
+    // It used to print "selected backend(s) don't support MCP", which was not
+    // true: `mcp_supported` says anthropic and openai do. What is missing is an
+    // MCP client in this engine for the API path — the subscription CLIs bring
+    // their own. The console has that client and hands MCP tools to every
+    // provider, API keys included, so the message points there instead of
+    // blaming the model.
+    if mcp && !cfg.subscription {
+        eprintln!(
+            "  [!] MCP over an API key is not implemented in the engine; the console does it \
+             for every provider. Running with built-in tools."
+        );
+    }
     let mcp_config = if mcp && cfg.subscription {
         let providers: Vec<String> = cfg.models.iter().map(|m| ModelRef::parse(m).provider).collect();
         if providers.iter().any(|p| harness::mcp_supported(p)) {

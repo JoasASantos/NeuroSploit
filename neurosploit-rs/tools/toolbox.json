@@ -303,7 +303,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "ldap-utils"
+        "apt": "ldap-utils",
+        "brew": "openldap"
       },
       "mcp": null
     },
@@ -493,7 +494,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "binwalk"
+        "apt": "binwalk",
+        "brew": "binwalk"
       },
       "mcp": null
     },
@@ -510,7 +512,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "checksec"
+        "apt": "checksec",
+        "brew": "checksec"
       },
       "mcp": null
     },
@@ -527,7 +530,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "file"
+        "apt": "file",
+        "brew": "file-formula"
       },
       "mcp": null
     },
@@ -544,7 +548,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "gdb"
+        "apt": "gdb",
+        "brew": "gdb"
       },
       "mcp": null
     },
@@ -562,7 +567,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "ghidra"
+        "apt": "ghidra",
+        "brew": "ghidra"
       },
       "mcp": null
     },
@@ -579,7 +585,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "lldb"
+        "apt": "lldb",
+        "brew": "lldb"
       },
       "mcp": null
     },
@@ -596,7 +603,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "binutils"
+        "apt": "binutils",
+        "brew": "binutils"
       },
       "mcp": null
     },
@@ -613,7 +621,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "binutils"
+        "apt": "binutils",
+        "brew": "binutils"
       },
       "mcp": null
     },
@@ -645,7 +654,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "radare2"
+        "apt": "radare2",
+        "brew": "radare2"
       },
       "mcp": null
     },
@@ -662,7 +672,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "rizin"
+        "apt": "rizin",
+        "brew": "rizin"
       },
       "mcp": null
     },
@@ -679,7 +690,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "rizin"
+        "apt": "rizin",
+        "brew": "rizin"
       },
       "mcp": null
     },
@@ -696,7 +708,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "binutils"
+        "apt": "binutils",
+        "brew": "binutils"
       },
       "mcp": null
     },
@@ -869,7 +882,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "kics"
+        "apt": "kics",
+        "brew": "kics"
       },
       "mcp": null
     },
@@ -886,7 +900,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "kube-bench"
+        "apt": "kube-bench",
+        "brew": "kube-bench"
       },
       "mcp": null
     },
@@ -920,7 +935,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "kubectl"
+        "apt": "kubectl",
+        "brew": "kubernetes-cli"
       },
       "mcp": null
     },
@@ -954,7 +970,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "kubescape"
+        "apt": "kubescape",
+        "brew": "kubescape"
       },
       "mcp": null
     },
@@ -1078,7 +1095,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "terrascan"
+        "apt": "terrascan",
+        "brew": "terrascan"
       },
       "mcp": null
     },
@@ -1095,7 +1113,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "clair"
+        "apt": "clair",
+        "brew": "clair"
       },
       "mcp": null
     },
@@ -1163,7 +1182,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "grype"
+        "apt": "grype",
+        "brew": "grype"
       },
       "mcp": null
     },
@@ -1180,7 +1200,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "hadolint"
+        "apt": "hadolint",
+        "brew": "hadolint"
       },
       "mcp": null
     },
@@ -1197,7 +1218,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "skopeo"
+        "apt": "skopeo",
+        "brew": "skopeo"
       },
       "mcp": null
     },
@@ -1214,7 +1236,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "syft"
+        "apt": "syft",
+        "brew": "syft"
       },
       "mcp": null
     },
@@ -1232,7 +1255,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "trivy"
+        "apt": "trivy",
+        "brew": "trivy"
       },
       "mcp": null
     },
@@ -1266,7 +1290,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "crunch"
+        "apt": "crunch",
+        "brew": "crunch"
       },
       "mcp": null
     },
@@ -1300,7 +1325,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "fcrackzip"
+        "apt": "fcrackzip",
+        "brew": "fcrackzip"
       },
       "mcp": null
     },
@@ -1334,7 +1360,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "hashcat"
+        "apt": "hashcat",
+        "brew": "hashcat"
       },
       "mcp": null
     },
@@ -1368,7 +1395,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "hydra"
+        "apt": "hydra",
+        "brew": "hydra"
       },
       "mcp": null
     },
@@ -1385,7 +1413,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "john"
+        "apt": "john",
+        "brew": "john"
       },
       "mcp": null
     },
@@ -1402,7 +1431,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "medusa"
+        "apt": "medusa",
+        "brew": "medusa"
       },
       "mcp": null
     },
@@ -1419,7 +1449,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "ncrack"
+        "apt": "ncrack",
+        "brew": "ncrack"
       },
       "mcp": null
     },
@@ -1453,7 +1484,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "pdfcrack"
+        "apt": "pdfcrack",
+        "brew": "pdfcrack"
       },
       "mcp": null
     },
@@ -1487,7 +1519,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "metasploit-framework"
+        "apt": "metasploit-framework",
+        "brew-cask": "metasploit"
       },
       "mcp": null
     },
@@ -1504,7 +1537,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "metasploit-framework"
+        "apt": "metasploit-framework",
+        "brew-cask": "metasploit"
       },
       "mcp": null
     },
@@ -1590,7 +1624,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "exploitdb"
+        "apt": "exploitdb",
+        "brew": "exploitdb"
       },
       "mcp": null
     },
@@ -1607,7 +1642,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "bulk-extractor"
+        "apt": "bulk-extractor",
+        "brew": "bulk_extractor"
       },
       "mcp": null
     },
@@ -1624,7 +1660,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "libimage-exiftool-perl"
+        "apt": "libimage-exiftool-perl",
+        "brew": "exiftool"
       },
       "mcp": null
     },
@@ -1641,7 +1678,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "foremost"
+        "apt": "foremost",
+        "brew": "foremost"
       },
       "mcp": null
     },
@@ -1658,7 +1696,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "sleuthkit"
+        "apt": "sleuthkit",
+        "brew": "sleuthkit"
       },
       "mcp": null
     },
@@ -1744,7 +1783,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "apktool"
+        "apt": "apktool",
+        "brew": "apktool"
       },
       "mcp": null
     },
@@ -1761,7 +1801,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "dex2jar"
+        "apt": "dex2jar",
+        "brew": "dex2jar"
       },
       "mcp": null
     },
@@ -1796,7 +1837,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "jadx"
+        "apt": "jadx",
+        "brew": "jadx"
       },
       "mcp": null
     },
@@ -1849,7 +1891,8 @@
       "intrusive": true,
       "requires_root": true,
       "install": {
-        "apt": "arp-scan"
+        "apt": "arp-scan",
+        "brew": "arp-scan"
       },
       "mcp": null
     },
@@ -1900,7 +1943,8 @@
       "intrusive": true,
       "requires_root": true,
       "install": {
-        "apt": "masscan"
+        "apt": "masscan",
+        "brew": "masscan"
       },
       "mcp": null
     },
@@ -1917,7 +1961,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "mtr"
+        "apt": "mtr",
+        "brew": "mtr"
       },
       "mcp": null
     },
@@ -1986,7 +2031,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "nmap"
+        "apt": "nmap",
+        "brew": "nmap"
       },
       "mcp": null
     },
@@ -2003,7 +2049,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "nmap"
+        "apt": "nmap",
+        "brew": "nmap"
       },
       "mcp": null
     },
@@ -2037,7 +2084,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "proxychains4"
+        "apt": "proxychains4",
+        "brew": "proxychains-ng"
       },
       "mcp": null
     },
@@ -2055,7 +2103,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "smbclient"
+        "apt": "smbclient",
+        "brew": "samba"
       },
       "mcp": null
     },
@@ -2089,7 +2138,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "smbclient"
+        "apt": "smbclient",
+        "brew": "samba"
       },
       "mcp": null
     },
@@ -2123,7 +2173,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "snmpcheck"
+        "apt": "snmpcheck",
+        "brew": "net-snmp"
       },
       "mcp": null
     },
@@ -2140,7 +2191,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "snmp"
+        "apt": "snmp",
+        "brew": "net-snmp"
       },
       "mcp": null
     },
@@ -2157,7 +2209,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "socat"
+        "apt": "socat",
+        "brew": "socat"
       },
       "mcp": null
     },
@@ -2174,7 +2227,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "openssh-client"
+        "apt": "openssh-client",
+        "brew": "openssh"
       },
       "mcp": null
     },
@@ -2191,7 +2245,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "sshpass"
+        "apt": "sshpass",
+        "brew": "sshpass"
       },
       "mcp": null
     },
@@ -2225,7 +2280,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "freerdp2-x11"
+        "apt": "freerdp2-x11",
+        "brew": "freerdp"
       },
       "mcp": null
     },
@@ -2242,7 +2298,8 @@
       "intrusive": true,
       "requires_root": true,
       "install": {
-        "apt": "zmap"
+        "apt": "zmap",
+        "brew": "zmap"
       },
       "mcp": null
     },
@@ -2261,6 +2318,7 @@
       "requires_root": false,
       "install": {
         "apt": "amass",
+        "brew": "amass",
         "go": "github.com/owasp-amass/amass/v4/cmd/amass"
       },
       "mcp": null
@@ -2278,7 +2336,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "amass"
+        "apt": "amass",
+        "brew": "amass"
       },
       "mcp": null
     },
@@ -2330,7 +2389,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "curl"
+        "apt": "curl",
+        "brew": "curl"
       },
       "mcp": null
     },
@@ -2347,7 +2407,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "dnsutils"
+        "apt": "dnsutils",
+        "brew": "bind"
       },
       "mcp": null
     },
@@ -2518,7 +2579,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "dnsutils"
+        "apt": "dnsutils",
+        "brew": "bind"
       },
       "mcp": null
     },
@@ -2569,7 +2631,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "recon-ng"
+        "apt": "recon-ng",
+        "brew": "recon-ng"
       },
       "mcp": null
     },
@@ -2743,7 +2806,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "whois"
+        "apt": "whois",
+        "brew": "whois"
       },
       "mcp": null
     },
@@ -2760,7 +2824,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "jq"
+        "apt": "jq",
+        "brew": "jq"
       },
       "mcp": null
     },
@@ -2828,7 +2893,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "yq"
+        "apt": "yq",
+        "brew": "yq"
       },
       "mcp": null
     },
@@ -2962,7 +3028,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "curl"
+        "apt": "curl",
+        "brew": "curl"
       },
       "mcp": null
     },
@@ -3064,7 +3131,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "feroxbuster"
+        "apt": "feroxbuster",
+        "brew": "feroxbuster"
       },
       "mcp": null
     },
@@ -3149,7 +3217,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "gobuster"
+        "apt": "gobuster",
+        "brew": "gobuster"
       },
       "mcp": null
     },
@@ -3234,7 +3303,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "grpcurl"
+        "apt": "grpcurl",
+        "brew": "grpcurl"
       },
       "mcp": null
     },
@@ -3422,7 +3492,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "mitmproxy"
+        "apt": "mitmproxy",
+        "brew-cask": "mitmproxy"
       },
       "mcp": null
     },
@@ -3439,7 +3510,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "mitmproxy"
+        "apt": "mitmproxy",
+        "brew-cask": "mitmproxy"
       },
       "mcp": null
     },
@@ -3456,7 +3528,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "nikto"
+        "apt": "nikto",
+        "brew": "nikto"
       },
       "mcp": null
     },
@@ -3608,7 +3681,8 @@
       "intrusive": true,
       "requires_root": false,
       "install": {
-        "apt": "sqlmap"
+        "apt": "sqlmap",
+        "brew": "sqlmap"
       },
       "mcp": null
     },
@@ -3693,7 +3767,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "trufflehog"
+        "apt": "trufflehog",
+        "brew": "trufflehog"
       },
       "mcp": null
     },
@@ -3777,7 +3852,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "wget"
+        "apt": "wget",
+        "brew": "wget"
       },
       "mcp": null
     },
@@ -3881,7 +3957,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "aapt"
+        "apt": "aapt",
+        "brew-cask": "android-commandlinetools"
       },
       "mcp": null
     },
@@ -3899,7 +3976,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "apksigner"
+        "apt": "apksigner",
+        "brew-cask": "android-commandlinetools"
       },
       "mcp": null
     },
@@ -3917,7 +3995,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "adb"
+        "apt": "adb",
+        "brew-cask": "android-platform-tools"
       },
       "mcp": null
     },
@@ -4005,7 +4084,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "ldid"
+        "apt": "ldid",
+        "brew": "ldid"
       },
       "mcp": null
     },
@@ -4055,7 +4135,8 @@
       "intrusive": false,
       "requires_root": false,
       "install": {
-        "apt": "libimobiledevice-utils"
+        "apt": "libimobiledevice-utils",
+        "brew": "libimobiledevice"
       },
       "mcp": null
     },

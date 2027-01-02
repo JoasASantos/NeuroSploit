@@ -64,12 +64,88 @@ pub struct ToolCheck {
     pub requires_root: bool,
 }
 
-pub fn install_hint(spec: &ToolSpec) -> String {
-    if let Some((kind, pkg)) = spec.install.iter().next() {
-        format!("neurosploit tools install {}  ({kind}: {pkg})", spec.id)
+/// What this machine can install with.
+///
+/// A recipe is not portable because it is written down; it is portable because
+/// the command it expands to exists. `apt-get` is on no Mac and no stock
+/// Windows, so telling someone there `apt: nmap` is worse than telling them
+/// nothing: it reads like an instruction they failed to carry out, and it sent
+/// the whole catalog through a shell that could not run a line of it.
+///
+/// Inside the sandbox the host does not matter — the image is Debian.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Host {
+    Debian,
+    MacOS,
+    Windows,
+    /// A Unix that is not Debian: Arch, Fedora, Alpine. Its own package manager
+    /// is not guessed at; only the cross-platform recipes are offered.
+    OtherUnix,
+}
+
+pub fn host() -> Host {
+    if cfg!(target_os = "macos") {
+        Host::MacOS
+    } else if cfg!(target_os = "windows") {
+        Host::Windows
+    } else if std::path::Path::new("/usr/bin/apt-get").exists()
+        || std::path::Path::new("/usr/bin/apt").exists()
+    {
+        Host::Debian
     } else {
-        format!("install `{}` manually and put it on PATH", spec.binary)
+        Host::OtherUnix
     }
+}
+
+/// The recipes this side of the fence can actually run, best first.
+///
+/// Native packaging comes before a language toolchain — `brew install nmap` is
+/// one download where `cargo install` builds from source — and `docker` comes
+/// last, because it provisions an image rather than a binary on PATH and so
+/// only helps when nothing else does. A kind the host cannot run is not
+/// ordered last; it is left out, which is the whole point.
+fn installer_order(on: Host, in_sandbox: bool) -> &'static [&'static str] {
+    const DEBIAN: &[&str] = &["apt", "pipx", "go", "cargo", "npm", "gem", "git", "docker"];
+    const MAC: &[&str] = &["brew", "brew-cask", "pipx", "go", "cargo", "npm", "gem", "git", "docker"];
+    // No `git`: that recipe writes a `#!/bin/sh` shim into /usr/local/bin.
+    const WINDOWS: &[&str] = &["winget", "scoop", "pipx", "go", "cargo", "npm", "gem", "docker"];
+    const OTHER_UNIX: &[&str] = &["pipx", "go", "cargo", "npm", "gem", "git", "docker"];
+
+    if in_sandbox {
+        return DEBIAN;
+    }
+    match on {
+        Host::Debian => DEBIAN,
+        Host::MacOS => MAC,
+        Host::Windows => WINDOWS,
+        Host::OtherUnix => OTHER_UNIX,
+    }
+}
+
+fn usable_installers<'a>(spec: &'a ToolSpec, in_sandbox: bool) -> Vec<(&'a str, &'a str)> {
+    installer_order(host(), in_sandbox)
+        .iter()
+        .filter_map(|k| spec.install.get_key_value(*k).map(|(k, v)| (k.as_str(), v.as_str())))
+        .collect()
+}
+
+/// What to tell the operator when the tool is missing.
+///
+/// When the catalog has nothing this host can run, the hint says so and names
+/// the sandbox, rather than printing a command that cannot exist here.
+pub fn install_hint(spec: &ToolSpec, in_sandbox: bool) -> String {
+    if let Some((kind, pkg)) = usable_installers(spec, in_sandbox).first() {
+        return format!("neurosploit tools install {}  ({kind}: {pkg})", spec.id);
+    }
+    if spec.install.is_empty() {
+        return format!("install `{}` manually and put it on PATH", spec.binary);
+    }
+    let known: Vec<&str> = spec.install.keys().map(String::as_str).collect();
+    format!(
+        "no installer for this host in the catalog (it carries {}); run it with --sandbox, or install `{}` yourself",
+        known.join(", "),
+        spec.binary
+    )
 }
 
 fn sandbox_for(cfg: &ToolRunConfig) -> Result<Option<Sandbox>, String> {
@@ -150,6 +226,14 @@ fn installer_command(kind: &str, pkg: &str) -> Option<String> {
         "npm" => Some(format!("npm install -g {pkg}")),
         "gem" => Some(format!("gem install --no-document {pkg}")),
         "docker" => Some(format!("docker pull {pkg}")),
+        "brew" => Some(format!("brew install {pkg}")),
+        // A cask is an application bundle, not a formula; `brew install` alone
+        // misses it, and the error reads as if the tool does not exist.
+        "brew-cask" => Some(format!("brew install --cask {pkg}")),
+        "winget" => Some(format!(
+            "winget install --exact --id {pkg} --accept-package-agreements --accept-source-agreements"
+        )),
+        "scoop" => Some(format!("scoop install {pkg}")),
         // A single-file PoC published on GitHub has no package index to
         // install from: `pipx` wants a `pyproject.toml` these repositories do
         // not carry, and `apt` has never heard of a CVE that is three days
@@ -200,6 +284,40 @@ fn toolchain_for(kind: &str) -> Option<(&'static str, &'static str)> {
         // The clone needs `git`; the shim it writes runs `python3`.
         "git" => Some(("git", "git python3")),
         _ => None,
+    }
+}
+
+/// How to add a missing toolchain here.
+///
+/// This used to be `apt-get install golang-go` wherever it ran, so a Mac
+/// without Go answered a Go recipe by failing to find apt — the recipe was
+/// fine and the bootstrap was the thing that could not run. Debian package
+/// names are not reused off Debian: `golang-go` is `go` to Homebrew.
+fn toolchain_install(kind: &str, in_sandbox: bool) -> Option<String> {
+    toolchain_install_on(kind, host(), in_sandbox)
+}
+
+fn toolchain_install_on(kind: &str, on: Host, in_sandbox: bool) -> Option<String> {
+    let debian = toolchain_for(kind)?.1;
+    if in_sandbox {
+        return installer_command("apt", debian);
+    }
+    match on {
+        Host::Debian => installer_command("apt", debian),
+        Host::MacOS => installer_command(
+            "brew",
+            match kind {
+                "go" => "go",
+                "pipx" => "pipx",
+                "cargo" => "rust",
+                "npm" => "node",
+                "gem" => "ruby",
+                "git" => "git python3",
+                _ => return None,
+            },
+        ),
+        // Nothing is assumed about a package manager that may not be there.
+        Host::Windows | Host::OtherUnix => None,
     }
 }
 
@@ -501,16 +619,27 @@ pub async fn ensure_installed(
         ensure_ca_certs(sb).await;
     }
     let mut last_err = String::new();
-    for (kind, pkg) in &spec.install {
+    let in_sandbox = sandbox.is_some();
+    let recipes = usable_installers(spec, in_sandbox);
+    if recipes.is_empty() && !spec.install.is_empty() {
+        return Err(format!("could not provision '{}': {}", spec.id, install_hint(spec, in_sandbox)));
+    }
+    for (kind, pkg) in recipes {
         let Some(cmd) = installer_command(kind, pkg) else { continue };
-        // Bootstrap the toolchain this recipe runs on, if the image lacks it.
-        if let Some((bin, tc_pkg)) = toolchain_for(kind) {
+        // Bootstrap the toolchain this recipe runs on, if the host lacks it.
+        if let Some((bin, _)) = toolchain_for(kind) {
             if !have(bin, sandbox).await? {
-                let Some(boot) = installer_command("apt", tc_pkg) else { continue };
+                let Some(boot) = toolchain_install(kind, in_sandbox) else {
+                    last_err = format!("{kind} is not installed, and this host has no catalog recipe for it");
+                    continue;
+                };
                 let (c, o, e, t) = run_shell(&boot, INSTALL_TIMEOUT, sandbox).await?;
                 if c != 0 || t || !have(bin, sandbox).await? {
+                    // Named by toolchain, not by Debian package: off Debian the
+                    // package is called something else, and a message quoting
+                    // `golang-go` on a Mac sends the reader looking for it.
                     last_err = format!(
-                        "{kind} is not installed and `{tc_pkg}` could not be added: {}",
+                        "{kind} is not installed and `{bin}` could not be added: {}",
                         if t { "timed out".into() } else { e.lines().last().unwrap_or(&o).trim().to_string() }
                     );
                     continue;
@@ -531,7 +660,7 @@ pub async fn ensure_installed(
         }
     }
     if last_err.is_empty() {
-        last_err = install_hint(spec);
+        last_err = install_hint(spec, in_sandbox);
     }
     Err(format!("could not provision '{}': {last_err}", spec.id))
 }
@@ -579,7 +708,7 @@ pub async fn check(spec: &ToolSpec, cfg: &ToolRunConfig) -> Result<ToolCheck, St
         category: spec.category.clone(),
         installed,
         version,
-        install_hint: install_hint(spec),
+        install_hint: install_hint(spec, sb.is_some()),
         intrusive: spec.intrusive,
         requires_root: spec.requires_root,
     })
@@ -591,6 +720,7 @@ pub async fn install(spec: &ToolSpec, cfg: &ToolRunConfig) -> Result<(bool, Stri
     if let Some(s) = &sb {
         s.ensure().await?;
     }
+    let sb_present = sb.is_some();
     let mut cfg = cfg.clone();
     cfg.provision = true;
     match ensure_installed(spec, &cfg, sb.as_ref()).await {
@@ -598,7 +728,7 @@ pub async fn install(spec: &ToolSpec, cfg: &ToolRunConfig) -> Result<(bool, Stri
             let chk = check(spec, &cfg).await?;
             Ok((true, chk.version))
         }
-        Ok((false, _)) => Err(install_hint(spec)),
+        Ok((false, _)) => Err(install_hint(spec, sb_present)),
         Err(e) => Err(e),
     }
 }
@@ -756,7 +886,7 @@ pub async fn run(
         return Err(format!(
             "tool '{}' is not installed — {} (or pass --provision)",
             spec.id,
-            install_hint(spec)
+            install_hint(spec, sb.is_some())
         ));
     }
 
@@ -876,7 +1006,7 @@ mod tests {
     #[test]
     fn install_hints_and_commands() {
         let nmap = find("nmap").unwrap();
-        assert!(install_hint(nmap).contains("nmap"));
+        assert!(install_hint(nmap, true).contains("nmap"));
         assert!(installer_command("apt", "nmap").unwrap().contains("apt-get"));
         assert!(installer_command("go", "github.com/x/y").unwrap().contains("go install"));
     }
@@ -1327,5 +1457,91 @@ mod duplicated_binary_tests {
         // Only a LEADING duplicate is dropped; "curl" as a value stays.
         let cmd = preview_command("httpx", Some("-u https://example.test/curl"), "example.test").unwrap();
         assert_eq!(cmd, "httpx -u https://example.test/curl");
+    }
+}
+
+#[cfg(test)]
+mod host_installers {
+    use super::*;
+
+    /// The measured complaint in issue #167: on stock Windows none of the 240
+    /// recipes could run, and the console still printed `apt: nmap`.
+    #[test]
+    fn a_host_is_never_offered_a_package_manager_it_has_not_got() {
+        for on in [Host::MacOS, Host::Windows, Host::OtherUnix] {
+            let order = installer_order(on, false);
+            assert!(!order.contains(&"apt"), "apt offered on {on:?}");
+        }
+        assert_eq!(installer_order(Host::Debian, false)[0], "apt");
+        assert_eq!(installer_order(Host::MacOS, false)[0], "brew");
+        assert_eq!(installer_order(Host::Windows, false)[0], "winget");
+    }
+
+    /// The shim that recipe writes begins `#!/bin/sh` and lands in
+    /// /usr/local/bin. Neither exists on Windows, so offering it there would
+    /// report success and leave nothing on PATH.
+    #[test]
+    fn the_clone_recipe_is_not_offered_to_windows() {
+        assert!(!installer_order(Host::Windows, false).contains(&"git"));
+        assert!(installer_order(Host::MacOS, false).contains(&"git"));
+    }
+
+    /// Inside the container the operator's laptop is irrelevant.
+    #[test]
+    fn the_sandbox_is_debian_whatever_the_host_is() {
+        for on in [Host::Debian, Host::MacOS, Host::Windows, Host::OtherUnix] {
+            assert_eq!(installer_order(on, true)[0], "apt", "sandbox order wrong from {on:?}");
+        }
+    }
+
+    /// nmap is packaged for Debian and for Homebrew and for neither language
+    /// toolchain, so it is the case that decides whether this worked.
+    #[test]
+    fn nmap_installs_on_a_mac_and_says_so() {
+        let nmap = find("nmap").unwrap();
+        assert_eq!(nmap.install.get("brew").map(String::as_str), Some("nmap"));
+        let cmd = installer_command("brew", nmap.install.get("brew").unwrap()).unwrap();
+        assert_eq!(cmd, "brew install nmap");
+    }
+
+    /// A cask is an application bundle; plain `brew install` does not find one,
+    /// and the error reads as if the tool does not exist at all.
+    #[test]
+    fn a_cask_is_installed_as_a_cask() {
+        assert!(installer_command("brew-cask", "metasploit").unwrap().contains("--cask"));
+        let msf = find("metasploit").unwrap();
+        assert_eq!(msf.install.get("brew-cask").map(String::as_str), Some("metasploit"));
+    }
+
+    /// 22 of the catalog's Debian-only tools have no Homebrew package. Saying
+    /// nothing runs here is the truth; printing `apt: wpscan` is not.
+    #[test]
+    fn a_debian_only_tool_admits_it_rather_than_printing_apt() {
+        let wpscan = find("wpscan").unwrap();
+        assert!(wpscan.install.contains_key("apt"));
+        assert!(!wpscan.install.contains_key("brew"), "wpscan gained a brew recipe; pick another case");
+        assert!(usable_installers(wpscan, false).is_empty() || host() == Host::Debian);
+        if host() != Host::Debian {
+            let hint = install_hint(wpscan, false);
+            assert!(hint.contains("no installer for this host"), "{hint}");
+            assert!(hint.contains("--sandbox"), "{hint}");
+            assert!(!hint.contains("apt-get"), "{hint}");
+        }
+        // In the sandbox the same tool installs normally.
+        assert!(install_hint(wpscan, true).contains("apt: wpscan"));
+    }
+
+    /// The bootstrap ran `apt-get install golang-go` on every host, so a Mac
+    /// answered a Go recipe by failing to find apt.
+    #[test]
+    fn a_missing_toolchain_is_added_with_the_hosts_own_manager() {
+        assert!(toolchain_install_on("go", Host::Debian, false).unwrap().contains("golang-go"));
+        let mac = toolchain_install_on("go", Host::MacOS, false).unwrap();
+        assert_eq!(mac, "brew install go");
+        assert!(toolchain_install_on("cargo", Host::MacOS, false).unwrap().contains("rust"));
+        // Nothing is assumed where no manager is known.
+        assert!(toolchain_install_on("go", Host::Windows, false).is_none());
+        // The sandbox keeps the Debian package.
+        assert!(toolchain_install_on("go", Host::MacOS, true).unwrap().contains("golang-go"));
     }
 }
